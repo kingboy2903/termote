@@ -542,16 +542,15 @@ export function SessionSidebar({
   }, [isMobile, isOpen])
 
   const handleAdd = () => {
-    if (onAdd && newName.trim()) {
-      // The new session has no agent yet: clear the filter so it shows,
-      // and the search, which it may not match.
-      if (filtering) onFilterChange?.('all')
-      setQuery('')
-      onAdd(newName.trim(), newIcon)
-      setNewName('')
-      setNewIcon(undefined)
-      setShowAddForm(false)
-    }
+    // The form shows only with onAdd. No name: the tab is named for it
+    // (newTabName). The new session has no agent yet: clear the filter so
+    // it shows, and the search, which it may not match.
+    if (filtering) onFilterChange?.('all')
+    setQuery('')
+    onAdd!(newName.trim(), newIcon)
+    setNewName('')
+    setNewIcon(undefined)
+    setShowAddForm(false)
   }
 
   // Mobile: a form the browser scrolls to on focus clears the pinned current
@@ -1234,6 +1233,7 @@ export function SessionSidebar({
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
+          aria-label={t('shell.sidebar.sessionName')}
           placeholder={t('shell.sidebar.sessionName')}
           className={INPUT_CLASSES}
           autoFocus
@@ -1584,8 +1584,8 @@ export function SessionSidebar({
           tabIndex={0}
           title={t('shell.panel.resizeHint')}
           {...resize.handleProps}
-          className={`absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none outline-none hover:bg-accent/40 focus-visible:bg-accent ${
-            resize.dragging ? 'bg-accent/40' : ''
+          className={`absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none outline-none before:absolute before:inset-y-0 before:right-0 before:w-0.5 hover:before:bg-accent focus-visible:before:bg-accent ${
+            resize.dragging ? 'before:bg-accent' : ''
           }`}
         />
       )}

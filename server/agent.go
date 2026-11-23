@@ -112,6 +112,10 @@ type TranscriptEntry struct {
 	// the row a Claude Code row follows. Neither is sent.
 	command bool
 	parent  string
+	// viewHidesText: a view-only client gets none of the entry's text (an
+	// OpenCode user message, whose text may be a command template expanded
+	// with the output of the shell commands it ran). Never sent.
+	viewHidesText bool
 	// usage: the context the row's request filled (Claude assistant rows,
 	// the last Codex assistant entry before a token_count row), for the
 	// overview; never sent with the transcript.
@@ -154,6 +158,9 @@ type TranscriptPart struct {
 	// Detail: what the Chat view's card of a tool call shows beyond the
 	// one-line Input; absent when the call has nothing more.
 	Detail *ToolDetail `json:"detail,omitempty"`
+	// Artifact: the claude.ai Artifact a call published, from the result's
+	// structured record; the card links to it without opening the output.
+	Artifact *ArtifactRef `json:"artifact,omitempty"`
 	// Image: an image part's signed reference for agent/image; absent when
 	// the agent's transcript keeps no image the server can serve.
 	Image string `json:"image,omitempty"`
@@ -177,6 +184,14 @@ type ToolDetail struct {
 	// Some of the above was cut, or edits of a sensitive file were left out
 	Clipped bool `json:"clipped,omitempty"`
 	Hidden  bool `json:"hidden,omitempty"`
+}
+
+// ArtifactRef is a published claude.ai Artifact: its link, whether the call
+// created or updated it, and the version it is now at (0 when not given).
+type ArtifactRef struct {
+	URL     string `json:"url"`
+	Action  string `json:"action"` // created | updated
+	Version int    `json:"version,omitempty"`
 }
 
 // ToolEdit is one replacement of an edit; a new file has only New.
@@ -372,6 +387,9 @@ var (
 // agentAPI serves /api/mux/panes/{id}/agent/*.
 type agentAPI struct {
 	m Mux
+	// follower reads the snapshot while an agent given a message or just
+	// started works, so its turn is in the activity ring.
+	follower *activityFollower
 	// nester nests linked worktrees by git in the snapshot (tmux, Zellij,
 	// herdr-core); nil leaves the snapshot as the backend gives it.
 	nester *gitNester
@@ -454,7 +472,7 @@ func newAgentAPI(m Mux) *agentAPI {
 	if m != nil {
 		backend = m.Name()
 	}
-	return &agentAPI{
+	a := &agentAPI{
 		m:        m,
 		loc:      loc,
 		sessions: newTTLCache[agentLookup](agentCacheTTL),
@@ -472,6 +490,8 @@ func newAgentAPI(m Mux) *agentAPI {
 		subagentWrites: newTTLCache[time.Time](subagentsTTL),
 		claudeModels:   newClaudeModels(),
 	}
+	a.follower = newActivityFollower(a.activity, m)
+	return a
 }
 
 func registerAgentRoutes(mux *http.ServeMux, m Mux, uploads *uploadStore) *agentAPI {
@@ -547,12 +567,21 @@ func (a *agentAPI) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, res)
 }
 
+// transcriptReads bounds the transcript reads that run at once: each may
+// hold agentTailMax of a file and a line buffer, and every signed cursor a
+// client paged through is a read of its own, so many at once from one
+// device, of any role, would grow the server's memory without bound. The
+// next read waits for a slot.
+var transcriptReads = make(chan struct{}, 4)
+
 // readCached is readTranscript shared by every client asking for the same
 // read within agentCacheTTL (the overview reads the tail, as the Chat view's
 // first read does).
 func (a *agentAPI) readCached(s AgentSession, cursor, before string) (transcriptResponse, error) {
 	key := strings.Join([]string{s.Agent, s.ID, s.ClaudeDir, s.Transcript, s.CodexHome, s.Rollout, s.RolloutID, cursor, before}, "\x00")
 	return a.reads.do(key, func() (transcriptResponse, error) {
+		transcriptReads <- struct{}{}
+		defer func() { <-transcriptReads }()
 		return readTranscript(s, cursor, before)
 	})
 }
@@ -572,6 +601,7 @@ const compactedText = "Context compacted"
 func viewTranscript(res transcriptResponse) transcriptResponse {
 	entries := make([]TranscriptEntry, 0, len(res.Entries))
 	isTool := func(p TranscriptPart) bool { return p.Kind == "tool" || p.note }
+	isText := func(p TranscriptPart) bool { return p.Kind == "text" }
 	for _, e := range res.Entries {
 		switch e.Role {
 		case "note":
@@ -581,6 +611,9 @@ func viewTranscript(res transcriptResponse) transcriptResponse {
 		}
 		if slices.ContainsFunc(e.Parts, isTool) {
 			e.Parts = slices.DeleteFunc(slices.Clone(e.Parts), isTool)
+		}
+		if e.viewHidesText && slices.ContainsFunc(e.Parts, isText) {
+			e.Parts = slices.DeleteFunc(slices.Clone(e.Parts), isText)
 		}
 		if len(e.Parts) > 0 {
 			entries = append(entries, e)
@@ -828,6 +861,7 @@ func foldToolResults(entries []TranscriptEntry) []TranscriptEntry {
 			}
 			call := &parts[r.part]
 			call.Result, call.IsError, call.Clipped = p.Result, p.IsError, call.Clipped || p.Clipped
+			call.Artifact = p.Artifact
 		}
 		if len(kept) > 0 {
 			e.Parts = kept

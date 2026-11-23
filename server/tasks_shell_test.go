@@ -43,6 +43,8 @@ func TestTaskCommandAndLine(t *testing.T) {
 	user := resolvedTask{Kind: taskKindUser, ID: "0123456789abcdef", Command: "go test ./... &"}
 	gradle := resolvedTask{Kind: "gradle", Name: "build", Head: "./gradlew", PwshHead: `.\gradlew.bat`, Args: []string{"build"}}
 	hatch := resolvedTask{Kind: "hatch", Name: "test", Head: "hatch run", PwshHead: "hatch run", Args: []string{"default:test"}}
+	update := resolvedTask{Kind: taskKindTermote, Steps: [][]string{{"/home/a b/termote", "update"}}}
+	brew := resolvedTask{Kind: taskKindTermote, Steps: [][]string{{"/opt/brew", "upgrade", "termote"}, {"/opt/it's", "restart"}}}
 	goTest := resolvedTask{Kind: "go", Name: "test", Head: "go", PwshHead: "go", Args: []string{"test", "./..."}}
 	for _, tc := range []struct {
 		kind string
@@ -61,6 +63,13 @@ func TestTaskCommandAndLine(t *testing.T) {
 		{shellPwsh, goTest, "go 'test' './...'"},
 		{shellPOSIX, resolvedTask{Kind: "nope", Head: "x"}, ""},
 		{shellPOSIX, resolvedTask{Kind: "go"}, ""},
+		{shellPOSIX, update, `'/home/a b/termote' 'update'`},
+		{shellPOSIX, brew, `'/opt/brew' 'upgrade' 'termote' && '/opt/it'\''s' 'restart'`},
+		{shellFish, brew, `'/opt/brew' 'upgrade' 'termote' && '/opt/it\'s' 'restart'`},
+		{shellPwsh, update, `& '/home/a b/termote' 'update'`},
+		{shellPwsh, brew, `& '/opt/brew' 'upgrade' 'termote' && & '/opt/it''s' 'restart'`},
+		{shellPOSIX, resolvedTask{Kind: taskKindTermote}, ""},
+		{shellPOSIX, resolvedTask{Kind: taskKindTermote, Steps: [][]string{{"x"}, {}}}, ""},
 	} {
 		if got := taskCommand(tc.kind, tc.task); got != tc.want {
 			t.Errorf("%s %v = %q, want %q", tc.kind, tc.task, got, tc.want)
@@ -157,6 +166,7 @@ func TestTaskLineRunsInShells(t *testing.T) {
 			code int
 		}{
 			{resolvedTask{Kind: taskKindUser, Command: "echo one; (exit 7)"}, "one", 7},
+			{resolvedTask{Kind: taskKindUser, Command: "echo five; sh -c 'exit 6'"}, "five", 6},
 			{resolvedTask{Kind: taskKindUser, Command: "echo two;"}, "two", 0},
 			{resolvedTask{Kind: taskKindUser, Command: "echo three # comment; exit 9"}, "three", 0},
 			{resolvedTask{Kind: taskKindUser, Command: "sleep 0 & echo four"}, "four", 0},
@@ -164,8 +174,8 @@ func TestTaskLineRunsInShells(t *testing.T) {
 			{resolvedTask{Kind: taskKindMake, Name: "a;b$(echo x)`y`'z\\"}, "arg:a;b$(echo x)`y`'z\\", 4},
 			{resolvedTask{Kind: "go", Head: "make", Args: []string{"default:test", "./..."}}, "arg:default:test\narg:./...", 4},
 		} {
-			if kind == shellFish && strings.Contains(tc.task.Command, "$((") {
-				continue // fish has no arithmetic expansion
+			if kind == shellFish && (strings.Contains(tc.task.Command, "$((") || strings.Contains(tc.task.Command, "(exit")) {
+				continue // fish has no arithmetic expansion nor ( ) subshell
 			}
 			line := buildTaskLine(kind, taskCommand(kind, tc.task), nonce)
 			cmd := exec.Command(path, "-c", line)

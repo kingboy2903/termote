@@ -26,7 +26,7 @@ import type { QuickActionHandlers } from './components/quick-actions-menu'
 import { PanelMaximizeButton } from './components/side-panel'
 import { TerminalView } from './components/terminal-view'
 import { useHistoryClose } from './hooks/use-history-close'
-import type { MuxSnapshot } from './hooks/use-mux-api'
+import { type MuxSnapshot, RequestError } from './hooks/use-mux-api'
 import { usePushSubscription } from './hooks/use-push-subscription'
 import { resetAllShortcuts, setShortcut } from './hooks/use-shortcuts'
 import { setCurrentMachineForTest } from './utils/api-base'
@@ -85,8 +85,20 @@ const mockFetchSettingsProposal = vi.fn(
   async (): Promise<import('./hooks/use-mux-api').SettingsProposal | null> =>
     null,
 )
+const mockRunTermoteUpdate = vi.fn(
+  async (
+    _paneId: string,
+  ): Promise<import('./hooks/use-mux-api').TaskRunStart> => ({
+    runId: 'r',
+    tabId: 'upd',
+    paneId: '',
+    nonce: 'n',
+    reused: false,
+  }),
+)
 vi.mock('./hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('./hooks/use-mux-api')>()),
+  runTermoteUpdate: (paneId: string) => mockRunTermoteUpdate(paneId),
   fetchSettingsProposal: () => mockFetchSettingsProposal(),
   selectTab: (id: string) => mockSelectTab(id),
   fetchOverview: () => mockFetchOverview(),
@@ -751,7 +763,10 @@ vi.mock('./components/settings-modal', () => ({
     initialGroup?: string
     pasteBufferLabel?: string
     onClose: () => void
-    updates?: { onReload: () => void }
+    updates?: {
+      onReload: () => void
+      onRunUpdate?: () => Promise<string | undefined>
+    }
     onShowWelcome?: () => void
     onStartTour?: () => void
     devices?: boolean
@@ -773,6 +788,17 @@ vi.mock('./components/settings-modal', () => ({
         <button onClick={onClose}>CloseSettings</button>
         {updates && (
           <button onClick={() => updates.onReload()}>ReloadUpdate</button>
+        )}
+        {updates?.onRunUpdate && (
+          <button
+            onClick={async (e) => {
+              const button = e.currentTarget
+              const why = await updates.onRunUpdate?.()
+              button.dataset.refused = why ?? ''
+            }}
+          >
+            RunUpdate
+          </button>
         )}
         {onShowWelcome && <button onClick={onShowWelcome}>ShowWelcome</button>}
         {onStartTour && <button onClick={onStartTour}>StartTour</button>}
@@ -1181,6 +1207,39 @@ describe('App', () => {
     } finally {
       mockMachines = []
       setCurrentMachineForTest('')
+    }
+  })
+
+  it('opens another machine in a new window on a desktop only', async () => {
+    const id = '0123456789abcdef'
+    mockMachines = [{ id, label: 'Box', status: 'online' }]
+    const open = vi
+      .spyOn(window, 'open')
+      .mockReturnValueOnce({} as Window)
+      .mockReturnValueOnce(null)
+    try {
+      // A phone or a touch screen: no menu, the browser's own stays
+      const { unmount } = render(<App />)
+      const row = await screen.findByRole('button', { name: /^Box/ })
+      expect(row).not.toHaveAttribute('aria-haspopup')
+      unmount()
+      mockFinePointer.mockReturnValue(true)
+      render(<App />)
+      const box = await screen.findByRole('button', { name: /^Box/ })
+      fireEvent.click(box, { ctrlKey: true, shiftKey: true })
+      expect(open).toHaveBeenLastCalledWith(
+        `${window.location.origin}/?machine=${id}`,
+        '_blank',
+        'popup,width=1100,height=800',
+      )
+      // A blocked window says so
+      fireEvent.click(box, { ctrlKey: true })
+      expect(await screen.findByTestId('toast')).toHaveTextContent(
+        'Pop-up blocked',
+      )
+    } finally {
+      open.mockRestore()
+      mockMachines = []
     }
   })
 
@@ -2324,7 +2383,7 @@ describe('App', () => {
     expect(screen.queryByTestId('session-tabs')).toBeNull()
   })
 
-  it('SessionTabs onAdd calls addSession("New") on desktop with showSessionTabs=true', async () => {
+  it('SessionTabs onAdd calls addSession without a name on desktop with showSessionTabs=true', async () => {
     const mockAddSession = vi.fn()
     mockUseSettings.mockReturnValue({
       settings: {
@@ -2371,7 +2430,7 @@ describe('App', () => {
     render(<App />)
     await waitFor(() => screen.getByRole('button', { name: 'STAdd' }))
     fireEvent.click(screen.getByRole('button', { name: 'STAdd' }))
-    expect(mockAddSession).toHaveBeenCalledWith('New', undefined)
+    expect(mockAddSession).toHaveBeenCalledWith('', undefined)
     // The server cannot move tabs: they do not drag
     expect(screen.queryByRole('button', { name: 'STMove' })).toBeNull()
   })
@@ -2409,7 +2468,7 @@ describe('App', () => {
     render(<App />)
     await waitFor(() => screen.getByRole('button', { name: 'STAdd' }))
     fireEvent.click(screen.getByRole('button', { name: 'STAdd' }))
-    expect(mockAddSession).toHaveBeenCalledWith('review/New', undefined)
+    expect(mockAddSession).toHaveBeenCalledWith('review/', undefined)
   })
 
   it('hidden ctrl input blurs ctrl on blur', async () => {
@@ -3083,7 +3142,7 @@ describe('App', () => {
     render(<App />)
     await waitFor(() => screen.getByTestId('welcome-host'))
     act(() => welcomeProps.onStartSession())
-    await waitFor(() => expect(addSession).toHaveBeenCalledWith('New'))
+    await waitFor(() => expect(addSession).toHaveBeenCalledWith(''))
     act(() => welcomeProps.onOpenTerminal())
     // Desktop steps; their parts are mocked out, so it ends at once
     act(() => welcomeProps.onTour())
@@ -3136,6 +3195,182 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     fireEvent.click(await screen.findByRole('button', { name: 'ReloadUpdate' }))
     expect(mockReloadToNewVersion).toHaveBeenCalled()
+  })
+
+  describe('run the update in a new tab', () => {
+    const withTasks = (extra: Record<string, unknown> = {}) => {
+      const base = mockUseLocalSessions()
+      const switchSession = vi.fn()
+      const value = {
+        ...base,
+        switchSession,
+        mux: { ...base.mux, caps: { ...base.mux.caps, tasks: true } },
+        ...extra,
+      }
+      mockUseLocalSessions.mockReturnValue(value as any)
+      return { base, value, switchSession }
+    }
+    const openSettings = async () => {
+      await waitFor(() => screen.getByRole('button', { name: 'Settings' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      return screen.findByTestId('settings-modal')
+    }
+    beforeEach(() => {
+      mockAppUpdate = {
+        server: { version: '1.0.0', install: 'release' },
+        stale: false,
+        reloading: false,
+      }
+      mockRunTermoteUpdate.mockClear()
+    })
+    afterEach(() => {
+      mockAppUpdate = { server: null, stale: false, reloading: false }
+      setCurrentMachineForTest('')
+    })
+
+    it('is offered only where this server can update itself', async () => {
+      const cases: [string, () => void][] = [
+        [
+          'a checkout',
+          () => {
+            mockAppUpdate = {
+              ...mockAppUpdate,
+              server: { version: '1', install: 'checkout' },
+            }
+            withTasks()
+          },
+        ],
+        [
+          'no tasks',
+          () => {
+            mockUseLocalSessions.mockReturnValue(mockUseLocalSessions())
+          },
+        ],
+        [
+          'view only',
+          () => {
+            const { base } = withTasks()
+            mockUseLocalSessions.mockReturnValue({
+              ...base,
+              mux: {
+                ...base.mux,
+                caps: { ...base.mux.caps, tasks: true, role: 'view' },
+              },
+            } as any)
+          },
+        ],
+        [
+          'another machine',
+          () => {
+            withTasks()
+            setCurrentMachineForTest('0123456789abcdef')
+          },
+        ],
+      ]
+      for (const [name, set] of cases) {
+        set()
+        const { unmount } = render(<App />)
+        await openSettings()
+        expect(
+          screen.queryByRole('button', { name: 'RunUpdate' }),
+          name,
+        ).toBeNull()
+        unmount()
+        setCurrentMachineForTest('')
+      }
+    })
+
+    it('shows the new tab once the tabs read again hold it', async () => {
+      const { value, switchSession } = withTasks()
+      mockAppUpdate = {
+        ...mockAppUpdate,
+        server: { version: '1', install: 'homebrew' },
+      }
+      const { rerender } = render(<App />)
+      await openSettings()
+      fireEvent.click(screen.getByRole('button', { name: 'RunUpdate' }))
+      await waitFor(() =>
+        expect(screen.queryByTestId('settings-modal')).toBeNull(),
+      )
+      expect(mockRunTermoteUpdate).toHaveBeenCalledWith('pane1')
+      expect(value.refreshSessions).toHaveBeenCalled()
+      expect(screen.getByTestId('toast')).toHaveTextContent(
+        'Updating in tab task:termote:update',
+      )
+      expect(switchSession).not.toHaveBeenCalledWith('upd', undefined)
+      mockUseLocalSessions.mockReturnValue({
+        ...value,
+        sessions: [
+          ...value.sessions,
+          { ...value.sessions[0], id: 'upd', paneId: 'updp' },
+        ],
+      } as any)
+      rerender(<App />)
+      await waitFor(() =>
+        expect(switchSession).toHaveBeenCalledWith('upd', undefined),
+      )
+    })
+
+    it('shows the running update instead of a second one', async () => {
+      const { value, switchSession } = withTasks()
+      mockRunTermoteUpdate.mockRejectedValueOnce(
+        new RequestError(409, 'task_running', 'the task is running', {
+          runId: 'r',
+          tabId: '1',
+        }),
+      )
+      render(<App />)
+      await openSettings()
+      fireEvent.click(screen.getByRole('button', { name: 'RunUpdate' }))
+      await waitFor(() =>
+        expect(screen.getByTestId('toast')).toHaveTextContent(
+          'An update is already running',
+        ),
+      )
+      expect(screen.queryByTestId('settings-modal')).toBeNull()
+      await waitFor(() =>
+        expect(switchSession).toHaveBeenCalledWith('1', undefined),
+      )
+      expect(value.refreshSessions).toHaveBeenCalled()
+
+      // Without its tab: closes and says so only
+      switchSession.mockClear()
+      mockRunTermoteUpdate.mockRejectedValueOnce(
+        new RequestError(409, 'task_running', 'the task is running'),
+      )
+      await openSettings()
+      fireEvent.click(screen.getByRole('button', { name: 'RunUpdate' }))
+      await waitFor(() =>
+        expect(screen.queryByTestId('settings-modal')).toBeNull(),
+      )
+      expect(switchSession).not.toHaveBeenCalled()
+    })
+
+    it('says in Settings why the run was refused', async () => {
+      withTasks()
+      mockRunTermoteUpdate
+        .mockRejectedValueOnce(
+          new RequestError(409, 'update_unsupported', 'cannot'),
+        )
+        .mockRejectedValueOnce(new Error('offline'))
+      render(<App />)
+      await openSettings()
+      const button = screen.getByRole('button', { name: 'RunUpdate' })
+      fireEvent.click(button)
+      await waitFor(() =>
+        expect(button.dataset.refused).toBe(
+          'Could not start the update: This install cannot update itself from here',
+        ),
+      )
+      fireEvent.click(button)
+      await waitFor(() =>
+        expect(button.dataset.refused).toBe(
+          'Could not start the update: Could not run the task',
+        ),
+      )
+      expect(screen.getByTestId('settings-modal')).toBeInTheDocument()
+      expect(screen.queryByTestId('toast')).toBeNull()
+    })
   })
 
   describe('attach image', () => {
@@ -7438,7 +7673,7 @@ describe('App command palette and shortcuts', () => {
     await run('Show the terminal')
     expect(mockFocusTerminal).toHaveBeenCalled()
     await run('New tab')
-    expect(addSession).toHaveBeenCalledWith('New')
+    expect(addSession).toHaveBeenCalledWith('')
     await run('Previous tab')
     expect(switchSession).toHaveBeenLastCalledWith('a', undefined)
     await run('Next tab')

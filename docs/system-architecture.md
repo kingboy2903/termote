@@ -138,7 +138,7 @@ attach a terminal, health) with three implementations:
   socket. A Herdr workspace is a group, a Herdr tab is a tab, a Herdr pane is a pane. Selecting
   a tab in the PWA only changes which pane the client streams (`Caps.ClientSideSelect`); it
   never changes what is shown on the Herdr desktop. When nothing listens on Herdr's socket, a full client's `GET /api/mux/snapshot` makes serve start `herdr server` detached in the
-  background (`herdr_autostart*.go`; rules and limits in `security-invariants.md`, Herdr autostart): the request answers its old
+  background (`herdr_autostart*.go`; rules and limits in `security-invariants/mux.md`, Herdr autostart): the request answers its old
   error, the PWA's 5 s poll finds Herdr. Peek, view-only snapshots, the stream and the event subscription never start it. It outlives
   `termote stop`, like a tmux server, and a full PWA tab starts one stopped with `herdr server stop` again, as tmux recreates its default
   session. By default the stream follows the pane's
@@ -324,7 +324,7 @@ fetched then. A view-only device and a page whose caps are not in yet never keep
 
 ```bash
 GET    /api/mux/snapshot          → {apiVersion, backend, caps, serverNow, groups:[{id,name,worktree?:{linked,branch?},meta?,tabs:[{id,key,name,active,processes?,panes:[{id,active,title,name?,agent?:{name,status,since?,sinceFirstSeen?},process?,meta?:[{key,value}]}]}]}]}   (meta: Herdr, not to a view-only client)
-GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"]}], accounts?:[{key,agent:"codex",plan?,windows:[{usedPercent,windowMinutes,resetsAt?}],updatedAt}]}
+GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex",plan?,windows:[{usedPercent,windowMinutes,resetsAt?}],updatedAt}]}
 GET    /api/mux/activity?after=   → {events:[{seq,ts,key,groupId,tabId,paneId,agent,from,to}], latest, oldest, reset?, serverNow} | 400 invalid_after
 GET    /api/mux/panes/{id}/agent/subagents → {nodes:[{id,type,description?,status:running|done|stopped|error,statusGuessed?,startTs?,endTs?,lastTool?,tokens?,depth,children}], truncated?} | 404
 POST   /api/mux/tabs               body: {groupId, name}       → {ok, id}
@@ -357,9 +357,10 @@ GET    /api/mux/panes/{id}/agent/transcript?cursor=&before=     → {agent, sess
 GET    /api/mux/panes/{id}/agent/image?src=<part.image>          → the image bytes (PNG/JPEG/GIF/WebP) | 404 not_found | 429 busy
 POST   /api/mux/panes/{id}/agent/message  body: {text, cursor, images?, at?}  → 204
 GET    /api/mux/panes/{id}/agent/prompt                          → {prompt: null | {promptId, kind, title, body, options, steps, freeText}}
+POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | interrupt_pending | session_changed
 POST   /api/mux/panes/{id}/agent/answer   body: {promptId, choice} → 204
 GET    /api/mux/panes/{id}/agent/commands                        → {commands: [{name, description, source, kind}]}
-POST   /api/mux/panes/{id}/agent/start    body: {kind}          → {ok, state: "starting"} | {error, code}   (caps.agentStart; codex: caps.agentStartCodex)
+POST   /api/mux/panes/{id}/agent/start    body: {kind, prompt?} → {ok, state: "starting", prompt} | {error, code}   (caps.agentStart; codex: caps.agentStartCodex)
 GET    /api/mux/panes/{id}/agent/start                           → {kind, state} | 404 no_start
 GET    /api/mux/panes/{id}/agent/history?agent=&cursor=          → {sessions: [{agent, id, title, titleSource, cwd, branch?, updatedAt, live?}], next?, truncated}
 GET    /api/mux/panes/{id}/agent/history/{session}/transcript?agent=&before= → as agent/transcript | 404 session_not_found
@@ -383,6 +384,8 @@ GET    /api/mux/panes/{id}/files/find?q=&root=&ignored=1&exclude=&fresh=1 → {r
 GET    /api/mux/panes/{id}/files/search?q=&root=&case=1&word=1&regex=1&files=&skip=&exclude=&fresh=1 → {root, isRepo, files, truncated, incomplete, skipped} | {error, code}
 GET    /api/mux/panes/{id}/files/changes?root=                  → {root, isRepo, branch, entries, truncated}
 GET    /api/mux/panes/{id}/files/diff?path=&orig=&staged=&root=&reveal= → {root, path, binary, conflict, truncated, sensitive, reason, hunks}
+GET    /api/mux/panes/{id}/files/branch?base=&root=             → {root, isRepo, branch, base, mergeBase, commits, files, truncated} | 400 invalid_base | 404 base_not_found | 409 base_required | no_merge_base
+GET    /api/mux/panes/{id}/files/branch/diff?base=&path=&orig=&root=&reveal= → as files/diff, for one file between the merge base and HEAD
 GET    /api/mux/panes/{id}/files/blame?path=&hash=&root=&reveal= → {root, path, lines, commits, ranges, uncommitted} | {root, path, sensitive} | {error, code}
 GET    /api/mux/panes/{id}/files/raw?path=&root=&reveal=[&side=old|new&staged=&orig=] → image bytes | {error, code}
 GET    /api/mux/panes/{id}/files/download?path=&root=&reveal=[&check=1] → file bytes (attachment) | {root, path, size} (check=1) | {error, code}
@@ -433,14 +436,17 @@ then its own (`server/agent_codex_fork.go`). `/agent/resume` types
 by the service, with `fork`) into a
 new tab of the pane's group, or into the pane's own idle shell, as Tasks types a task
 (`taskMux`; not on psmux); a session running in a pane is never opened twice (409
-`session_live`). The rules are in `docs/security-invariants.md`.
+`session_live`). The rules are in `docs/security-invariants/agents.md` (Tasks).
 
-`/agent/start` (`caps.agentStart`: Herdr 0.8.2 or later, on Linux, macOS and Windows) starts
+`/agent/start` (`caps.agentStart`: Herdr 0.8.2 or later, on Linux, macOS and Windows; tmux,
+Zellij and hc where the agent is found under a pane's shell, not psmux) starts
 Claude Code (`kind: "claude"`), Codex (`"codex"`, run as `codex --no-daemon`; only where Codex
 has a Chat view, `caps.agentStartCodex`, else 501 `unsupported`) or OpenCode (`"opencode"`, run
 as `opencode --session <id>` with a new id the server makes)
-in a pane that shows only its shell, through Herdr's `agent.start`. Only `kind` is read: the arguments come from a fixed
-table and the alias Herdr tracks the agent by is the server's (`termote-<kind>-<8 hex>`, one
+in a pane that shows only its shell, through Herdr's `agent.start`. Only `kind` and an optional `prompt` are read: the
+arguments come from a fixed table, and a prompt (the agent's first message) is never typed: it is
+written to a private file that the line termote types itself reads back (on Herdr too, instead of
+`agent.start`; bash, zsh, sh and fish, not on Windows, see `docs/security-invariants/agents.md`). The alias Herdr tracks the agent by is the server's (`termote-<kind>-<8 hex>`, one
 retry on `agent_name_taken`). The pane is resolved before the pane lock (the one `message` and
 `answer` take; a write waits for it at most `agentRequestMost` less its own bound, else 409
 `input_busy`, so one over a machine ends before the hub's header wait); then a start of this server still running there answers 409 `starting`; a
@@ -465,6 +471,12 @@ older Herdr's `invalid_request` naming the method), 504 `start_unknown` (the `ag
 call timed out; the start is followed as if typed) and 500 `start_failed`. The Chat view is
 offered on such a pane and holds the start buttons; Codex writes its rollout only with its first
 message, so after a Codex start the Chat view asks for that message in the terminal.
+tmux, Zellij and hc have no `agent.start`: termote types the line itself (`shellStarter`,
+`server/agent_start_shell.go`), with the same checks as a resume in the pane (`IdleShell`, `C-c`,
+`IdleShell` again, a supported shell, `TypeLine` with the arguments quoted for it), and follows
+the start by pane id from what the Chat view reads: `ready` once the agent's process runs in the
+pane, `blocked` when its status says so, `exited` when another agent or only the shell shows
+again 4 s after the start.
 
 `/worktrees` (`caps.worktrees`: Herdr 0.9.2 or later; tmux and psmux; Zellij; hc) is driven
 from a group's menu. On Herdr it calls Herdr's `worktree.*`; on tmux, Zellij
@@ -988,7 +1000,7 @@ answer `.../permission/{id}/reply` (`once`, `always` or `reject`), a form answer
 subagent tree, pasted images, the context chip, tokens and cost and the files a session changed
 read the same service. Without a running service (OpenCode run with `--standalone` or `--server`,
 #831; container mode, #832) the pane shows only OpenCode's logo. The rules are in
-`docs/security-invariants.md` (OpenCode service client, OpenCode chat); the E2E specs
+`docs/security-invariants/agent-chat.md` (OpenCode service client, OpenCode chat); the E2E specs
 `pwa/e2e/chat-view-opencode*.spec.ts` run against a stand-in service
 (`pwa/e2e/fake-opencode.ts`, recordings of 2.3.0) that passes the same checks.
 
@@ -1027,7 +1039,7 @@ config natively, `TERMOTE_PLACES` in the container, where each is mounted at
 says there is one. Changes never takes a Place. In the PWA a pane's Files store holds the Place it
 shows; switching works as the root moving (`rootChanged`), drafts and tabs are keyed by root and
 path, and the Place is kept with the pane's tabs. Rules: Places in
-[`security-invariants.md`](security-invariants.md).
+[`security-invariants/files-read.md`](security-invariants/files-read.md).
 
 **Kept on the device.** The open Files and Changes tabs, each pane's last view and the unsaved
 drafts of files not shown as sensitive are kept in the browser's `localStorage`
@@ -1035,7 +1047,7 @@ drafts of files not shown as sensitive are kept in the browser's `localStorage`
 `<stateDir>/instance-id`) and the pane's key, so they come back when the app opens again on the same
 server. Drafts come back in `applySnapshot`, before any view reads a file; restored tabs send their
 saved root, so a pane that moved answers 409 as usual. Log out clears them in every tab; the rules
-are in [`security-invariants.md`](security-invariants.md) (Files/Changes state kept on the device).
+are in [`security-invariants/files-read.md`](security-invariants/files-read.md) (Files/Changes state kept on the device).
 
 **Root.** The pane's directory, raised to `git rev-parse --show-toplevel` when it is in a
 repository and a `.git` sits at that toplevel (a `core.worktree` naming another directory, even
@@ -1167,7 +1179,7 @@ raw bytes, written by `server/files_image.go` as `pasted-YYYYMMDD-HHMMSS.<ext>` 
 directory, or its `assets/` directory when that is a real one; opened `O_EXCL`, never replacing
 anything, and checked (type, 40 MP) as it streams to disk. `writeGuard` takes an image body on
 this path as on uploads. The guards, their order and the accepted risks are in
-[`security-invariants.md`](security-invariants.md) ("Pasting an image into Markdown").
+[`security-invariants/files-write.md`](security-invariants/files-write.md) ("Pasting an image into Markdown").
 
 **Creating a file (`POST create`).** Creates an empty file, and the directories missing above
 it, in `server/files_create.go`; the text then goes through `PUT content`. As for a save, the
@@ -1328,7 +1340,7 @@ slot. The upload itself is a raw `application/octet-stream` body of at most 100 
 2-minute idle and 30-minute total deadline into a hidden `.termote-upload-<16 hex>` file, then
 hard-linked to the first free name (`name`, `name (2)` … `name (99)`) under the root's lock, so
 nothing is ever replaced and a visible name only holds a whole file. The guards, their order and
-the accepted risks are in [`security-invariants.md`](security-invariants.md) ("Uploading a
+the accepted risks are in [`security-invariants/files-write.md`](security-invariants/files-write.md) ("Uploading a
 file").
 
 **Downloading a file (`GET download`).** `server/files_download.go`. Any regular file under the
@@ -1747,7 +1759,7 @@ PWA ──► main termote ── /api/machines/{id}/mux/* ──► ssh -S <mas
   sends pane, files and stream requests to it, while health, sign-out, Web Push, devices and sign-ins stay
   local (`LOCAL_API`).
 
-Every invariant: [`security-invariants.md`](security-invariants.md) (Machine bridge, Machines CLI,
+Every invariant: [`security-invariants/machines.md`](security-invariants/machines.md) (Machine bridge, Machines CLI,
 Machine transport, Machine proxy, Machines list).
 
 ## Paired devices and the view-only role

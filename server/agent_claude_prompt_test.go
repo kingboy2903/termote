@@ -385,6 +385,22 @@ func fixtureText(t *testing.T, name string) string {
 	return string(b)
 }
 
+// A charset designation is dropped whole: an hc capture ends with ESC ( B
+// after the cursor, on the last row, which in a wizard's Submit tab is the
+// "Cancel" option.
+func TestParseScreenCharsetEscape(t *testing.T) {
+	for in, want := range map[string]string{
+		"  2. Cancel\x1b[3;65H\x1b[0m\x1b(B": "  2. Cancel",
+		"a\x1b(0q\x1b(Bb\x1b)0c":             "aqbc",
+		"x\x1b=y\x1b7z":                      "xyz",
+		"end\x1b(":                           "end",
+	} {
+		if l := parseScreen(in); len(l) != 1 || l[0].text != want {
+			t.Errorf("parseScreen(%q) = %+v, want %q", in, l, want)
+		}
+	}
+}
+
 func TestParseScreenFaint(t *testing.T) {
 	lines := parseScreen("❯ \x1b[2mTry this\x1b[0m\r\nplain \x1b[38;5;2mgreen\x1b[0m\n\x1b]0;title\x07x\n\n")
 	if len(lines) != 3 {
@@ -403,6 +419,42 @@ func TestParseScreenFaint(t *testing.T) {
 	}
 	if lines[2].text != "x" {
 		t.Errorf("OSC row = %q", lines[2].text)
+	}
+}
+
+// Recorded from Claude Code 2.1.328 in tmux (capture-pane -p -e): "/name "
+// shows the command's argument hint in grey after it, which is not typed.
+func TestReadClaudeScreenArgumentHint(t *testing.T) {
+	cmd := "\x1b[39m❯\u00a0\x1b[38;5;153m/ak-fix\x1b[39m"
+	hint := " \x1b[38;5;246m[issue] --auto|--review|--quick|--parallel [--ultra]\x1b[39m"
+	tests := []struct{ row, draft string }{
+		{cmd + hint, "/ak-fix"},
+		{"\x1b[39m❯\u00a0\x1b[38;5;153m/compact\x1b[39m \x1b[38;5;246m<optional custom summarization instructions>\x1b[39m", "/compact"},
+		// Typed text and an image token are in the default colour: kept.
+		{cmd + " abc", "/ak-fix abc"},
+		{cmd + " [Image #1] hello", "/ak-fix [Image #1] hello"},
+		{cmd, "/ak-fix"},
+		// Not a command: a coloured draft is kept whole.
+		{"\x1b[39m❯\u00a0\x1b[38;5;246mgrey words\x1b[39m", "grey words"},
+	}
+	rule := strings.Repeat("─", 40)
+	for _, tt := range tests {
+		sc := readClaudeScreen(rule + "\n" + tt.row + "\n" + rule + "\n  status\n")
+		if sc.input != inputDraft || sc.draft != tt.draft {
+			t.Errorf("%q: input=%q draft=%q, want %q", tt.row, sc.input, sc.draft, tt.draft)
+		}
+	}
+	// The hint wrapped onto a row of its own on a narrow pane.
+	wrapped := rule + "\n" + cmd + " \x1b[38;5;246m[issue] --auto|--review\x1b[39m\n  \x1b[38;5;246m[--ultra] [--advice]\x1b[39m\n" + rule + "\n  status\n"
+	if sc := readClaudeScreen(wrapped); sc.input != inputDraft || sc.draft != "/ak-fix" {
+		t.Errorf("wrapped: input=%q draft=%q", sc.input, sc.draft)
+	}
+}
+
+func TestParseScreenForeground(t *testing.T) {
+	l := parseScreen("a \x1b[38;5;153mB\x1b[39m c \x1b[38;2;1;2;3mD\x1b[0m e \x1b[31mF\x1b[m g \x1b[94mH\x1b[39m \x1b[48;5;1mi\x1b[0m\n")
+	if l[0].plain != "a   c   e   g   i" {
+		t.Errorf("plain = %q", l[0].plain)
 	}
 }
 
@@ -904,6 +956,10 @@ func TestReadClaudeScreenCutPermission(t *testing.T) {
 	if !strings.HasPrefix(p.Body, "…\n160 - finding 0 stays open\n") || !strings.HasSuffix(p.Body, "197 - finding 37 stays open") {
 		t.Errorf("body = %q", p.Body)
 	}
+	// The question names the file, which a view-only card does not show.
+	if v := viewPrompt(sc); v == nil || v.Title != "" || v.Kind != "permission" {
+		t.Errorf("view card of a cut dialog = %+v", v)
+	}
 	// Scrolled on, it is another dialog for a promptId.
 	if other := readClaudeScreen("\r\n" + cutWriteScreen(38)); other.sig == sc.sig {
 		t.Error("same signature for another screen")
@@ -1005,4 +1061,34 @@ func TestBlockCountdownIsNotPartOfTheDialog(t *testing.T) {
 			t.Errorf("kept: %+v", got)
 		}
 	})
+}
+
+// A rule of '─' at column 0 inside a cut dialog's text is taken for its top
+// edge: the row under it, part of the file to write, is never the title a
+// view-only card keeps.
+func TestCutDialogColumnZeroRuleTitleHiddenFromView(t *testing.T) {
+	rows := strings.SplitAfter(cutWriteScreen(20), "\r\n")
+	inject := strings.Repeat("─", 12) + "\r\n SECRET-ROW-FROM-THE-FILE\r\n"
+	sc := readClaudeScreen(strings.Join(rows[:5], "") + inject + strings.Join(rows[5:], ""))
+	if sc.prompt == nil {
+		t.Fatal("no prompt read")
+	}
+	v := viewPrompt(sc)
+	if v == nil || v.Kind != "permission" {
+		t.Fatalf("view card = %+v", v)
+	}
+	if strings.Contains(v.Title, "SECRET-ROW") {
+		t.Errorf("view card title = %q", v.Title)
+	}
+}
+
+// A known header under the top edge stays the view card's title.
+func TestDialogHeaderKeptForView(t *testing.T) {
+	b, err := os.ReadFile("testdata/claude/screens/2.1.286-permission-bash.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := viewPrompt(readClaudeScreen(string(b))); v == nil || v.Title != "Bash command" {
+		t.Errorf("view card = %+v", v)
+	}
 }

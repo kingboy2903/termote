@@ -143,7 +143,8 @@ stream-token checks: [`docs/system-architecture.md`](docs/system-architecture.md
 the current OS/arch, verify its `.sha256` (mandatory; from 1.10.0 `install.sh` also checks the
 release signature with OpenSSL 3, and both installers check `checksums.txt.sshsig` with
 `ssh-keygen -Y verify` from 2.14.0 where there is no OpenSSL 3, refusing 2.14.0+ when neither can
-unless `TERMOTE_VERSION` pins it and `TERMOTE_SKIP_SIGNATURE_CHECK=1` is set), lay it
+unless `TERMOTE_VERSION` pins it and `TERMOTE_SKIP_SIGNATURE_CHECK=1` is set, and a signed release
+before 2.14.0 that no tool can check unless `TERMOTE_VERSION` names it), lay it
 out under the versioned install root and print `termote start` — they never start anything and hold
 no CLI logic themselves. `scripts/release-sshsig.sh` makes that SSHSIG signature with openssl
 alone, for the release workflow and the installer tests.
@@ -176,6 +177,10 @@ show-password        Show the saved username and password
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove, status, import --herdr
 bridge               The forced command another termote's key runs here (never by hand)
 settings <cmd>       PWA settings an agent may propose: schema [--json], propose <json|-> (native only, the user applies it per browser)
+agents <cmd>         The agents in the panes, for an orchestrator agent (native only, local socket): list, read, send,
+                     wait <pane>... --after <seq>, answer, stop --cursor, diff [--stat] [--base],
+                     start --workspace <id> --kind <kind> [--worktree <branch> [--base <ref>]]
+skills <cmd>         The embedded orchestrator skill for Claude Code and Codex: install, uninstall [--agent], status
 pair [options]       Make a one-time code (5 min) that signs a new device in; --role <view|full> (default view), --name <name>, --expires <12h|7d|2w|never> (default 30d)
 devices              List the paired devices; `devices revoke <id>` signs one out with every device it paired
 signins              List the browsers signed in with the password; `signins revoke <id>|--all` signs them out
@@ -244,8 +249,9 @@ Both Docker Desktop and Podman work on all platforms (macOS, Linux).
 ## Security Rules
 
 Before changing a route, guard, CLI command or file operation, read its entry in
-[`docs/security-invariants.md`](docs/security-invariants.md), keep every invariant listed there, and update
-that entry in the same change. A new feature with a security surface gets an entry there, not here.
+[`docs/security-invariants/`](docs/security-invariants/README.md) (the README lists each area file's entries),
+keep every invariant listed there, and update that entry in the same change. A new feature with a security surface
+gets an entry in the file of its area, and its name in the README's list, not here.
 
 - Every state-changing `/api/mux/*` route: `writeGuard` (same-site JSON; only `uploads` and `files/image` take a
   raw image body instead, and `files/upload` a raw `application/octet-stream` one), `requireWriteRole` first, a
@@ -269,7 +275,7 @@ that entry in the same change. A new feature with a security surface gets an ent
 **IMPORTANT:** Always run lint/format checks locally before committing to avoid CI failures.
 
 `pnpm install` installs git hooks (lefthook, [`lefthook.yml`](lefthook.yml); they skip on a branch whose
-hook files differ from `origin/HEAD`, else `main`, see `scripts/install-git-hooks.mjs`) that run most of them
+hook files differ from `origin/HEAD`, else `origin/main`, see `scripts/install-git-hooks.mjs`) that run most of them
 for you, checking only and never rewriting a file: `pre-commit` runs biome and `check-i18n.mjs` (`pwa/src`), `gofmt -l`
 (`server/`) and dprint (markdown/mdx) on the staged files; `pre-push` runs `tsc --noEmit` when
 `pwa/**` changed and `go vet ./...` for linux, windows and darwin when `server/**` changed. They never

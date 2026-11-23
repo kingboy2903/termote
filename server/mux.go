@@ -23,6 +23,10 @@ const apiVersion = 2
 // health so the PWA can name the update command; serve sets it at start.
 var serverInstall = "unknown"
 
+// serverUpdateSteps is the command that updates this install in place, run
+// by the termote update task (updateSteps); nil when it cannot.
+var serverUpdateSteps [][]string
+
 // muxTimeout bounds every backend call made on behalf of one HTTP request.
 const muxTimeout = 5 * time.Second
 
@@ -756,7 +760,7 @@ func jsonOK(w http.ResponseWriter, data any) {
 // jsonOKGzip is jsonOK, gzipped when the client takes gzip: a file's text
 // shrinks five to twenty times, which a phone on a VPN feels. Only for an
 // answer with no session token in it (see the files/content entry of
-// docs/security-invariants.md).
+// docs/security-invariants/files-read.md).
 func jsonOKGzip(w http.ResponseWriter, r *http.Request, data any) {
 	w.Header().Add("Vary", "Accept-Encoding")
 	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {

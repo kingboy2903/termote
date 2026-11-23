@@ -118,6 +118,7 @@ import {
   onViewOnlyRefusal,
   RequestError,
   type ResumeWhere,
+  runTermoteUpdate,
   selectTab,
 } from './hooks/use-mux-api'
 import { usePushSubscription } from './hooks/use-push-subscription'
@@ -167,12 +168,16 @@ import {
   zoomedPane,
 } from './utils/layout-view'
 import { lazyRetry } from './utils/lazy-retry'
-import { type OpenWindowEvent, openInWindow } from './utils/open-window'
+import {
+  type OpenWindowEvent,
+  openInWindow,
+  openMachineInWindow,
+} from './utils/open-window'
 import { loadPaneView, savePaneView } from './utils/pane-view'
 import { pickGroupTab } from './utils/pick-group-tab'
 import { isApplePlatform } from './utils/platform'
 import { formatRunning, uniqueNames } from './utils/running-commands'
-import { errorKey } from './utils/server-error'
+import { errorKey, serverErrorText } from './utils/server-error'
 import { matchesFilter } from './utils/session-filter'
 import {
   applySettings,
@@ -372,16 +377,6 @@ export default function App({
   // The machines this server reaches; the sidebar lists them above the tabs
   const machines = useMachines()
   const openMachine = machines.find((m) => m.id === currentMachine())
-  const machinesSection = (
-    <>
-      <SidebarMachines
-        machines={machines}
-        current={currentMachine()}
-        onSelect={switchMachine}
-      />
-      <MachineListHeading machines={machines} current={currentMachine()} />
-    </>
-  )
   // The tab's title names the machine open, when it is not this one
   useEffect(() => {
     if (!openMachine) return
@@ -396,6 +391,26 @@ export default function App({
   // Desktop only: the command palette, app shortcuts and other windows
   const finePointer = useMediaQuery('(pointer: fine)')
   const desktop = finePointer && !isMobile
+  // Desktop: a machine also opens in a window of its own, so the one open
+  // here stays on screen; a phone has no second window to open
+  const openMachineWindow = useCallback(
+    (id: string, e: OpenWindowEvent) => {
+      if (!openMachineInWindow(id, e.shiftKey))
+        showToast(t('shell.popupBlocked'), 'warning')
+    },
+    [showToast, t],
+  )
+  const machinesSection = (
+    <>
+      <SidebarMachines
+        machines={machines}
+        current={currentMachine()}
+        onSelect={switchMachine}
+        onOpenWindow={desktop ? openMachineWindow : undefined}
+      />
+      <MachineListHeading machines={machines} current={currentMachine()} />
+    </>
+  )
   const {
     isVisible: keyboardVisible,
     keyboardHeight,
@@ -1043,6 +1058,16 @@ export default function App({
     setResumedTab(null)
     openTab(resumedTab.tabId, resumedTab.paneId, CHAT_VIEW_ID)
   }, [resumedTab, sessions, openTab])
+  // The tab Settings' update runs in, shown the same way once read
+  const [updateTab, setUpdateTab] = useState<{
+    tabId: string
+    paneId?: string
+  } | null>(null)
+  useEffect(() => {
+    if (!updateTab || !sessions.some((s) => s.id === updateTab.tabId)) return
+    setUpdateTab(null)
+    openTab(updateTab.tabId, updateTab.paneId)
+  }, [updateTab, sessions, openTab])
   // A path in an old transcript, opened in Files of the pane on screen
   const historyOpenFile = useCallback(
     async (
@@ -2121,7 +2146,7 @@ export default function App({
           // Offered only with a pane (panelIds is empty without one)
           requestFilesFocus(searchPaneId as string, 'search')
         },
-        newTab: () => void addTab('New'),
+        newTab: () => void addTab(''),
         selectTab: (id) => void selectFromList(id),
         openSettings,
         openHelp: () => setHelpOpen(true),
@@ -2254,6 +2279,48 @@ export default function App({
     />
   )
 
+  // Settings' Run in a new tab: this server's own update typed into a new
+  // tab of the open pane's group, then that tab shown. Only on this server
+  // (a machine's update is its own), for a full client, an install that
+  // updates itself and a backend that runs tasks.
+  const updatePaneId = activeSession.paneId
+  const install = appUpdate.server?.install
+  const runUpdate =
+    !readOnly &&
+    mux.caps.tasks &&
+    !currentMachine() &&
+    updatePaneId &&
+    (install === 'release' || install === 'homebrew')
+      ? async (): Promise<string | undefined> => {
+          let tabId: string | undefined
+          let paneId: string | undefined
+          let message: string
+          try {
+            ;({ tabId, paneId } = await runTermoteUpdate(updatePaneId))
+            message = t('settings.updates.runStarted', {
+              name: 'task:termote:update',
+            })
+          } catch (err) {
+            // The update already runs: its tab, as a new one would be
+            if (!(err instanceof RequestError && err.code === 'task_running'))
+              // Said in Settings, over which a toast would not show
+              return t('settings.updates.runFailed', {
+                message:
+                  err instanceof RequestError
+                    ? serverErrorText(err, t)
+                    : t('tasks.runFailed'),
+              })
+            tabId = err.tabId
+            message = t('settings.updates.runAlready')
+          }
+          setSettingsOpen(false)
+          if (tabId) setUpdateTab({ tabId, paneId: paneId || undefined })
+          void refreshSessions()
+          notify(message, { variant: 'success' })
+          return undefined
+        }
+      : undefined
+
   return (
     <div
       // A size container: the history list caps its height at a share of
@@ -2348,13 +2415,14 @@ export default function App({
                 ? undefined
                 : (name?: string, icon?: string) =>
                     // Without a name: into the tab group of the tab on
-                    // screen (the form says the group itself), where tabs
-                    // are grouped
+                    // screen (the form says the group itself) where tabs
+                    // are grouped, named by the backend or numbered
+                    // (newTabName)
                     addTab(
                       name ??
                         (settings.tabGroups
-                          ? tabGroupNewName(activeSession.name, 'New')
-                          : 'New'),
+                          ? tabGroupNewName(activeSession.name, '')
+                          : ''),
                       icon,
                     )
             }
@@ -2983,6 +3051,7 @@ export default function App({
           stale: appUpdate.stale,
           reloading: appUpdate.reloading,
           onReload: () => reloadToNewVersion(),
+          onRunUpdate: runUpdate,
         }}
         onClearHistory={clearHistory}
         historyCount={history.length}
@@ -3055,7 +3124,7 @@ export default function App({
           // Once the closed dialog has given the focus back
           requestAnimationFrame(() => focusTerminal(getTerminal()))
         }}
-        onStartSession={() => void addTab('New')}
+        onStartSession={() => void addTab('')}
         onOpenSettings={openSettings}
         onTour={focus ? undefined : startTour}
       />

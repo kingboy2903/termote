@@ -64,8 +64,9 @@ in `install.ps1` (Windows PowerShell has no Ed25519), the installer checks the s
 the OpenSSH of older Windows 10 builds, 7.7, does not) for a release from 2.14.0 on, and
 refuses one that lacks it. With neither OpenSSL 3 nor such an `ssh-keygen`, it refuses a release
 from 2.14.0 on: install one of them, or name the version and accept the sha256 alone with
-`TERMOTE_VERSION=X.Y.Z TERMOTE_SKIP_SIGNATURE_CHECK=1`. For a release before 2.14.0 it says the
-signature was not checked. Without a pin, both refuse a newest release older than 1.10.0, which
+`TERMOTE_VERSION=X.Y.Z TERMOTE_SKIP_SIGNATURE_CHECK=1`. A release before 2.14.0 that no tool there
+can check installs only when `TERMOTE_VERSION` names it, with a note that the signature was not
+checked. Without a pin, both refuse a newest release older than 1.10.0, which
 has no signature to check. Pin a version, or rescue a broken install, with `TERMOTE_VERSION`:
 
 ```bash
@@ -736,7 +737,7 @@ does). It does not start it earlier than 15 s after the server starts, and after
 Herdr that dies within a minute) waits 30 s, doubling to 10 minutes. Herdr outlives `termote
 stop`, `restart` and `update` (as tmux does), so `termote stop` does not stop it; a Herdr stopped with
 `herdr server stop` comes back while a full PWA tab is open. View-only devices never start it. There is
-no opt-out flag. Rules: [`security-invariants.md`](security-invariants.md), Herdr autostart.
+no opt-out flag. Rules: [`security-invariants/mux.md`](security-invariants/mux.md), Herdr autostart.
 
 Panes of a Herdr started this way get the service's environment, as the tmux and psmux sessions serve
 creates do: variables a login session or terminal sets (`SSH_AUTH_SOCK`, `DISPLAY`/`WAYLAND_DISPLAY`,
@@ -766,7 +767,7 @@ never stop it. herdr-core has no login of its own, so `container up --mux hc` is
 `--mux hc --no-auth` needs `--allow-hc-no-auth`. User-facing details:
 [herdr-core Backend](https://termote.ohnice.app/installation/native/#herdr-core-backend); design:
 [`system-architecture.md`](system-architecture.md); rules:
-[`security-invariants.md`](security-invariants.md).
+[`security-invariants/mux.md`](security-invariants/mux.md), herdr-core.
 
 ```bash
 # hc 0.1.16 or later must be on PATH before `termote start --mux hc`
@@ -813,8 +814,8 @@ zellij list-sessions
    curl -v http://127.0.0.1:7680/  # Should return HTML
    ```
 
-3. A rejected Host header answers 403 with the exact `--allow-host <name>` to add; check the
-   server log for `rejected request for host`
+3. A rejected Host header answers 403; the server log (`termote logs`) has a
+   `rejected request for host` line naming the exact `--allow-host <name>` to add
 
 #### Authentication issues
 

@@ -57,6 +57,7 @@ import {
   findFiles,
   getPushKey,
   importTemplates,
+  interruptAgent,
   listRecentGroups,
   listWorktrees,
   logout,
@@ -83,6 +84,7 @@ import {
   revokeOtherSignins,
   revokeSignin,
   runTask,
+  runTermoteUpdate,
   SAVE_TIMEOUT_MS,
   saveFileContent,
   scrollPane,
@@ -986,6 +988,32 @@ describe('agent API client', () => {
       status: 502,
       code: '',
       message: 'request failed: 502',
+    })
+  })
+
+  it('interrupts with the cursor of the conversation shown', async () => {
+    const calls: { url: string; init?: RequestInit }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), init })
+        return calls.length === 1
+          ? new Response(null, { status: 204 })
+          : new Response(
+              JSON.stringify({ error: 'no', code: 'agent_not_working' }),
+              { status: 409 },
+            )
+      }),
+    )
+    await expect(interruptAgent('w1:p1', 'cur')).resolves.toBeUndefined()
+    expect(calls[0].url).toBe('/api/mux/panes/w1%3Ap1/agent/interrupt')
+    expect(calls[0].init).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ cursor: 'cur' }),
+    })
+    await expect(interruptAgent('w1:p1', 'cur')).rejects.toMatchObject({
+      status: 409,
+      code: 'agent_not_working',
     })
   })
 
@@ -2426,6 +2454,24 @@ describe('tasks API', () => {
     }
     await runTask('p', user)
     expect(JSON.parse(calls[1].init?.body as string)).toEqual(user)
+  })
+
+  it("runs Termote's update by its name only, at any root", async () => {
+    const start = {
+      runId: 'r',
+      tabId: 't',
+      paneId: 'p',
+      nonce: 'n',
+      reused: false,
+    }
+    const { calls } = mockFetch({ body: start })
+    expect(await runTermoteUpdate('%1')).toEqual(start)
+    expect(calls[0].url).toBe('/api/mux/panes/%251/tasks/run')
+    expect(JSON.parse(calls[0].init?.body as string)).toEqual({
+      kind: 'termote',
+      name: 'update',
+      root: '',
+    })
   })
 
   it('waits longer for a run than for a read', async () => {

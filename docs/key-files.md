@@ -89,7 +89,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/chat-view.tsx`                | Chat view of a pane running Claude Code (lazy-loaded)          |
 | `pwa/src/components/chat-composer.tsx`            | Chat view message box                                          |
 | `pwa/src/components/chat-activity-row.tsx`        | Chat view: working line; what a done turn left running         |
-| `pwa/src/components/chat-tool-card.tsx`           | Chat view tool call: `$` command, folded output, edit diff     |
+| `pwa/src/components/chat-tool-card.tsx`           | Chat view tool call: `$` command, output, diff, Artifact link  |
 | `pwa/src/components/chat-tool-run.tsx`            | Chat view: steps in a row folded into one summary line         |
 | `pwa/src/components/chat-file-link.tsx`           | A file path in the Chat view, opened in Files on a click       |
 | `pwa/src/components/chat-image-viewer.tsx`        | A transcript image, shown from its chip in the Chat view       |
@@ -116,6 +116,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/overview-screen.tsx`          | Agent overview: every agent's card, own filter, by status      |
 | `pwa/src/components/agent-card.tsx`               | One agent: status age, last text, branch, changes, tokens      |
 | `pwa/src/components/needs-me-queue.tsx`           | Overview: dialogs waiting on the user, answered one at a time  |
+| `pwa/src/components/overview-dispatch.tsx`        | Overview: one message to the agents picked, with each outcome  |
 | `pwa/src/utils/needs-me-queue.ts`                 | The queue's rules: card on top pinned, answers never move on   |
 | `pwa/src/utils/agent-stuck.ts`                    | A working agent quiet past the setting (stuck hint)            |
 | `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview` while the overview shows             |
@@ -178,6 +179,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/file-name.ts`                      | Name checks of New file and Rename, the base name selected     |
 | `pwa/src/utils/download-file.ts`                  | Download: preflight, refusal messages, iOS share sheet         |
 | `pwa/src/components/markdown-preview.tsx`         | Markdown file rendered in Files/Changes (links, code blocks)   |
+| `pwa/src/components/markdown-table.tsx`           | Markdown table tools: expand, full screen, columns, tall cells |
+| `pwa/src/utils/table-prefs.ts`                    | Each Markdown table's set-up, kept per file and header row     |
 | `pwa/src/components/markdown-edit-layout.tsx`     | Markdown being edited: source, side by side, or preview alone  |
 | `pwa/src/hooks/use-scroll-sync.ts`                | Markdown editor and preview scrolled together, by source line  |
 | `pwa/src/hooks/use-debounced-value.ts`            | A value once it stops changing (the draft's preview)           |
@@ -283,6 +286,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/mux_pane_text.go`                         | `GET panes/{id}/text`: pane history as plain text, capped      |
 | `server/agent.go`                                 | `/api/mux/panes/{id}/agent/*` routes, transcript reads         |
 | `server/agent_activity.go`                        | Status since and change log of every agent (`/activity`)       |
+| `server/agent_activity_follow.go`                 | Reads the snapshot while a messaged or started agent works     |
 | `server/system.go`                                | Host stats types, scope (host, WSL VM, container)              |
 | `server/system_<os>.go`                           | Host stats per OS: CPU, load, memory, swap, disk, battery      |
 | `server/system_parse.go`                          | Pure parsers: /proc, power_supply, pmset, ps, sysctl           |
@@ -305,8 +309,11 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_claude_prompt.go`                   | Reads a Claude Code screen: input box, dialogs                 |
 | `server/agent_activity_line.go`                   | Claude Code/Codex working line on screen (`agent/prompt`)      |
 | `server/agent_input.go`                           | Sends a message, answers a dialog (checks before each write)   |
+| `server/agent_interrupt.go`                       | `agent/interrupt`: one Escape (OpenCode: its service)          |
 | `server/agent_commands*.go`                       | `agent/commands`: custom commands, skills (Codex: `$` skills)  |
 | `server/agent_start.go`                           | `agent/start`: starts an agent in an idle Herdr pane           |
+| `server/agent_start_shell.go`                     | `agent/start` on tmux, Zellij, hc: types the agent's line      |
+| `server/agent_start_prompt.go`                    | A start's prompt: written to a file the typed line reads back  |
 | `server/agent_history.go`                         | `agent/history`: sessions of a pane's root, index, pages       |
 | `server/agent_history_claude.go`                  | History: Claude Code project dirs, titles, cwd, branch         |
 | `server/agent_history_codex.go`                   | History: Codex rollouts by day, `session_index.jsonl` names    |
@@ -331,6 +338,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/files_mentioned.go`                       | One file the pane's agent named, checked in its transcript     |
 | `server/files_git.go`                             | git status and diff for the Changes view                       |
 | `server/files_git_commit.go`                      | `files/commit`, `files/commit/diff`: HEAD and its file diffs   |
+| `server/files_git_branch.go`                      | `files/branch*`: the branch since its base, and file diffs     |
 | `server/files_git_blame.go`                       | `files/blame`: who last changed each line of a file            |
 | `server/files_git_apply.go`                       | `POST files/changes/apply`: stage, unstage, discard a change   |
 | `server/files_git_patch.go`                       | Hunk ids, the patch of one hunk, a hunk undone in Go           |
@@ -406,6 +414,12 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/pwa_settings_schema.json`                 | PWA settings an agent may propose; read by Go and PWA tests    |
 | `server/pwa_settings.go`                          | Proposal validator shared by the CLI and the server            |
 | `server/cli_settings.go`                          | `settings schema`, `settings propose` (local socket only)      |
+| `server/cli_agents.go`                            | `agents list/read/send/wait/answer/stop/start` (local socket)  |
+| `server/cli_agents_diff.go`                       | `agents diff`: branch commits and uncommitted changes as data  |
+| `server/cli_agents_worktree.go`                   | `agents start --worktree`: make or reuse a worktree            |
+| `server/cli_skills.go`                            | `skills install/uninstall/status`: the embedded skill          |
+| `server/skills/orchestrator/SKILL.md`             | Orchestrator skill, copied to the termote-plugins marketplace  |
+| `scripts/termote-plugins.sh`                      | Writes the termote-plugins marketplace at each stable release  |
 | `server/settings_proposal_routes.go`              | `/api/mux/settings/proposal`: CLI posts, every device reads    |
 | `server/testdata/pwa-settings-cases.json`         | Proposal cases shared by the PWA and the server                |
 | `pwa/src/utils/settings-registry.ts`              | Read, compare, apply, export, import the proposable settings   |
@@ -442,7 +456,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-tasks.ts`                      | A pane's tasks, Run, the runs polled                           |
 | `pwa/src/hooks/use-task-groups-collapsed.ts`      | Folded Tasks sections, kept per device                         |
 | `pwa/src/utils/task-failure-message.ts`           | A run's output between its markers, made into a message        |
-| `pwa/src/utils/send-to-agent.ts`                  | One message to an agent pane, after its cursor (Tasks, Review) |
+| `pwa/src/utils/send-to-agent.ts`                  | Message to an agent after its cursor: Tasks, Review, Overview  |
 | `pwa/src/utils/review-draft.ts`                   | Review comments: the draft per pane (`sessionStorage`)         |
 | `pwa/src/utils/review-message.ts`                 | A review made into one message, quotes, limits                 |
 | `pwa/src/utils/line-range.ts`                     | Lines picked in a diff, a file or an editor                    |

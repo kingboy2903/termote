@@ -1,5 +1,83 @@
 # Changelog
 
+## [2.31.0](https://github.com/lamngockhuong/termote/compare/v2.30.0...v2.31.0) (2026-11-21)
+
+
+### Features
+
+* **pwa:** add a tab without typing a name ([#900](https://github.com/lamngockhuong/termote/issues/900)) ([db33df2](https://github.com/lamngockhuong/termote/commit/db33df28599e60bf6c183198b1e03628d4e7409f))
+* **pwa:** close a bottom sheet by pulling it down ([#907](https://github.com/lamngockhuong/termote/issues/907)) ([6673395](https://github.com/lamngockhuong/termote/commit/6673395b22fcfa4f4eb56e5a39075094fad53221))
+* **pwa:** run the termote update in a new tab from Settings ([#903](https://github.com/lamngockhuong/termote/issues/903)) ([319a363](https://github.com/lamngockhuong/termote/commit/319a3636b01d2b623b73cfdbae219fc22e1ab6b0))
+
+
+### Bug Fixes
+
+* **pwa:** draw resize handles as a thin line ([#902](https://github.com/lamngockhuong/termote/issues/902)) ([8ac009b](https://github.com/lamngockhuong/termote/commit/8ac009ba0762c5a87c42aedb9b860910cdf94847))
+* **pwa:** keep the Chat view's place across tabs and views ([#904](https://github.com/lamngockhuong/termote/issues/904)) ([bd8bbc1](https://github.com/lamngockhuong/termote/commit/bd8bbc10c9140ea291d1983c27fc24d143921a1d))
+* **pwa:** make the Vietnamese wording read naturally ([#906](https://github.com/lamngockhuong/termote/issues/906)) ([737fd26](https://github.com/lamngockhuong/termote/commit/737fd26ce064dfdcc2c18505aa5b8646e3820c66))
+
+## [2.30.0](https://github.com/lamngockhuong/termote/compare/v2.29.1...v2.30.0) (2026-11-20)
+
+
+### Features
+
+* **chat:** link the Artifact a call published on its card ([#892](https://github.com/lamngockhuong/termote/issues/892)) ([3610b2b](https://github.com/lamngockhuong/termote/commit/3610b2ba19f2c3a58ef6a49e57e7f28be2c19d30))
+
+
+### Bug Fixes
+
+* drop a charset designation whole when reading an agent's screen ([#891](https://github.com/lamngockhuong/termote/issues/891)) ([0c8402e](https://github.com/lamngockhuong/termote/commit/0c8402e25bef7c5866a31f65949bc6ebe948420f))
+* **hooks:** skip the hooks on a branch that changes any workspace manifest or the lockfile ([#886](https://github.com/lamngockhuong/termote/issues/886)) ([5ca3174](https://github.com/lamngockhuong/termote/commit/5ca31742b0b4e70dbb130e57f46cccdf8fa2a7c9))
+* keep a cut write dialog's file name from view-only devices and trust only remote-tracking refs in the hooks ([#889](https://github.com/lamngockhuong/termote/issues/889)) ([e96b6d4](https://github.com/lamngockhuong/termote/commit/e96b6d460ca7f23b101e6fc34a048c23d296d466))
+* keep a dialog's command and file content from view-only devices ([#888](https://github.com/lamngockhuong/termote/issues/888)) ([b1e811a](https://github.com/lamngockhuong/termote/commit/b1e811a84afae9edf54b57fba9318f703000db34))
+* name a new hc tab once herdr-app takes it into its layout ([#896](https://github.com/lamngockhuong/termote/issues/896)) ([b999125](https://github.com/lamngockhuong/termote/commit/b99912529716078329f01b0eb29f6edf619eb31a))
+* read a command's argument hint as not typed, so images after a bare command send ([#893](https://github.com/lamngockhuong/termote/issues/893)) ([5f10557](https://github.com/lamngockhuong/termote/commit/5f1055709f02ef4fb9c0006fbb0e62cc6b1d7f96))
+* refuse an hc connection when no core answers after hello, and try every device cookie copy ([#890](https://github.com/lamngockhuong/termote/issues/890)) ([11fc36a](https://github.com/lamngockhuong/termote/commit/11fc36abcd8f8e818f9f41caec9d40ef0cbb8b14))
+* **security:** close seven gaps from a whole-repo review ([5169569](https://github.com/lamngockhuong/termote/commit/5169569f583f2321ee01230dc7f9ce13bf668af4))
+* **security:** close seven gaps from a whole-repo review ([#897](https://github.com/lamngockhuong/termote/issues/897)) ([5169569](https://github.com/lamngockhuong/termote/commit/5169569f583f2321ee01230dc7f9ce13bf668af4))
+
+## [2.29.1](https://github.com/lamngockhuong/termote/compare/v2.29.0...v2.29.1) (2026-11-18)
+
+
+### Bug Fixes
+
+* keep SVG images off blob: URLs and the last Files slots from view-only devices ([#883](https://github.com/lamngockhuong/termote/issues/883)) ([7518862](https://github.com/lamngockhuong/termote/commit/7518862e2b8c81fea9bf527f4c590eab8389eb2f))
+* refuse a herdr-core socket another user serves ([#885](https://github.com/lamngockhuong/termote/issues/885)) ([5bb83cf](https://github.com/lamngockhuong/termote/commit/5bb83cfdbf87882111e371a14b99673cf22ac81d))
+* **server:** refuse a herdr-core socket another user serves ([5bb83cf](https://github.com/lamngockhuong/termote/commit/5bb83cfdbf87882111e371a14b99673cf22ac81d))
+
+## [2.29.0](https://github.com/lamngockhuong/termote/compare/v2.28.0...v2.29.0) (2026-11-18)
+
+
+### Features
+
+* expand, full screen, resize, hide columns and clamp tall cells in Markdown tables ([#876](https://github.com/lamngockhuong/termote/issues/876)) ([b5dbf43](https://github.com/lamngockhuong/termote/commit/b5dbf4315b646a491966f8192478e626ba086141))
+* open a machine in a new window from its sidebar menu ([#874](https://github.com/lamngockhuong/termote/issues/874)) ([b493a8b](https://github.com/lamngockhuong/termote/commit/b493a8b4820023bfc37065260926f1150b8ecac9))
+* show line breaks, lists and disclosures in Markdown table cells ([#877](https://github.com/lamngockhuong/termote/issues/877)) ([6f9faf4](https://github.com/lamngockhuong/termote/commit/6f9faf47ab4f338ae70d5d3f303367d65c035433))
+
+
+### Bug Fixes
+
+* close eleven Low findings of the 12a9c92 security review ([#882](https://github.com/lamngockhuong/termote/issues/882)) ([ec7b525](https://github.com/lamngockhuong/termote/commit/ec7b525f3d5803a311134c21ba1be27c07526b55))
+* forget Markdown table set-ups at sign-out and after 14 days ([#879](https://github.com/lamngockhuong/termote/issues/879)) ([12a9c92](https://github.com/lamngockhuong/termote/commit/12a9c9239f2c760f334526f77463e25661620305))
+* refuse unchecked unpinned installs and patch vulnerable dependencies ([#880](https://github.com/lamngockhuong/termote/issues/880)) ([0d0357d](https://github.com/lamngockhuong/termote/commit/0d0357de20dd803af0b8a9c42e91a4f41359bdae))
+
+## [2.28.0](https://github.com/lamngockhuong/termote/compare/v2.27.0...v2.28.0) (2026-11-17)
+
+
+### Features
+
+* browser-like tab groups in the tab bar in place of FatherTabs ([#866](https://github.com/lamngockhuong/termote/issues/866)) ([d9fe0bc](https://github.com/lamngockhuong/termote/commit/d9fe0bc82c76e93b63bea79118356ba5d85ff1bc))
+* group a workspace's tabs under FatherTabs ([#863](https://github.com/lamngockhuong/termote/issues/863)) ([604427b](https://github.com/lamngockhuong/termote/commit/604427b5b1f45437199e7f5abd3f0b5155c89409))
+* open a file the agent named outside the pane's folder, read only in Files ([#864](https://github.com/lamngockhuong/termote/issues/864)) ([e01ab35](https://github.com/lamngockhuong/termote/commit/e01ab35f79f5ea6989abc895954329a57f3a0a85))
+* style the tab bar like a browser's ([#867](https://github.com/lamngockhuong/termote/issues/867)) ([eac9ca3](https://github.com/lamngockhuong/termote/commit/eac9ca301229c5499d21235f074410d409cd9894))
+
+
+### Bug Fixes
+
+* check the worktrees link on Windows and try every session cookie ([#873](https://github.com/lamngockhuong/termote/issues/873)) ([a2e05d3](https://github.com/lamngockhuong/termote/commit/a2e05d306697711a7f5a74209d5b7ab38ea5758c))
+* close the LAN peer check, OpenCode view-only Chat and Windows repository check gaps of the last security reviews ([#868](https://github.com/lamngockhuong/termote/issues/868)) ([ad29195](https://github.com/lamngockhuong/termote/commit/ad291954054e153a846d840b295dbf5eca40e13b))
+* keep the --allow-host command out of the host refusal page ([#869](https://github.com/lamngockhuong/termote/issues/869)) ([737194c](https://github.com/lamngockhuong/termote/commit/737194cb3a459831d94d5f7edd8831856b7d7979))
+
 ## [2.27.0](https://github.com/lamngockhuong/termote/compare/v2.26.4...v2.27.0) (2026-11-16)
 
 

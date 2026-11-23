@@ -1,7 +1,6 @@
 import { ImageIcon } from 'lucide-react'
 import {
   type ComponentProps,
-  createContext,
   type ReactNode,
   useContext,
   useEffect,
@@ -29,14 +28,21 @@ import {
   resolveLink,
   splitFrontMatter,
 } from '../utils/markdown-links'
-import { detailsBlocks, htmlAsText } from '../utils/markdown-safety'
+import {
+  detailsBlocks,
+  htmlAsText,
+  tableCellTags,
+} from '../utils/markdown-safety'
 import { exportName } from '../utils/mermaid-export'
 import { LINK, PROSE } from '../utils/prose'
 import { CodeFence, FencedCode } from './fenced-code'
+import { PreviewContext, type PreviewCtx } from './markdown-preview-context'
+import { MdTable, MdTd, MdTh } from './markdown-table'
 
 // A Markdown file of the Files (or Changes) view, rendered. The file is
 // untrusted like an agent's text: raw HTML and MDX JSX show as text (only a
-// <details> block folds, rebuilt from markdown nodes), no image
+// <details> block folds, and a table cell's <br>, lists and disclosures
+// show, rebuilt from markdown nodes), no image
 // ever loads, only http(s) links leave the app. Relative links stay inside
 // the pane's root and open in the Files view.
 
@@ -67,19 +73,6 @@ interface Props {
   // start on (a draft being edited); null once it is gone
   onSyncSide?: (side: SyncSide | null) => void
 }
-
-interface Ctx {
-  path: string
-  wrap: boolean
-  editing: boolean
-  // The scroll box, once mounted
-  scroller: () => Element | null
-  go: (target: LinkPath, newTab?: boolean) => void
-  notify: (message: string) => void
-}
-
-// Always provided by MarkdownPreview
-const PreviewContext = createContext({} as Ctx)
 
 // How long a diagram drawn late may still move the start back into place
 const RESTORE_FOR = 10_000
@@ -226,24 +219,13 @@ function MdPre({
   )
 }
 
-// The line a table starts on goes on the box that scrolls it, which is
-// where it is laid out
-function MdTable({
-  'data-line': dataLine,
-  ...props
-}: ComponentProps<'table'> & { 'data-line'?: number }) {
-  return (
-    <div className="my-3 overflow-x-auto" data-line={dataLine}>
-      <table {...props} />
-    </div>
-  )
-}
-
 const COMPONENTS = {
   a: MdLink,
   img: MdImage,
   pre: MdPre,
   table: MdTable,
+  th: MdTh,
+  td: MdTd,
 }
 
 export default function MarkdownPreview({
@@ -345,7 +327,7 @@ export default function MarkdownPreview({
     return () => onSyncSide(null)
   }, [])
 
-  const ctx: Ctx = {
+  const ctx: PreviewCtx = {
     path,
     wrap,
     editing,
@@ -384,7 +366,12 @@ export default function MarkdownPreview({
             />
           )}
           <Markdown
-            remarkPlugins={[remarkGfm, detailsBlocks, htmlAsText]}
+            remarkPlugins={[
+              remarkGfm,
+              detailsBlocks,
+              tableCellTags,
+              htmlAsText,
+            ]}
             rehypePlugins={
               editing
                 ? [

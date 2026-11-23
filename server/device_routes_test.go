@@ -424,6 +424,68 @@ func TestUnknownAndStaleDeviceCookies(t *testing.T) {
 	}
 }
 
+// A sibling subdomain can set a cookie of the device's name for the parent
+// domain with a longer path, which the browser sends first: every copy is
+// tried, so it neither hides this host's own nor gets it cleared, and log
+// out ends each device the copies name.
+func TestDeviceCookieBehindAnotherCopy(t *testing.T) {
+	h, _, _, _ := newDeviceServer(t)
+	c := pairDevice(t, h, "view")
+	bogus := &http.Cookie{Name: c.Name, Value: deviceTokenTag + "nope"}
+	req := asDevice("GET", "/api/mux/snapshot", "", bogus)
+	req.AddCookie(c)
+	rec := serve(h, req)
+	if rec.Code != http.StatusOK || deviceCookieOf(rec) != nil {
+		t.Fatalf("a bad copy first: %d, cleared %v", rec.Code, deviceCookieOf(rec))
+	}
+	other := pairDevice(t, h, "view")
+	out := asDevice("POST", logoutPath, "{}", &http.Cookie{Name: c.Name, Value: other.Value})
+	out.AddCookie(c)
+	if rec := serve(h, out); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", rec.Code, rec.Body)
+	}
+	for name, dc := range map[string]*http.Cookie{"first": other, "second": c} {
+		if code, _ := snapshotRole(t, h, dc); code != http.StatusUnauthorized {
+			t.Errorf("%s copy's device after logout: %d", name, code)
+		}
+	}
+}
+
+// A sibling subdomain that plants the token of a live device of its own, under
+// the name of this host's cookie, does not get a full browser's requests run
+// as its device: two live copies choose none, the real copy is not cleared,
+// and the browser cannot be paired again over its own cookie.
+func TestDeviceCookieBehindAnotherLiveDevice(t *testing.T) {
+	h, _, _, _ := newDeviceServer(t)
+	full := pairDevice(t, h, "full")
+	planted := &http.Cookie{Name: full.Name, Value: pairDevice(t, h, "view").Value}
+	req := asDevice("GET", "/api/mux/snapshot", "", planted)
+	req.AddCookie(full)
+	rec := serve(h, req)
+	var snap Snapshot
+	json.Unmarshal(rec.Body.Bytes(), &snap)
+	if rec.Code == http.StatusOK || snap.Caps.Role == "view" {
+		t.Errorf("planted live copy first: %d role %q, want not signed in", rec.Code, snap.Caps.Role)
+	}
+	if c := deviceCookieOf(rec); c != nil {
+		t.Errorf("a copy was cleared: %+v", c)
+	}
+	if code, role := snapshotRole(t, h, full); code != http.StatusOK || role != "full" {
+		t.Errorf("the real copy alone: %d %q", code, role)
+	}
+	code := makePairCode(t, h, `{"role":"view"}`)["code"].(string)
+	pair := postPair(h, url.Values{"code": {code}}, func(r *http.Request) {
+		r.AddCookie(planted)
+		r.AddCookie(full)
+	})
+	if pair.Code != http.StatusConflict || deviceCookieOf(pair) != nil {
+		t.Errorf("pair with two live copies: %d, cookie %v", pair.Code, deviceCookieOf(pair))
+	}
+	if code, role := snapshotRole(t, h, full); code != http.StatusOK || role != "full" {
+		t.Errorf("the real copy after the refused pairing: %d %q", code, role)
+	}
+}
+
 // The device list is a same-site read.
 func TestDeviceListCrossSite(t *testing.T) {
 	h, _, _, _ := newDeviceServer(t)

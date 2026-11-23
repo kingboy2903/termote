@@ -59,7 +59,7 @@ export default {
   'shell.tabGroups.nameField': 'New tab group for {name}',
   'shell.tabGroups.remove': 'Remove from tab group',
   // The new tab form's field for it
-  'shell.tabGroups.field': 'Tab group (optional)',
+  'shell.tabGroups.field': 'Tab group',
   // The row of groups above the tab bar (components/tab-group-row.tsx);
   // none: the tabs in no group
   'shell.tabGroups.row': 'Tab groups',

@@ -323,7 +323,9 @@ func (tmuxMux) Name() string { return "tmux" }
 func (tmuxMux) Caps() Caps {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return Caps{CopyMode: true, AgentChat: agentProcSupported, Files: true, Groups: true,
+	// An agent is started by typing its line, as a task is (not on psmux).
+	start, codex := canShellStart()
+	return Caps{CopyMode: true, AgentChat: agentProcSupported, AgentStart: start && !tmuxIsPsmux, AgentStartCodex: codex && !tmuxIsPsmux, Files: true, Groups: true,
 		RenameGroup: true, RenameTab: true, ReorderTabs: tmuxCanReorder(ctx), PaneText: !tmuxIsPsmux, PaneLayout: !tmuxIsPsmux, RenamePane: tmuxCanNamePanes(ctx),
 		// Worktrees through git (gitWorktreeMux).
 		Worktrees: true}
@@ -586,7 +588,7 @@ func parseTmuxWindows(out string) []tmuxGroup {
 		isDefault := l.sessionName == tmuxSession
 		i, seen := at[l.sessionID]
 		if !seen {
-			g := tmuxGroup{Group: Group{ID: l.sessionID, Name: l.sessionName, Tabs: []Tab{}}, sessionID: l.sessionID}
+			g := tmuxGroup{Group: Group{ID: l.sessionID, Name: cleanLabel(l.sessionName), Tabs: []Tab{}}, sessionID: l.sessionID}
 			if isDefault {
 				g.ID = tmuxSession
 			}
@@ -608,7 +610,7 @@ func parseTmuxWindows(out string) []tmuxGroup {
 			pid = l.paneID
 		}
 		g := &groups[i]
-		g.Tabs = append(g.Tabs, Tab{ID: id, Key: key, Name: l.windowName, Active: l.active,
+		g.Tabs = append(g.Tabs, Tab{ID: id, Key: key, Name: cleanLabel(l.windowName), Active: l.active,
 			Panes: []Pane{{ID: pid, Active: true}}})
 		g.panes = append(g.panes, []tmuxPaneInfo{{index: -1, active: true, id: l.paneID, pid: l.panePID}})
 		g.windowIdx = append(g.windowIdx, l.index)

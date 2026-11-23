@@ -409,6 +409,9 @@ export interface OverviewPane {
   sessionUsage?: SessionUsageTotals
   accountKey?: string
   unavailable?: string[]
+  // The signed cursor of the conversation the card sums up, which its Stop
+  // names
+  cursor?: string
 }
 
 // A session's tokens and estimated cost (USD, absent when no model of it
@@ -1013,9 +1016,18 @@ export interface TranscriptPart {
   clipped?: boolean
   // What a tool call's card shows beyond the one-line input
   detail?: ToolDetail
+  // The claude.ai Artifact a call published, from its result
+  artifact?: ArtifactRef
   // An image part's signed reference for agentImageUrl; absent when the
   // server cannot serve the image (another agent, an older server)
   image?: string
+}
+
+export interface ArtifactRef {
+  url: string
+  action: 'created' | 'updated'
+  // The version it is now at; absent when the result gave none
+  version?: number
 }
 
 export interface ToolDetail {
@@ -1411,6 +1423,24 @@ export async function sendAgentMessage(
   })
   if (!res.ok) throw await requestError(res)
   return { queued: res.status === 202 }
+}
+
+// Ends the turn the agent in a pane is running, as Esc in its terminal,
+// only in the session cursor names (the conversation shown) and only while
+// it works with no dialog open. Throws AgentRequestError when the server
+// refuses (agent_not_working, agent_blocked, interrupt_pending,
+// session_changed); it answers once the key is sent, not once the agent
+// stopped.
+export async function interruptAgent(
+  paneId: string,
+  cursor: string,
+): Promise<void> {
+  const res = await fetch(agentPath(paneId, 'interrupt'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cursor }),
+  })
+  if (!res.ok) throw await requestError(res)
 }
 
 // The agents a pane can start, with the arguments the server picks.
@@ -2911,6 +2941,14 @@ export async function runTask(
   })
   if (!res.ok) throw await requestError(res)
   return res.json()
+}
+
+// Runs this server's own update in a new tab of the pane's group: the server
+// builds the line from how it was installed, the client only names it, and
+// any root will do. Throws RequestError (update_unsupported, task_running
+// with runId and tabId, unsupported_shell, shell_busy, no_client).
+export function runTermoteUpdate(paneId: string): Promise<TaskRunStart> {
+  return runTask(paneId, { kind: 'termote', name: 'update', root: '' })
 }
 
 // A run's state now. Throws RequestError run_not_found once the server

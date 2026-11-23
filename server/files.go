@@ -75,7 +75,7 @@ type filesAPI struct {
 	deny    []string // absolute directories never served
 	// mentions reports whether the agent of a pane named a path in its live
 	// transcript, or in a past session's (agent, session: the History's)
-	// (files/mentioned); nil: no agent reads (set by serve)., or in a past session's (agent, session: the History's)
+	// (files/mentioned); nil: no agent reads (set by serve).
 	mentions func(ctx context.Context, paneID, agent, session, path string) (bool, error)
 	// mentioned holds the ids files/mentioned handed out
 	mentioned *mentionedFiles
@@ -178,6 +178,8 @@ func registerFilesRoutes(mux *http.ServeMux, m Mux, allowed hostAllowlist, denyD
 	mux.HandleFunc("/api/mux/panes/{id}/files/diff", f.handleDiff)
 	mux.HandleFunc("/api/mux/panes/{id}/files/commit", f.handleCommit)
 	mux.HandleFunc("/api/mux/panes/{id}/files/commit/diff", f.handleCommitDiff)
+	mux.HandleFunc("/api/mux/panes/{id}/files/branch", f.handleBranch)
+	mux.HandleFunc("/api/mux/panes/{id}/files/branch/diff", f.handleBranchDiff)
 	mux.HandleFunc("/api/mux/panes/{id}/files/blame", f.handleBlame)
 	mux.HandleFunc("/api/mux/panes/{id}/files/raw", f.handleRaw)
 	mux.HandleFunc("/api/mux/panes/{id}/files/download", f.handleDownload)
@@ -785,18 +787,29 @@ func (f *filesAPI) content(ctx context.Context, root filesRoot, p string, reveal
 	if err != nil {
 		return nil, nil, err
 	}
-	hidden := sensitivePath(root.Root, rel) && !reveal
+	slash := filepath.ToSlash(rel)
+	// A file with a sensitive name is answered as such before it is
+	// revealed: never read, decoded, nor holding a slot.
+	if sensitivePath(root.Root, rel) && !reveal {
+		_, _, err := statPreview(fh, maxViewSize)
+		fh.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		return sensitiveResponse{Root: root.Root, Path: slash, Sensitive: true}, nil, nil
+	}
+	// A view-only client never holds the last large-read or decode slot
+	// (takeSlot).
+	viewOnly := requestRole(ctx) == roleView
 	large := func() error {
-		if hidden || release != nil {
+		if release != nil {
 			return nil
 		}
-		select {
-		case f.largeReadSlots <- struct{}{}:
-			release = func() { <-f.largeReadSlots }
-			return nil
-		default:
+		if !takeSlot(f.largeReadSlots, viewOnly) {
 			return errLargeReadBusy
 		}
+		release = func() { <-f.largeReadSlots }
+		return nil
 	}
 	// Taken before the read by its size, and again after it for a file
 	// that grew in between
@@ -816,23 +829,16 @@ func (f *filesAPI) content(ctx context.Context, root filesRoot, p string, reveal
 			return nil, release, err
 		}
 	}
-	slash := filepath.ToSlash(rel)
-	// Never decoded, nor holding a slot, before it is revealed.
-	if hidden {
-		return sensitiveResponse{Root: root.Root, Path: slash, Sensitive: true}, release, nil
-	}
 	if reason != "" {
 		return unpreviewableResponse{Root: root.Root, Path: slash, Size: size, Reason: reason}, release, nil
 	}
 	// A UTF-8 file is read as it was before encodings: no decode slot. Anything
 	// else is detected or decoded, a few at once.
 	if enc != encUTF8 && (enc != "" || !utf8.Valid(b)) {
-		select {
-		case f.decodeSlots <- struct{}{}:
-			defer func() { <-f.decodeSlots }()
-		default:
+		if !takeSlot(f.decodeSlots, viewOnly) {
 			return nil, release, errDecodeBusy
 		}
+		defer func() { <-f.decodeSlots }()
 	}
 	if enc == "" {
 		var ok bool

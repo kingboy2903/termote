@@ -20,6 +20,13 @@ chọn đó. File Markdown lớn hơn 256 KiB mở ở dạng mã nguồn, kèm 
 - **Khối code** được tô màu theo ngôn ngữ ghi sau dấu mở khối (` ```ts `, ` ```bash `,
   ` ```go `...), có nút chép cả khối. Khối viết bằng ngôn ngữ chưa hỗ trợ hiện dạng chữ thường.
   Nút xuống dòng cũng áp dụng cho khối code.
+- **Bảng** có các nút phía trên (hiện khi rê chuột, luôn hiện trên màn hình cảm ứng): **Mở rộng
+  bảng** để bảng không bị co theo bề ngang bản xem trước, **Hiện đầy đủ ô** để tắt việc cắt ô cao
+  còn vài dòng (khi đang cắt, bấm vào ô bị cắt để mở cả hàng, bấm lần nữa để thu lại), và **Mở bảng
+  toàn màn hình** để xem bảng phủ cả app (Back, Escape hoặc X để đóng). Dấu × cạnh tiêu đề ẩn cột
+  đó, nút con mắt kèm số đếm hiện lại các cột đã ẩn; kéo mép phải của tiêu đề (hoặc focus vào rồi
+  bấm phím mũi tên) để đổi độ rộng cột. Chế độ mở rộng và thu gọn giữ độ rộng riêng. Máy này nhớ mọi
+  thiết lập theo từng file và hàng tiêu đề.
 - **Sơ đồ Mermaid** (` ```mermaid `) được vẽ thành ảnh khi bạn cuộn tới: lưu đồ, sơ đồ tuần
   tự, sơ đồ lớp, sơ đồ trạng thái, Gantt và các loại khác. Nút code trên thanh của khối chuyển qua lại giữa sơ đồ
   và mã nguồn; nút chép luôn chép mã nguồn. Sơ đồ rộng thì cuộn ngang. Sơ đồ chỉ là một bức
@@ -43,10 +50,14 @@ chọn đó. File Markdown lớn hơn 256 KiB mở ở dạng mã nguồn, kèm 
   LAN thì chỉ còn Download SVG. Trong app đã thêm vào Màn hình chính trên iOS, Download SVG đi
   qua bảng chia sẻ (Lưu vào Tệp). File SVG dán vào app ghi chú thường hiện ra chữ, nên ở đó hãy dùng ảnh PNG.
 - **Khối `---` ở đầu file** (thường gặp ở trang tài liệu và trang MDX) hiện thành một khối code.
-- **HTML thô và component MDX** hiện nguyên văn bản, không bao giờ được chạy. Ngoại lệ duy nhất
-  là khối `<details>` cùng `<summary>` của nó: khối hiện thành một mục chạm vào để mở ra, phần
-  Markdown bên trong vẫn hiển thị như thường. Trong các thuộc tính của thẻ, chỉ `open` được giữ;
-  `<details>` không có `</details>` đi kèm vẫn hiện dạng văn bản.
+- **HTML thô và component MDX** hiện nguyên văn bản, không bao giờ được chạy. Có hai ngoại lệ:
+  - Khối `<details>` cùng `<summary>` của nó hiện thành một mục chạm vào để mở ra, phần Markdown
+    bên trong vẫn hiển thị như thường. Trong các thuộc tính của thẻ, chỉ `open` được giữ;
+    `<details>` không có `</details>` đi kèm vẫn hiện dạng văn bản.
+  - Trong ô của bảng, nơi Markdown không có cách xuống dòng hay viết danh sách, `<br>` xuống
+    dòng, còn `<ul>`, `<ol>`, `<li>`, `<details>` và `<summary>` hiện thành danh sách hoặc mục
+    mở ra được. Thuộc tính của các thẻ này bị bỏ (trừ `open`), và thẻ không đóng mở khớp nhau
+    thì vẫn hiện dạng văn bản.
 - **Ảnh không bao giờ được tải.** Ảnh nằm trong thư mục gốc hiện thành link mở file đó trong
   Files; ảnh trên web hiện thành link tới trang chứa nó.
 
@@ -303,8 +314,8 @@ Trong **Changes**, ảnh có thay đổi hiện bản trước và bản sau: tr
 
 | Phía                         | Trước  | Sau              |
 | ---------------------------- | ------ | ---------------- |
-| Chưa đưa vào index (Changes) | index  | thư mục làm việc |
-| Đã đưa vào index (Staged)    | `HEAD` | index            |
+| Chưa stage (Changes) | index  | thư mục làm việc |
+| Đã stage (Staged)    | `HEAD` | index            |
 
 Ảnh mới chỉ có bản sau (ghi `Added`), ảnh đã xoá chỉ có bản trước (ghi `Deleted`). Ảnh đổi tên
 lấy bản trước từ đường dẫn cũ, đường dẫn này ghi cạnh nhãn. Khi có conflict, chỉ hiện file đang
