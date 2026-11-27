@@ -54,6 +54,7 @@ const WORKTREE_PROBLEMS: Record<string, MessageKey> = {
   in_use: 'dialogs.worktree.inUse',
   unknown: 'dialogs.worktree.unknown',
   unsupported: 'dialogs.worktree.unsupported',
+  too_many_tabs: 'errors.too_many_tabs',
 }
 
 export function worktreeProblem(

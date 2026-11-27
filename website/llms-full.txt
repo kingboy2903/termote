@@ -987,6 +987,7 @@ Every option is saved. A flag you leave out keeps its saved value, so `termote s
 | `--remove-path <dir>`             | Remove an allowed folder (repeatable)                                                         |
 | `--allow-herdr-no-auth`           | Required together with `--mux herdr --no-auth`                                                |
 | `--allow-hc-no-auth`              | Required together with `--mux hc --no-auth`                                                   |
+| `--max-tabs <n>`                  | Refuse a new tab past `n` tabs in all (default 0: no limit)                                   |
 | `--user <name>`                   | Login username (default `admin`; shared with the container)                                   |
 | `--fresh`                         | Set a new password                                                                            |
 

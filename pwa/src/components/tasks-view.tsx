@@ -36,6 +36,7 @@ import { SkeletonLines } from './ui/skeleton'
 // What a refused Run tells, by the server's code
 const RUN_ERRORS: Record<string, MessageKey> = {
   no_client: 'tasks.runError.noClient',
+  too_many_tabs: 'errors.too_many_tabs',
   unsupported_shell: 'tasks.runError.unsupportedShell',
   shell_busy: 'tasks.runError.shellBusy',
   task_not_found: 'tasks.runError.notFound',

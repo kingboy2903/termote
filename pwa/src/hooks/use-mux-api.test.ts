@@ -390,6 +390,14 @@ describe('mux API client', () => {
     expect(err.message).toBe('open this Zellij session first')
   })
 
+  it('createTab throws when the server has as many tabs as it allows', async () => {
+    mockFetch({ status: 409, body: { code: 'too_many_tabs' } })
+    const err = await createTab('t').catch((e) => e)
+    expect(err).toBeInstanceOf(RequestError)
+    expect(err.code).toBe('too_many_tabs')
+    expect(err.message).toBe('tab limit reached')
+  })
+
   it('createTab names the refusal itself when the server gives no message', async () => {
     mockFetch({ status: 409, body: { code: 'no_client' } })
     const err = await createTab('t').catch((e) => e)

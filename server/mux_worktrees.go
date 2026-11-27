@@ -309,7 +309,11 @@ func (a *worktreeAPI) handleCreate(w http.ResponseWriter, r *http.Request) {
 		worktreeFailure(w, "create worktree", err)
 		return
 	}
-	id, err := a.wm.CreateWorktree(ctx, body.GroupID, body.Branch, body.Base, body.Label)
+	var id string
+	err := tabLimit.make(ctx, a.m, 1, func() (err error) {
+		id, err = a.wm.CreateWorktree(ctx, body.GroupID, body.Branch, body.Base, body.Label)
+		return err
+	})
 	if err != nil {
 		worktreeFailure(w, "create worktree", err)
 		return
@@ -434,12 +438,38 @@ func (a *worktreeAPI) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	id, already, err := a.wm.OpenWorktree(ctx, body.GroupID, body.Branch)
+	var id string
+	var already bool
+	err := tabLimit.make(ctx, a.m, 1, func() (err error) {
+		id, already, err = a.wm.OpenWorktree(ctx, body.GroupID, body.Branch)
+		return err
+	})
+	// At the limit, a worktree already open adds no tab: it is still shown
+	if errors.Is(err, errTooManyTabs) {
+		if gid := a.openGroupOf(ctx, body.GroupID, body.Branch); gid != "" {
+			id, already, err = gid, true, nil
+		}
+	}
 	if err != nil {
 		worktreeFailure(w, "open worktree", err)
 		return
 	}
 	jsonOK(w, map[string]any{"ok": true, "id": id, "alreadyOpen": already})
+}
+
+// openGroupOf is the group already showing the worktree of branch, among
+// sourceID's; empty: none, or no list.
+func (a *worktreeAPI) openGroupOf(ctx context.Context, sourceID, branch string) string {
+	list, err := a.wm.ListWorktrees(ctx, sourceID)
+	if err != nil {
+		return ""
+	}
+	for _, w := range list.Worktrees {
+		if w.Branch == branch && w.GroupID != "" {
+			return w.GroupID
+		}
+	}
+	return ""
 }
 
 // handleRemove removes the worktree the client confirmed: the request names

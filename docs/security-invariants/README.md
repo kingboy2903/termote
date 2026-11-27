@@ -47,6 +47,7 @@ Covers tmux, psmux, Herdr, Zellij and herdr-core, panes, groups and worktrees. C
 - Pane layout
 - Pane names and Herdr metadata
 - Groups
+- Tab limit
 - Reordering
 - Worktrees
 - Worktree setup

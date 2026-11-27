@@ -423,6 +423,10 @@ describe('TasksView Run', () => {
   it.each([
     ['no_client', 'Open this session in Zellij first'],
     [
+      'too_many_tabs',
+      'This machine has as many tabs as it allows: close a tab first (termote start --max-tabs sets the limit)',
+    ],
+    [
       'unsupported_shell',
       'This shell is not supported (bash, zsh, sh, fish, pwsh)',
     ],

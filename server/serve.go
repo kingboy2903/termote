@@ -49,6 +49,8 @@ type serveConfig struct {
 	// hc's absolute path; empty (no saved config) looks it up in PATH.
 	HcAllowNoAuth bool
 	HcBin         string
+	// MaxTabs caps the tabs of every group together (tabLimit); 0: none.
+	MaxTabs int
 	// HcEnv is the core's session (HC_SESSION, HC_SOCKET): saved by start,
 	// else (no saved config) the environment's.
 	HcEnv hcEnv
@@ -166,6 +168,7 @@ func newServeConfigFromEnv() serveConfig {
 
 		HerdrAllowNoAuth: os.Getenv("TERMOTE_HERDR_ALLOW_NO_AUTH") == "true",
 		HcAllowNoAuth:    os.Getenv("TERMOTE_HC_ALLOW_NO_AUTH") == "true",
+		MaxTabs:          envMaxTabs(os.Getenv("TERMOTE_MAX_TABS")),
 		HcEnv:            hcEnv{Session: os.Getenv("HC_SESSION"), Socket: os.Getenv("HC_SOCKET")},
 		ClaudeConfigDir:  absEnv("CLAUDE_CONFIG_DIR"),
 		CodexHome:        absEnv("CODEX_HOME"),
@@ -607,6 +610,7 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 			}
 		}
 	}
+	tabLimit.set(cfg.MaxTabs)
 	agent := registerMuxRoutes(mux, m, tokenStore, uploads, push)
 	// While a device is subscribed to Web Push, and its sign-in has not ended,
 	// every machine is polled for its agents, so their masters stay up.

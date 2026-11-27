@@ -262,6 +262,7 @@ setup wizard, tips or release notes) and starts the session `main`.
 | `--remove-path <dir>`             | Remove an allowed folder (repeatable)                                                       | ✓       | ✓              |
 | `--allow-herdr-no-auth`           | Required together with `--mux herdr --no-auth`                                              | ✓       | ✓              |
 | `--allow-hc-no-auth`              | Required together with `--mux hc --no-auth`                                                 | ✓       | -              |
+| `--max-tabs <n>`                  | Refuse a new tab past `n` tabs in all workspaces (default 0: no limit)                      | ✓       | -              |
 | `--user <name>`                   | Login username (default `admin`; shared by both)                                            | ✓       | ✓              |
 | `--fresh`                         | Set a new password (ignore the saved one)                                                   | ✓       | ✓              |
 | `--workspace <dir>`               | Mounted directory (default `~/termote-workspace`)                                           | -       | ✓              |

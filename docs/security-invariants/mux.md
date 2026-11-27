@@ -349,7 +349,7 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   `{name}`, `DELETE /api/mux/groups/{id}`; `server/mux_groups.go`, `caps.groups`): auth,
   `hostGuard`, `writeGuard` (same-site JSON), 8 KB body, `requireWriteRole` first (a view-only
   client gets 403 `view_only`), `muxTimeout`; creates, renames and closes run one at a time
-  (one mutex), with no cap on the number of groups. Errors the handler or backend raises carry a
+  (one mutex); a new group counts against the tab limit (below), its first tab being one. Errors the handler or backend raises carry a
   `code` (`invalid_name`, `invalid_cwd`, `not_found`, `not_directory`, `not_allowed`, `busy`,
   `invalid_group_id`, 404 `unknown_group` also when the group vanishes between check and command,
   409 `exists`/`default_session`/`has_worktrees`, 501 `unsupported`), through the shared
@@ -379,6 +379,15 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   folder's name. Renaming writes the space's `name` into herdr-app's document (`doc.set`, above;
   `caps.renameGroup` only once a document is read, a space not in it → 404 `unknown_group`). A group created with a directory is
   recorded in the recent groups (below), after the mutex is released. Closing a group ends every process in it
+- **Tab limit** (`start --max-tabs <n>`, saved as `TERMOTE_MAX_TABS` / `MaxTabs`; `server/tab_limit.go`
+  `tabLimit`): 0 (the default) is no limit, at most 10000. Every route that makes a tab counts the tabs of every
+  group (`peekSnapshot`, no side effects) and refuses with 409 `too_many_tabs` when the new one would pass the limit,
+  before the backend is asked: `POST /api/mux/tabs`, `POST /api/mux/groups`, `POST /api/mux/worktrees`,
+  `POST /api/mux/worktrees/open` (a worktree already open adds no tab and is still answered), a task run in a new tab
+  and a resume in a tab (so `termote agents start` too). Count and make run under one mutex, and a count made there
+  outranks a smaller snapshot for 5 s, since Herdr's cached snapshot can lag a tab just made. A count that fails
+  (no backend running) lets the make run. It caps what this server makes only: tabs made in the backend's own UI or
+  CLI are counted, never refused. A resource guard, not an access control: the routes' own guards are unchanged.
 - **Reordering** (`POST /api/mux/tabs/{id}/move` and `POST /api/mux/groups/{id}/move`, both
   `{index}` → `{ok, id}`; `server/mux_reorder.go`, `caps.reorderTabs`/`caps.reorderGroups`):
   `writeGuard` (same-site JSON), `requireWriteRole` first (a view-only

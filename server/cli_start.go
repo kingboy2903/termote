@@ -31,6 +31,7 @@ type startOptions struct {
 	fresh       bool
 	herdrNoAuth bool
 	hcNoAuth    bool
+	maxTabs     int
 	// hcBin is hc's absolute path (--mux hc), found by findHc; hcEnv the
 	// core's session, from the shell, else as saved.
 	hcBin       string
@@ -72,6 +73,7 @@ func (c *cli) parseStartArgs(args []string) (startOptions, map[string]bool, erro
 	fs.BoolVar(&o.herdrNoAuth, "allow-herdr-no-auth", false, "")
 	fs.BoolVar(&o.hcNoAuth, "allow-hc-no-auth", false, "")
 	fs.IntVar(&o.port, "port", 0, "")
+	fs.IntVar(&o.maxTabs, "max-tabs", 0, "")
 	fs.StringVar(&o.tailscale, "tailscale", "", "")
 	fs.BoolVar(&o.noTailscale, "no-tailscale", false, "")
 	o.proxy.add(fs)
@@ -139,6 +141,9 @@ func mergeSaved(o *startOptions, set map[string]bool, s *savedConfig) {
 	if !set["allow-hc-no-auth"] {
 		o.hcNoAuth = s.HcAllowNoAuth
 	}
+	if !set["max-tabs"] {
+		o.maxTabs = s.MaxTabs
+	}
 	o.hcEnv = s.HcEnv
 	if !set["user"] {
 		o.user = s.authUser()
@@ -173,6 +178,9 @@ func (c *cli) validateStart(o *startOptions) error {
 	}
 	if o.port < 1 || o.port > 65535 {
 		return usageError("invalid port: %d", o.port)
+	}
+	if o.maxTabs < 0 || o.maxTabs > maxTabsLimit {
+		return usageError("invalid --max-tabs: %d (0 for no limit, at most %d)", o.maxTabs, maxTabsLimit)
 	}
 	if err := validateMux(o.mux, o.noAuth, o.herdrNoAuth, o.hcNoAuth); err != nil {
 		return err
@@ -479,6 +487,7 @@ func (c *cli) cmdStart(args []string) error {
 		AllowPaths:        o.allowPaths,
 		HerdrAllowNoAuth:  o.herdrNoAuth,
 		HcAllowNoAuth:     o.hcNoAuth,
+		MaxTabs:           o.maxTabs,
 		HcBin:             o.hcBin,
 		HcEnv:             o.hcEnv,
 		ClaudeConfigDir:   cmp.Or(c.shellAgentDir("CLAUDE_CONFIG_DIR"), savedAgentDir(saved, true)),
@@ -1087,6 +1096,9 @@ func (c *cli) cmdStatus(args []string) error {
 			auth = "off"
 		}
 		fmt.Fprintf(c.out, "  Bind: %s\n  Auth: %s\n", bind, auth)
+		if saved.MaxTabs > 0 {
+			fmt.Fprintf(c.out, "  Tab limit: %d\n", saved.MaxTabs)
+		}
 		if saved.Tailscale != "" {
 			host, tsPort := splitTailscale(saved.Tailscale)
 			fmt.Fprintf(c.out, "  Tailscale: https://%s:%s\n", host, tsPort)

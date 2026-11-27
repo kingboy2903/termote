@@ -47,6 +47,8 @@ type savedConfig struct {
 	// path, found by start (--mux hc).
 	HcAllowNoAuth bool
 	HcBin         string
+	// MaxTabs caps the tabs of every group together (--max-tabs); 0: none.
+	MaxTabs int
 	// HcEnv is the herdr-core session the shell running start talks to
 	// (HC_SESSION, HC_SOCKET), so the service reaches the same core: Windows
 	// tasks take no environment of their own.
@@ -246,6 +248,7 @@ const (
 	keyHerdrAllowNoAuth      = "TERMOTE_HERDR_ALLOW_NO_AUTH"
 	keyHcAllowNoAuth         = "TERMOTE_HC_ALLOW_NO_AUTH"
 	keyHcBin                 = "TERMOTE_HC_BIN"
+	keyMaxTabs               = "TERMOTE_MAX_TABS"
 	keyHcSession             = "TERMOTE_HC_SESSION"
 	keyHcSocket              = "TERMOTE_HC_SOCKET"
 	keyClaudeConfigDir       = "TERMOTE_CLAUDE_CONFIG_DIR"
@@ -307,6 +310,7 @@ func parseUnixConfig(data []byte, key func() string) (*savedConfig, error) {
 		User:              kv[keyUser],
 	}
 	cfg.Port, _ = strconv.Atoi(kv[keyPort])
+	cfg.MaxTabs, _ = strconv.Atoi(kv[keyMaxTabs])
 	if _, ok := kv[keyContainerPort]; ok {
 		cc := &containerConfig{
 			LAN:               kv[keyContainerLAN] == "true",
@@ -392,6 +396,9 @@ func formatUnixConfig(cfg savedConfig, key string) ([]byte, error) {
 		w(keyHcSession, cfg.HcEnv.Session)
 		w(keyHcSocket, cfg.HcEnv.Socket)
 	}
+	if cfg.MaxTabs > 0 {
+		w(keyMaxTabs, strconv.Itoa(cfg.MaxTabs))
+	}
 	w(keyUser, cfg.User)
 	if cfg.ClaudeConfigDir != "" {
 		w(keyClaudeConfigDir, cfg.ClaudeConfigDir)
@@ -459,6 +466,7 @@ type windowsConfigFile struct {
 	HcSocket         string               `json:"HcSocket,omitempty"`
 	ClaudeConfigDir  string               `json:"ClaudeConfigDir,omitempty"`
 	CodexHome        string               `json:"CodexHome,omitempty"`
+	MaxTabs          int                  `json:"MaxTabs,omitempty"`
 	User             string               `json:"User,omitempty"`
 	Container        *windowsContainerCfg `json:"Container,omitempty"`
 	SavedAt          string               `json:"SavedAt"`
@@ -510,6 +518,7 @@ func parseWindowsConfig(data []byte) (*savedConfig, error) {
 		HcEnv:             hcEnv{Session: f.HcSession, Socket: f.HcSocket},
 		ClaudeConfigDir:   f.ClaudeConfigDir,
 		CodexHome:         f.CodexHome,
+		MaxTabs:           f.MaxTabs,
 		User:              f.User,
 	}
 	if cc := f.Container; cc != nil {
@@ -570,6 +579,7 @@ func formatWindowsConfig(cfg savedConfig, now time.Time) ([]byte, error) {
 		HcSocket:         cfg.HcEnv.Socket,
 		ClaudeConfigDir:  cfg.ClaudeConfigDir,
 		CodexHome:        cfg.CodexHome,
+		MaxTabs:          cfg.MaxTabs,
 		User:             cfg.User,
 		SavedAt:          now.Format(time.RFC3339),
 	}

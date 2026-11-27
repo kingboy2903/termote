@@ -413,7 +413,10 @@ func (t *tasksAPI) run(ctx context.Context, tm taskMux, paneID, root string, tas
 			// Two tools may both have a "test"; a script may be "update".
 			name = "task:" + task.Kind + ":" + task.Name
 		}
-		if tab, err = tm.NewTaskTab(ctx, groupID, name, root); err != nil {
+		if err = tabLimit.make(ctx, t.files.m, 1, func() (err error) {
+			tab, err = tm.NewTaskTab(ctx, groupID, name, root)
+			return err
+		}); err != nil {
 			return taskRunInfo{}, false, err
 		}
 	}
