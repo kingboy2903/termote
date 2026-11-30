@@ -746,14 +746,17 @@ export async function selectTab(id: string): Promise<boolean> {
 
 // Resolves to the new tab's id, or null when the server refused. Zellij
 // cannot lay out a tab in a session no client is attached to: that refusal
-// throws RequestError 'no_client', whose message tells the user what to do.
+// throws RequestError 'no_client', whose message tells the user what to do;
+// so does 'too_many_tabs', the server's tab limit reached.
 export async function createTab(
   name?: string,
   groupId?: string,
 ): Promise<string | null> {
   const data = await write('POST', '/tabs', { groupId, name })
-  if (data.code === 'no_client') {
-    throw new RequestError(409, data.code, data.error ?? 'no client attached')
+  if (data.code === 'no_client' || data.code === 'too_many_tabs') {
+    const fallback =
+      data.code === 'no_client' ? 'no client attached' : 'tab limit reached'
+    throw new RequestError(409, data.code, data.error ?? fallback)
   }
   return data.ok === true ? (data.id ?? '') : null
 }

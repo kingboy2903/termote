@@ -317,7 +317,11 @@ func resumeSession(ctx context.Context, s historySession, fork bool) (historySes
 // resumeInTab opens a tab in groupID at dir, waits for its shell and types
 // the resume line there. A tab whose shell is not supported is closed again.
 func (a *agentAPI) resumeInTab(ctx context.Context, tm taskMux, groupID string, s historySession, fork bool, dir string) (taskTab, error) {
-	tab, err := tm.NewTaskTab(ctx, groupID, resumeTabName(s), dir)
+	var tab taskTab
+	err := tabLimit.make(ctx, a.m, 1, func() (err error) {
+		tab, err = tm.NewTaskTab(ctx, groupID, resumeTabName(s), dir)
+		return err
+	})
 	if err != nil {
 		return taskTab{}, err
 	}

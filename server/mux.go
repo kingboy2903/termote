@@ -550,7 +550,11 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), muxTimeout)
 		defer cancel()
-		id, err := m.NewTab(ctx, body.GroupID, body.Name)
+		var id string
+		err := tabLimit.make(ctx, m, 1, func() (err error) {
+			id, err = m.NewTab(ctx, body.GroupID, body.Name)
+			return err
+		})
 		if err != nil {
 			muxError(w, m, "new tab", err)
 			return

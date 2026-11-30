@@ -44,6 +44,7 @@ func serveConfigFromSaved(s savedConfig, defaultPort int) serveConfig {
 		MuxBackend:       mux,
 		HerdrAllowNoAuth: s.HerdrAllowNoAuth,
 		HcAllowNoAuth:    s.HcAllowNoAuth,
+		MaxTabs:          s.MaxTabs,
 		HcBin:            s.HcBin,
 		HcEnv:            s.HcEnv,
 		ClaudeConfigDir:  s.ClaudeConfigDir,

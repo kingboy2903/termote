@@ -565,6 +565,7 @@ Options of start (saved; a flag not given keeps its saved value):
   --remove-path <dir>        Remove an allowed folder (repeatable)
   --allow-herdr-no-auth      Allow herdr without auth
   --allow-hc-no-auth         Allow hc without auth
+  --max-tabs <n>             Refuse a new tab past n tabs in all (0: no limit, the default)
   --user <name>              Login username (default: admin; shared with the container)
   --fresh                    Set a new password (the native server's only)
 

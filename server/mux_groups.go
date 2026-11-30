@@ -89,9 +89,13 @@ func (g *groupAPI) handleCreate(w http.ResponseWriter, r *http.Request) {
 	// Released before the recent groups are written (their file lock, held
 	// by another process, must not hold up another group change), and on a
 	// panic in the backend too.
-	id, err := func() (string, error) {
+	var id string
+	err = func() error {
 		defer g.mu.Unlock()
-		return g.m.NewGroup(ctx, body.Name, cwd)
+		return tabLimit.make(ctx, g.m, 1, func() (err error) {
+			id, err = g.m.NewGroup(ctx, body.Name, cwd)
+			return err
+		})
 	}()
 	if err != nil {
 		groupError(w, g.m, "new group", err)

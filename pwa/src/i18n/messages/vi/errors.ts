@@ -190,6 +190,8 @@ export default {
   'errors.no_client':
     'Hãy mở phiên Zellij này trong một terminal (hoặc trong Termote) trước khi thêm tab',
   'errors.no_layout': 'Hãy mở herdr-app trên máy này trước',
+  'errors.too_many_tabs':
+    'Máy này đã đủ số tab cho phép: hãy đóng bớt một tab trước (giới hạn đặt bằng termote start --max-tabs)',
   'errors.no_merge_base': 'Nhánh này không có lịch sử chung với nhánh gốc',
   'errors.no_neighbor': 'Phía đó không có pane nào',
   'errors.no_room': 'Không còn chỗ cho pane mới',

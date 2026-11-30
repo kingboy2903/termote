@@ -196,6 +196,8 @@ export default {
   'errors.no_client':
     'Open this Zellij session in a terminal (or in Termote) before adding a tab',
   'errors.no_layout': 'Open herdr-app on this machine first',
+  'errors.too_many_tabs':
+    'This machine has as many tabs as it allows: close a tab first (termote start --max-tabs sets the limit)',
   'errors.no_merge_base': 'The branch shares no history with the base',
   'errors.no_neighbor': 'No pane on that side',
   'errors.no_room': 'No room for another pane',
