@@ -13,6 +13,7 @@ import {
   availableViews,
   CHANGES_VIEW_ID,
   CHAT_VIEW_ID,
+  chatAvailable,
   FILES_VIEW_ID,
   type FileWindowTarget,
   type NotifyOptions,
@@ -26,6 +27,7 @@ import {
 } from './app-views'
 import { chatAgent, chatInputAgent } from './chat-agents'
 import { AboutModal } from './components/about-modal'
+import { AgentBanner } from './components/agent-banner'
 import {
   AgentHistorySheet,
   type HistoryTarget,
@@ -39,6 +41,7 @@ import {
   type GroupKind,
   groupNoun as groupNounOf,
 } from './components/group-dialog'
+import { HeaderStatusMenu } from './components/header-status-menu'
 import { HelpModal } from './components/help-modal'
 import { HeaderHostChip } from './components/host-chip'
 import { KeyboardToolbar } from './components/keyboard-toolbar'
@@ -93,8 +96,12 @@ import { WorktreeSetupDiffDialog } from './components/worktree-setup-diff-dialog
 import { WorktreeSetupProposalBar } from './components/worktree-setup-proposal-bar'
 import { setupRunText, setupRunTone } from './components/worktree-setup-status'
 import { useTheme } from './contexts/theme-context'
-import { useAgentNotifications } from './hooks/use-agent-notifications'
+import {
+  openBannerNotice,
+  useAgentNotifications,
+} from './hooks/use-agent-notifications'
 import { useAppBadge } from './hooks/use-app-badge'
+import { useChatHold } from './hooks/use-chat-hold'
 import { useCommandHistory } from './hooks/use-command-history'
 import { useExitTransition } from './hooks/use-exit-transition'
 import {
@@ -533,6 +540,7 @@ export default function App({
     // A view-only device gets no Web Push (the server refuses it).
     available: !!mux.caps.push && !readOnly,
     enabled: settings.notifyAgents,
+    notifyDone: settings.notifyDone,
   })
   useAgentNotifications({
     sessions,
@@ -540,7 +548,10 @@ export default function App({
     hiddenGroupIds: hidden.hiddenIds,
     activePaneId: activeSession.paneId,
     enabled: settings.notifyAgents,
+    inAppAlerts: settings.inAppAlerts,
+    notifyDone: settings.notifyDone,
     pushActive: push.pushActive,
+    machines,
   })
   useAppBadge({ sessions, enabled: settings.appBadge })
   // Ends the session on the server, then shows the sign-in page. This
@@ -925,9 +936,25 @@ export default function App({
     showView,
     notify,
   })
+  const viewPaneId = activeSession.paneId ?? activeSession.id
+  // The Chat stays a moment after its condition drops (an agent starting or
+  // quitting), the snapshot read again meanwhile: neither the switcher's
+  // Chat button nor a reader on the Chat goes back to the terminal for it
+  const chatNow = chatAvailable({
+    mux,
+    session: activeSession,
+    readOnly,
+    agentStart,
+  })
+  const chatHeld = useChatHold(
+    viewPaneId,
+    chatNow,
+    !!activeSession.hasAgent,
+    refreshLayout,
+  )
   const viewContext: ViewContext = useMemo(
-    () => ({ mux, session: activeSession, readOnly, agentStart }),
-    [mux, activeSession, readOnly, agentStart],
+    () => ({ mux, session: activeSession, readOnly, agentStart, chatHeld }),
+    [mux, activeSession, readOnly, agentStart, chatHeld],
   )
   // Tasks turned off in Settings: its button, command and welcome line go
   const tasksHidden = settings.showTasksView === false
@@ -969,7 +996,6 @@ export default function App({
   // Each pane comes back on the view (and side panel) it was left on; one
   // never shown opens on the terminal. Before paint, so the previous pane's
   // view never flashes on the new one.
-  const viewPaneId = activeSession.paneId ?? activeSession.id
   const viewPaneRef = useRef(viewPaneId)
   // The view a link asked for a pane not on screen yet: a focus window
   // keeps no pane view to find it in once the pane shows
@@ -2673,35 +2699,47 @@ export default function App({
             paneMenu={rail ? undefined : paneMenu}
             toolbar={rail ? 'right' : 'header'}
             hostChip={
-              <HeaderHostChip
-                enabled={settings.showHostChip}
-                isMobile={isMobile}
-                crowded={
-                  settings.showUsageChip &&
-                  !!activeSession.hasAgent &&
-                  !!activeSession.paneId
-                }
-              />
+              // A phone has them all behind one button (usageChip)
+              isMobile ? undefined : (
+                <HeaderHostChip
+                  enabled={settings.showHostChip}
+                  isMobile={isMobile}
+                  crowded={
+                    settings.showUsageChip &&
+                    !!activeSession.hasAgent &&
+                    !!activeSession.paneId
+                  }
+                />
+              )
             }
             usageChip={
-              <>
-                {/* Without a sidebar (a phone, a focus window) the plan
-                    limits sit here */}
-                {(isMobile || focus) && (
-                  <PlanLimitsChip
-                    variant="header"
-                    pollInterval={settings.pollInterval * 1000}
-                  />
-                )}
-                <HeaderUsageChip
+              isMobile ? (
+                <HeaderStatusMenu
                   paneId={activeSession.paneId}
                   hasAgent={activeSession.hasAgent}
-                  enabled={settings.showUsageChip}
                   pollInterval={settings.pollInterval * 1000}
-                  isMobile={isMobile}
-                  onOpen={openOverviewOn}
+                  onOpenPane={openOverviewOn}
                 />
-              </>
+              ) : (
+                <>
+                  {/* Without a sidebar (a focus window) the plan limits sit
+                    here */}
+                  {focus && (
+                    <PlanLimitsChip
+                      variant="header"
+                      pollInterval={settings.pollInterval * 1000}
+                    />
+                  )}
+                  <HeaderUsageChip
+                    paneId={activeSession.paneId}
+                    hasAgent={activeSession.hasAgent}
+                    enabled={settings.showUsageChip}
+                    pollInterval={settings.pollInterval * 1000}
+                    isMobile={isMobile}
+                    onOpen={openOverviewOn}
+                  />
+                </>
+              )
             }
             viewPanelId={viewPanelId}
             panelViews={panelViews}
@@ -3452,6 +3490,7 @@ export default function App({
           onCopied={onTerminalCopy}
         />
       )}
+      <AgentBanner onOpen={openBannerNotice} />
       {toast && (
         <Toast
           key={toast.id}
