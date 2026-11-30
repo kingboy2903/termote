@@ -13,6 +13,9 @@ export const OVERVIEW_POLL = 5000
 
 // The poll's period: the session list's (Settings), set by the readers.
 let period = OVERVIEW_POLL
+// The readers show plan limits (Settings: not off): only then may a read let
+// the server ask the providers.
+let limits = false
 
 export interface OverviewState {
   // By pane id
@@ -50,7 +53,7 @@ async function read() {
   if (reading || document.hidden) return
   reading = true
   try {
-    const o = await fetchOverview()
+    const o = await fetchOverview(undefined, limits)
     state = {
       panes: new Map(o.panes.map((p) => [p.paneId, p])),
       accounts: o.accounts ?? [],
@@ -59,11 +62,27 @@ async function read() {
     }
   } catch {
     state = { ...state, error: true }
-  } finally {
-    reading = false
   }
+  // The reads that ride on this one (the job ledger): one timer for all
+  await Promise.all([...followers].map((fn) => fn()))
+  reading = false
   emit()
   schedule()
+}
+
+// Reads run right after each overview read, while it polls. Each handles
+// its own failure: it never rejects.
+const followers = new Set<() => Promise<void>>()
+
+// Runs read after every overview read until the returned function is
+// called; at once too when the overview polls and no read is under way
+// (the next one would be a period away).
+export function followOverview(read: () => Promise<void>): () => void {
+  followers.add(read)
+  if (listeners.size > 0 && !reading) void read()
+  return () => {
+    followers.delete(read)
+  }
 }
 
 function onVisibility() {
@@ -88,8 +107,12 @@ function subscribe(fn: () => void) {
 
 const get = () => state
 
-export function useAgentOverview(interval = OVERVIEW_POLL): OverviewState {
+export function useAgentOverview(
+  interval = OVERVIEW_POLL,
+  showLimits = false,
+): OverviewState {
   period = interval > 0 ? interval : OVERVIEW_POLL
+  limits = showLimits
   return useSyncExternalStore(subscribe, get)
 }
 
@@ -100,4 +123,6 @@ export function resetAgentOverview() {
   state = INITIAL
   reading = false
   period = OVERVIEW_POLL
+  limits = false
+  followers.clear()
 }

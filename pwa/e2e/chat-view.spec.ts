@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
 // A 1x1 PNG, attached in the composer.
@@ -152,19 +153,38 @@ test.describe('chat view', () => {
     await expect(conversation).toContainText('Done thinking.', { timeout: 15_000 })
     await expect(working).toHaveCount(0)
 
-    // An image attached in the composer goes where the caret is, as its
-    // token in the text, and reaches the agent there as the agent's own
-    // token; the transcript shows the image part
+    // Images attached in the composer go where the caret is, as their
+    // tokens in the text, and reach the agent there as the agent's own
+    // tokens; the transcript shows them small, numbered, and a click opens
+    // the one clicked full screen
     await composer.fill('what is in it?')
-    const chooser = page.waitForEvent('filechooser')
-    await page.getByRole('button', { name: 'Attach image' }).click()
-    await (await chooser).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: PNG })
-    await expect(page.getByRole('img', { name: 'Attachment 1, ready' })).toBeVisible()
-    await expect(composer).toHaveValue('what is in it? [Image #1]')
+    for (const n of [1, 2]) {
+      const chooser = page.waitForEvent('filechooser')
+      await page.getByRole('button', { name: 'Attach image' }).click()
+      await (await chooser).setFiles({ name: `dot${n}.png`, mimeType: 'image/png', buffer: PNG })
+      await expect(page.getByRole('img', { name: `Attachment ${n}, ready` })).toBeVisible()
+    }
+    await expect(composer).toHaveValue(/^what is in it\? ?\[Image #1\] ?\[Image #2\]$/)
     await send.click()
-    await expect(conversation).toContainText('You said: what is in it? [Image #1] (images: 1)')
-    await expect(conversation).toContainText('[image #1]')
+    await expect(conversation).toContainText(/You said: what is in it\? *\[Image #1\] *\[Image #2\] \(images: 2\)/)
+    const thumbs = conversation.getByTestId('chat-image-thumb')
+    await expect(thumbs).toHaveCount(2)
+    await expect(thumbs.nth(0)).toContainText('#1')
+    await expect(thumbs.nth(1)).toContainText('#2')
+    for (const n of [1, 2]) {
+      const img = conversation.getByRole('img', { name: `Image #${n}` })
+      await expect(img).toHaveAttribute('src', /^blob:/)
+      await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(1)
+    }
     await expect(page.getByRole('list', { name: 'Attached images' })).toBeHidden()
+    await conversation.getByRole('button', { name: 'Image #2' }).click()
+    const imageViewer = page.getByRole('dialog', { name: 'Image' })
+    await expect(imageViewer).toContainText('Image 2 of 2')
+    await expect
+      .poll(() => imageViewer.getByRole('img', { name: 'Image', exact: true }).evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBe(1)
+    await page.keyboard.press('Escape')
+    await expect(imageViewer).toBeHidden()
 
     // A permission dialog becomes a card whose buttons answer it
     await composer.fill('ask permission please')
@@ -286,5 +306,155 @@ test.describe('chat view', () => {
         .getByRole('tablist', { name: 'View' })
         .getByRole('tab', { name: 'Terminal' }),
     ).toHaveAttribute('aria-selected', 'true')
+  })
+})
+
+// Quoting text selected in the conversation into the composer, against a
+// stand-in of its own: "questions" makes it run a five-line command (folded
+// to three) and ask two numbered questions, then one more. Chromium only
+// (playwright.config.ts): iOS Safari and Android Chrome are checked by hand.
+test.describe('chat view quotes', () => {
+  test.skip(
+    !socket || process.platform !== 'linux',
+    'needs TMUX_SOCKET of the server under test (Linux)',
+  )
+  test.describe.configure({ mode: 'serial' })
+
+  let windowId = ''
+  let link = ''
+  const dirs: string[] = []
+
+  test.beforeAll(async ({ playwright }, testInfo) => {
+    const api = await playwright.request.newContext({
+      baseURL: testInfo.project.use.baseURL,
+      httpCredentials: testInfo.project.use.httpCredentials,
+    })
+    expect((await api.get('/api/mux/snapshot')).ok()).toBe(true)
+    const name = `fake-claude-quote-${Date.now()}`
+    const claudeDir = mkdtempSync(path.join(tmpdir(), 'termote-e2e-claude-'))
+    const cwd = mkdtempSync(path.join(tmpdir(), 'termote-e2e-cwd-'))
+    dirs.push(claudeDir, cwd)
+    windowId = tmux(
+      'new-window', '-d', '-P', '-F', '#{window_id}', '-t', `${tmuxSession}:`, '-n', name, '-c', cwd,
+      'env', `CLAUDE_CONFIG_DIR=${claudeDir}`, 'bash', fakeClaude,
+    ).trim()
+    await expect(async () => {
+      const s = await (await api.get('/api/mux/snapshot')).json()
+      const group = s.groups.find((g: { tabs: { name: string }[] }) => g.tabs.some((t) => t.name === name))
+      const tab = group?.tabs.find((t: { name: string }) => t.name === name)
+      expect(tab?.panes?.[0]?.agent).toBeTruthy()
+      link = `/#/s/${encodeURIComponent(group.id)}/${encodeURIComponent(tab.id)}?view=chat`
+    }).toPass({ timeout: 15000 })
+    await api.dispose()
+  })
+
+  test.afterAll(() => {
+    try {
+      if (windowId) tmux('kill-window', '-t', windowId)
+    } catch {
+      // Already gone
+    }
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
+
+  const quoteButton = (page: Page) => page.getByRole('button', { name: 'Quote selected text' })
+  const composerOf = (page: Page) => page.getByRole('textbox', { name: 'Message to Claude Code' })
+
+  // Drags the mouse over el, from its first character to its end
+  async function drag(page: Page, el: Locator) {
+    const box = await el.boundingBox()
+    if (!box) throw new Error('not on screen')
+    await page.mouse.move(box.x + 1, box.y + 4)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height - 4, { steps: 8 })
+    await page.mouse.up()
+  }
+
+  test('quotes the questions selected, each in turn, the caret under each', async ({ page }) => {
+    await page.goto(link)
+    const conversation = page.getByRole('region', { name: 'Conversation' })
+    await expect(conversation).toContainText('Fix the build please', { timeout: 15000 })
+    // Nothing selected: no button
+    await expect(quoteButton(page)).toHaveCount(0)
+
+    const composer = composerOf(page)
+    await composer.fill('questions')
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    const list = conversation.locator('ol').filter({ hasText: 'Which port' })
+    await expect(list).toBeVisible()
+    await expect(conversation).toContainText('Should the logs be kept?')
+
+    await drag(page, list)
+    await quoteButton(page).click()
+    await expect(composer).toHaveValue('> 1. Which port should it listen on?\n> 2. Which user runs it?\n\n')
+    await expect(composer).toBeFocused()
+    expect(await composer.evaluate((el: HTMLTextAreaElement) => el.selectionStart === el.value.length)).toBe(true)
+    await expect(quoteButton(page)).toHaveCount(0)
+
+    await page.keyboard.type('7680')
+    await drag(page, conversation.getByText('Should the logs be kept?'))
+    await quoteButton(page).click()
+    await expect(composer).toHaveValue(
+      '> 1. Which port should it listen on?\n> 2. Which user runs it?\n\n7680\n\n> Should the logs be kept?\n\n',
+    )
+    await composer.fill('')
+  })
+
+  test('a folded command gives only the lines it shows', async ({ page }) => {
+    await page.goto(link)
+    const conversation = page.getByRole('region', { name: 'Conversation' })
+    await expect(conversation).toContainText('Should the logs be kept?', { timeout: 15000 })
+    // The run of the "questions" command, then its line, opened (a run seen
+    // working is open already)
+    const command = conversation.locator('pre').filter({ hasText: 'echo hidden-five' })
+    const run = conversation.getByRole('button', { name: /^Worked.* · 1 command$/ }).last()
+    if ((await run.getAttribute('aria-expanded')) === 'false') await run.click()
+    const line = conversation.getByRole('button', { name: 'Print five lines' }).last()
+    if ((await line.getAttribute('aria-expanded')) === 'false') await line.click()
+    await expect(command).toBeVisible()
+    await expect(conversation.getByText('Show all 5 lines')).toBeVisible()
+    // From the command to the end of the questions
+    await page.evaluate(() => {
+      const pres = [...document.querySelectorAll('pre')]
+      const pre = pres.find((p) => p.textContent?.includes('echo hidden-five')) as HTMLElement
+      const ol = [...document.querySelectorAll('ol')].find((o) => o.textContent?.includes('Which port')) as HTMLElement
+      const r = document.createRange()
+      r.setStart(pre, 0)
+      r.setEnd(ol, ol.childNodes.length)
+      const sel = document.getSelection() as Selection
+      sel.removeAllRanges()
+      sel.addRange(r)
+    })
+    await quoteButton(page).click()
+    const value = await composerOf(page).inputValue()
+    expect(value).toContain('> echo one\n> echo two\n> echo three\n> …\n')
+    expect(value).toContain('> 2. Which user runs it?')
+    expect(value).not.toContain('hidden-five')
+    expect(value).not.toContain('echo four')
+    expect(value).not.toContain('Show all')
+    await composerOf(page).fill('')
+  })
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+    test('a tap quotes the selection kept after the page lost it', async ({ page }) => {
+      await page.goto(link)
+      const conversation = page.getByRole('region', { name: 'Conversation' })
+      const asked = conversation.getByText('Should the logs be kept?')
+      await expect(asked).toBeVisible({ timeout: 15000 })
+      await asked.selectText()
+      await expect(quoteButton(page)).toBeVisible()
+      // A tap on a phone can drop the selection before the button's click
+      await page.evaluate(() => document.getSelection()?.removeAllRanges())
+      await quoteButton(page).tap()
+      await expect(composerOf(page)).toHaveValue('> Should the logs be kept?\n\n')
+      await expect(quoteButton(page)).toHaveCount(0)
+      // A touch in the conversation forgets a selection
+      await asked.selectText()
+      await expect(quoteButton(page)).toBeVisible()
+      await conversation.tap({ position: { x: 5, y: 5 } })
+      await expect(quoteButton(page)).toHaveCount(0)
+    })
   })
 })

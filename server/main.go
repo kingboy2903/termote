@@ -91,6 +91,10 @@ func runServe(args []string) int {
 	cfg.TemplatesDir = filepath.Join(c.stateDir(), "templates")
 	cfg.RecentGroupsDir = c.recentGroupsDir()
 	cfg.TasksDir = filepath.Join(c.stateDir(), "tasks")
+	cfg.JobsDir = filepath.Join(c.stateDir(), "jobs")
+	cfg.PlanLimitsDir = filepath.Join(c.stateDir(), "plan-limits")
+	cfg.StatuslineExe, cfg.StatuslineInstall = c.stableExe(), serverInstall
+	cfg.WorktreeSetupDir = filepath.Join(c.stateDir(), "worktree-setup")
 	cfg.InstanceDir = c.stateDir()
 	if cfg.LocalSocketDir != "" {
 		sweepLoginFiles(cfg.LocalSocketDir)

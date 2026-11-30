@@ -102,7 +102,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -168,7 +168,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -206,7 +206,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -286,7 +286,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -294,7 +294,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -338,13 +338,16 @@ jobs:
       # XDG_STATE_HOME the recent groups (groups.spec.ts empties them).
       # CLAUDE_CONFIG_DIR is where the session history reads Claude Code's
       # transcripts (session-history.spec.ts lays its own there).
+      # pwa/e2e/bin first on PATH: the jobs' pull requests are read with its
+      # stand-in gh, which answers from E2E_GH_DIR (job-ci.spec.ts writes
+      # it) and never reaches GitHub.
       - name: Start server
         if: ${{ !matrix.extra }}
         run: |
           echo "TMUX_SOCKET=$RUNNER_TEMP/tmux.sock" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/claude"
+          mkdir -p "$RUNNER_TEMP/claude" "$RUNNER_TEMP/gh"
           XDG_CONFIG_HOME="$RUNNER_TEMP/xdg" XDG_CACHE_HOME="$RUNNER_TEMP/cache" XDG_STATE_HOME="$RUNNER_TEMP/state" \
-            CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude" \
+            CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude" E2E_GH_DIR="$RUNNER_TEMP/gh" PATH="$GITHUB_WORKSPACE/pwa/e2e/bin:$PATH" \
             TMUX_SOCKET="$RUNNER_TEMP/tmux.sock" nohup ./server/termote-dev serve > "$RUNNER_TEMP/serve.log" 2>&1 &
           for _ in $(seq 1 30); do
             # The first snapshot also creates the server's tmux session
@@ -368,6 +371,8 @@ jobs:
           TERMOTE_E2E_CACHE: ${{ runner.temp }}/cache
           TERMOTE_E2E_STATE: ${{ runner.temp }}/state
           TERMOTE_E2E_CLAUDE_DIR: ${{ runner.temp }}/claude
+          TERMOTE_E2E_GH: "1"
+          TERMOTE_E2E_GH_DIR: ${{ runner.temp }}/gh
           SHARD: ${{ matrix.shard }}
         run: pnpm exec playwright test --workers=1 --shard="$SHARD" --grep-invert "Capture screenshots"
 
@@ -477,7 +482,10 @@ jobs:
           TMUX_SESSION: e2e-worktrees
           TERMOTE_E2E_WORKTREES: "1"
           TERMOTE_E2E_REPO: ${{ env.E2E_WORKTREES_REPO }}
-        run: TMUX_SOCKET="$RUNNER_TEMP/tmux-wt.sock" pnpm exec playwright test worktrees --workers=1
+          # The server's own XDG_STATE_HOME: worktree-setup.spec.ts writes
+          # the setup file there (no sign-in, so no browser may save it)
+          TERMOTE_E2E_SETUP_STATE: ${{ runner.temp }}/worktrees/xdg-state
+        run: TMUX_SOCKET="$RUNNER_TEMP/tmux-wt.sock" pnpm exec playwright test worktrees worktree-setup.spec --workers=1
 
       # Settings proposals (termote settings propose) reach only a native
       # server's local socket, which a server opens only from a saved config:
@@ -510,7 +518,7 @@ jobs:
           TERMOTE_PORT: "7684"
           TERMOTE_E2E_SETTINGS_CLI: ${{ github.workspace }}/server/termote-dev
           TERMOTE_E2E_SETTINGS_ROOT: ${{ runner.temp }}/settings
-        run: pnpm exec playwright test settings-proposal --workers=1
+        run: pnpm exec playwright test settings-proposal worktree-setup-proposal --workers=1
 
       - name: Server log
         if: failure()
@@ -544,7 +552,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -623,7 +631,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -631,7 +639,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -704,7 +712,8 @@ jobs:
         env:
           TERMOTE_E2E_HERDR: "1"
           TERMOTE_E2E_WORKTREES: "1"
-        run: pnpm exec playwright test worktrees terminal-copy tasks pane-layout pane-rename --workers=1
+          TERMOTE_E2E_SETUP_STATE: ${{ runner.temp }}/herdr/state
+        run: pnpm exec playwright test worktrees worktree-setup.spec terminal-copy tasks pane-layout pane-rename --workers=1
 
       # Stops the job's Herdr and opens the page: termote starts Herdr again
       # (HOME and XDG of the server's own environment) and it restores the
@@ -756,7 +765,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -764,7 +773,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -842,8 +851,20 @@ jobs:
         working-directory: pwa
         env:
           TERMOTE_E2E_MACHINE: "1"
+          TERMOTE_E2E_MACHINE_URL: http://127.0.0.1:7681
           TERMOTE_PASS: ${{ env.E2E_MACHINE_PASS }}
         run: pnpm exec playwright test machines.spec --workers=1
+
+      # The orchestrator's questions are added over the local socket, which
+      # only a native server (a saved config) opens: the machine above, on
+      # 7681 without sign-in, its tmux under its own TMUX_TMPDIR.
+      - name: Run Playwright (orchestrator questions)
+        working-directory: pwa
+        env:
+          TERMOTE_PORT: "7681"
+          TERMOTE_E2E_ASKS: "1"
+          TERMOTE_E2E_STATE: ${{ runner.temp }}/machine/state
+        run: TMUX_SOCKET="$RUNNER_TEMP/machine/tmux/tmux-$(id -u)/default" pnpm exec playwright test orchestrator-asks --workers=1
 
       - name: Logs
         if: failure()
@@ -889,7 +910,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -897,7 +918,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -991,7 +1012,7 @@ jobs:
         env:
           TERMOTE_E2E_WORKTREES: "1"
           TERMOTE_PASS: ${{ env.E2E_HC_PASS }}
-        run: pnpm exec playwright test worktrees --workers=1
+        run: pnpm exec playwright test worktrees worktree-setup.spec --workers=1
 
       - name: Stop hc
         if: always()
@@ -1047,7 +1068,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -1055,7 +1076,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -1151,7 +1172,7 @@ jobs:
           persist-credentials: false
 
       # The shim tests build a stand-in binary and the real CLI with Go
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -1192,7 +1213,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -1211,7 +1232,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
@@ -1298,7 +1319,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.22.0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

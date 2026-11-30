@@ -64,6 +64,8 @@ func TestBridgeForbidsPasswordOnlyRoutes(t *testing.T) {
 		{"GET", "/pair"},
 		{"POST", "/login/link"},
 		{"GET", "/api/mux/devices/../devices"},
+		{"POST", "/api/mux/jobs/abc/grants"},
+		{"DELETE", "/api/mux/jobs/abc/grants/g1"},
 	}
 	for _, noAuth := range []bool{false, true} {
 		h := newBridgeServer(t, noAuth)
@@ -177,7 +179,7 @@ func TestBridgeOriginAuthHeader(t *testing.T) {
 	h := bridgeAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, _ = authFrom(r.Context())
 	}), http.NotFoundHandler())
-	for v, want := range map[string]string{"password": "password", "device": "device", "cli": "", "": ""} {
+	for v, want := range map[string]string{"password": "password", "device": "device", "none": "none", "basic": "basic", "socket": "socket", "cli": "", "": ""} {
 		req := onBridge(apiRequest("GET", "/api/mux/snapshot", ""))
 		req.Header.Set(bridgeOriginAuthHeader, v)
 		serve(h, req)
@@ -228,13 +230,25 @@ func TestBridgeSocketName(t *testing.T) {
 
 func TestMachineForbiddenPath(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/api/mux/devices":      true,
-		"/api/mux/devicesx":     false,
-		"/api/mux/push":         true,
-		"/api/mux/pushed":       false,
-		"/api/mux/signins/x":    true,
-		"/api/mux/snapshot":     false,
-		"/api/mux/stream-token": false,
+		"/api/mux/devices":                true,
+		"/api/mux/devicesx":               false,
+		"/api/mux/push":                   true,
+		"/api/mux/pushed":                 false,
+		"/api/mux/signins/x":              true,
+		"/api/mux/snapshot":               false,
+		"/api/mux/stream-token":           false,
+		"/api/mux/plan-limits":            true,
+		"/api/mux/plan-limits/consent":    true,
+		"/api/mux/plan-limits/statusline": true,
+		"/api/mux/plan-limits/refresh":    true,
+		"/api/mux/plan-limits/report":     true,
+		"/api/mux/plan-limitsx":           false,
+		// A worktree setup proposal is this machine's browsers' only; the
+		// setup itself and its logs are a full client's.
+		"/api/mux/worktree-setup/proposal":       true,
+		"/api/mux/worktree-setup/proposal/apply": true,
+		"/api/mux/worktree-setup":                false,
+		"/api/mux/worktree-setup/runs/x/log":     false,
 	} {
 		if got := machineForbiddenPath(p); got != want {
 			t.Errorf("machineForbiddenPath(%q) = %v", p, got)

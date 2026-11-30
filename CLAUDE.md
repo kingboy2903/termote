@@ -170,17 +170,31 @@ url [options]        Print the link to open, or a deep link to one session
 panel                Status, links and a QR code, with keys to open, copy, start, stop
 container <cmd>      Run the server in a container: up, down, logs [-f], status
 update               Update to the latest release
-uninstall [--purge]  Remove the service, the command, the install and uploads (--purge: config, logs and the trash too)
+uninstall [--purge]  Remove the service, the command, the install, caches and the skill, take back the plan limits consent and
+                     put Claude's status line back (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
 logs [service]       View logs (server, all, follow, clean)
 link / unlink        Create or remove the 'termote' command in ~/.local/bin
-show-password        Show the saved username and password
+show-password        Show the saved username and passwords (native, container)
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove, status, import --herdr
 bridge               The forced command another termote's key runs here (never by hand)
+statusline           What Claude Code's status line runs once the PWA turned plan limits' status line source on (never by
+                     hand; runs the user's own line, reports the limits over the local socket, server/cli_statusline.go)
 settings <cmd>       PWA settings an agent may propose: schema [--json], propose <json|-> (native only, the user applies it per browser)
+worktree-setup <cmd> A repository's worktree setup an agent may read or propose: show [--workspace <id>] [--json],
+                     propose [--workspace <id>] <json|-> (native only; the user applies it in the PWA, server/worktree_setup_*.go)
 agents <cmd>         The agents in the panes, for an orchestrator agent (native only, local socket): list, read, send,
-                     wait <pane>... --after <seq>, answer, stop --cursor, diff [--stat] [--base],
-                     start --workspace <id> --kind <kind> [--worktree <branch> [--base <ref>]]
+                     wait <pane>@<seq>... | --job <id>... | --mine, answer [--delegated], stop --cursor, diff [--stat] [--base],
+                     start --workspace <id> --kind <kind> [--worktree <branch> [--base <ref>]] [--title | --job <id>],
+                     jobs [--mine] [--ready], jobs prune [--older-than] [--dry-run], job add|show|set [--pr <n>]|remove
+                     (the job ledger, server/job_store.go; remove and prune: finished jobs only),
+                     job add|set [--priority] [--after <job>] [--no-after <job>] [--workspace] [--no-workspace]
+                     (its order and workspace, server/job_deps.go),
+                     job ci <id> [--refresh] [--send] (its pull requests via the user's gh, server/job_ci.go),
+                     job finish <id> [--close] [--remove-worktree] (after the user's yes, server/job_finish.go)
+                     ask add --text [--choice]... [--job <id>], ask list [--all], ask close <Qn> [--answer]
+                     (its questions for the user, answered or dismissed in the PWA, server/ask_store.go)
 skills <cmd>         The embedded orchestrator skill for Claude Code and Codex: install, uninstall [--agent], status
+                     (the same skill ships as the termote-plugins marketplace, scripts/termote-plugins.sh)
 pair [options]       Make a one-time code (5 min) that signs a new device in; --role <view|full> (default view), --name <name>, --expires <12h|7d|2w|never> (default 30d)
 devices              List the paired devices; `devices revoke <id>` signs one out with every device it paired
 signins              List the browsers signed in with the password; `signins revoke <id>|--all` signs them out
@@ -207,8 +221,8 @@ runs; refused with `--no-auth`, and in `container up` with `--lan`),
 `--allow-local-user <name>`/`--remove-local-user <name>` (repeatable; native Linux and Windows),
 `--allow-path <dir>`/`--remove-path <dir>` (repeatable; a Place in Files, refused at or above home,
 `~/.ssh`, `~/.gnupg`, termote's dirs or a git dir; `container up` keeps its own list and mounts it),
-`--allow-herdr-no-auth`, `--allow-hc-no-auth`, `--user <name>` (default `admin`, shared with the container like the
-password), `--fresh`. `update` takes `--version <X.Y.Z>` and `--force`.
+`--allow-herdr-no-auth`, `--allow-hc-no-auth`, `--user <name>` (default `admin`, shared with the container; the
+password is not: each has its own), `--fresh` (a new password for that side only). `update` takes `--version <X.Y.Z>` and `--force`.
 `container up` additionally takes `--workspace <dir>` and `--build`. `url` prints `http://127.0.0.1:<port>` for this machine (never `localhost`, whose `::1` another
 user could hold), and takes `--herdr` (ids from
 the Herdr plugin context) or `--group/--tab/--pane`, `--view`, and `--open`/`--copy`/`--qr`; only
@@ -301,6 +315,7 @@ make test-go          # go test ./... in server/
 make test-hc          # hc backend against a real hc on PATH (a core of its own per test)
 make test-cli         # Test the termote.sh dev shim
 make test-install     # Test install.sh (fake curl)
+make test-termote-plugins # Test the termote-plugins marketplace generator
 make test-entrypoints # Test Docker entrypoints
 make test-git-hooks   # Test the git hooks installer (prepare)
 
@@ -326,6 +341,10 @@ no sign-in, port 7681) and this server with `TERMOTE_E2E_MACHINE_BRIDGE` joining
 `pwa/e2e/chat-view-opencode*.spec.ts` skip unless `TERMOTE_E2E_STATE` names the server's own (throwaway)
 `XDG_STATE_HOME`: they write the service.json of a stand-in OpenCode service there (`pwa/e2e/fake-opencode.ts`,
 127.0.0.1:7689) and refuse a real one's. CI's main E2E job sets it.
+
+`pwa/e2e/orchestrator-asks.spec.ts` skips unless `TERMOTE_E2E_ASKS=1` (with `TMUX_SOCKET` and
+`TERMOTE_E2E_STATE`): it adds questions over the server's local socket, which only a native server (a
+saved config) opens, so CI's `e2e-machines` job runs it against that job's native machine server (7681).
 
 `pwa/e2e/hc.spec.ts` skips unless `TERMOTE_E2E_HC=1` (with `HC_SOCKET`, `HC_SESSION`,
 `TERMOTE_E2E_HC_DIR` and `TERMOTE_PASS`): CI's `e2e-hc` job runs it against hc 0.1.16 (sha256 pinned)

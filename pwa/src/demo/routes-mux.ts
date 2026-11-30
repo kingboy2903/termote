@@ -1,5 +1,6 @@
 import { MUX_API_VERSION } from '../hooks/use-mux-api'
 import { APP_INFO } from '../utils/app-info'
+import { ACME_SUBAGENT, ACME_SUBAGENT_TRANSCRIPT } from './fixtures/agent'
 import { demoHostStats } from './fixtures/system'
 import { DEMO_CAPS, DEMO_HOME } from './fixtures/workspace'
 import { fail, type Handler, json } from './http'
@@ -7,6 +8,7 @@ import { gitStatus } from './repo'
 import { lastAssistantText } from './routes-agent'
 import { plainScreen } from './screens'
 import {
+  type DemoState,
   findPane,
   findTab,
   iso,
@@ -98,8 +100,99 @@ const overview: Handler = ({ state, query }) => {
               },
         })
       }
-  return json({ serverNow: iso(state), panes })
+  return json({ serverNow: iso(state), panes, accounts: demoAccounts(state) })
 }
+
+// The plan limits the demo shows: a Claude account as its status line
+// reports it and a Codex one as its transcript recorded it (made up)
+function demoAccounts(state: DemoState) {
+  const now = state.now()
+  const at = (ms: number) => new Date(now + ms).toISOString()
+  return [
+    {
+      key: 'demo-claude',
+      agent: 'claude',
+      plan: 'max',
+      state: 'ok',
+      source: 'statusline',
+      updatedAt: at(-60_000),
+      windows: [
+        {
+          usedPercent: 17,
+          windowMinutes: 300,
+          kind: 'session',
+          resetsAt: at(3 * 3600_000),
+        },
+        {
+          usedPercent: 42,
+          windowMinutes: 10080,
+          kind: 'weekly',
+          resetsAt: at(4 * 86_400_000),
+        },
+        {
+          usedPercent: 63,
+          windowMinutes: 10080,
+          kind: 'weekly',
+          model: 'Opus',
+          resetsAt: at(4 * 86_400_000),
+        },
+      ],
+    },
+    {
+      key: 'demo-codex',
+      agent: 'codex',
+      plan: 'plus',
+      source: 'transcript',
+      updatedAt: at(-5 * 60_000),
+      windows: [
+        { usedPercent: 12, windowMinutes: 300, resetsAt: at(2 * 3600_000) },
+        { usedPercent: 33, windowMinutes: 10080, resetsAt: at(5 * 86_400_000) },
+      ],
+    },
+  ]
+}
+
+// The demo's plan limits: the status line reports, reading the sign-ins
+// is off and turns on for show, nothing is ever read
+let demoConsent = false
+const planLimits = () =>
+  json({
+    os: 'linux',
+    full: true,
+    consent: {
+      available: true,
+      enabled: demoConsent,
+      pendingDirs: [],
+      dirs: [
+        { key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` },
+        { key: 'demo-codex', agent: 'codex', name: `${DEMO_HOME}/.codex` },
+      ],
+    },
+    places: [
+      {
+        agent: 'claude',
+        where: `${DEMO_HOME}/.claude/.credentials.json`,
+        fields: 'claudeAiOauth.accessToken, expiresAt, subscriptionType',
+      },
+      {
+        agent: 'claude',
+        where: `${DEMO_HOME}/.claude.json`,
+        fields: 'oauthAccount.emailAddress',
+      },
+      {
+        agent: 'codex',
+        where: `${DEMO_HOME}/.codex/auth.json`,
+        fields:
+          'tokens.access_token, tokens.account_id, tokens.id_token (email, plan)',
+      },
+    ],
+    statusline: {
+      available: true,
+      installed: [
+        { key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` },
+      ],
+    },
+  })
 
 // The demo's price table date and token usage: today's 15 minutes and two
 // earlier days', every session of the machine (or of a pane's folder)
@@ -281,7 +374,21 @@ const paneText: Handler = ({ state, params }) => {
   })
 }
 
-const subagents: Handler = () => json({ nodes: [] })
+// Only the acme-api agent has a subagent, done
+const subagents: Handler = ({ params }) =>
+  json({ nodes: params.id === 'w1:p1' ? [ACME_SUBAGENT] : [] })
+
+const subagentTranscript: Handler = ({ params }) =>
+  params.id === 'w1:p1' && params.agentId === ACME_SUBAGENT.id
+    ? json({
+        agent: 'claude',
+        sessionId: 'demo',
+        status: 'unknown',
+        entries: ACME_SUBAGENT_TRANSCRIPT,
+        cursor: 'demo-sub',
+        reset: true,
+      })
+    : fail(404, 'session_not_found', 'no such session')
 
 const worktrees: Handler = ({ state, query }) => {
   const group = state.groups.find((g) => g.id === query.get('groupId'))
@@ -314,6 +421,22 @@ export const MUX_ROUTES: Record<string, Handler> = {
   // No agent proposes settings in the demo (its snapshot never names one)
   'GET /settings/proposal': () =>
     json({ error: 'no settings proposal', code: 'not_found' }, 404),
+  'GET /plan-limits': planLimits,
+  'POST /plan-limits/consent': ({ body }) => {
+    demoConsent = !!(body as { enabled?: boolean } | undefined)?.enabled
+    return planLimits()
+  },
+  'POST /plan-limits/statusline': () =>
+    json({
+      results: [
+        {
+          key: 'demo-claude',
+          name: `${DEMO_HOME}/.claude`,
+          outcome: 'installed',
+        },
+      ],
+    }),
+  'POST /plan-limits/refresh': () => json({ ok: true }),
   'GET /stream-token': () => json({ token: 'demo' }),
   'POST /tabs': createTab,
   'PATCH /tabs/{id}': changeTab,
@@ -337,4 +460,5 @@ export const MUX_ROUTES: Record<string, Handler> = {
   'POST /panes/{id}/scroll': paneWrite,
   'GET /panes/{id}/text': paneText,
   'GET /panes/{id}/agent/subagents': subagents,
+  'GET /panes/{id}/agent/subagents/{agentId}/transcript': subagentTranscript,
 }

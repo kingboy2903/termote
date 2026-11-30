@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import {
@@ -14,7 +15,12 @@ import { terminalShortcut } from '../hooks/use-shortcuts'
 import { type StreamControl, useTermSocket } from '../hooks/use-term-socket'
 import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
-import { readToken, type UiStyle } from '../ui-style'
+import {
+  accentColor,
+  readToken,
+  type UiAccent,
+  type UiStyle,
+} from '../ui-style'
 import { attachAndroidInput } from '../utils/android-input'
 import { backendIsPaneStream } from '../utils/backend'
 import { safeUrl } from '../utils/markdown-safety'
@@ -72,7 +78,7 @@ interface Props {
   paneSeen?: unknown
   copyModeSupported?: boolean
   // The backend scrolls the pane's history (Caps.scroll): the stream only
-  // carries screen renders, so the xterm.js scrollback stays empty.
+  // carries screen renders, so the xterm.js scrollback is turned off.
   serverScroll?: boolean
   // The stream carries the program's own bytes (Caps.altScroll): a program
   // on the alternate screen that asked for mouse reports keeps its history
@@ -90,6 +96,8 @@ interface Props {
   theme?: 'light' | 'dark'
   // Current UI style: a change re-reads the background token.
   uiStyle?: UiStyle
+  // Accent color: other than 'auto', the cursor and the selection take it.
+  uiAccent?: UiAccent
   disableContextMenu?: boolean
   // View-only role: the terminal shows the pane but sends nothing typed.
   readOnly?: boolean
@@ -193,14 +201,39 @@ export const THEMES = {
   },
 }
 
+// Weight of a chosen accent under selected text: selectionForeground keeps
+// 4.5:1 on it over the terminal background of every style
+// (terminal-view.test.tsx).
+const ACCENT_SELECTION_ALPHA = { light: 0.28, dark: 0.32 }
+
 // xterm.js needs a concrete colour, not var(): the background comes from the
 // --tm-term-bg token of the current style and theme, the palette from THEMES.
-// Without the stylesheet (tests) THEMES keeps its own background.
-export function terminalTheme(theme: 'light' | 'dark') {
+// Without the stylesheet (tests) THEMES keeps its own background. An accent
+// color other than 'auto' paints the cursor and the selection; it comes from
+// UI_ACCENTS, not the token, so it needs no stylesheet either.
+export function terminalTheme(
+  theme: 'light' | 'dark',
+  accent: UiAccent = 'auto',
+) {
   const background = readToken('--tm-term-bg')
-  if (!background) return THEMES[theme]
-  return { ...THEMES[theme], background, cursorAccent: background }
+  const base = background
+    ? { ...THEMES[theme], background, cursorAccent: background }
+    : THEMES[theme]
+  const color = accentColor(accent)
+  if (!color) return base
+  const hex = color[theme][0]
+  const [r, g, b] = [1, 3, 5].map((i) =>
+    Number.parseInt(hex.slice(i, i + 2), 16),
+  )
+  return {
+    ...base,
+    cursor: hex,
+    selectionBackground: `rgba(${r}, ${g}, ${b}, ${ACCENT_SELECTION_ALPHA[theme]})`,
+  }
 }
+
+// Lines of history xterm.js keeps when the backend does not scroll the pane.
+const SCROLLBACK = 5000
 
 // Smallest font a server-sized pane is shrunk to; beyond that it scrolls.
 export const MIN_FONT_SIZE = 6
@@ -310,6 +343,7 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
       gpuRenderer = false,
       theme = 'dark',
       uiStyle,
+      uiAccent = 'auto',
       disableContextMenu = true,
       readOnly = false,
       spareToken = false,
@@ -351,6 +385,8 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
     fontFamilyRef.current = fontFamily
     const gpuRendererRef = useRef(gpuRenderer)
     gpuRendererRef.current = gpuRenderer
+    const uiAccentRef = useRef(uiAccent)
+    uiAccentRef.current = uiAccent
     // The WebGL renderer while it is wanted (it may still be loading)
     const webglRef = useRef<WebglHandle | null>(null)
     // herdr (and herdr-core) fixes the pane size and answers terminal
@@ -621,6 +657,10 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
         if (term.options.fontSize !== shown) term.options.fontSize = shown
         return dims?.cols && dims.rows ? dims : null
       },
+      // WebGL draws narrower cells than the DOM renderer that draws until
+      // it loads: measured before, a herdr stream would drive the pane at
+      // fewer columns than the terminal then fits, and resize it twice.
+      sizeReady: () => webglRef.current?.ready,
       drive: () => wantsDrive(),
       onOutput: (data) => {
         const term = termRef.current
@@ -731,9 +771,9 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
       const term = new Terminal({
         fontSize: fontSizeRef.current,
         fontFamily: terminalFontFamily(fontFamilyRef.current),
-        theme: terminalTheme(theme),
+        theme: terminalTheme(theme, uiAccentRef.current),
         cursorBlink: true,
-        scrollback: 5000,
+        scrollback: SCROLLBACK,
         // xterm.js sizes its scrollbar (and FitAddon the room it keeps for
         // it) from this width, 14px when unset; 8px matches the thin
         // scrollbars in index.css. With no decorations the ruler draws nothing.
@@ -742,9 +782,17 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
         // On a Mac, Option+drag selects in a pane that takes the mouse, as
         // Shift+drag does elsewhere.
         macOptionClickForcesSelection: true,
+        // term.unicode, which Unicode11Addon registers its widths through
+        allowProposedApi: true,
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
+      // The widths the programs and the multiplexers use: with the default
+      // Unicode 6 table an emoji such as ✅ takes one cell here and two
+      // there, so the text after it shifts and the cell a screen render
+      // (Herdr) skips as the emoji's right half keeps what it showed before.
+      term.loadAddon(new Unicode11Addon())
+      term.unicode.activeVersion = '11'
       term.open(container)
       termRef.current = term
       fitRef.current = fit
@@ -833,8 +881,8 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: a new style changes the background token
     useEffect(() => {
-      setTerminalTheme(handleRef.current, terminalTheme(theme))
-    }, [theme, uiStyle])
+      setTerminalTheme(handleRef.current, terminalTheme(theme, uiAccent))
+    }, [theme, uiStyle, uiAccent])
 
     useEffect(() => {
       setTerminalFontSize(handleRef.current, fontSize)
@@ -1010,6 +1058,17 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
       })
       return () => sub.dispose()
     }, [])
+
+    // The backend keeps the history when it scrolls it: lines a shrinking
+    // grid pushes out would sit in a scrollback that xterm.js's own wheel
+    // handling scrolls besides the backend, showing a stale screen above
+    // the live one's top rows.
+    useEffect(() => {
+      const term = termRef.current
+      /* v8 ignore next */
+      if (!term) return
+      term.options.scrollback = serverScroll ? 0 : SCROLLBACK
+    }, [serverScroll])
 
     // No cursor or keyboard focus for input that would go nowhere.
     useEffect(() => {

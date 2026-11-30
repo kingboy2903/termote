@@ -172,6 +172,10 @@ export interface MuxSnapshot {
     // An agent's proposal of PWA settings can be read
     // (GET /api/mux/settings/proposal); never through a machine.
     settingsProposals?: boolean
+    // Each repository's worktree setup can be read (/api/mux/worktree-setup*),
+    // and changed from a browser that may give a grant: a full client on a
+    // backend with worktrees.
+    worktreeSetup?: boolean
   }
   groups: MuxGroup[]
   // The server's time when it answered (RFC 3339), for the client's clock
@@ -185,6 +189,9 @@ export interface MuxSnapshot {
   // An agent proposed PWA settings (termote settings propose): each device
   // reads them and the user applies them there
   settingsProposal?: SettingsProposalRef
+  // An agent proposed a repository's worktree setup (termote worktree-setup
+  // propose): full clients only, never through a machine
+  worktreeSetupProposal?: SettingsProposalRef
 }
 
 export interface SettingsProposalRef {
@@ -374,21 +381,125 @@ export interface OverviewUsage {
 }
 
 // One rate limit window of an account: the share used, its length and when
-// it resets (RFC 3339).
+// it resets (RFC 3339). kind (session, weekly, monthly), model (a weekly
+// window of one model) and label (a limit the provider names) come with the
+// plan limits.
 export interface UsageWindow {
   usedPercent: number
   windowMinutes: number
   resetsAt?: string
+  kind?: 'session' | 'weekly' | 'monthly'
+  model?: string
+  label?: string
 }
 
-// A Codex account's rate limits, as its newest token_count row recorded
-// them at updatedAt. key groups the panes using it; it names no path.
+// Where an account's limits came from, and whether they could be read
+export type AccountSource = 'transcript' | 'api' | 'statusline'
+export type AccountState = 'ok' | 'expired' | 'unreadable' | 'unavailable'
+
+// An account's rate limits: a Codex account's as its newest token_count row
+// recorded them, or a Claude or Codex account's plan limits, at updatedAt.
+// key groups the panes using it; it names no path. email: a full client's
+// only.
 export interface OverviewAccount {
   key: string
-  agent: 'codex'
+  agent: 'codex' | 'claude'
   plan?: string
+  email?: string
+  state?: AccountState
+  source?: AccountSource
   windows: UsageWindow[]
-  updatedAt: string
+  updatedAt?: string
+}
+
+// A directory of an agent's logins: the default one, or one a pane's agent
+// runs with (waiting for its own confirm). name: its path, full client only.
+export interface PlanLimitsDir {
+  key: string
+  agent: 'claude' | 'codex'
+  name?: string
+}
+
+// A place a login is read from, for the consent dialog (full client only)
+export interface PlanLimitsPlace {
+  agent: 'claude' | 'codex'
+  where: string
+  fields: string
+}
+
+// GET /api/mux/plan-limits: what is on. full: this client may change it.
+export interface PlanLimitsStatus {
+  os: string
+  full: boolean
+  consent: {
+    available: boolean
+    enabled: boolean
+    pendingDirs: PlanLimitsDir[]
+    dirs: PlanLimitsDir[]
+  }
+  places?: PlanLimitsPlace[]
+  statusline: {
+    available: boolean
+    reason?: 'native_only' | 'unstable_install' | 'unavailable'
+    installed: PlanLimitsDir[]
+    lastAt?: string
+  }
+}
+
+export async function fetchPlanLimits(): Promise<PlanLimitsStatus> {
+  const res = await fetch(`${apiBase()}/plan-limits`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res)
+  return res.json()
+}
+
+// A plan limits write the server refused: its code, for errors.<code>
+export class PlanLimitsError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
+
+async function planLimitsWrite<T>(path: string, body: unknown): Promise<T> {
+  const data = (await write('POST', path, body)) as T & {
+    code?: string
+    error?: string
+  }
+  if (data.code || data.error)
+    throw new PlanLimitsError(data.code ?? 'plan_limits_failed')
+  return data
+}
+
+// Turns reading the logins on or off; dirs confirms waiting directories.
+export function setPlanLimitsConsent(
+  enabled: boolean,
+  dirs: string[] = [],
+): Promise<PlanLimitsStatus> {
+  return planLimitsWrite('/plan-limits/consent', { enabled, dirs })
+}
+
+// One directory's outcome of turning the status line source on or off
+export interface StatuslineResult {
+  key: string
+  name?: string
+  outcome: 'installed' | 'restored' | 'changed' | 'missing' | (string & {})
+}
+
+export async function setPlanLimitsStatusline(
+  enabled: boolean,
+  dirs: string[] = [],
+): Promise<StatuslineResult[]> {
+  const r = await planLimitsWrite<{ results: StatuslineResult[] }>(
+    '/plan-limits/statusline',
+    { enabled, dirs },
+  )
+  return r.results
+}
+
+// Reads every account's limits now; the next overview read shows them.
+export async function refreshPlanLimits(): Promise<void> {
+  await planLimitsWrite('/plan-limits/refresh', {})
 }
 
 // One overview card's data beyond the snapshot. lastTs: when the agent last
@@ -412,6 +523,9 @@ export interface OverviewPane {
   // The signed cursor of the conversation the card sums up, which its Stop
   // names
   cursor?: string
+  // What a working Claude Code pane only waits for ("1 background agent"):
+  // its turn is done, so the card shows no Stop
+  background?: string
 }
 
 // A session's tokens and estimated cost (USD, absent when no model of it
@@ -435,8 +549,17 @@ export interface Overview {
 
 // Every agent's summary, in one read for all the overview's cards; with
 // pane, that pane's alone and without its changes (the header's chip).
-export async function fetchOverview(pane?: string): Promise<Overview> {
-  const q = pane === undefined ? '' : `?pane=${encodeURIComponent(pane)}`
+// limits: this browser shows plan limits, so the server may ask the
+// providers when its kept numbers are due (never sent with plan limits off).
+export async function fetchOverview(
+  pane?: string,
+  limits = false,
+): Promise<Overview> {
+  const params = [
+    ...(pane === undefined ? [] : [`pane=${encodeURIComponent(pane)}`]),
+    ...(limits ? ['limits=1'] : []),
+  ]
+  const q = params.length ? `?${params.join('&')}` : ''
   const res = await fetch(`${apiBase()}/overview${q}`, {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
@@ -692,7 +815,13 @@ async function groupWrite(
   path: string,
   body?: unknown,
   timeoutMs = REQUEST_TIMEOUT_MS,
-): Promise<{ id?: string; alreadyOpen?: boolean }> {
+): Promise<{
+  id?: string
+  alreadyOpen?: boolean
+  // A worktree create's setup run and a remove's teardown run
+  setup?: unknown
+  teardown?: unknown
+}> {
   const res = await fetch(`${apiBase()}${path}`, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -771,6 +900,8 @@ export interface Worktree {
   linked: boolean
   openable: boolean
   groupId?: string
+  // The newest setup run in a linked worktree, its state only
+  setup?: SetupRunRef
 }
 
 export interface WorktreeList {
@@ -811,20 +942,22 @@ async function worktreeWrite(
 
 // Checks out branch in a new worktree of the workspace's repository, made
 // from base ('' for the current HEAD) when it is a new branch, and returns
-// the new workspace's id.
+// the new workspace's id, with the setup run it started when the repository
+// has a worktree setup.
 export async function createWorktree(w: {
   groupId: string
   branch: string
   base: string
   label: string
-}): Promise<string> {
+}): Promise<{ id: string; setup?: SetupRunStart }> {
   const data = await worktreeWrite(
     'POST',
     '/worktrees',
     w,
     WORKTREE_REQUEST_TIMEOUT_MS,
   )
-  return data.id ?? ''
+  const setup = setupRunStart(data.setup)
+  return setup ? { id: data.id ?? '', setup } : { id: data.id ?? '' }
 }
 
 // Opens the existing worktree of branch and returns its workspace's id.
@@ -843,16 +976,409 @@ export async function openWorktree(
 
 // Deletes the worktree workspace groupId shows and closes it. path and
 // branch are what the user confirmed: the server removes nothing else.
+// teardownMs: how much longer the request may take for the repository's
+// teardown, which runs first. Resolves to that teardown's run, when one ran.
 export async function removeWorktree(
   groupId: string,
   w: { force: boolean; path: string; branch: string },
-): Promise<void> {
-  await worktreeWrite(
+  teardownMs = 0,
+): Promise<{ teardown?: SetupRunRef }> {
+  const data = await worktreeWrite(
     'DELETE',
     `/worktrees/${encodeURIComponent(groupId)}`,
-    w,
+    { force: w.force, path: w.path, branch: w.branch },
+    WORKTREE_REQUEST_TIMEOUT_MS + Math.max(0, teardownMs),
+  )
+  const teardown = setupRunRef(data.teardown)
+  return teardown ? { teardown } : {}
+}
+
+// The worktree setup of a repository (/api/mux/worktree-setup*): files
+// copied from the main checkout into a worktree termote makes, symlinks made
+// there, commands run there after it is made and before it is removed.
+// Minutes for the timeouts, as the server keeps them.
+export interface WorktreeSetupConfig {
+  copy: string[]
+  symlink: string[]
+  setup: string[]
+  teardown: string[]
+  setupTimeout: number
+  teardownTimeout: number
+}
+
+// A setup as the server answers it: its timeouts filled in, and when it was
+// saved (sent back as read with a change)
+export interface WorktreeSetupView extends WorktreeSetupConfig {
+  updated: string
+}
+
+// running, then one of the others once it ended. ok with warnings: copied
+// or linked items were refused (each named in the log); failed: a command
+// exited with exit; interrupted: the server stopped during the run.
+export type SetupRunState =
+  | 'running'
+  | 'ok'
+  | 'failed'
+  | 'timeout'
+  | 'stopped'
+  | 'interrupted'
+
+// A run's state as a worktree or a job carries it: never its output
+export interface SetupRunRef {
+  runId: string
+  state: SetupRunState
+  exit?: number
+  warnings?: number
+  started?: string
+  ended?: string
+}
+
+// The run a create or a rerun started
+export interface SetupRunStart {
+  runId: string
+  state: SetupRunState
+  hasCommands: boolean
+  warnings: number
+  timeoutSec?: number
+}
+
+// One run as GET /worktree-setup/runs/{id} answers it
+export interface SetupRun extends SetupRunRef {
+  kind: 'setup' | 'teardown'
+  worktree: string
+  branch: string
+  warnings: number
+  hasCommands: boolean
+  timeoutSec?: number
+}
+
+export interface WorktreeSetupInfo {
+  repoName: string
+  // null: the repository has no setup
+  entry: WorktreeSetupView | null
+  // A newer Termote saved the setups: they can be read, not changed
+  readOnly: boolean
+  // The PATH the setup's commands run with
+  serverPath: string
+  // Herdr's own worktree setup plugin: on, and the repository holds its
+  // config (both would run); null off Herdr
+  herdrPlugin: { enabled: boolean; repoConfig: boolean } | null
+  // This browser may change it: signed in with the password or a full
+  // paired device
+  canGrant: boolean
+  defaults: { setupTimeout: number; teardownTimeout: number }
+}
+
+export type SetupField = keyof WorktreeSetupConfig
+
+// What keeps a setup from being saved: index is the item's, -1 for the
+// field as a whole; reason is the server's words
+export interface SetupProblem {
+  field: SetupField
+  index: number
+  reason: string
+}
+
+export interface WorktreeSetupProposal {
+  id: string
+  repoName: string
+  entry: WorktreeSetupView
+  // The setup it would replace, now; null when there is none
+  current: WorktreeSetupView | null
+  // The setup changed since the agent proposed: applying is refused
+  stale: boolean
+  expiresAt: string
+  canGrant: boolean
+}
+
+const SETUP_RUN_STATES: readonly string[] = [
+  'running',
+  'ok',
+  'failed',
+  'timeout',
+  'stopped',
+  'interrupted',
+]
+const SETUP_FIELDS: readonly string[] = [
+  'copy',
+  'symlink',
+  'setup',
+  'teardown',
+  'setupTimeout',
+  'teardownTimeout',
+]
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []
+const count = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+const text = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v : undefined
+
+// A run's state as sent, or null when it is not one: a machine's server may
+// be another version
+export function setupRunRef(v: unknown): SetupRunRef | null {
+  if (
+    !isRecord(v) ||
+    typeof v.runId !== 'string' ||
+    typeof v.state !== 'string' ||
+    !SETUP_RUN_STATES.includes(v.state)
+  )
+    return null
+  const ref: SetupRunRef = { runId: v.runId, state: v.state as SetupRunState }
+  const exit = count(v.exit)
+  const warnings = count(v.warnings)
+  if (exit !== undefined) ref.exit = exit
+  if (warnings !== undefined) ref.warnings = warnings
+  if (text(v.started)) ref.started = text(v.started)
+  if (text(v.ended)) ref.ended = text(v.ended)
+  return ref
+}
+
+function setupRunStart(v: unknown): SetupRunStart | undefined {
+  const ref = setupRunRef(v)
+  if (!ref || !isRecord(v)) return undefined
+  const start: SetupRunStart = {
+    runId: ref.runId,
+    state: ref.state,
+    hasCommands: v.hasCommands === true,
+    warnings: ref.warnings ?? 0,
+  }
+  const timeout = count(v.timeoutSec)
+  if (timeout !== undefined) start.timeoutSec = timeout
+  return start
+}
+
+// A setup as sent, every list a list of strings; null for none
+export function setupView(v: unknown): WorktreeSetupView | null {
+  if (!isRecord(v)) return null
+  return {
+    copy: strings(v.copy),
+    symlink: strings(v.symlink),
+    setup: strings(v.setup),
+    teardown: strings(v.teardown),
+    setupTimeout: count(v.setupTimeout) ?? 0,
+    teardownTimeout: count(v.teardownTimeout) ?? 0,
+    updated: text(v.updated) ?? '',
+  }
+}
+
+function setupProblems(v: unknown): SetupProblem[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.flatMap((p) =>
+    isRecord(p) &&
+    typeof p.field === 'string' &&
+    SETUP_FIELDS.includes(p.field) &&
+    typeof p.index === 'number'
+      ? [
+          {
+            field: p.field as SetupField,
+            index: p.index,
+            reason: text(p.reason) ?? '',
+          },
+        ]
+      : [],
+  )
+}
+
+const setupPath = (rest = '') => `${apiBase()}/worktree-setup${rest}`
+// The proposals are this server's own, whatever machine is open
+const proposalPath = (rest = '') =>
+  `${LOCAL_API}/worktree-setup/proposal${rest}`
+
+async function setupRequest(
+  url: string,
+  method: string,
+  body: unknown,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!res.ok) throw await requestError(res)
+  const data: unknown = await res.json()
+  return isRecord(data) ? data : {}
+}
+
+// The worktree setup of the workspace's repository, and what this browser
+// may do with it. Throws RequestError (worktree_setup_unavailable, not_git,
+// invalid_group_id, ...).
+export async function getWorktreeSetup(
+  groupId: string,
+): Promise<WorktreeSetupInfo> {
+  const res = await fetch(
+    setupPath(`?groupId=${encodeURIComponent(groupId)}`),
+    { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+  )
+  if (!res.ok) throw await requestError(res, true)
+  const body: unknown = await res.json()
+  const b = isRecord(body) ? body : {}
+  const herdr = isRecord(b.herdrPlugin) ? b.herdrPlugin : null
+  const defaults = isRecord(b.defaults) ? b.defaults : {}
+  return {
+    repoName: text(b.repoName) ?? '',
+    entry: setupView(b.entry),
+    readOnly: b.readOnly === true,
+    serverPath: text(b.serverPath) ?? '',
+    herdrPlugin: herdr
+      ? {
+          enabled: herdr.enabled === true,
+          repoConfig: herdr.repoConfig === true,
+        }
+      : null,
+    canGrant: b.canGrant === true,
+    defaults: {
+      setupTimeout: count(defaults.setupTimeout) ?? 10,
+      teardownTimeout: count(defaults.teardownTimeout) ?? 5,
+    },
+  }
+}
+
+// Saves the repository's setup over the one read (updated: its updated, ''
+// when there was none) and resolves to it as saved (null: it was empty, so
+// removed). Throws RequestError: worktree_setup_conflict with current,
+// invalid_worktree_setup with problems, worktree_setup_pwa_only, ...
+export async function putWorktreeSetup(
+  groupId: string,
+  entry: WorktreeSetupConfig,
+  updated: string,
+): Promise<WorktreeSetupView | null> {
+  const data = await setupRequest(setupPath(), 'PUT', {
+    groupId,
+    entry,
+    updated,
+  })
+  return setupView(data.entry)
+}
+
+// Removes the repository's setup, the one read (updated). Throws
+// RequestError as putWorktreeSetup.
+export async function deleteWorktreeSetup(
+  groupId: string,
+  updated: string,
+): Promise<void> {
+  await setupRequest(setupPath(), 'DELETE', { groupId, updated })
+}
+
+// Names of the files git ignores in the main checkout (q: a part of the
+// name), never their contents; truncated: there were more.
+export async function suggestWorktreeSetup(
+  groupId: string,
+  q: string,
+): Promise<{ files: string[]; truncated: boolean }> {
+  const res = await fetch(
+    setupPath(
+      `/suggest?groupId=${encodeURIComponent(groupId)}&q=${encodeURIComponent(q)}`,
+    ),
+    { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+  )
+  if (!res.ok) throw await requestError(res, true)
+  const body: unknown = await res.json()
+  const b = isRecord(body) ? body : {}
+  return { files: strings(b.files), truncated: b.truncated === true }
+}
+
+// Runs the setup again in a linked worktree, named by its path and branch
+// as the worktree list gave them: copies only what is missing, then the
+// commands. Throws RequestError (setup_running, worktree_setup_none,
+// not_found, changed, busy, worktree_setup_pwa_only).
+export async function rerunWorktreeSetup(w: {
+  groupId: string
+  path: string
+  branch: string
+}): Promise<SetupRunStart> {
+  const data = await setupRequest(
+    setupPath('/rerun'),
+    'POST',
+    { groupId: w.groupId, path: w.path, branch: w.branch },
     WORKTREE_REQUEST_TIMEOUT_MS,
   )
+  const run = setupRunStart(data.setup)
+  if (!run) throw new Error('rerun reply without a run')
+  return run
+}
+
+const runPath = (runId: string) =>
+  setupPath(`/runs/${encodeURIComponent(runId)}`)
+
+// A run's state now. Throws RequestError (not_found).
+export async function getSetupRun(runId: string): Promise<SetupRun> {
+  const res = await fetch(runPath(runId), {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  const body: unknown = await res.json()
+  const ref = setupRunRef(body)
+  if (!ref || !isRecord(body)) throw new Error('not a setup run')
+  const run: SetupRun = {
+    ...ref,
+    kind: body.kind === 'teardown' ? 'teardown' : 'setup',
+    worktree: text(body.worktree) ?? '',
+    branch: text(body.branch) ?? '',
+    warnings: ref.warnings ?? 0,
+    hasCommands: body.hasCommands === true,
+  }
+  const timeout = count(body.timeoutSec)
+  if (timeout !== undefined) run.timeoutSec = timeout
+  return run
+}
+
+// A run's log, as plain text: shown as text, never as HTML.
+export async function getSetupLog(runId: string): Promise<string> {
+  const res = await fetch(`${runPath(runId)}/log`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  return res.text()
+}
+
+// The agent's proposal of a worktree setup, with the setup it would
+// replace; null when there is none.
+export async function getWorktreeSetupProposal(): Promise<WorktreeSetupProposal | null> {
+  const res = await fetch(proposalPath(), {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (res.status === 404) return null
+  if (!res.ok) throw await requestError(res, true)
+  const body: unknown = await res.json()
+  if (!isRecord(body)) return null
+  const entry = setupView(body.entry)
+  if (
+    typeof body.id !== 'string' ||
+    typeof body.expiresAt !== 'string' ||
+    !entry
+  )
+    return null
+  return {
+    id: body.id,
+    repoName: text(body.repoName) ?? '',
+    entry,
+    current: setupView(body.current),
+    stale: body.stale === true,
+    expiresAt: body.expiresAt,
+    canGrant: body.canGrant === true,
+  }
+}
+
+// Saves proposal id as its repository's setup. Throws RequestError
+// (proposal_gone, worktree_setup_conflict when the setup changed since the
+// agent proposed, worktree_setup_pwa_only).
+export async function applyWorktreeSetupProposal(
+  id: string,
+): Promise<WorktreeSetupView | null> {
+  const data = await setupRequest(proposalPath('/apply'), 'POST', { id })
+  return setupView(data.entry)
+}
+
+// Drops proposal id on the server. Throws RequestError (proposal_gone,
+// worktree_setup_pwa_only).
+export async function dismissWorktreeSetupProposal(id: string): Promise<void> {
+  await setupRequest(proposalPath(), 'DELETE', { id })
 }
 
 // Closes one pane of a split tab (herdr); the tab stays with its other panes.
@@ -1085,6 +1611,8 @@ export interface RequestErrorDetails {
   size?: number
   // tasks 409 conflict: the task as another device saved it
   task?: UserTask
+  // jobs 409 job_conflict: the job as it is now (without its live state)
+  job?: Job
   // tasks/run 409 task_running: the run still running, and its tab
   runId?: string
   tabId?: string
@@ -1096,6 +1624,13 @@ export interface RequestErrorDetails {
   char?: string
   // files/content 422 not_editable: why the file cannot be saved
   reason?: string
+  // worktree-setup 409 worktree_setup_conflict: the setup as it is now
+  // (null when there is none now)
+  current?: WorktreeSetupView | null
+  // worktree-setup 400 invalid_worktree_setup: what is wrong
+  problems?: SetupProblem[]
+  // agent/message 409 input_has_draft: the text the terminal's box holds
+  draft?: string
 }
 
 // A refused request: the HTTP status and the server's stable code.
@@ -1111,12 +1646,16 @@ export class RequestError extends Error implements RequestErrorDetails {
   readonly field?: 'name' | 'text' | 'command'
   readonly size?: number
   readonly task?: UserTask
+  readonly job?: Job
   readonly runId?: string
   readonly tabId?: string
   readonly paneId?: string
   readonly line?: number
   readonly char?: string
   readonly reason?: string
+  readonly current?: WorktreeSetupView | null
+  readonly problems?: SetupProblem[]
+  readonly draft?: string
 
   constructor(
     readonly status: number,
@@ -1159,12 +1698,19 @@ async function requestError(
       size: typeof body.size === 'number' ? body.size : undefined,
       field: body.field,
       task: body.task,
+      job: isJob(body.job) ? body.job : undefined,
       runId: body.runId,
       tabId: body.tabId,
       paneId: typeof body.paneId === 'string' ? body.paneId : undefined,
       line: typeof body.line === 'number' ? body.line : undefined,
       char: typeof body.char === 'string' ? body.char : undefined,
       reason: typeof body.reason === 'string' ? body.reason : undefined,
+      current:
+        body.code === 'worktree_setup_conflict'
+          ? setupView(body.current)
+          : undefined,
+      problems: setupProblems(body.problems),
+      draft: typeof body.draft === 'string' ? body.draft : undefined,
     },
   )
 }
@@ -1188,6 +1734,28 @@ export async function fetchTranscript(
     agentPath(paneId, 'transcript') + (qs ? `?${qs}` : ''),
   )
   if (!res.ok) throw await requestError(res)
+  return res.json()
+}
+
+// The conversation of one subagent of the pane's Claude Code session, read
+// like the session's own (cursor forward, before for older entries). Its
+// errors keep their code: session_not_found is a subagent with no file, a
+// 404 without one a server too old to have the route (a machine).
+export async function fetchSubagentTranscript(
+  paneId: string,
+  agentId: string,
+  query: { cursor?: string; before?: string } = {},
+): Promise<TranscriptPage> {
+  const params = new URLSearchParams()
+  if (query.cursor) params.set('cursor', query.cursor)
+  if (query.before) params.set('before', query.before)
+  const qs = params.toString()
+  const res = await fetch(
+    agentPath(paneId, `subagents/${encodeURIComponent(agentId)}/transcript`) +
+      (qs ? `?${qs}` : ''),
+    { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+  )
+  if (!res.ok) throw await requestError(res, true)
   return res.json()
 }
 
@@ -1425,11 +1993,28 @@ export async function sendAgentMessage(
   return { queued: res.status === 202 }
 }
 
+// Submits the draft the terminal's input box holds, as Enter there: the
+// "Send it" of an input_has_draft refusal. draft is the text that refusal
+// showed; the server sends nothing when the box holds anything else
+// (draft_changed), the agent works or a dialog is open (input_not_ready).
+export async function submitAgentDraft(
+  paneId: string,
+  cursor: string,
+  draft: string,
+): Promise<void> {
+  const res = await fetch(agentPath(paneId, 'submit-draft'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cursor, draft }),
+  })
+  if (!res.ok) throw await requestError(res)
+}
+
 // Ends the turn the agent in a pane is running, as Esc in its terminal,
 // only in the session cursor names (the conversation shown) and only while
 // it works with no dialog open. Throws AgentRequestError when the server
-// refuses (agent_not_working, agent_blocked, interrupt_pending,
-// session_changed); it answers once the key is sent, not once the agent
+// refuses (agent_not_working, agent_no_turn, agent_blocked,
+// interrupt_pending, session_changed); it answers once the key is sent, not once the agent
 // stopped.
 export async function interruptAgent(
   paneId: string,
@@ -1565,6 +2150,11 @@ export interface AgentActivity {
 export interface AgentScreenRead {
   prompt: AgentPrompt | null
   activity: AgentActivity | null
+  // The message Claude Code proposes in its empty input box, "" when none
+  suggestion: string
+  // The messages waiting in the agent's queue, oldest first, as its screen
+  // shows them
+  queued: string[]
 }
 
 export async function fetchAgentPrompt(
@@ -1574,7 +2164,15 @@ export async function fetchAgentPrompt(
   if (!res.ok) throw await requestError(res)
   const body = await res.json()
   // A server before the working line sends no activity
-  return { prompt: body.prompt ?? null, activity: body.activity ?? null }
+  return {
+    prompt: body.prompt ?? null,
+    activity: body.activity ?? null,
+    suggestion: typeof body.suggestion === 'string' ? body.suggestion : '',
+    // A server before the queue sends none
+    queued: Array.isArray(body.queued)
+      ? body.queued.filter((q: unknown) => typeof q === 'string')
+      : [],
+  }
 }
 
 // A custom command or skill of the pane's project, its user or an enabled
@@ -3017,4 +3615,589 @@ export async function deleteUserTask(
     `${userTasksPath}/${encodeURIComponent(id)}?${q}`,
     'DELETE',
   )
+}
+
+// The job ledger (/api/mux/jobs*): the work an orchestrator agent handed to
+// the agents in other panes. Shapes match server/job_store.go,
+// server/job_grants.go and server/job_routes.go.
+
+// active: an agent works on it; review: the agent is done, for the user to
+// look at; the last three are finished.
+export const JOB_STATES = [
+  'todo',
+  'active',
+  'review',
+  'done',
+  'failed',
+  'abandoned',
+] as const
+export type JobState = (typeof JOB_STATES)[number]
+
+// What the job's agent does now. gone: the pane no longer runs it;
+// unknown: it could not be read; absent for a job without an agent.
+export type JobLiveStatus =
+  | 'working'
+  | 'blocked'
+  | 'background'
+  | 'idle'
+  | 'gone'
+  | 'unknown'
+
+export interface JobLive {
+  status?: JobLiveStatus
+  paneId?: string
+  ref?: string
+  // A turn ended that the orchestrator has not read
+  unread?: boolean
+  // What a working agent only waits for ("1 background agent")
+  background?: string
+  lastTs?: string
+  // The pane's folder now (full clients only) and its git branch as the
+  // overview last read it
+  dir?: string
+  branch?: string
+  // The job has a worktree and its agent's pane is in another folder now:
+  // its branch and folder are the pane's (full clients only)
+  outsideWorktree?: boolean
+}
+
+// The agent a job was given to, pinned by its process
+export interface JobAgent {
+  key: string
+  paneId: string
+  kind: string
+  groupId?: string
+  ref?: string
+  pid?: number
+  start?: string
+  session?: string
+}
+
+// The git worktree made for the job, as the server's own list named it
+export interface JobWorktree {
+  branch: string
+  base?: string
+  dir: string
+  groupId?: string
+  // The newest setup run in it, its state only
+  setup?: SetupRunRef
+}
+
+// What the last termote agents diff --stat of the job's pane counted
+export interface JobDiff {
+  commits: number
+  files: number
+  head?: string
+  at: string
+}
+
+// One dialog the orchestrator answered under a grant
+export interface GrantUse {
+  at: string
+  command?: string
+  path?: string
+}
+
+export type GrantKind = 'bash' | 'edit' | 'ci'
+
+// The user's leave for the orchestrator to answer one narrow kind of
+// permission dialog of the job's agent: a command that starts with prefix
+// (bash), or a file edit under dir (edit). expires is RFC 3339.
+export interface JobGrant {
+  id: string
+  job?: string
+  agent: JobAgent
+  dir?: string
+  kind: GrantKind
+  prefix?: string
+  created: string
+  expires: string
+  revoked?: string
+  uses?: GrantUse[]
+}
+
+// One pull request of a job, as the server's gh read it last
+export interface JobPR {
+  number: number
+  repo: string
+  state: 'open' | 'merged' | 'closed'
+  draft?: boolean
+  checks?: 'pending' | 'pass' | 'fail' | 'none'
+  // The failed checks' names
+  failing?: string[]
+  failRun?: number
+  head?: string
+  // Checked by the server against the pull request's repo
+  url?: string
+  // Attached by number, not found by the branch
+  pinned?: boolean
+  // Its head is not the job's pushed repo: never sent on its own
+  foreign?: boolean
+}
+
+// The ci_* code of the last failed read
+export type JobCIError =
+  | 'ci_gh_missing'
+  | 'ci_gh_auth'
+  | 'ci_no_repo'
+  | 'ci_failed'
+
+// What the server knows of a job's pull requests (full clients)
+export interface JobCI {
+  repo?: string
+  push?: string
+  branch?: string
+  pins?: number[]
+  prs?: JobPR[]
+  error?: JobCIError
+  notified?: string
+  // The failing set last sent to the agent
+  sent?: string
+}
+
+// What a card shows of the pull requests, worked out by the server for
+// every client. worst: fail, pending, open, draft or merged (all merged or
+// closed)
+export interface JobCISummary {
+  worst?: 'fail' | 'pending' | 'open' | 'draft' | 'merged'
+  count: number
+  allMerged?: boolean
+  numbers?: number[]
+}
+
+// One line of a job's history: created, started, sent, read, answered,
+// delegated, state, agent, note, grant, revoked, pr, ci, ci_sent...
+export interface JobEvent {
+  at: string
+  kind: string
+  text?: string
+}
+
+// A job's priority as stored: normal is absent. JOB_PRIORITIES are the
+// choices a client sends, normal included.
+export type JobPriority = 'high' | 'low'
+export const JOB_PRIORITIES = ['high', 'normal', 'low'] as const
+export type JobPriorityChoice = (typeof JOB_PRIORITIES)[number]
+
+// The job fields a server reads from a client beyond the first ones
+// (jobFields): an older one lacks them, and their editors are hidden.
+export type JobField = 'priority' | 'after' | 'workspace'
+const JOB_FIELDS: readonly string[] = ['priority', 'after', 'workspace']
+
+// A job as the server lists it. A view-only client gets id, title, state,
+// branch, live, updated, priority, after, waitsOn, waitsOnFailed and
+// workspace only. updated is sent back as read with a change or a delete.
+export interface Job {
+  id: string
+  title: string
+  state: JobState
+  updated: string
+  live: JobLive
+  // The worktree's branch (view-only clients)
+  branch?: string
+  prompt?: string
+  note?: string
+  createdBy?: string
+  // The workspace (group id) the job belongs to; workspaceNow: the one it
+  // is in now when the server found it again under another id
+  workspace?: string
+  workspaceNow?: string
+  priority?: JobPriority
+  // The jobs it waits on (ids), as set
+  after?: string[]
+  // Of after, the jobs not done yet, and of those the failed or abandoned
+  // ones (computed by the server). Never called blocked: that is an agent
+  // waiting on a dialog
+  waitsOn?: string[]
+  waitsOnFailed?: string[]
+  // To do and waits on nothing (full clients)
+  ready?: boolean
+  agent?: JobAgent
+  worktree?: JobWorktree
+  readTs?: string
+  readConv?: string
+  reported?: string
+  diff?: JobDiff
+  // The pull requests (full clients only)
+  ci?: JobCI
+  // What the card shows of them (every client)
+  ciSummary?: JobCISummary
+  // When they were last read or tried (full clients)
+  ciChecked?: string
+  grants?: JobGrant[]
+  events?: JobEvent[]
+  created?: string
+  // A cleanup the orchestrator asked for, refused over other tabs of the
+  // worktree's workspace (idle shells) or ignored .env files not the same
+  // in the main checkout: the tabs and the files' names, for the user to
+  // confirm (full clients; kept in the server's memory only)
+  envConfirm?: JobEnvConfirm
+  // The teardown run before the job's worktree was removed, its state only
+  teardown?: SetupRunRef
+  // The worktree's setup run (view-only clients, which get no worktree)
+  setup?: SetupRunRef
+}
+
+export interface JobEnvConfirm {
+  files: string[]
+  // Absent from a server before the tabs' confirm
+  tabs?: JobFinishTab[]
+  at: string
+}
+
+// A tab the cleanup closes besides the job's: key is what the confirm
+// names (the backend's tab key, its id when it has none)
+export interface JobFinishTab {
+  id: string
+  key: string
+  name: string
+}
+
+export interface JobList {
+  jobs: Job[]
+  // A newer Termote saved them, or this device is view-only: nothing can
+  // change them here
+  readOnly: boolean
+  serverNow: string
+  // This browser may give and end grants: signed in with the password or a
+  // full paired device (never without sign-in, nor with Basic auth)
+  canGrant: boolean
+  // The server follows the jobs' pull requests (never in a container)
+  ciAvailable: boolean
+  // The fields beyond the first ones this server takes (none from an older
+  // one)
+  jobFields: JobField[]
+  // How long a finished job not changed is kept (ms), and how many jobs the
+  // ledger holds; null from an older server or over a ledger a newer one
+  // wrote, which is never pruned here
+  finishedKeepMs: number | null
+  jobsMax: number | null
+}
+
+// A count the server sent, when it is one: finite and above zero
+function positive(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null
+}
+
+// A job id as the server makes it (newTemplateID): 16 hex digits. Another
+// machine's jobs come through the proxy as that machine wrote them, and an
+// id goes into the line Copy ID puts on the clipboard and into request
+// paths, so a job with any other id is never taken.
+const JOB_ID = /^[0-9a-f]{16}$/
+
+function isJob(v: unknown): v is Job {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    typeof (v as { id?: unknown }).id === 'string' &&
+    JOB_ID.test((v as { id: string }).id)
+  )
+}
+
+// The job a reply carries; throws when it is not one
+function replyJob(v: unknown): Job {
+  if (!isJob(v)) throw new Error('job reply without a valid job')
+  return v
+}
+
+async function jobRequest(
+  url: string,
+  method: string,
+  body?: unknown,
+): Promise<{ job: Job }> {
+  const reply = await (await templateRequest(url, method, body)).json()
+  return { job: replyJob(reply?.job) }
+}
+
+// Every job, finished ones too. Throws RequestError (jobs_unavailable).
+export async function fetchJobs(): Promise<JobList> {
+  const res = await fetch(`${apiBase()}/jobs?all=1`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  const body = await res.json()
+  return {
+    jobs: Array.isArray(body.jobs) ? body.jobs.filter(isJob) : [],
+    readOnly: body.readOnly === true,
+    serverNow: typeof body.serverNow === 'string' ? body.serverNow : '',
+    canGrant: body.canGrant === true,
+    ciAvailable: body.ciAvailable === true,
+    jobFields: Array.isArray(body.jobFields)
+      ? body.jobFields.filter(
+          (f: unknown): f is JobField =>
+            typeof f === 'string' && JOB_FIELDS.includes(f),
+        )
+      : [],
+    finishedKeepMs:
+      positive(body.finishedKeepSeconds) === null
+        ? null
+        : body.finishedKeepSeconds * 1000,
+    jobsMax: positive(body.jobsMax),
+  }
+}
+
+// What a job's priority, dependencies and workspace are set to: priority
+// normal clears it, after replaces the whole list (20 at most), workspace
+// '' clears it.
+export interface JobOrderChange {
+  priority?: JobPriorityChoice
+  after?: string[]
+  workspace?: string
+}
+
+// Adds a todo job, for the orchestrator to take up (termote agents start
+// --job). Throws RequestError (job_invalid, too_many_jobs, newer_format,
+// busy, job_cycle, job_after_missing, job_workspace_unknown).
+export async function createJob(
+  j: {
+    title: string
+    prompt?: string
+    note?: string
+  } & JobOrderChange,
+): Promise<Job> {
+  return (await jobRequest(`${apiBase()}/jobs`, 'POST', j)).job
+}
+
+// Changes the job as it was when updated was read. pane: the pane whose
+// agent takes it over (job_no_agent when none runs there), which ends every
+// grant of the job. Throws RequestError: job_conflict carries the job as it
+// is now, job_not_found when it was removed, job_workspace_bound for a
+// job with an agent or a worktree given another workspace.
+export async function updateJob(
+  id: string,
+  change: JobOrderChange & {
+    title?: string
+    prompt?: string
+    note?: string
+    state?: JobState
+    pane?: string
+    // Pull requests attached and detached by number
+    addPrs?: number[]
+    removePrs?: number[]
+    updated: string
+  },
+): Promise<Job> {
+  return (
+    await jobRequest(
+      `${apiBase()}/jobs/${encodeURIComponent(id)}`,
+      'PATCH',
+      change,
+    )
+  ).job
+}
+
+// Removes the job as it was when updated was read (job_conflict otherwise).
+export async function deleteJob(id: string, updated: string): Promise<void> {
+  const q = new URLSearchParams({ updated })
+  await templateRequest(
+    `${apiBase()}/jobs/${encodeURIComponent(id)}?${q}`,
+    'DELETE',
+  )
+}
+
+// Gives the job's running agent leave to have one kind of dialog answered
+// for it, for minutes (1 to 1440, a day when absent). Throws RequestError
+// (grant_invalid, job_invalid, grant_pwa_only).
+export async function createGrant(
+  id: string,
+  g: { kind: GrantKind; prefix?: string; minutes?: number },
+): Promise<Job> {
+  return (
+    await jobRequest(
+      `${apiBase()}/jobs/${encodeURIComponent(id)}/grants`,
+      'POST',
+      g,
+    )
+  ).job
+}
+
+// Reads the job's pull requests again (refresh), answered once that read
+// ended, its ci_* error on the job; or sends their failed checks to the
+// job's agent (send), queued when the agent was working. Throws
+// RequestError (ci_nothing_failed, job_no_agent, ci_unavailable, ci_busy,
+// input_has_draft...).
+export async function jobCI(
+  id: string,
+  action: 'refresh' | 'send',
+): Promise<{ job: Job; queued: boolean }> {
+  const res = await fetch(`${apiBase()}/jobs/${encodeURIComponent(id)}/ci`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+    // A send waits for the pane and pastes, as a message does (no limit
+    // here: the server's own bounds it); a refresh's read is bounded
+    signal:
+      action === 'refresh'
+        ? AbortSignal.timeout(CI_REQUEST_TIMEOUT_MS)
+        : undefined,
+  })
+  if (!res.ok) throw await requestError(res)
+  const body = await res.json()
+  return { job: replyJob(body.job), queued: body.queued === true }
+}
+
+// A refresh runs several gh calls on the server (90 s at most there)
+export const CI_REQUEST_TIMEOUT_MS = 100_000
+
+// Ends a grant at once. Throws RequestError (grant_not_found,
+// grant_pwa_only).
+export async function revokeGrant(id: string, grantId: string): Promise<Job> {
+  return (
+    await jobRequest(
+      `${apiBase()}/jobs/${encodeURIComponent(id)}/grants/${encodeURIComponent(grantId)}`,
+      'DELETE',
+    )
+  ).job
+}
+
+// The user's yes to the cleanup the orchestrator asked for, the job's
+// ignored .env files named in files deleted and the tabs whose keys are in
+// tabs closed with its worktree (both as envConfirm listed them). Answered once the cleanup ran, which waits on the
+// agent's pane and the worktree (about 100 s at most on the server), after
+// the repository's teardown: teardownMs is how much longer that may take.
+// Throws RequestError (finish_env_changed, finish_env_none,
+// finish_env_pwa_only, finish_worktree_env when another file appeared,
+// job_conflict, and any refusal of the cleanup itself).
+export async function confirmFinishEnv(
+  id: string,
+  updated: string,
+  files: string[],
+  tabs: string[] = [],
+  teardownMs = 0,
+): Promise<{ job: Job; worktreeRemoved: boolean }> {
+  const res = await fetch(
+    `${apiBase()}/jobs/${encodeURIComponent(id)}/finish/env`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updated, files, tabs }),
+      signal: AbortSignal.timeout(
+        FINISH_REQUEST_TIMEOUT_MS + Math.max(0, teardownMs),
+      ),
+    },
+  )
+  if (!res.ok) throw await requestError(res)
+  const body = await res.json()
+  return {
+    job: replyJob(body.job),
+    worktreeRemoved: body.worktreeRemoved === true,
+  }
+}
+
+// Above the server's worst case for a cleanup
+export const FINISH_REQUEST_TIMEOUT_MS = 120_000
+
+// Drops the cleanup waiting for the user's yes. Throws RequestError
+// (finish_env_pwa_only).
+export async function dismissFinishEnv(id: string): Promise<Job> {
+  return (
+    await jobRequest(
+      `${apiBase()}/jobs/${encodeURIComponent(id)}/finish/env`,
+      'DELETE',
+    )
+  ).job
+}
+
+// Whether the orchestrator that asked still runs in its pane (open asks)
+export interface AskLive {
+  status: 'running' | 'gone'
+  paneId?: string
+  ref?: string
+}
+
+// A question an orchestrator agent asked the user (termote agents ask). A
+// view-only client gets id, state, job and created only. updated is sent
+// back as read with an answer or a dismissal. dismissed: the user chose in
+// the PWA not to answer it.
+export interface Ask {
+  id: string
+  state: 'open' | 'answered' | 'dismissed'
+  created: string
+  // The job it is about, by id, and that job's title
+  job?: string
+  jobTitle?: string
+  text?: string
+  choices?: string[]
+  createdBy?: string
+  agent?: JobAgent
+  answer?: string
+  // The choice answered, 1-based
+  choice?: number
+  answeredBy?: 'pwa' | 'agent'
+  reported?: boolean
+  updated?: string
+  live?: AskLive
+}
+
+export interface AskList {
+  asks: Ask[]
+  // View-only: the open asks' ids, no content, no answer
+  readOnly: boolean
+}
+
+// Every ask the server keeps, answered ones too. Throws RequestError
+// (jobs_unavailable; 404 from a server without asks).
+// Only the open asks: the PWA shows no other, and an older server that
+// answers every ask has them filtered where they are shown
+export async function fetchAsks(): Promise<AskList> {
+  const res = await fetch(`${apiBase()}/asks?state=open`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  const body = await res.json()
+  return {
+    asks: Array.isArray(body.asks) ? body.asks : [],
+    readOnly: body.readOnly === true,
+  }
+}
+
+// Answers the ask as it was when updated was read, with a choice (1-based)
+// or with text, typed into the orchestrator's input box; queued when it was
+// working. recorded: the answer was saved too. Throws RequestError
+// (ask_conflict, ask_closed, ask_busy, ask_no_agent, input_has_draft...).
+export async function answerAsk(
+  id: string,
+  answer: { updated: string } & (
+    | { choice: number; text?: never }
+    | { text: string; choice?: never }
+  ),
+): Promise<{ ask: Ask; queued: boolean; recorded: boolean }> {
+  const res = await fetch(
+    `${apiBase()}/asks/${encodeURIComponent(id)}/answer`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(answer),
+      // It waits for the pane and pastes, as a message does: the server's
+      // own budget bounds it
+    },
+  )
+  if (!res.ok) throw await requestError(res)
+  const body = await res.json()
+  return {
+    ask: body.ask,
+    queued: body.queued === true,
+    recorded: body.recorded === true,
+  }
+}
+
+// Dismisses the ask as it was when updated was read: nothing is typed into
+// the orchestrator's input box, wait --mine tells it. Throws RequestError
+// (ask_conflict, ask_closed, ask_busy...).
+export async function dismissAsk(
+  id: string,
+  updated: string,
+): Promise<{ ask: Ask }> {
+  const res = await fetch(
+    `${apiBase()}/asks/${encodeURIComponent(id)}/dismiss`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updated }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    },
+  )
+  if (!res.ok) throw await requestError(res)
+  const body = await res.json()
+  return { ask: body.ask }
 }

@@ -1,11 +1,26 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { type LanguageSetting, resolveLanguage } from '../i18n'
 import type { MessageKey } from '../i18n/messages/en'
-import { DEFAULT_UI_STYLE, resolveUiStyle, type UiStyle } from '../ui-style'
+import {
+  DEFAULT_UI_ACCENT,
+  DEFAULT_UI_STYLE,
+  resolveUiAccent,
+  resolveUiStyle,
+  type UiAccent,
+  type UiStyle,
+} from '../ui-style'
 import {
   DEFAULT_STUCK_MINUTES,
   resolveStuckMinutes,
 } from '../utils/agent-stuck'
+import {
+  DEFAULT_PLAN_LIMITS_MODE,
+  DEFAULT_PLAN_LIMITS_WINDOW,
+  type PlanLimitsMode,
+  type PlanLimitsWindow,
+  resolvePlanLimitsMode,
+  resolvePlanLimitsWindow,
+} from '../utils/plan-limits'
 import { hiddenChars } from '../utils/prompt-templates'
 import {
   DEFAULT_SIDEBAR_FILTER,
@@ -219,8 +234,10 @@ export interface Settings {
   // Desktop: a group's tabs show by name, whatever their order on the server
   tabGroupsSort: boolean
   toolbarPosition: ToolbarPosition // desktop: the controls in the header or on a right bar
+  showKeyToolbar: boolean // desktop: the key toolbar under the terminal
   terminalFont: string // font installed on this device, tried before the defaults
   uiStyle: UiStyle // visual style of the app chrome (tokens in index.css)
+  uiAccent: UiAccent // accent color on every style; 'auto' keeps the style's own
   // herdr: size the pane to this device while it shows it (Caps.driveSize)
   driveTerminalSize: boolean
   // herdr, desktop: a split tab's panes side by side, as the desktop has them
@@ -229,9 +246,11 @@ export interface Settings {
   sidebarLayout: SidebarLayout // desktop sidebar: tabs under each workspace, or one line each
   sortBlockedFirst: boolean // sessions waiting on the user first in each group
   markdownPreview: boolean // Files: Markdown rendered (else its source)
+  markdownOutline: boolean // Files/Changes: rendered Markdown's headings beside it, where there is room
   markdownEditLayout: MarkdownEditLayout // Files: Markdown being edited (above)
   tablePreview: boolean // Files: CSV/TSV shown as a table (else its source)
   svgPreview: boolean // Files/Changes: an SVG shown as an image (else as text)
+  drawingPreview: boolean // Files: an Excalidraw file shown as its drawing (else its source)
   sidePanelWidth: number // desktop Files/Changes panel, in px
   sidebarWidth: number // desktop sidebar, expanded, in px
   findIncludeIgnored: boolean // Files search: a repo's ignored files too
@@ -241,15 +260,19 @@ export interface Settings {
   searchRegex: boolean // Files content search: a regular expression
   notifyAgents: boolean // notify when an agent is blocked or ends a turn
   appBadge: boolean // the installed app's icon counts the agents waiting on you
+  pageTitle: boolean // the page's title names the open tab and marks an agent waiting
   stuckMinutes: number // overview: a working agent quiet this long may be stuck
   showUsageChip: boolean // header: the open pane's agent's context and limits
   showCost: boolean // overview, history: the estimated cost beside tokens
+  planLimitsMode: PlanLimitsMode // every limit shown: used, left, or none
+  planLimitsWindow: PlanLimitsWindow // the sidebar's chip: weekly or session
   showHostChip: boolean // header: CPU, memory and battery of termote's machine
   editorFontSize: number // desktop editor (CodeMirror): px, EDITOR_FONT_SIZES
   editorTabSize: EditorTabSize // desktop editor: columns of a tab, one indent
   editorWrap: boolean // Files/Changes on desktop: lines wrapped by default
   editorVim: boolean // desktop editor: Vim key bindings
   taskHistoryLines: number // Tasks: lines read for Send to agent (above)
+  showTasksView: boolean // the Tasks view in the switcher, palette and welcome
 }
 
 export const DEFAULTS: Settings = {
@@ -270,17 +293,21 @@ export const DEFAULTS: Settings = {
   tabGroupsLayout: DEFAULT_TAB_GROUPS_LAYOUT,
   tabGroupsSort: false,
   toolbarPosition: DEFAULT_TOOLBAR_POSITION,
+  showKeyToolbar: true,
   terminalFont: '',
   uiStyle: DEFAULT_UI_STYLE,
+  uiAccent: DEFAULT_UI_ACCENT,
   driveTerminalSize: false,
   herdrLayoutView: true,
   sidebarFilter: DEFAULT_SIDEBAR_FILTER,
   sidebarLayout: DEFAULT_SIDEBAR_LAYOUT,
   sortBlockedFirst: false,
   markdownPreview: true,
+  markdownOutline: true,
   markdownEditLayout: 'split',
   tablePreview: true,
   svgPreview: false,
+  drawingPreview: true,
   sidePanelWidth: SIDE_PANEL_DEFAULT,
   sidebarWidth: SIDEBAR_DEFAULT,
   findIncludeIgnored: false,
@@ -290,15 +317,19 @@ export const DEFAULTS: Settings = {
   searchRegex: false,
   notifyAgents: false,
   appBadge: true,
+  pageTitle: true,
   stuckMinutes: DEFAULT_STUCK_MINUTES,
   showUsageChip: true,
   showCost: true,
+  planLimitsMode: DEFAULT_PLAN_LIMITS_MODE,
+  planLimitsWindow: DEFAULT_PLAN_LIMITS_WINDOW,
   showHostChip: true,
   editorFontSize: 13,
   editorTabSize: 4,
   editorWrap: false,
   editorVim: false,
   taskHistoryLines: TASK_HISTORY_LINES_DEFAULT,
+  showTasksView: true,
 }
 
 // Settings of this device alone: never proposed by an agent nor carried by
@@ -346,17 +377,21 @@ export const SETTING_RESOLVERS: {
   tabGroupsLayout: resolveTabGroupsLayout,
   tabGroupsSort: (v) => resolveBoolean('tabGroupsSort', v),
   toolbarPosition: resolveToolbarPosition,
+  showKeyToolbar: (v) => resolveBoolean('showKeyToolbar', v),
   terminalFont: resolveTerminalFont,
   uiStyle: resolveUiStyle,
+  uiAccent: resolveUiAccent,
   driveTerminalSize: (v) => resolveBoolean('driveTerminalSize', v),
   herdrLayoutView: (v) => resolveBoolean('herdrLayoutView', v),
   sidebarFilter: resolveSidebarFilter,
   sidebarLayout: resolveSidebarLayout,
   sortBlockedFirst: (v) => resolveBoolean('sortBlockedFirst', v),
   markdownPreview: (v) => resolveBoolean('markdownPreview', v),
+  markdownOutline: (v) => resolveBoolean('markdownOutline', v),
   markdownEditLayout: resolveMarkdownEditLayout,
   tablePreview: (v) => resolveBoolean('tablePreview', v),
   svgPreview: (v) => resolveBoolean('svgPreview', v),
+  drawingPreview: (v) => resolveBoolean('drawingPreview', v),
   sidePanelWidth: resolveSidePanelWidth,
   sidebarWidth: resolveSidebarWidth,
   findIncludeIgnored: (v) => resolveBoolean('findIncludeIgnored', v),
@@ -366,15 +401,19 @@ export const SETTING_RESOLVERS: {
   searchRegex: (v) => resolveBoolean('searchRegex', v),
   notifyAgents: (v) => resolveBoolean('notifyAgents', v),
   appBadge: (v) => resolveBoolean('appBadge', v),
+  pageTitle: (v) => resolveBoolean('pageTitle', v),
   stuckMinutes: resolveStuckMinutes,
   showUsageChip: (v) => resolveBoolean('showUsageChip', v),
   showCost: (v) => resolveBoolean('showCost', v),
+  planLimitsMode: resolvePlanLimitsMode,
+  planLimitsWindow: resolvePlanLimitsWindow,
   showHostChip: (v) => resolveBoolean('showHostChip', v),
   editorFontSize: resolveEditorFontSize,
   editorTabSize: resolveEditorTabSize,
   editorWrap: (v) => resolveBoolean('editorWrap', v),
   editorVim: (v) => resolveBoolean('editorVim', v),
   taskHistoryLines: resolveTaskHistoryLines,
+  showTasksView: (v) => resolveBoolean('showTasksView', v),
 }
 
 // Listeners for useSyncExternalStore

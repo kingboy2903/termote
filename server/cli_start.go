@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ import (
 
 // startOptions are the flags of start after merging the saved config.
 type startOptions struct {
+	// container: the options of container up, whose password is its own.
+	container   bool
 	lan         bool
 	noAuth      bool
 	fresh       bool
@@ -307,6 +310,30 @@ func (c *cli) shellHcEnv(saved hcEnv) hcEnv {
 	return saved
 }
 
+// savedAgentDir is the Claude config dir (claude) or CODEX_HOME saved by
+// an earlier start: a start from a shell without the variable (an agent's,
+// a service's) keeps it rather than moving the directory read by default.
+func savedAgentDir(saved *savedConfig, claude bool) string {
+	switch {
+	case saved == nil:
+		return ""
+	case claude:
+		return saved.ClaudeConfigDir
+	}
+	return saved.CodexHome
+}
+
+// shellAgentDir is an agent directory variable of the shell running start
+// (CLAUDE_CONFIG_DIR, CODEX_HOME), for plan limits: "" when unset, relative,
+// or holding what the config cannot save.
+func (c *cli) shellAgentDir(key string) string {
+	v := c.getenv(key)
+	if v == "" || !filepath.IsAbs(v) || strings.ContainsAny(v, "\"\n\r") {
+		return ""
+	}
+	return filepath.Clean(v)
+}
+
 // preflight checks that the backend's command is installed.
 func (c *cli) preflight(mux string) error {
 	switch mux {
@@ -373,7 +400,7 @@ func (c *cli) cmdStart(args []string) error {
 	if err := c.startAllowPaths(o, saved); err != nil {
 		return err
 	}
-	pass, reused, err := c.setupAuth(o, saved)
+	pass, reused, err := c.setupAuth(o, nativeAuth(saved))
 	if err != nil {
 		return err
 	}
@@ -454,11 +481,18 @@ func (c *cli) cmdStart(args []string) error {
 		HcAllowNoAuth:     o.hcNoAuth,
 		HcBin:             o.hcBin,
 		HcEnv:             o.hcEnv,
+		ClaudeConfigDir:   cmp.Or(c.shellAgentDir("CLAUDE_CONFIG_DIR"), savedAgentDir(saved, true)),
+		CodexHome:         cmp.Or(c.shellAgentDir("CODEX_HOME"), savedAgentDir(saved, false)),
 		User:              o.user,
-		Password:          c.keptPassword(pass, saved),
+		Password:          keptPassword(pass, nativeAuth(saved).pass),
 		Container:         c.savedContainer(saved),
 	}); err != nil {
 		return fmt.Errorf("save config: %w", err)
+	}
+	if o.fresh {
+		// A new password takes back the consent to read the agents'
+		// logins: whoever had the old one gave it.
+		c.revokePlanLimits()
 	}
 	if pass != "" && !reused {
 		c.pruneDevices(o.user, pass)
@@ -521,31 +555,91 @@ func (c *cli) registerService() (supervisor, error) {
 	return sup, nil
 }
 
+// authSide is the saved password of one server, the native one or the
+// container, as setupAuth reads it. Each has its own: code running in the
+// container could sign in to the native server with the native password.
+type authSide struct {
+	container  bool
+	pass       string
+	unreadable bool
+	// other is the other server's saved password, which this one never
+	// takes.
+	other string
+}
+
+// nativeAuth is the native server's side of saved.
+func nativeAuth(saved *savedConfig) authSide {
+	if saved == nil {
+		return authSide{}
+	}
+	a := authSide{pass: saved.Password, unreadable: saved.PasswordUnreadable}
+	if saved.Container != nil {
+		a.other = saved.Container.Password
+	}
+	return a
+}
+
+// containerAuth is the container's side of saved.
+func containerAuth(saved *savedConfig) authSide {
+	a := authSide{container: true}
+	if saved == nil {
+		return a
+	}
+	a.other = saved.Password
+	if cc := saved.Container; cc != nil {
+		a.pass, a.unreadable = cc.Password, cc.PasswordUnreadable
+	}
+	return a
+}
+
+// freshCommand is the command that sets a new password on the container or
+// the native server.
+func freshCommand(container bool) string {
+	if container {
+		return "termote container up --fresh"
+	}
+	return "termote start --fresh"
+}
+
 // setupAuth returns the password to run with; empty means auth is off.
-func (c *cli) setupAuth(o startOptions, saved *savedConfig) (pass string, reused bool, err error) {
+func (c *cli) setupAuth(o startOptions, side authSide) (pass string, reused bool, err error) {
 	if o.noAuth {
 		return "", false, nil
 	}
-	if !o.fresh && saved != nil {
+	whose, fresh := "", freshCommand(side.container)
+	if side.container {
+		whose = "container "
+	}
+	if !o.fresh {
 		switch {
-		case saved.Password != "":
-			return saved.Password, true, nil
-		case saved.PasswordUnreadable:
-			c.warnf("Saved password cannot be decrypted (%s missing or changed); setting a new one", c.secretFile())
+		case side.pass != "":
+			return side.pass, true, nil
+		case side.unreadable:
+			c.warnf("Saved %spassword cannot be decrypted (%s missing or changed); setting a new one", whose, c.secretFile())
 		}
 	}
 	if c.interactive {
-		fmt.Fprint(c.out, "Enter password for admin (Enter = auto-generate): ")
+		fmt.Fprintf(c.out, "Enter the %spassword for admin (Enter = auto-generate): ", whose)
 		p, err := c.readPassword()
-		if err == nil && p != "" {
+		switch {
+		case err != nil || p == "":
+		case side.other != "" && p == side.other:
+			// One password for both would let code in the container sign
+			// in to the native server.
+			c.warnf("That is the other server's password (native and container each have their own); using a generated one (set another with: %s)", fresh)
+		default:
 			return p, false, nil
 		}
 	}
-	p, err := generatePassword()
-	if err != nil {
-		return "", false, err
+	for {
+		p, err := generatePassword()
+		if err != nil {
+			return "", false, err
+		}
+		if p != side.other {
+			return p, false, nil
+		}
 	}
-	return p, false, nil
 }
 
 // serverHealth is /api/mux/health.
@@ -920,7 +1014,7 @@ func (c *cli) cmdRestart(args []string) error {
 	if err := sup.Start(); err != nil {
 		return err
 	}
-	if err := c.waitForServer(port, saved.authUser(), saved.Password, c.version, serverStartWait, c.detachedExited); err != nil {
+	if err := c.waitForServer(port, saved.authUser(), saved.passwordFor(port), c.version, serverStartWait, c.detachedExited); err != nil {
 		return fmt.Errorf("%v; last log lines:\n%s", err, tailFile(c.serverLog(), 15))
 	}
 	c.infof("Termote restarted (%s)", sup.Name())
@@ -952,10 +1046,8 @@ func (c *cli) cmdStatus(args []string) error {
 	if port == 0 {
 		port = c.savedPort(saved)
 	}
-	pass := ""
-	if saved != nil {
-		pass = saved.Password
-	}
+	// The container's password on its port, never the native one there.
+	pass := saved.passwordFor(port)
 	c.heading("Termote Status")
 	h, code, via := c.fetchHealthVia(port, saved.authUser(), pass)
 	running := code == http.StatusOK
@@ -1023,12 +1115,14 @@ func (c *cli) cmdStatus(args []string) error {
 }
 
 // cmdUninstall removes the service, Termote's Tailscale mapping, the
-// `termote` command, the installed versions and the uploaded images (a
-// cache). The config (and its saved password), the logs and the files the
-// Files view deleted (its trash) stay, so a reinstall keeps the password,
-// the container still shares it and nothing deleted is lost; --purge
-// removes them too. On Windows what this running binary locks goes once it
-// exits.
+// `termote` command, the installed versions, the uploaded images and the
+// agents start prompts (caches) and the orchestrator skill it wrote. The
+// config (and its saved password), the logs and the files the Files view
+// deleted (its trash) stay, so a reinstall keeps the password, the
+// container still shares it and nothing deleted is lost; --purge removes
+// them too. The worktrees agents started hold the user's code: never
+// removed, only named. On Windows what this running binary locks goes once
+// it exits.
 func (c *cli) cmdUninstall(args []string) error {
 	var purge bool
 	fs := c.newFlagSet("uninstall")
@@ -1060,6 +1154,12 @@ func (c *cli) cmdUninstall(args []string) error {
 		c.cmdUnlink()
 	}
 	left := c.removeUploads()
+	left = append(left, c.removeStartPrompts()...)
+	if !otherInstall {
+		c.removeInstalledSkills()
+		c.restoreStatuslines()
+		c.revokePlanLimits()
+	}
 	if purge && !otherInstall {
 		// Before the install: on Windows the state dir sits in the install
 		// root, which can then go as a whole.
@@ -1076,6 +1176,9 @@ func (c *cli) cmdUninstall(args []string) error {
 		c.infof("Remove the binary with: brew uninstall termote")
 	}
 	c.removeLater(left)
+	if dir := c.worktreesDir(); isDir(dir) {
+		c.infof("Kept the worktrees agents started in %s: they hold your code; remove each with git worktree remove", dir)
+	}
 	switch {
 	case purge && otherInstall:
 		c.infof("Kept the config in %s and the logs in %s: the install in %s still uses them", c.configDir(), c.stateDir(), c.dataDir())
@@ -1202,7 +1305,7 @@ func (c *cli) showAccessInfo(o startOptions, pass string, reused bool) {
 	}
 	// The username is no secret, so it is shown even when the password is not.
 	if reused {
-		c.infof("Username: %s, with the saved password (show it with: termote show-password; new one: termote start --fresh)", o.user)
+		c.infof("Username: %s, with the saved password (show it with: termote show-password; new one: %s)", o.user, freshCommand(o.container))
 		return
 	}
 	// A new password is printed only to a terminal: a Herdr plugin action's

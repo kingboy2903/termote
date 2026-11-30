@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,12 +148,35 @@ type agentFailure struct {
 	prompt *AgentPrompt
 	limit  int      // bytes, for text_too_long
 	images []string // upload ids that resolve to no image, for invalid_request
+	// reason: why a delegated answer was refused (delegation_out_of_scope)
+	reason string
+	// draft: the text the box already holds (input_has_draft), as the
+	// screen shows it, cut to draftPreviewMax runes
+	draft string
+	// keySent: the key that answers the dialog was sent, but the dialog
+	// did not close in time (answer_not_confirmed): the answer may still
+	// take effect.
+	keySent bool
 }
 
 func (f *agentFailure) Error() string { return f.msg }
 
 func fail(status int, code, msg string) *agentFailure {
 	return &agentFailure{status: status, code: code, msg: msg}
+}
+
+// draftPreviewMax bounds the draft an input_has_draft refusal shows, in runes
+const draftPreviewMax = 200
+
+// draftPreview is the box's draft as a refusal shows it: trimmed, and cut to
+// draftPreviewMax runes with an ellipsis. The user typed it into a pane the
+// client may already write to and read.
+func draftPreview(draft string) string {
+	d := []rune(strings.TrimSpace(draft))
+	if len(d) <= draftPreviewMax {
+		return string(d)
+	}
+	return strings.TrimSpace(string(d[:draftPreviewMax])) + "…"
 }
 
 var (
@@ -344,6 +369,15 @@ func (in *agentInput) consumePrompt(pane, id string, accept func(*promptRecord) 
 	return r, nil
 }
 
+// promptIs reports whether id is the live promptId of pane for the dialog
+// whose signature is sig, shown by the same agent as s.
+func (in *agentInput) promptIs(pane, id, sig string, s AgentSession) bool {
+	in.promptsMu.Lock()
+	defer in.promptsMu.Unlock()
+	r, ok := in.prompts[id]
+	return ok && r.pane == pane && time.Now().Before(r.expires) && r.sig == sig && sameAgent(r.session, s)
+}
+
 // restorePrompt makes a consumed promptId usable again: an answer the agent
 // refused without taking it (an OpenCode form it found invalid), so the
 // card keeps its id and what the user typed.
@@ -372,6 +406,7 @@ func sameAgent(a, b AgentSession) bool {
 func (a *agentAPI) registerInputRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/mux/panes/{id}/agent/message", a.handleMessage)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/interrupt", a.handleInterrupt)
+	mux.HandleFunc("/api/mux/panes/{id}/agent/submit-draft", a.handleSubmitDraft)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/prompt", a.handlePrompt)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/answer", a.handleAnswer)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/start", a.handleStart)
@@ -475,6 +510,15 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 		a.writeFailure(w, fail(http.StatusBadRequest, "invalid_request", "invalid image positions"))
 		return
 	}
+	cli := cliRequest(r)
+	// What reaches the input box first is parts[0]: a "!" there makes the
+	// agent run the rest as a shell command, past every permission dialog
+	// and grant. The CLI (an orchestrator agent, maybe steered by what it
+	// read) never sends one; the PWA's user still can.
+	if cli && shellEscape(parts) {
+		a.writeFailure(w, errShellFromCLI)
+		return
+	}
 	text := strings.Join(parts, "")
 	if len(text) > agentMaxText {
 		a.writeFailure(w, errTextTooLong)
@@ -527,7 +571,15 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 	// away, or the text stays stranded in the input box.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), budget)
 	defer cancel()
-	switch err := a.sendMessage(ctx, wr, paneID, c.Session, parts, paths, body.ReplaceDraft); {
+	err = a.sendMessage(ctx, wr, paneID, c.Session, parts, paths, body.ReplaceDraft)
+	if cli {
+		// Every message the CLI sends, as every answer: its hash and size,
+		// never its text, and who sent it.
+		sum := sha256.Sum256([]byte(text))
+		auditf("agent_message", "pane", paneID, "text_sha256", hex.EncodeToString(sum[:]), "chars", len(text),
+			"images", len(paths), "sent", err == nil || errors.Is(err, errQueued), "by", cliAuditBy(r), "peer_pid", localPeerPID(r.Context()))
+	}
+	switch {
 	case errors.Is(err, errQueued):
 		// The agent took the message into its queue, to read when ready
 		a.follower.follow(paneID)
@@ -675,11 +727,13 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 				return err
 			}
 		default:
-			return fail(http.StatusConflict, "input_has_draft", "the input box already holds a draft")
+			f := fail(http.StatusConflict, "input_has_draft", "the input box already holds a draft")
+			f.draft = draftPreview(sc.draft)
+			return f
 		}
 	default:
 		if sc.prompt != nil {
-			return fail(http.StatusConflict, "input_not_ready", "a dialog is open")
+			return errDialogOpen
 		}
 		return fail(http.StatusConflict, "input_not_ready", "the screen is not the input box")
 	}
@@ -688,6 +742,20 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	stillReady := func() bool {
 		now, err := sessionNow(ctx, wr, paneID)
 		return err == nil && sameAgent(now, s) && agentReady(now, true) == nil
+	}
+	// noDialog reads the screen again right before each paste, under the
+	// pane's lock: a dialog that opened since the last read would take the
+	// pasted text as its answer (a digit picks an option of a permission
+	// dialog, past the options the CLI may choose).
+	noDialog := func() error {
+		screen, err := wr.Capture(ctx, s.Target)
+		if err != nil {
+			return err
+		}
+		if readAgentScreen(s.Agent, screen).prompt != nil {
+			return errDialogOpen
+		}
+		return nil
 	}
 	// box: what the box shows once the pastes so far land, its text before
 	// each image token and after the last; tried: every such state, the
@@ -699,6 +767,12 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	pasteText := func(part string) error {
 		if pastes > 0 && !stillReady() {
 			return a.abandon(ctx, wr, paneID, s, tried, errPartialPaste)
+		}
+		if err := noDialog(); err != nil {
+			if pastes == 0 {
+				return err
+			}
+			return a.abandon(ctx, wr, paneID, s, tried, err)
 		}
 		next := append(slices.Clone(box[:len(box)-1]), part)
 		tried = append(tried, next)
@@ -745,6 +819,12 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 		if pastes > 0 && !stillReady() {
 			return a.abandon(ctx, wr, paneID, s, tried, errPartialPaste)
 		}
+		if err := noDialog(); err != nil {
+			if pastes == 0 {
+				return err
+			}
+			return a.abandon(ctx, wr, paneID, s, tried, err)
+		}
 		next := append(slices.Clone(box), "")
 		tried = append(tried, next)
 		if err := wr.Paste(ctx, s.Target, pasteablePath(p)); err != nil {
@@ -776,6 +856,12 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	if pasted != "" && !resend {
 		if n > 0 && !stillReady() {
 			return a.abandon(ctx, wr, paneID, s, tried, errPartialPaste)
+		}
+		if err := noDialog(); err != nil {
+			if n > 0 {
+				return a.abandon(ctx, wr, paneID, s, tried, err)
+			}
+			return err
 		}
 		tried = append(tried, final)
 		if err := wr.Paste(ctx, s.Target, pasted); err != nil {
@@ -1009,6 +1095,10 @@ type promptResponse struct {
 	Prompt *AgentPrompt `json:"prompt"`
 	// Activity: the agent's working line, null when it shows none
 	Activity *AgentActivity `json:"activity"`
+	// Suggestion: the message Claude Code proposes in its empty input box
+	Suggestion string `json:"suggestion,omitempty"`
+	// Queued: the messages the agent holds in its queue, oldest first
+	Queued []string `json:"queued,omitempty"`
 }
 
 func (a *agentAPI) handlePrompt(w http.ResponseWriter, r *http.Request) {
@@ -1056,10 +1146,40 @@ func (a *agentAPI) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	sc := readAgentScreen(s.Agent, screen)
 	if isViewOnly(r) {
-		jsonOK(w, promptResponse{Prompt: viewPrompt(sc), Activity: sc.activity})
+		jsonOK(w, promptResponse{Prompt: viewPrompt(sc), Activity: sc.activity, Suggestion: sc.suggestion, Queued: sc.queued})
 		return
 	}
-	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc), Activity: sc.activity})
+	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc), Activity: sc.activity, Suggestion: sc.suggestion, Queued: sc.queued})
+}
+
+// errShellFromCLI refuses a message from the CLI that the agent would run as
+// a shell command.
+var errShellFromCLI = fail(http.StatusForbidden, "shell_refused", "a message sent from the CLI never starts with \"!\": the agent would run it as a shell command")
+
+// cliRequest: r comes from the CLI rather than a browser: over the local
+// socket, with Basic auth (the CLI's sign-in over TCP; a browser has a
+// session by then), or from another termote forwarding its own CLI's
+// request over the bridge.
+func cliRequest(r *http.Request) bool {
+	auth, _ := authFrom(r.Context())
+	return isLocalSocket(r.Context()) || auth.Kind == authBasic || (auth.Kind == authMachine && !browserOrigin(auth.OriginAuth))
+}
+
+// cliAuditBy names who sent a CLI request in an audit line: the socket
+// (its peer pid goes beside it), else how it signed in.
+func cliAuditBy(r *http.Request) string {
+	if isLocalSocket(r.Context()) {
+		return "socket"
+	}
+	auth, _ := authFrom(r.Context())
+	return auditBy(auth)
+}
+
+// shellEscape: the first text of parts (what the agent's input box gets
+// first) starts with "!", after any blank: Claude Code, Codex and OpenCode
+// each run such a line as a shell command.
+func shellEscape(parts []string) bool {
+	return len(parts) > 0 && strings.HasPrefix(strings.TrimLeftFunc(parts[0], unicode.IsSpace), "!")
 }
 
 // viewPrompt is the card a view-only client gets for a screen's dialog.
@@ -1074,10 +1194,11 @@ func viewPrompt(sc agentScreen) *AgentPrompt {
 // about it, and none of the text that can hold the tool's input (the command,
 // the file and its new content): no body, no options (their labels and details
 // can name a command, and the view-only client shows none), a form's fields by
-// title only, and no title read off the dialog's text rather than its header.
-// The client reads that input nowhere else, and the card is read for any pane,
-// not only those its stream can show. It still sees that the agent waits and
-// on what kind of question.
+// title only, no title read off the dialog's text rather than its header, and
+// a row of question tabs only on a question: in any other dialog that row can
+// be a wrapped row of the command or the file. The client reads that input
+// nowhere else, and the card is read for any pane, not only those its stream
+// can show. It still sees that the agent waits and on what kind of question.
 func viewCard(p AgentPrompt) *AgentPrompt {
 	p.PromptID = ""
 	p.Body = ""
@@ -1085,6 +1206,9 @@ func viewCard(p AgentPrompt) *AgentPrompt {
 	p.FreeText = nil
 	if p.textTitle {
 		p.Title = ""
+	}
+	if p.Kind != "select" && p.Kind != "multiselect" {
+		p.Steps = nil
 	}
 	if len(p.Fields) > 0 {
 		fields := make([]PromptField, len(p.Fields))
@@ -1125,9 +1249,18 @@ func (a *agentAPI) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		PromptID string          `json:"promptId"`
 		Choice   json.RawMessage `json:"choice"`
+		// Delegated: answer under a grant the user gave (agent_delegate.go);
+		// the server picks the option. The CLI's alone.
+		Delegated bool `json:"delegated"`
 	}
 	// An OpenCode form's answer holds every field at once.
 	if !decodeJSONMax(w, r, &body, agentAnswerBody) {
+		return
+	}
+	socket := isLocalSocket(r.Context())
+	cli := cliRequest(r)
+	if body.Delegated && (!socket || (len(body.Choice) > 0 && string(body.Choice) != "null")) {
+		jsonErrorCode(w, "invalid_request", "only termote agents answers under a grant, and names no option", http.StatusBadRequest)
 		return
 	}
 	paneID := r.PathValue("id")
@@ -1143,19 +1276,116 @@ func (a *agentAPI) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), work)
 	defer cancel()
-	if err := a.answer(ctx, wr, paneID, body.PromptID, body.Choice); err != nil {
+	choice := body.Choice
+	var d delegation
+	if body.Delegated {
+		if d, err = a.delegatedAnswer(ctx, wr, paneID, body.PromptID); err != nil {
+			a.writeFailure(w, err)
+			return
+		}
+		choice = json.RawMessage(strconv.Itoa(d.yes))
+	}
+	var rec *promptRecord
+	err = a.answer(ctx, wr, paneID, body.PromptID, choice, cli, &rec)
+	// Once the key is sent the answer may take effect even when the dialog
+	// was not seen to close: the use and the audit line are written then
+	// too, with whether it closed.
+	var f *agentFailure
+	if err == nil || (errors.As(err, &f) && f.keySent) {
+		confirmed := err == nil
+		via := cliAuditBy(r)
+		peer := localPeerPID(r.Context())
+		if body.Delegated {
+			a.recordDelegation(paneID, d, confirmed, via, peer)
+		}
+		if cli && rec != nil && rec.prompt.Kind == "permission" {
+			auditf("dialog_answer", "pane", paneID, "agent", rec.session.Agent, "dialog", rec.prompt.Title,
+				"option", optionLabel(rec.prompt, choice), "delegated", body.Delegated, "grant", d.grantID,
+				"confirmed", confirmed, "by", via, "peer_pid", peer)
+		}
+	}
+	if err != nil {
 		a.writeFailure(w, err)
 		return
 	}
+	// The screen moved on from the dialog answered: whatever shows blocked
+	// next (the next question, a new dialog) is a new dialog for a wait.
+	a.activity.leftDialog(paneID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID string, choice json.RawMessage) error {
+// browserOrigin: a request another termote forwards came from a browser
+// there (signed in with the password or a paired device, or with no sign-in
+// at all), not from its CLI; an older termote names no CLI origin, so it
+// counts as one.
+func browserOrigin(origin string) bool {
+	return origin == "password" || origin == "device" || origin == "none"
+}
+
+// errDialogOpen: a dialog is on the screen where a message would go.
+var errDialogOpen = fail(http.StatusConflict, "input_not_ready", "a dialog is open")
+
+// errAnswerAlwaysRefused: the CLI, or another termote's CLI, chose an option
+// of a permission dialog that would stop it from asking again.
+var errAnswerAlwaysRefused = fail(http.StatusForbidden, "answer_always_refused",
+	"an option that stops a permission dialog from asking again is never chosen from the command line; ask the user")
+
+// cliYesRe: the first option of a permission dialog that allows this once
+// (Claude Code "Yes", Codex "Yes, proceed (y)", OpenCode "Yes, once").
+var cliYesRe = regexp.MustCompile(`^Yes(, (proceed|once))?( \([a-z]\))?$`)
+
+// cliMayChoose reports whether the CLI may answer permission dialog p with
+// choice: cancel, an option that refuses ("No", "No, and tell …"), or the
+// first option when it plainly allows this once. Every other option is one
+// that allows more (always, for the project, a mode for the session), or
+// one not known for sure.
+func cliMayChoose(p AgentPrompt, choice json.RawMessage) bool {
+	var name string
+	if json.Unmarshal(choice, &name) == nil {
+		return name == "cancel"
+	}
+	var n int
+	if json.Unmarshal(choice, &n) != nil {
+		return false
+	}
+	for i, o := range p.Options {
+		if o.Index != n {
+			continue
+		}
+		label := strings.TrimSpace(o.Label)
+		no := label == "No" || strings.HasPrefix(label, "No,") || strings.HasPrefix(label, "No ")
+		return no || (i == 0 && cliYesRe.MatchString(label))
+	}
+	return false
+}
+
+// optionLabel is the label of the option choice names, for the audit log.
+func optionLabel(p AgentPrompt, choice json.RawMessage) string {
+	var n int
+	if json.Unmarshal(choice, &n) == nil {
+		for _, o := range p.Options {
+			if o.Index == n {
+				return o.Label
+			}
+		}
+	}
+	return string(choice)
+}
+
+// answer answers the dialog promptID names with choice; out, when not nil,
+// gets the dialog's record once it is taken. cli: the answer comes from the
+// CLI or another termote (cliMayChoose).
+func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID string, choice json.RawMessage, cli bool, out **promptRecord) error {
 	var key, text, decision string
 	var answer map[string]any
 	step := -1
 	typed := false
 	rec, err := a.input.consumePrompt(paneID, promptID, func(r *promptRecord) error {
+		// The CLI (and another termote over the bridge) never picks an
+		// option that stops a permission dialog from asking again.
+		if cli && r.prompt.Kind == "permission" && !cliMayChoose(r.prompt, choice) {
+			return errAnswerAlwaysRefused
+		}
 		if r.session.Agent == "opencode" {
 			var err error
 			decision, answer, err = opencodeChoice(r.prompt, choice)
@@ -1176,6 +1406,9 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 	})
 	if err != nil {
 		return err
+	}
+	if out != nil {
+		*out = rec
 	}
 	s, err := sessionNow(ctx, wr, paneID)
 	if err != nil {
@@ -1230,7 +1463,9 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 	}
 	closed := pollScreen(ctx, wr, s.Agent, s.Target, func(sc agentScreen) bool { return sc.sig != closeFrom })
 	if !closed {
-		return fail(http.StatusBadGateway, "answer_not_confirmed", "the key was sent but the dialog is still open")
+		f := fail(http.StatusBadGateway, "answer_not_confirmed", "the key was sent but the dialog is still open")
+		f.keySent = true
+		return f
 	}
 	return nil
 }
@@ -1506,7 +1741,9 @@ func (a *agentAPI) typeAnswer(ctx context.Context, wr agentWriter, paneID string
 		return err
 	}
 	if !pollScreen(ctx, wr, s.Agent, s.Target, func(sc agentScreen) bool { return sc.sig != typedSig }) {
-		return fail(http.StatusBadGateway, "answer_not_confirmed", "Enter was sent but the dialog is still open")
+		f := fail(http.StatusBadGateway, "answer_not_confirmed", "Enter was sent but the dialog is still open")
+		f.keySent = true
+		return f
 	}
 	return nil
 }
@@ -1534,6 +1771,12 @@ func (a *agentAPI) writeFailure(w http.ResponseWriter, err error) {
 	}
 	if len(f.images) > 0 {
 		body["images"] = f.images
+	}
+	if f.reason != "" {
+		body["reason"] = f.reason
+	}
+	if f.draft != "" {
+		body["draft"] = f.draft
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(f.status)

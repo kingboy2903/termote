@@ -453,12 +453,49 @@ type agentAPI struct {
 	// snapshot's caps.tasks, with caps.files). Set by buildServer.
 	userTasks bool
 	tasks     bool
+	// jobs is the job ledger, nil when it cannot be kept; wm makes and
+	// lists worktrees, for the directory of a job's. Set by buildServer.
+	jobs *jobStore
+	// asking holds the asks an answer from the PWA is being sent for, or a
+	// close or a dismissal is written for
+	// (ask_routes.go): in memory only, so a server that stops mid-send
+	// leaves no ask stuck.
+	asking askReservations
+	// ci follows the jobs' pull requests (job_ci.go); nil in a container
+	// or without the files routes.
+	ci *ciPoller
+	// finishEnv: the finishes refused over ignored .env files, waiting for
+	// the user's confirm in the PWA (job_finish_env.go).
+	finishEnv finishEnvAsks
+	wm        worktreeMux
+	// worktreeSlot is the worktree routes' change slot, which job finish
+	// takes too; set by buildServer.
+	worktreeSlot worktreeSlot
 	// instanceID: this server's id (the snapshot's instanceId); set by
 	// buildServer.
 	instanceID string
 	// settings holds an agent's proposal of PWA settings (the snapshot's
 	// settingsProposal); set by buildServer.
 	settings *settingsProposals
+	// planLimits reads the accounts' plan limits (plan_limits.go); nil
+	// leaves the overview's accounts to the transcripts. Set by
+	// buildServer.
+	planLimits *planLimits
+	// setup: the worktree setup store and runs (nil when the state dir
+	// cannot hold them); setupProposals the agent's proposal of one. Set
+	// by buildServer.
+	setup          *worktreeSetup
+	setupProposals *worktreeSetupProposals
+}
+
+// codexEnv is the environment a Codex pane's account is looked up in: the
+// default CODEX_HOME is the one start saved (planLimits), the server's own
+// otherwise.
+func (a *agentAPI) codexEnv(k string) string {
+	if k == "CODEX_HOME" && a.planLimits != nil {
+		return a.planLimits.codexDefault
+	}
+	return os.Getenv(k)
 }
 
 type agentLookup struct {
@@ -499,9 +536,11 @@ func registerAgentRoutes(mux *http.ServeMux, m Mux, uploads *uploadStore) *agent
 	a.uploads = uploads
 	mux.HandleFunc("/api/mux/panes/{id}/agent/transcript", a.handleTranscript)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/subagents", a.handleSubagents)
+	mux.HandleFunc("/api/mux/panes/{id}/agent/subagents/{agentId}/transcript", a.handleSubagentTranscript)
 	mux.HandleFunc("/api/mux/panes/{id}/agent/image", a.handleImage)
 	mux.HandleFunc("/api/mux/overview", a.handleOverview)
 	a.registerInputRoutes(mux)
+	a.registerJobRoutes(mux)
 	return a
 }
 
@@ -665,7 +704,16 @@ func readTranscript(s AgentSession, cursor, before string) (transcriptResponse, 
 	}
 	defer f.Close()
 	res := transcriptResponse{Agent: s.Agent, SessionID: s.ID, Status: s.Status}
-	sameFile := func(c agentCursor) bool { return c.Session == s.ID && c.File == id && c.Offset <= size }
+	return readJournal(adapter, f, size, id, s.ID, res, cursor, before)
+}
+
+// readJournal reads f, a transcript open with its size and identity id, into
+// res: from the end when cursor is empty or no longer valid, after cursor
+// when it is, or the entries older than before. session is what its cursors
+// name, so a cursor of another transcript starts the read over.
+func readJournal(adapter journalAdapter, f journalReader, size int64, id, session string, res transcriptResponse, cursor, before string) (transcriptResponse, error) {
+	sameFile := func(c agentCursor) bool { return c.Session == session && c.File == id && c.Offset <= size }
+	var err error
 
 	var page transcriptPage
 	switch {
@@ -678,7 +726,7 @@ func readTranscript(s AgentSession, cursor, before string) (transcriptResponse, 
 			// The session or file changed since the client's first read.
 			page, err = readTail(adapter, f, size)
 			res.Reset = true
-			res.Cursor = encodeCursor(agentCursor{s.ID, page.end, id})
+			res.Cursor = encodeCursor(agentCursor{session, page.end, id})
 			break
 		}
 		page, err = readTail(adapter, f, c.Offset)
@@ -687,25 +735,25 @@ func readTranscript(s AgentSession, cursor, before string) (transcriptResponse, 
 		if cursor != "" && ok && sameFile(c) && size-c.Offset <= agentForwardMax && atLineStart(f, c.Offset) {
 			page, err = parseRange(adapter, f, c.Offset, size)
 			page.entries = foldToolResults(page.entries)
-			res.Cursor = encodeCursor(agentCursor{s.ID, page.end, id})
+			res.Cursor = encodeCursor(agentCursor{session, page.end, id})
 			break
 		}
 		page, err = readTail(adapter, f, size)
 		res.Reset = true
-		res.Cursor = encodeCursor(agentCursor{s.ID, page.end, id})
+		res.Cursor = encodeCursor(agentCursor{session, page.end, id})
 	}
 	if err != nil {
 		return transcriptResponse{}, err
 	}
 	res.Entries = page.entries
 	if _, ok := adapter.(journalImageReader); ok {
-		addImageRefs(res.Entries, s.ID, id)
+		addImageRefs(res.Entries, session, id)
 	}
 	if res.Entries == nil {
 		res.Entries = []TranscriptEntry{}
 	}
 	if page.start > 0 && (before != "" || res.Reset) {
-		res.Before = encodeCursor(agentCursor{s.ID, page.start, id})
+		res.Before = encodeCursor(agentCursor{session, page.start, id})
 	}
 	return res, nil
 }

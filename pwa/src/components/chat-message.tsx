@@ -1,10 +1,11 @@
-import { ChevronRight, ImageIcon } from 'lucide-react'
+import { BookOpen, ChevronRight, ImageIcon, SquareSlash } from 'lucide-react'
 import {
   type ComponentProps,
   createContext,
   memo,
   type ReactNode,
   useContext,
+  useState,
 } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -15,10 +16,19 @@ import { fileRefFromHref, parseFileRef } from '../utils/chat-file-links'
 import { rehypeMermaidIndex } from '../utils/markdown-links'
 import { htmlAsText, safeUrl } from '../utils/markdown-safety'
 import { exportName } from '../utils/mermaid-export'
+import { commandDescription, type SlashCommand } from '../utils/slash-commands'
+import { userMessageTokens } from '../utils/user-message-tokens'
 import { CopyButton } from './chat-copy-button'
 import { FileRef } from './chat-file-link'
+import { ChatImageThumb } from './chat-image-thumb'
 import { ChatImageContext } from './chat-image-viewer'
-import { ToolCard, toolDot } from './chat-tool-card'
+import {
+  isSkillCall,
+  STEP_ROW,
+  ToolCard,
+  ToolStep,
+  toolDot,
+} from './chat-tool-card'
 import { CodeFence } from './fenced-code'
 
 // One entry of an agent's transcript. Agent text is untrusted (a prompt
@@ -37,7 +47,12 @@ function MdLink({ href, children }: ComponentProps<'a'>) {
     const file = fileRefFromHref(href)
     if (!file) return <span>{children}</span>
     return (
-      <FileRef path={file.path} line={file.line} className="inline">
+      <FileRef
+        path={file.path}
+        line={file.line}
+        marks={file.marks}
+        className="inline"
+      >
         <InLink.Provider value>{children}</InLink.Provider>
       </FileRef>
     )
@@ -110,7 +125,12 @@ function MdCode({ children }: ComponentProps<'code'>) {
     !inLink && typeof children === 'string' ? parseFileRef(children) : null
   if (!file) return <code>{children}</code>
   return (
-    <FileRef path={file.path} line={file.line} className="inline">
+    <FileRef
+      path={file.path}
+      line={file.line}
+      marks={file.marks}
+      className="inline"
+    >
       <code>{children}</code>
     </FileRef>
   )
@@ -184,14 +204,43 @@ export function imageNumbers(parts: TranscriptPart[]): (number | undefined)[] {
   })
 }
 
-function ImageChip({ src, n }: { src?: string; n?: number }) {
+// The signed references of an entry's images, in order: the ones its
+// viewer goes through
+function imageSrcs(parts: TranscriptPart[]): string[] {
+  return parts.flatMap((p) => (p.kind === 'image' && p.image ? [p.image] : []))
+}
+
+// The indexes of an entry's parts, the images next to each other in one run
+// and every other part on its own
+function partRuns(parts: TranscriptPart[]): number[][] {
+  const runs: number[][] = []
+  parts.forEach((p, i) => {
+    const last = runs[runs.length - 1]
+    if (p.kind === 'image' && last && parts[last[0]].kind === 'image')
+      last.push(i)
+    else runs.push([i])
+  })
+  return runs
+}
+
+// An image of the entry: shown small, its chip (a click opens it full screen)
+// when it could not be read; a plain chip without a reference or a pane
+function ImageChip({
+  src,
+  n,
+  srcs,
+}: {
+  src?: string
+  n?: number
+  srcs: string[]
+}) {
   const { t } = useT()
-  const open = useContext(ChatImageContext)
+  const images = useContext(ChatImageContext)
   const label =
     n === undefined
       ? t('chat.message.imageChip')
       : t('chat.message.imageChipNumbered', { n: String(n) })
-  if (!src || !open) {
+  if (!src || !images) {
     return (
       <span className="inline-flex items-center gap-1 text-fg-muted">
         <ImageIcon size={13} aria-hidden="true" />
@@ -199,27 +248,101 @@ function ImageChip({ src, n }: { src?: string; n?: number }) {
       </span>
     )
   }
+  const open = () => images.open(srcs, Math.max(0, srcs.indexOf(src)))
   return (
-    <button
-      type="button"
+    <ChatImageThumb
+      url={images.url(src)}
+      alt={
+        n === undefined
+          ? t('chat.image.title')
+          : t('chat.image.numbered', { n: String(n) })
+      }
+      badge={n}
       title={t('chat.message.imageOpen')}
-      onClick={() => open(src)}
-      className="inline-flex cursor-pointer items-center gap-1 text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid"
-    >
-      <ImageIcon size={13} aria-hidden="true" />
-      {label}
-    </button>
+      onOpen={open}
+      fallback={
+        <button
+          type="button"
+          title={t('chat.message.imageOpen')}
+          onClick={open}
+          className="inline-flex cursor-pointer items-center gap-1 text-accent underline decoration-dotted underline-offset-2 hover:decoration-solid"
+        >
+          <ImageIcon size={13} aria-hidden="true" />
+          {label}
+        </button>
+      }
+    />
   )
 }
 
-function Part({ part, n }: { part: TranscriptPart; n?: number }) {
+// The commands and skills the pane's agent knows, each after its trigger:
+// a user message names one as a chip. None outside the Chat view.
+export const ChatCommandsContext = createContext<SlashCommand[]>([])
+
+// What the user typed, as typed (never markdown), its links opening in a new
+// tab and the commands and skills it names shown as chips
+export function UserText({ text }: { text: string }) {
+  const commands = useContext(ChatCommandsContext)
+  const { t } = useT()
+  return (
+    <p className="whitespace-pre-wrap break-words">
+      {userMessageTokens(text, commands).map((tok, i) => {
+        if (tok.kind === 'link') {
+          return (
+            <a
+              // biome-ignore lint/suspicious/noArrayIndexKey: tokens of one text
+              key={i}
+              href={tok.href}
+              // The text of a link can name another host than it goes to.
+              title={new URL(tok.href).host}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent underline underline-offset-2 [overflow-wrap:anywhere]"
+            >
+              {tok.text}
+            </a>
+          )
+        }
+        if (tok.kind === 'command') {
+          const Icon = tok.command.kind === 'skill' ? BookOpen : SquareSlash
+          return (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: tokens of one text
+              key={i}
+              data-command={tok.text}
+              title={commandDescription(tok.command, t)}
+              className="inline-flex items-center gap-1 rounded border border-border bg-surface-raised px-1.5 align-baseline font-mono text-[0.9em]"
+            >
+              <Icon size={12} aria-hidden="true" className="shrink-0" />
+              {tok.text}
+            </span>
+          )
+        }
+        return tok.text
+      })}
+    </p>
+  )
+}
+
+function Part({
+  part,
+  n,
+  srcs,
+  steps,
+}: {
+  part: TranscriptPart
+  n?: number
+  srcs: string[]
+  steps?: boolean
+}) {
   const { t } = useT()
   switch (part.kind) {
     case 'tool':
-      return <ToolCard part={part} />
+      return <ToolStep part={part} steps={steps} />
     case 'image':
-      return <ImageChip src={part.image} n={n} />
+      return <ImageChip src={part.image} n={n} srcs={srcs} />
     case 'thinking':
+      if (steps) return <StepThinking part={part} />
       return (
         <Disclosure summary={t('chat.message.thinking')}>
           <p className="whitespace-pre-wrap text-fg-muted">{part.text}</p>
@@ -236,28 +359,63 @@ function Part({ part, n }: { part: TranscriptPart; n?: number }) {
   }
 }
 
+// Thinking among the lines of a run: a line of its own, its text under it
+function StepThinking({ part }: { part: TranscriptPart }) {
+  const { t } = useT()
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={STEP_ROW}
+      >
+        <ChevronRight
+          size={14}
+          aria-hidden="true"
+          className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <span className="min-w-0 truncate">{t('chat.message.thinking')}</span>
+      </button>
+      {open && (
+        <div className="pb-2 pl-5 text-[12px]">
+          <p className="whitespace-pre-wrap text-fg-muted">{part.text}</p>
+          <Clipped show={part.clipped} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // One step of the agent's side, on a line down the left: a dot coloured by
 // what the step is (a tool by how it ended), and the line on to the next
-// step when there is one.
+// step when there is one. A line of an open run has no dot of its own (the
+// run's header has it), its line drawn from its top. row: the dot centred
+// on a 28px line (a run's header).
 export function Step({
   dot,
   line,
+  row,
   children,
 }: {
-  dot: string
+  dot?: string
   line: boolean
+  row?: boolean
   children: ReactNode
 }) {
   return (
     <div className="relative min-w-0 pl-5">
-      <span
-        aria-hidden="true"
-        className={`absolute top-[7px] left-0 size-[7px] rounded-full ${dot}`}
-      />
+      {dot && (
+        <span
+          aria-hidden="true"
+          className={`absolute ${row ? 'top-[10.5px]' : 'top-[7px]'} left-0 size-[7px] rounded-full ${dot}`}
+        />
+      )}
       {line && (
         <span
           aria-hidden="true"
-          className="absolute top-[18px] -bottom-3 left-[3px] w-px bg-border"
+          className={`absolute ${!dot ? 'top-0' : row ? 'top-[21.5px]' : 'top-[18px]'} -bottom-3 left-[3px] w-px bg-border`}
         />
       )}
       {children}
@@ -265,7 +423,18 @@ export function Step({
   )
 }
 
-export function Time({ ts }: { ts?: string }) {
+// With a mouse a message's time and copy button wait for a hover or focus
+// on it; a touch screen has no hover, so there they always show
+export const REVEAL =
+  'opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 pointer-coarse:opacity-100'
+
+export function Time({
+  ts,
+  className = '',
+}: {
+  ts?: string
+  className?: string
+}) {
   const { locale } = useT()
   if (!ts) return null
   const d = new Date(ts)
@@ -274,7 +443,7 @@ export function Time({ ts }: { ts?: string }) {
     <time
       dateTime={ts}
       title={formatDateTime(d, locale)}
-      className="self-end text-[11px] text-fg-subtle"
+      className={`text-[11px] text-fg-subtle ${className}`}
     >
       {formatTime(d, locale)}
     </time>
@@ -292,18 +461,26 @@ export function chatSide(entry: TranscriptEntry): 'user' | 'agent' | 'other' {
 
 // Memoised: a poll that brings new entries leaves the others (and their
 // parsed markdown) alone. showTime: the entry starts a run of its own;
-// joinsNext: the agent's next entry follows, so the line goes on; at the
-// end of a turn the answer gets a copy button instead. className: motion
-// on its root (a message that just came in).
+// joinsNext: the agent's next entry follows, so the line goes on. A
+// message with text has its time and a copy button under it (beside it, the
+// reader's own; at the right, taking no room, when the agent goes on), shown
+// on hover with a mouse; a touch screen shows them at the end of a turn, the
+// time only where showTime asks for it. className: motion
+// on its root (a message that just came in). steps: the entry is in an open
+// run, each tool call a line. data-run-entry, on an entry of steps only: the
+// list keeps a run open once the reader pressed or focused inside one of
+// its entries, before the run formed too.
 export const ChatMessage = memo(function ChatMessage({
   entry,
   showTime,
   joinsNext,
+  steps,
   className = '',
 }: {
   entry: TranscriptEntry
   showTime?: boolean
   joinsNext?: boolean
+  steps?: boolean
   className?: string
 }) {
   const { t } = useT()
@@ -337,58 +514,120 @@ export const ChatMessage = memo(function ChatMessage({
   }
   const user = chatSide(entry) === 'user'
   const numbers = imageNumbers(entry.parts)
-  const time = showTime && <Time ts={entry.ts} />
+  const srcs = imageSrcs(entry.parts)
+  // A touch screen shows the time only where a run starts
+  const timeTouch = showTime ? '' : 'pointer-coarse:hidden'
   if (user) {
+    const said = entry.parts
+      .filter((p) => p.kind === 'text' && p.text)
+      .map((p) => p.text)
+      .join('\n\n')
     return (
       // The reader's own messages sit on the right, as wide as their text up
-      // to 85% of the column
+      // to 85% of the column, the time and copy button on their left
       <div
         data-role="user"
-        className={`flex flex-col items-end gap-1 ${className}`}
+        className={`group/msg flex items-end justify-end gap-2 ${className}`}
       >
-        {time}
+        <div className={`flex shrink-0 items-center gap-1 ${REVEAL}`}>
+          <Time ts={entry.ts} className={timeTouch} />
+          {said && (
+            // Not on a touch screen: always shown there, beside every
+            // message of the reader's own
+            <CopyButton
+              text={() => said}
+              label={t('chat.message.copyMessage')}
+              className="pointer-coarse:hidden"
+            />
+          )}
+        </div>
         <div className="w-fit min-w-0 max-w-[85%] space-y-1.5 rounded-control border border-border bg-surface px-3 py-2">
-          {entry.parts.map((part, i) =>
-            part.kind === 'image' ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
-              <ImageChip key={i} src={part.image} n={numbers[i]} />
-            ) : part.kind === 'tool' ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
+          {partRuns(entry.parts).map((run) => {
+            const i = run[0]
+            const part = entry.parts[i]
+            if (part.kind === 'image') {
+              // Images side by side, wrapping
+              return (
+                <div key={i} className="flex flex-wrap items-end gap-1.5">
+                  {run.map((j) => (
+                    <ImageChip
+                      key={j}
+                      src={entry.parts[j].image}
+                      n={numbers[j]}
+                      srcs={srcs}
+                    />
+                  ))}
+                </div>
+              )
+            }
+            return part.kind === 'tool' ? (
               <ToolCard key={i} part={part} />
             ) : (
-              <p
-                // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
-                key={i}
-                className="whitespace-pre-wrap break-words"
-              >
-                {part.text}
-              </p>
-            ),
-          )}
+              <UserText key={i} text={part.text ?? ''} />
+            )
+          })}
         </div>
       </div>
     )
   }
   const last = entry.parts.length - 1
+  const onlySteps =
+    entry.parts.every((p) => p.kind === 'tool' || p.kind === 'thinking') &&
+    !entry.parts.some(isSkillCall)
   const answer = entry.parts
     .filter((p) => p.kind === 'text' && p.text)
     .map((p) => p.text)
     .join('\n\n')
   return (
-    <div data-role={entry.role} className={`flex flex-col gap-3 ${className}`}>
-      {time}
+    // In an open run its lines sit flush, with no dot of their own
+    <div
+      data-role={entry.role}
+      data-run-entry={onlySteps ? entry.id : undefined}
+      className={`group/msg relative flex flex-col ${steps ? '' : 'gap-3'} ${className}`}
+    >
+      {!answer && showTime && (
+        <Time ts={entry.ts} className={`self-end ${REVEAL}`} />
+      )}
+      {answer && joinsNext && showTime && (
+        // Where a touch screen shows the time of a message the agent goes
+        // on from: it has no row of its own there
+        <Time ts={entry.ts} className="hidden self-end pointer-coarse:inline" />
+      )}
       {entry.parts.map((part, i) => (
         <Step
           // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
           key={i}
-          dot={part.kind === 'tool' ? toolDot(part) : 'bg-fg-subtle'}
+          dot={
+            steps
+              ? undefined
+              : part.kind === 'tool'
+                ? toolDot(part)
+                : 'bg-fg-subtle'
+          }
           line={i < last || !!joinsNext}
         >
-          <Part part={part} n={numbers[i]} />
+          <Part part={part} n={numbers[i]} srcs={srcs} steps={steps} />
         </Step>
       ))}
-      {!joinsNext && answer && (
-        <div className="-mt-2 pl-4">
+      {answer && !joinsNext && (
+        <div className={`-mt-2 flex items-center gap-1 pl-4 ${REVEAL}`}>
+          <CopyButton
+            text={() => answer}
+            label={t('chat.message.copyAnswer')}
+          />
+          <Time ts={entry.ts} className={timeTouch} />
+        </div>
+      )}
+      {answer && joinsNext && (
+        // The agent goes on: the row takes no room, at the top right of the
+        // message it belongs to, over the end of its first line on the
+        // page's background (under it, it sat beside the next entry and
+        // read as that one's). Unseen it lets clicks through to the text; a
+        // touch screen does not have it, as the row would always show there
+        <div
+          className={`pointer-events-none absolute top-0 right-0 z-10 flex items-center gap-1 rounded-control bg-bg/90 pl-2 group-focus-within/msg:pointer-events-auto group-hover/msg:pointer-events-auto pointer-coarse:hidden ${REVEAL}`}
+        >
+          <Time ts={entry.ts} />
           <CopyButton
             text={() => answer}
             label={t('chat.message.copyAnswer')}

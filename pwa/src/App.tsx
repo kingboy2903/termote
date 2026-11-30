@@ -17,6 +17,7 @@ import {
   type FileWindowTarget,
   type NotifyOptions,
   startOffered,
+  TASKS_VIEW_ID,
   TERMINAL_VIEW_ID,
   type ViewContext,
   type ViewProps,
@@ -52,10 +53,12 @@ import {
 } from './components/pane-layout-menu'
 import { PaneRenameDialog } from './components/pane-rename-dialog'
 import { PaneStrip } from './components/pane-strip'
+import { PlanLimitsChip } from './components/plan-limits-chip'
 import { ReadOnlyBar } from './components/read-only-bar'
 import { SelectTextSheet } from './components/select-text-sheet'
 import {
   type GroupActions,
+  type HideActions,
   moveProblem,
   type ReorderActions,
   SessionSidebar,
@@ -82,9 +85,13 @@ import { HeaderUsageChip } from './components/usage-chip'
 import { WelcomeHost } from './components/welcome-host'
 import {
   WorktreeDialog,
+  type WorktreeRemoval,
   WorktreeRemoveDialog,
   worktreeProblem,
 } from './components/worktree-dialog'
+import { WorktreeSetupDiffDialog } from './components/worktree-setup-diff-dialog'
+import { WorktreeSetupProposalBar } from './components/worktree-setup-proposal-bar'
+import { setupRunText, setupRunTone } from './components/worktree-setup-status'
 import { useTheme } from './contexts/theme-context'
 import { useAgentNotifications } from './hooks/use-agent-notifications'
 import { useAppBadge } from './hooks/use-app-badge'
@@ -103,6 +110,7 @@ import { useFontSize } from './hooks/use-font-size'
 import { useFullscreen } from './hooks/use-fullscreen'
 import { useGestures } from './hooks/use-gestures'
 import { openChangeFromLink } from './hooks/use-git-changes'
+import { useHiddenWorkspaces } from './hooks/use-hidden-workspaces'
 import {
   dropStaleViewerEntry,
   onViewerEntryGone,
@@ -119,7 +127,9 @@ import {
   RequestError,
   type ResumeWhere,
   runTermoteUpdate,
+  type SetupRunRef,
   selectTab,
+  type WorktreeSetupProposal,
 } from './hooks/use-mux-api'
 import { usePushSubscription } from './hooks/use-push-subscription'
 import { useSettings } from './hooks/use-settings'
@@ -128,14 +138,20 @@ import { useKeymap, useShortcutDispatcher } from './hooks/use-shortcuts'
 import { useSidebarCollapsed } from './hooks/use-sidebar-collapsed'
 import { useStartAgent } from './hooks/use-start-agent'
 import { availableUpdate, useUpdateCheck } from './hooks/use-update-check'
+import { useSetupRunFollower } from './hooks/use-worktree-setup'
+import {
+  dismissSetupProposal,
+  useWorktreeSetupProposal,
+} from './hooks/use-worktree-setup-proposal'
 import { useT } from './i18n/i18n-context'
 import type { MessageKey } from './i18n/messages/en'
 import { Trans } from './i18n/trans'
 import type { Translate } from './i18n/translate'
 import type { Session, SessionPane } from './types/session'
-import { applyUiStyle, syncThemeColor } from './ui-style'
+import { applyUiAccent, applyUiStyle, syncThemeColor } from './ui-style'
 import { canResumeHere } from './utils/agent-start'
 import { currentMachine, switchMachine } from './utils/api-base'
+import { badgeCount } from './utils/app-badge'
 import { buildAppCommands, type PaletteMode } from './utils/app-commands'
 import { APP_INFO } from './utils/app-info'
 import {
@@ -156,6 +172,7 @@ import {
 } from './utils/deep-link'
 import { signOutPage } from './utils/files-persist'
 import { isFocusWindow } from './utils/focus-mode'
+import { visibleGroups, visibleSessions } from './utils/hidden-workspaces'
 import {
   LARGE_PACKET_HELP_URL,
   onLargePacketLoss,
@@ -173,6 +190,7 @@ import {
   openInWindow,
   openMachineInWindow,
 } from './utils/open-window'
+import { agentTitle, pageTitle } from './utils/page-title'
 import { loadPaneView, savePaneView } from './utils/pane-view'
 import { pickGroupTab } from './utils/pick-group-tab'
 import { isApplePlatform } from './utils/platform'
@@ -242,10 +260,16 @@ const getClipboardErrorMsg = (
 }
 
 // A toast with an action stays long enough to reach the button.
+// No workspace hidden from what is drawn (the hidden ones shown for a while)
+const NO_IDS: ReadonlySet<string> = new Set()
+
 const ACTION_TOAST_MS = 10000
 
 // An upload slower than this shows that it is running.
 const SLOW_UPLOAD_MS = 300
+
+// How many frames a new tab's terminal is waited for to take the keys
+const NEW_TAB_FOCUS_FRAMES = 60
 
 interface AppProps {
   // Views of the pane; tests register extra ones
@@ -377,15 +401,6 @@ export default function App({
   // The machines this server reaches; the sidebar lists them above the tabs
   const machines = useMachines()
   const openMachine = machines.find((m) => m.id === currentMachine())
-  // The tab's title names the machine open, when it is not this one
-  useEffect(() => {
-    if (!openMachine) return
-    const before = document.title
-    document.title = `${openMachine.label} — Termote`
-    return () => {
-      document.title = before
-    }
-  }, [openMachine])
   // Desktop: one line per workspace, its tabs always in the header's bar
   const compactSidebar = !isMobile && settings.sidebarLayout === 'compact'
   // Desktop only: the command palette, app shortcuts and other windows
@@ -450,7 +465,21 @@ export default function App({
     capsLoaded,
     clockOffset,
     settingsProposal,
+    worktreeSetupProposal,
   } = useLocalSessions(settings.pollInterval)
+  // Workspaces hidden on this browser. hiddenIds holds them whether or not
+  // they are shown for a while (notifications leave their names out either
+  // way); shownIds only while they are not, for what is drawn.
+  const hidden = useHiddenWorkspaces(groups)
+  const shownIds = hidden.revealed ? NO_IDS : hidden.hiddenIds
+  const shownGroups = useMemo(
+    () => visibleGroups(groups, shownIds),
+    [groups, shownIds],
+  )
+  const shownSessions = useMemo(
+    () => visibleSessions(sessions, shownIds),
+    [sessions, shownIds],
+  )
   // An agent's proposal of settings: shown until this browser applies or
   // dismisses it. The dialog keeps the proposal it opened on and applies
   // only that one.
@@ -459,6 +488,21 @@ export default function App({
     !!mux.caps.settingsProposals && !currentMachine(),
     clockOffset,
   )
+  // An agent's proposal of a repository's worktree setup: this server's own,
+  // read by a full client; the dialog keeps the proposal it opened on
+  const setupProposal = useWorktreeSetupProposal(
+    worktreeSetupProposal,
+    !!mux.caps.worktreeSetup && !currentMachine(),
+    clockOffset,
+  )
+  const [reviewingSetup, setReviewingSetup] =
+    useState<WorktreeSetupProposal | null>(null)
+  const dismissSetup = (p: WorktreeSetupProposal) => {
+    dismissSetupProposal(p).then(
+      () => setupProposal.markSeen(p.id),
+      () => showToast(t('worktree.proposal.failed'), 'danger'),
+    )
+  }
   const proposalRows = proposal.proposal
     ? diffSettings(proposal.proposal.values)
     : []
@@ -493,6 +537,7 @@ export default function App({
   useAgentNotifications({
     sessions,
     groups,
+    hiddenGroupIds: hidden.hiddenIds,
     activePaneId: activeSession.paneId,
     enabled: settings.notifyAgents,
     pushActive: push.pushActive,
@@ -714,8 +759,20 @@ export default function App({
   } | null>(null)
   const [worktreeRemove, setWorktreeRemove] = useState<{
     groupId: string
-    force?: { path: string; branch: string }
+    force?: Omit<WorktreeRemoval, 'force'>
   } | null>(null)
+  // The setup a new worktree runs: told when it ends, unless it went well
+  // at once
+  const toldRun = (run: SetupRunRef) => {
+    const tone = setupRunTone(run)
+    return tone === 'ok' ? 'success' : tone === 'danger' ? 'danger' : 'warning'
+  }
+  const followSetup = useSetupRunFollower((run, name) =>
+    showToast(
+      t('worktree.run.ended', { name, run: setupRunText(run, 'setup', t) }),
+      toldRun(run),
+    ),
+  )
   const worktreeActions = mux.caps.worktrees
     ? {
         onNewWorktree: (groupId: string) =>
@@ -747,7 +804,12 @@ export default function App({
       ? {
           kind: groupKind,
           onNew: () => setNewGroupOpen(true),
-          onRename: renameGroup,
+          onRename: async (id, name) => {
+            const old = groups.find((g) => g.id === id)?.name
+            await renameGroup(id, name)
+            // A hidden one stays hidden under its new name
+            hidden.rename(old, name)
+          },
           onClose: setPendingGroupCloseId,
           canRename: (id) => namedGroups && !isDefaultGroup(id),
           ...worktreeActions,
@@ -768,6 +830,16 @@ export default function App({
             : undefined,
         }
       : undefined
+  // Hiding changes nothing on the server: offered on every role
+  const hideActions: HideActions = {
+    kind: groupKind,
+    hiddenIds: hidden.hiddenIds,
+    revealed: hidden.revealed,
+    onHide: hidden.hide,
+    onUnhide: hidden.unhide,
+    onReveal: hidden.reveal,
+    onRehide: hidden.rehide,
+  }
   // Tab bars show the current group only; the sidebar shows every group.
   const groupSessions = useMemo(
     () =>
@@ -776,14 +848,18 @@ export default function App({
         : sessions,
     [sessions, activeSession.groupId],
   )
-  const groupName = groups.find((g) => g.id === activeSession.groupId)?.name
+  // The workspace on screen stays open when hidden, under a common label
+  const groupName =
+    activeSession.groupId && shownIds.has(activeSession.groupId)
+      ? t('shell.hidden.label')
+      : groups.find((g) => g.id === activeSession.groupId)?.name
   // Mobile chip: tabs waiting on the user besides the one on screen.
   const blockedElsewhere = useMemo(
     () =>
-      sessions.filter(
+      shownSessions.filter(
         (s) => s.id !== activeSession.id && matchesFilter(s, 'needs-you'),
       ).length,
-    [sessions, activeSession.id],
+    [shownSessions, activeSession.id],
   )
 
   // Views offered for this pane; one that stops being offered gives way to
@@ -853,14 +929,18 @@ export default function App({
     () => ({ mux, session: activeSession, readOnly, agentStart }),
     [mux, activeSession, readOnly, agentStart],
   )
+  // Tasks turned off in Settings: its button, command and welcome line go
+  const tasksHidden = settings.showTasksView === false
   // Each named in the app's language
   const offeredViews = useMemo(
     () =>
-      availableViews(views, viewContext).map((v) => ({
-        ...v,
-        label: viewLabel(v, t),
-      })),
-    [views, viewContext, t],
+      availableViews(views, viewContext)
+        .filter((v) => !(tasksHidden && v.id === TASKS_VIEW_ID))
+        .map((v) => ({
+          ...v,
+          label: viewLabel(v, t),
+        })),
+    [views, viewContext, t, tasksHidden],
   )
   // Desktop shows the panel views next to the terminal, from a header
   // toggle; mobile has no room for that and keeps them in the switcher.
@@ -1112,6 +1192,7 @@ export default function App({
     ...viewContext,
     isMobile,
     clockOffset,
+    hiddenGroupIds: shownIds,
     notify,
     showView,
     openSettings,
@@ -1133,11 +1214,24 @@ export default function App({
   // Neither is kept once the panel goes: it opens again at its saved width.
   const [panelMaximized, setPanelMaximized] = useState(false)
   const [panelResizing, setPanelResizing] = useState(false)
+  // Maximized with the sidebar, the header and the pane strip hidden: the
+  // panel takes the whole window but the right bar. It implies maximized.
+  const [panelFullWindowOn, setPanelFullWindowOn] = useState(false)
   useEffect(() => {
     if (hasSidePanel) return
     setPanelMaximized(false)
     setPanelResizing(false)
+    setPanelFullWindowOn(false)
   }, [hasSidePanel])
+  const changePanelMaximized = useCallback((maximized: boolean) => {
+    setPanelMaximized(maximized)
+    if (!maximized) setPanelFullWindowOn(false)
+  }, [])
+  const changePanelFullWindow = useCallback((fullWindow: boolean) => {
+    setPanelFullWindowOn(fullWindow)
+    if (fullWindow) setPanelMaximized(true)
+  }, [])
+  const panelFullWindow = hasSidePanel && panelFullWindowOn
   // The maximized panel covers the input area: the history dropdown over it
   // would float above the panel, out of reach
   useEffect(() => {
@@ -1166,6 +1260,7 @@ export default function App({
   const { resolvedTheme, setTheme } = useTheme()
   // Before paint and before the terminal's effects read the tokens.
   useLayoutEffect(() => applyUiStyle(settings.uiStyle), [settings.uiStyle])
+  useLayoutEffect(() => applyUiAccent(settings.uiAccent), [settings.uiAccent])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the tokens it reads change with both
   useEffect(() => syncThemeColor(), [settings.uiStyle, resolvedTheme])
   const {
@@ -1516,6 +1611,18 @@ export default function App({
     toggleTmuxCopyMode(getTerminal())
   }, [getTerminal])
 
+  // Desktop can hide the key toolbar (Settings): its actions stay in the
+  // command palette, and the IME input still shows while it is open
+  const keyToolbarHidden = !isMobile && !settings.showKeyToolbar
+  const changeImeMode = useCallback(
+    (on: boolean) => {
+      setImeMode(on)
+      // Closing the input of a hidden toolbar removes the focused element
+      if (!on && keyToolbarHidden) focusTerminal(getTerminal())
+    },
+    [keyToolbarHidden, getTerminal],
+  )
+
   // Unified paste handler based on pasteSource setting
   const handlePaste = useCallback(async () => {
     if (settings.pasteSource === 'tmux' && copyModeSupported) {
@@ -1607,33 +1714,64 @@ export default function App({
 
   // A dirty worktree is asked about a second time; any other refusal is a
   // toast, and the list is read again.
-  const confirmWorktreeRemove = (
-    groupId: string,
-    w: { force: boolean; path: string; branch: string },
-  ) => {
+  // A teardown configured runs first: said at once, and its result told
+  // when it did not go well (the worktree is removed all the same).
+  const confirmWorktreeRemove = (groupId: string, w: WorktreeRemoval) => {
     setWorktreeRemove(null)
-    removeWorktree(groupId, w).catch((err) => {
-      const code = err instanceof RequestError ? err.code : ''
-      if (code === 'dirty' && !w.force) {
-        setWorktreeRemove({
-          groupId,
-          force: { path: w.path, branch: w.branch },
-        })
-        return
-      }
-      const variant =
-        code === 'changed' ? 'info' : code === 'unknown' ? 'warning' : 'danger'
-      showToast(worktreeProblem(code, t), variant)
-      if (code !== 'unknown') void refreshSessions()
-    })
+    const name = visibleUnsafe(w.branch)
+    if (w.teardownMs) showToast(t('worktree.remove.running', { name }), 'info')
+    removeWorktree(groupId, w, w.teardownMs ?? 0).then(
+      (teardown) => {
+        if (teardown && setupRunTone(teardown) !== 'ok') {
+          showToast(
+            t('worktree.remove.done', {
+              name,
+              run: setupRunText(teardown, 'teardown', t),
+            }),
+            'warning',
+          )
+        }
+      },
+      (err) => {
+        const code = err instanceof RequestError ? err.code : ''
+        if (code === 'dirty' && !w.force) {
+          setWorktreeRemove({
+            groupId,
+            force: { path: w.path, branch: w.branch, teardownMs: w.teardownMs },
+          })
+          return
+        }
+        const variant =
+          code === 'changed'
+            ? 'info'
+            : code === 'unknown'
+              ? 'warning'
+              : 'danger'
+        showToast(worktreeProblem(code, t), variant)
+        if (code !== 'unknown') void refreshSessions()
+      },
+    )
   }
 
   // A refusal the user can act on (Zellij: no client attached to the
   // session) is told in a toast; resolves to whether the tab was asked for.
+  // On a desktop the new tab's terminal takes the keys, from the + or the
+  // form left with the focus: its xterm may come frames after the add, and
+  // a focus moved elsewhere meanwhile stays there.
   const addTab = useCallback(
     async (...args: Parameters<typeof addSession>) => {
       try {
-        await addSession(...args)
+        if (!(await addSession(...args)) || isMobile) return true
+        const from = document.activeElement
+        let frames = NEW_TAB_FOCUS_FRAMES
+        const focusNew = () => {
+          const now = document.activeElement
+          if (now !== from && now !== document.body) return
+          const handle = getTerminal()
+          if (handle?.term) focusTerminal(handle)
+          else if (--frames > 0) requestAnimationFrame(focusNew)
+        }
+        requestAnimationFrame(focusNew)
         return true
       } catch (err) {
         showToast(
@@ -1647,7 +1785,7 @@ export default function App({
         return false
       }
     },
-    [addSession, showToast, t],
+    [addSession, isMobile, getTerminal, showToast, t],
   )
 
   const handleMobileAdd = async (
@@ -1885,22 +2023,39 @@ export default function App({
       showToast(t('shell.link.copyFailed'), 'danger')
     }
   }, [shownLink, showToast, t])
-  // A focus window is named for its file, or its tab, among the others
-  const focusTitle = focus
+  // The page's title: a focus window is named for its file, or its tab, among
+  // the others; the main window for its open tab and an agent waiting on you
+  // (pageTitle setting), and either for another machine open. A tab whose
+  // open pane runs an agent goes by the task the agent named.
+  const tabKnown = sessions.some((s) => s.id === activeSession.id)
+  const tabTitle =
+    agentTitle(
+      activeSession.panes?.find((p) => p.id === activeSession.paneId),
+    ) ?? activeSession.name
+  const titleTarget = focus
     ? overviewOpen
       ? t('shell.focus.overview')
       : focusFile && linkView === focusFile.view
         ? focusFile.file.slice(focusFile.file.lastIndexOf('/') + 1)
-        : activeSession.name
-    : null
+        : tabTitle
+    : settings.pageTitle
+      ? overviewOpen
+        ? t('shell.focus.overview')
+        : tabKnown
+          ? tabTitle
+          : undefined
+      : undefined
+  const title = pageTitle({
+    target: titleTarget,
+    machine: openMachine?.label,
+    waiting: settings.pageTitle && badgeCount(sessions) > 0,
+  })
   useEffect(() => {
-    if (!focusTitle) return
-    const before = document.title
-    document.title = `${focusTitle} — Termote`
+    document.title = title
     return () => {
-      document.title = before
+      document.title = pageTitle({})
     }
-  }, [focusTitle])
+  }, [title])
   // A focus window hands its target (its file too) to the window that opened
   // it, or a new one when that is gone, without solo, then closes.
   const openInMain = useCallback(() => {
@@ -1956,6 +2111,14 @@ export default function App({
   // A card opens its pane, on the Chat view or the terminal, as a link does.
   const openFromOverview = useCallback(
     (session: Session, pane: SessionPane, view: 'chat' | 'terminal') => {
+      // Kept for the pane before it shows: a link leaves the terminal out
+      // (the default), and a pane left on its Chat view would come back on
+      // it rather than on the terminal asked for
+      savePaneView(pane.id, {
+        view,
+        panel: loadPaneView(pane.id)?.panel ?? null,
+      })
+      if (pane.id === viewPaneRef.current) setViewId(view)
       if (!session.groupId) {
         // No link names it: picked in place
         setOverviewOpen(false)
@@ -2102,6 +2265,7 @@ export default function App({
         readOnly,
         focus,
         viewIds: switcherViews.map((v) => v.id),
+        tasksHidden: tasksHidden && !!mux.caps.tasks,
         panelIds: searchPaneId ? panelViews.map((v) => v.id) : [],
         sidePanelId: sidePanelView ? sidePanelId : null,
         startOffered: startOffered(viewContext),
@@ -2157,11 +2321,33 @@ export default function App({
         fontIncrease: increase,
         fontDecrease: decrease,
         setTheme,
+        selectText: () => {
+          changeView(TERMINAL_VIEW_ID)
+          openSelectText()
+        },
+        openCommandHistory: () => {
+          changeView(TERMINAL_VIEW_ID)
+          setHistoryOpen(true)
+        },
+        attachImage: uploadsOn ? handleAttachImage : undefined,
+        openIme: () => {
+          changeView(TERMINAL_VIEW_ID)
+          setImeMode(true)
+        },
+        tmuxCopy: copyModeSupported
+          ? () => {
+              changeView(TERMINAL_VIEW_ID)
+              handleTmuxCopy()
+              focusTerminal(getTerminal())
+            }
+          : undefined,
       }),
     [
       readOnly,
       focus,
       switcherViews,
+      tasksHidden,
+      mux.caps.tasks,
       panelViews,
       searchPaneId,
       sidePanelView,
@@ -2204,6 +2390,11 @@ export default function App({
       openSettings,
       mux.caps.files,
       openHistory,
+      openSelectText,
+      uploadsOn,
+      handleAttachImage,
+      copyModeSupported,
+      handleTmuxCopy,
     ],
   )
   useShortcutDispatcher(commands, desktop)
@@ -2356,6 +2547,7 @@ export default function App({
             renameTab={mux.caps.renameTab !== false}
             isCollapsed={sidebarCollapsed}
             onToggleCollapse={toggleSidebarCollapsed}
+            hidden={panelFullWindow}
             width={settings.sidebarWidth}
             onWidthChange={setSidebarWidth}
             onResizingChange={setSidebarResizing}
@@ -2365,12 +2557,25 @@ export default function App({
             onFilterChange={(f) => updateSetting('sidebarFilter', f)}
             sortBlockedFirst={settings.sortBlockedFirst}
             groupActions={groupActions}
+            hideActions={hideActions}
             reorder={reorder}
             layout={compactSidebar ? 'compact' : 'detailed'}
             onSelectGroup={selectGroup}
             onOpenAgent={openAgentFromSidebar}
             activePaneId={activeSession.paneId}
             clockOffset={clockOffset}
+            footer={
+              <PlanLimitsChip
+                variant="full"
+                pollInterval={settings.pollInterval * 1000}
+              />
+            }
+            railFooter={
+              <PlanLimitsChip
+                variant="rail"
+                pollInterval={settings.pollInterval * 1000}
+              />
+            }
           />
         )}
 
@@ -2393,18 +2598,31 @@ export default function App({
             onFilterChange={(f) => updateSetting('sidebarFilter', f)}
             sortBlockedFirst={settings.sortBlockedFirst}
             groupActions={groupActions}
+            hideActions={hideActions}
             reorder={reorder}
           />
         )}
 
         <main className="flex-1 flex flex-col min-w-0">
+          {/* The full-window panel and the right bar would reach under the
+              window controls when the title bar is folded into the page
+              (wco:): this row keeps them clear and drags the window */}
+          {panelFullWindow && (
+            <div
+              data-titlebar
+              aria-hidden="true"
+              className="hidden shrink-0 bg-surface ui-terminal:bg-bg wco:block wco:h-(--titlebar-height)"
+            />
+          )}
           <AppHeader
             isMobile={isMobile}
+            hidden={panelFullWindow}
             session={activeSession}
             groupSessions={groupSessions}
             groupName={groupName}
             blockedElsewhere={blockedElsewhere}
             showBrand={focus || sidebarCollapsed}
+            leftEdge={focus ? 'window' : sidebarCollapsed ? 'rail' : undefined}
             showSessionTabs={
               !focus && (settings.showSessionTabs || compactSidebar)
             }
@@ -2450,6 +2668,7 @@ export default function App({
             viewId={currentView.id}
             onViewChange={changeView}
             onOpenOverview={focus ? undefined : openOverview}
+            hiddenGroupIds={shownIds}
             onOpenInMain={focus ? openInMain : undefined}
             paneMenu={rail ? undefined : paneMenu}
             toolbar={rail ? 'right' : 'header'}
@@ -2465,14 +2684,24 @@ export default function App({
               />
             }
             usageChip={
-              <HeaderUsageChip
-                paneId={activeSession.paneId}
-                hasAgent={activeSession.hasAgent}
-                enabled={settings.showUsageChip}
-                pollInterval={settings.pollInterval * 1000}
-                isMobile={isMobile}
-                onOpen={openOverviewOn}
-              />
+              <>
+                {/* Without a sidebar (a phone, a focus window) the plan
+                    limits sit here */}
+                {(isMobile || focus) && (
+                  <PlanLimitsChip
+                    variant="header"
+                    pollInterval={settings.pollInterval * 1000}
+                  />
+                )}
+                <HeaderUsageChip
+                  paneId={activeSession.paneId}
+                  hasAgent={activeSession.hasAgent}
+                  enabled={settings.showUsageChip}
+                  pollInterval={settings.pollInterval * 1000}
+                  isMobile={isMobile}
+                  onOpen={openOverviewOn}
+                />
+              </>
             }
             viewPanelId={viewPanelId}
             panelViews={panelViews}
@@ -2545,6 +2774,37 @@ export default function App({
               }
             />
           )}
+          {setupProposal.proposal && (
+            <WorktreeSetupProposalBar
+              repoName={setupProposal.proposal.repoName}
+              onView={() => setReviewingSetup(setupProposal.proposal)}
+              onDismiss={() =>
+                setupProposal.proposal && dismissSetup(setupProposal.proposal)
+              }
+            />
+          )}
+          {reviewingSetup && (
+            <WorktreeSetupDiffDialog
+              proposal={reviewingSetup}
+              replaced={
+                setupProposal.latestId === reviewingSetup.id
+                  ? undefined
+                  : setupProposal.latestId === undefined
+                    ? 'gone'
+                    : 'newer'
+              }
+              onClose={() => setReviewingSetup(null)}
+              onApplied={() => {
+                setupProposal.markSeen(reviewingSetup.id)
+                setReviewingSetup(null)
+                showToast(t('worktree.proposal.applied'), 'success')
+              }}
+              onDismissed={(id) => {
+                setupProposal.markSeen(id)
+                setReviewingSetup(null)
+              }}
+            />
+          )}
           <SettingsDiffDialog
             isOpen={reviewing !== null}
             title={t('settings.diff.titleProposal')}
@@ -2572,16 +2832,19 @@ export default function App({
             ))}
           {/* Split tab: pick the pane to stream (Herdr, Zellij) or to focus
               (tmux, where picking is a write: a view-only device watches) */}
-          {activeSession.panes && !overviewOpen && !focus && (
-            <PaneStrip
-              panes={activeSession.panes}
-              activePaneId={activeSession.paneId}
-              onSelect={
-                mux.caps.clientSideSelect || !readOnly ? pickPane : undefined
-              }
-              onClose={readOnly ? undefined : setPendingPaneId}
-            />
-          )}
+          {activeSession.panes &&
+            !overviewOpen &&
+            !focus &&
+            !panelFullWindow && (
+              <PaneStrip
+                panes={activeSession.panes}
+                activePaneId={activeSession.paneId}
+                onSelect={
+                  mux.caps.clientSideSelect || !readOnly ? pickPane : undefined
+                }
+                onClose={readOnly ? undefined : setPendingPaneId}
+              />
+            )}
           {/* The views and side panel, with the right bar beside them (not
               inside the isolate: a maximized panel leaves the bar in reach,
               and the bar's Pane menu is not cut off) */}
@@ -2656,6 +2919,7 @@ export default function App({
                           gpuRenderer: settings.gpuRenderer,
                           theme: resolvedTheme,
                           uiStyle: settings.uiStyle,
+                          uiAccent: settings.uiAccent,
                           disableContextMenu: settings.disableContextMenu,
                           copyOnSelect: settings.copyOnSelect,
                           onCopy: onTerminalCopy,
@@ -2746,31 +3010,35 @@ export default function App({
                         onClear={clearHistory}
                         onClose={() => setHistoryOpen(false)}
                       />
-                      <KeyboardToolbar
-                        onKey={handleKey}
-                        onCtrlKey={handleCtrlKey}
-                        onShiftKey={handleShiftKey}
-                        onCtrlShiftKey={handleCtrlShiftKey}
-                        onScroll={handleScroll}
-                        onTmuxCopy={handleTmuxCopy}
-                        showTmuxCopy={copyModeSupported}
-                        onSelectText={openSelectText}
-                        onPaste={handlePaste}
-                        onAttachImage={
-                          uploadsOn ? handleAttachImage : undefined
-                        }
-                        onToggleKeyboard={toggleKeyboard}
-                        onSendText={handleSendText}
-                        ctrlActive={ctrlActive}
-                        onCtrlChange={setCtrlActive}
-                        imeMode={imeMode}
-                        onImeModeChange={setImeMode}
-                        defaultExpanded={settings.toolbarDefaultExpanded}
-                        onHistoryToggle={() => setHistoryOpen((prev) => !prev)}
-                        historyOpen={historyOpen}
-                        keyboardVisible={keyboardVisible}
-                        quickActions={isMobile ? quickActions : undefined}
-                      />
+                      {(!keyToolbarHidden || imeMode) && (
+                        <KeyboardToolbar
+                          onKey={handleKey}
+                          onCtrlKey={handleCtrlKey}
+                          onShiftKey={handleShiftKey}
+                          onCtrlShiftKey={handleCtrlShiftKey}
+                          onScroll={handleScroll}
+                          onTmuxCopy={handleTmuxCopy}
+                          showTmuxCopy={copyModeSupported}
+                          onSelectText={openSelectText}
+                          onPaste={handlePaste}
+                          onAttachImage={
+                            uploadsOn ? handleAttachImage : undefined
+                          }
+                          onToggleKeyboard={toggleKeyboard}
+                          onSendText={handleSendText}
+                          ctrlActive={ctrlActive}
+                          onCtrlChange={setCtrlActive}
+                          imeMode={imeMode}
+                          onImeModeChange={changeImeMode}
+                          defaultExpanded={settings.toolbarDefaultExpanded}
+                          onHistoryToggle={() =>
+                            setHistoryOpen((prev) => !prev)
+                          }
+                          historyOpen={historyOpen}
+                          keyboardVisible={keyboardVisible}
+                          quickActions={isMobile ? quickActions : undefined}
+                        />
+                      )}
                     </div>
                   ) : (
                     // Keyed by pane: a send still in flight never lands on another
@@ -2791,7 +3059,9 @@ export default function App({
                   width={settings.sidePanelWidth}
                   onWidthChange={setSidePanelWidth}
                   maximized={panelMaximized}
-                  onMaximizedChange={setPanelMaximized}
+                  onMaximizedChange={changePanelMaximized}
+                  fullWindow={panelFullWindowOn}
+                  onFullWindowChange={changePanelFullWindow}
                   onResizingChange={setPanelResizing}
                 >
                   {/* Its own boundary: a lazy panel that suspends must not
@@ -2810,6 +3080,7 @@ export default function App({
                   <OverviewScreen
                     sessions={sessions}
                     groups={groups}
+                    hiddenGroupIds={shownIds}
                     groupNoun={groupNoun}
                     ready={sessionsLoaded}
                     pollInterval={settings.pollInterval * 1000}
@@ -2826,6 +3097,7 @@ export default function App({
                       !readOnly && chatOffered ? startFromOverview : undefined
                     }
                     focusPane={overviewFocus}
+                    notify={notify}
                   />
                 </div>
               )}
@@ -2928,9 +3200,14 @@ export default function App({
           // the dialog does not open
           recent={!!mux.caps.recentGroups}
           takenNames={groups.map((g) => g.name)}
+          // The recent list leaves the hidden ones out, as the sidebar does
+          hiddenKeys={hidden.revealed ? undefined : hidden.keys}
+          machineId={hidden.machineId}
           onClose={() => setNewGroupOpen(false)}
           onCreate={async (name, cwd, isOpen) => {
             await createGroup(name, cwd, isOpen)
+            // A workspace made with a hidden one's name is shown
+            hidden.forgetName(name)
             // As a new session does: the sheet closes on what was made
             if (isMobile && isOpen()) setSidebarOpen(false)
           }}
@@ -2942,8 +3219,22 @@ export default function App({
           groupId={worktreeDialog.groupId}
           onClose={() => setWorktreeDialog(null)}
           onCreate={async (w, isOpen) => {
-            await createWorktree(w, isOpen)
+            const run = await createWorktree(w, isOpen)
             if (isMobile && isOpen()) setSidebarOpen(false)
+            if (!run) return
+            const name = visibleUnsafe(w.branch)
+            if (run.state === 'running') {
+              showToast(t('worktree.run.started', { name }), 'info')
+              followSetup(run.runId, name)
+            } else if (setupRunTone(run) !== 'ok') {
+              showToast(
+                t('worktree.run.ended', {
+                  name,
+                  run: setupRunText(run, 'setup', t),
+                }),
+                toldRun(run),
+              )
+            }
           }}
           onOpen={async (branch, isOpen) => {
             await openWorktree(worktreeDialog.groupId, branch, isOpen)
@@ -2953,6 +3244,7 @@ export default function App({
             showGroup(id)
             if (isMobile) setSidebarOpen(false)
           }}
+          setup={!!mux.caps.worktreeSetup}
         />
       )}
       {worktreeRemove && (
@@ -2961,6 +3253,7 @@ export default function App({
           force={worktreeRemove.force}
           onConfirm={(w) => confirmWorktreeRemove(worktreeRemove.groupId, w)}
           onCancel={() => setWorktreeRemove(null)}
+          setup={!!mux.caps.worktreeSetup}
         >
           <RunningLine
             names={uniqueNames(
@@ -3074,8 +3367,8 @@ export default function App({
               onRun={runFromPalette}
               commands={commands}
               session={activeSession}
-              sessions={sessions}
-              groups={groups}
+              sessions={shownSessions}
+              groups={shownGroups}
               readOnly={readOnly}
               filesAvailable={
                 !!activeSession.paneId &&
@@ -3113,7 +3406,7 @@ export default function App({
         areas={{
           chat: !!mux.caps.agentChat,
           files: !!mux.caps.files,
-          tasks: !!mux.caps.tasks,
+          tasks: !!mux.caps.tasks && !tasksHidden,
           panes: !!mux.caps.paneLayout,
         }}
         version={appUpdate.server?.version ?? APP_INFO.version}

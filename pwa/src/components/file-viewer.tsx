@@ -14,6 +14,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Pin,
+  TableOfContents,
   TextCursorInput,
   Trash2,
   WrapText,
@@ -49,6 +50,7 @@ import {
   type FileContent,
   type FileEncoding,
   fetchFileContent,
+  fetchFileImage,
   RequestError,
   saveFileContent,
 } from '../hooks/use-mux-api'
@@ -69,6 +71,8 @@ import {
 } from '../utils/csv-parse'
 import { CsvClient } from '../utils/csv-parse-client'
 import { isDocumentPath } from '../utils/document-path'
+import { drawingKindOf } from '../utils/drawing-path'
+import type { LineMark } from '../utils/file-position'
 import { formatSize, keepOrder, TRUNCATE_START } from '../utils/files-format'
 import { HIGHLIGHT_MAX_BYTES } from '../utils/highlight'
 import { isImagePath, isSvgPath } from '../utils/image-path'
@@ -95,6 +99,7 @@ import {
 } from '../utils/upload-image'
 import { CodeBlock } from './code-block'
 import type { EditorAt } from './code-editor'
+import type { DrawingControl, DrawingPreviewProps } from './drawing-preview'
 import {
   FileEditor,
   SaveBanner,
@@ -105,6 +110,7 @@ import { FileEncodingMenu } from './file-encoding-menu'
 import { ImagePreview } from './image-preview'
 import { LazyBoundary, LoadFailed } from './lazy-boundary'
 import { MarkdownEditLayout } from './markdown-edit-layout'
+import type { OutlineControl } from './markdown-outline'
 import { ViewMessage } from './pane-dir-header'
 import type { TableState } from './table-preview'
 import { Banner } from './ui/banner'
@@ -169,6 +175,37 @@ export function LazyMarkdownPreview(
 // preview do not show side by side
 const SPLIT_MIN_WIDTH = 768
 
+// A header button (an sm IconButton, 32px) with the 4px gap after it
+export const HEADER_BUTTON_WIDTH = 36
+// The room a header keeps for the file's name and size beside its buttons
+export const HEADER_NAME_MIN = 64
+
+// The most buttons a header has had since it mounted (a viewer is keyed by
+// its file): turning a view on or off (Preview, Image) takes some away, and
+// the header keeps the layout they had rather than its buttons moving
+// between the icons and the menu under the pointer
+export function useMostButtons(buttons: number): number {
+  const most = useRef(buttons)
+  if (buttons > most.current) most.current = buttons
+  return most.current
+}
+
+// Whether a header puts its buttons after the main ones in a menu, as on a
+// phone: always there, else when its buttons, in icons, would leave the name
+// less than HEADER_NAME_MIN in the view measured (0: not measured yet). A
+// side panel dragged narrow on a desktop has no room for them all, and a
+// file with few buttons keeps them where one with many does not.
+export function headerInMenu(
+  compact: boolean,
+  width: number,
+  buttons: number,
+): boolean {
+  return (
+    compact ||
+    (width > 0 && width < buttons * HEADER_BUTTON_WIDTH + HEADER_NAME_MIN)
+  )
+}
+
 // A draft over this many characters is rendered less often while typed
 const LONG_DRAFT = 64 * 1024
 
@@ -202,6 +239,7 @@ function DraftPreview(props: ComponentProps<typeof MarkdownPreview>) {
         onSyncSide={(side) =>
           (latest.current.onSyncSide as (s: SyncSide | null) => void)(side)
         }
+        onOutline={(c) => latest.current.onOutline?.(c)}
       />
     ),
     [text, path, wrap],
@@ -258,6 +296,25 @@ function LazyDocumentPreview(props: ComponentProps<typeof DocumentPreview>) {
     <PreviewBoundary retry={DocumentPreview.retry}>
       <Suspense fallback={<Loading />}>
         <DocumentPreview {...props} />
+      </Suspense>
+    </PreviewBoundary>
+  )
+}
+
+// An Excalidraw file's drawing: the editor loads the first time one is
+// opened. Where its fonts are is set first: Excalidraw's modules, which run
+// before the editor's own, read it as they start.
+const DrawingPreview = lazyRetry<DrawingPreviewProps>(
+  () =>
+    import('../utils/drawing-assets').then(() => import('./drawing-preview')),
+  'DrawingPreview',
+)
+
+function LazyDrawingPreview(props: ComponentProps<typeof DrawingPreview>) {
+  return (
+    <PreviewBoundary retry={DrawingPreview.retry}>
+      <Suspense fallback={<Loading />}>
+        <DrawingPreview {...props} />
       </Suspense>
     </PreviewBoundary>
   )
@@ -451,9 +508,11 @@ interface Props {
   scrollTop?: number
   // A search result's line to open at, each time jump changes: this tab
   // shows the source (not the Markdown, table or SVG image preview) there.
-  // col: where on the line (UTF-16), for the desktop editor's cursor
+  // col: where on the line (UTF-16), for the desktop editor's cursor;
+  // marks: the lines highlighted with it (selected in the editor)
   line?: number
   col?: number
+  marks?: LineMark[]
   jump?: number
   // The tree's Refresh, each time it changes: the file is read again as it
   // is on the host now, never while it is being edited
@@ -555,6 +614,22 @@ export interface HeaderAction {
   onClick: (e: OpenWindowEvent) => void
 }
 
+// The header's button that shows or hides a Markdown preview's outline
+export function outlineAction(
+  outline: OutlineControl,
+  t: Translate<MessageKey>,
+): HeaderAction {
+  return {
+    label: t('files.viewer.outline'),
+    title: t(
+      outline.shown ? 'files.viewer.hideOutline' : 'files.viewer.showOutline',
+    ),
+    icon: <TableOfContents size={15} />,
+    pressed: outline.shown,
+    onClick: outline.toggle,
+  }
+}
+
 // The header's buttons after the main ones: icons, or on a phone a menu of
 // them, where the file's name needs the room
 export function HeaderActions({
@@ -633,6 +708,7 @@ export function FileViewer({
   scrollTop,
   line,
   col,
+  marks,
   jump,
   refresh,
   editAt,
@@ -699,6 +775,11 @@ export function FileViewer({
   // Table edits a reload could not apply again
   const [skipped, setSkipped] = useState<Skipped[]>([])
   const [reload, setReload] = useState(0)
+  // Bumped when the drawing shown must be read again (it reads its text
+  // once): see drawnText below
+  const [drawEpoch, setDrawEpoch] = useState(0)
+  // Writes the drawing's last change, before a save
+  const drawControl = useRef<DrawingControl | null>(null)
   // The next read is a Refresh's (below)
   const quietRead = useRef(false)
   const [wrap, setWrap] = useState(wrapByDefault)
@@ -706,7 +787,8 @@ export function FileViewer({
   // The search result picked last in this tab: its line shows in the
   // source whatever the preview settings say (they are left as they are),
   // until the user turns a preview on here
-  const asked = line && jump !== undefined ? { line, col, jump } : undefined
+  const asked =
+    line && jump !== undefined ? { line, col, marks, jump } : undefined
   const [pick, setPick] = useState(asked)
   const [seenJump, setSeenJump] = useState(jump)
   // The pick was made while the file was being edited: the editor moves
@@ -721,7 +803,13 @@ export function FileViewer({
   const forceSource = !!pick
   // Markdown that can be previewed: the choice (remembered on this device)
   // says how it shows
-  const markdown = isMarkdownPath(path)
+  // An Excalidraw file shows as its drawing, as chosen on this device. An
+  // Obsidian drawing is Markdown too: its preview is the drawing.
+  const drawKind = drawingKindOf(path)
+  const drawingView = !!drawKind && settings.drawingPreview && !forceSource
+  // A PNG's drawing is read from its bytes, never as text
+  const pngDrawing = drawingView && drawKind === 'png'
+  const markdown = isMarkdownPath(path) && !drawKind
   const tooLarge = state.kind === 'text' && state.size > PREVIEW_MAX_BYTES
   const canPreview = markdown && state.kind === 'text' && !tooLarge
   const preview = canPreview && settings.markdownPreview && !forceSource
@@ -737,7 +825,19 @@ export function FileViewer({
       setPick(undefined)
       scrolled.current = undefined
       // The setting shows the preview: back to it, the setting unchanged
-      if (canTable ? settings.tablePreview : settings.markdownPreview) return
+      if (
+        drawKind
+          ? settings.drawingPreview
+          : canTable
+            ? settings.tablePreview
+            : settings.markdownPreview
+      )
+        return
+    }
+    if (drawKind) {
+      scrolled.current = undefined
+      updateSetting('drawingPreview', !drawingView)
+      return
     }
     if (canTable) {
       scrolled.current = undefined
@@ -749,11 +849,19 @@ export function FileViewer({
     scrolled.current = undefined
     updateSetting('markdownPreview', !preview)
   }
-  const previewOn = preview || tableView
-  // An image (or an SVG the user wants as one) is read through files/raw
+  // The drawing of a file read as text (a PNG's is read on its own)
+  const textDrawing = drawingView && !pngDrawing && state.kind === 'text'
+  const previewOn = preview || tableView || textDrawing || pngDrawing
+  // A draft made in the drawing shows there, whatever the view chosen: its
+  // text is the drawing's, never shown as source to type in
+  const drawingShown =
+    !!drawKind && (pngDrawing || (mine ? !!mine.drawing : textDrawing))
+  // An image (or an SVG the user wants as one) is read through files/raw;
+  // not an Excalidraw SVG or PNG shown as its drawing
   const svg = isSvgPath(path)
   const asImage =
-    isImagePath(path) || (svg && settings.svgPreview && !forceSource)
+    (isImagePath(path) && !pngDrawing) ||
+    (svg && settings.svgPreview && !forceSource && !drawingView)
   const [retry, setRetry] = useState(0)
   const image = useImageBlob(
     paneId,
@@ -764,8 +872,8 @@ export function FileViewer({
   // A PDF, .xlsx or .docx is read through files/document, for its viewer
   const docKind = isDocumentPath(path)
   const asDocument = docKind !== undefined
-  // Neither is read as text: no Wrap, no Edit, no files/content
-  const binaryView = asImage || asDocument
+  // None is read as text: no Wrap, no Edit, no files/content
+  const binaryView = asImage || asDocument || pngDrawing
   const doc = useDocumentBytes(
     paneId,
     asDocument ? { path, root, reveal, place } : null,
@@ -869,6 +977,8 @@ export function FileViewer({
   // Side by side, the editor and the preview scroll together
   const [editorSide, setEditorSide] = useState<SyncSide | null>(null)
   const [previewSide, setPreviewSide] = useState<SyncSide | null>(null)
+  // The outline of the Markdown preview showing, for the header's button
+  const [outline, setOutline] = useState<OutlineControl | null>(null)
   // Coming from the preview alone, where the user was reading: it leads
   const shownBefore = useRef(editLayout)
   const fromPreview = shownBefore.current === 'preview'
@@ -1029,6 +1139,8 @@ export function FileViewer({
   })
 
   const discard = () => {
+    // A change the drawing has not given yet is never given after this
+    drawControl.current?.drop()
     setDraft(undefined)
     setSaveError(undefined)
     setSkipped([])
@@ -1192,6 +1304,68 @@ export function FileViewer({
     }
   }
 
+  // The text a drawing is read from: its draft, else the file
+  const drawSource = mine?.drawing
+    ? mine.text
+    : state.kind === 'text'
+      ? state.text.replace(/\r\n/g, '\n')
+      : undefined
+  // The text the drawing shown holds: what it was read from, or wrote last.
+  // Another text means the draft changed elsewhere (another view of the
+  // pane), was discarded, or the file was read again: it is drawn again,
+  // never written back over the change.
+  const drawnText = useRef<string>(undefined)
+  useEffect(() => {
+    if (drawSource === undefined) return
+    if (drawnText.current !== undefined && drawSource !== drawnText.current)
+      setDrawEpoch((n) => n + 1)
+    drawnText.current = drawSource
+  }, [drawSource])
+  // The drawing changed: text is the file it now writes. The first change
+  // makes the draft (and keeps the tab); one back to the file drops none.
+  // A text draft another view made of the file stays as it is.
+  const drawChanged = (text: string) => {
+    // Given to the drawing only while the file may be saved
+    const file = editable as TextLoaded
+    const fresh = { ...draftOf(file, path, reveal), drawing: true as const }
+    let made = false
+    setDraft((now) => {
+      if (now && !now.drawing) return now
+      if (!now) {
+        if (text === fresh.base) return now
+        made = true
+        return { ...fresh, text }
+      }
+      return now.text === text ? now : { ...now, text }
+    })
+    drawnText.current = text
+    if (made) onPin?.()
+  }
+  // Save in the drawing or its header: its last change first, then the
+  // draft as that left it (this render's may be older)
+  const saveDrawing = async () => {
+    // The last change could not be written: the draft is not what is shown
+    if ((await drawControl.current?.flush()) === false) return
+    let d: FileDraft | undefined
+    setDraft((now) => {
+      d = now
+      return now
+    })
+    const edit = d as FileDraft | undefined
+    if (edit?.drawing && edit.text !== edit.base && !saving && !rootMoved)
+      await save(edit)
+  }
+  const readPng = async () => {
+    try {
+      return await fetchFileImage(target, path, { root, reveal })
+    } catch (err) {
+      // The root prop follows and the drawing is read again from it
+      if (err instanceof RequestError && err.status === 409 && err.root)
+        onRootChanged(err.root)
+      throw err
+    }
+  }
+
   // Images pasted into the Markdown file, saved one after another next to
   // it. Each one's placeholder goes in at the cursor at once, and is swapped
   // for the link in the editor while it is there (an undoable change), else
@@ -1345,7 +1519,12 @@ export function FileViewer({
       icon: <AppWindow size={15} />,
       onClick: onOpenWindow,
     })
-  if (!mine && (canPreview || canTable))
+  if (
+    !mine &&
+    (canPreview ||
+      canTable ||
+      (drawKind && (pngDrawing || drawKind === 'png' || state.kind === 'text')))
+  )
     extras.push({
       label: t('files.viewer.preview'),
       title: previewOn
@@ -1355,7 +1534,8 @@ export function FileViewer({
       pressed: previewOn,
       onClick: togglePreview,
     })
-  if (!mine && svg)
+  if (outline) extras.push(outlineAction(outline, t))
+  if (!mine && svg && !drawingView)
     extras.push({
       label: t('files.viewer.image'),
       title: asImage
@@ -1371,7 +1551,7 @@ export function FileViewer({
         updateSetting('svgPreview', !asImage)
       },
     })
-  if (mine && !cells && onLineComment)
+  if (mine && !cells && !mine.drawing && onLineComment)
     extras.push({
       label: t('files.viewer.comment'),
       title: t('files.viewer.commentTitle'),
@@ -1389,13 +1569,22 @@ export function FileViewer({
       pressed: blameOn,
       onClick: () => onBlameChange?.(!blameOn),
     })
-  if (!binaryView)
+  if (!binaryView && !drawingShown)
     extras.push({
       label: t('files.viewer.wrap'),
       icon: <WrapText size={15} />,
       pressed: wrap,
       onClick: () => setWrap((w) => !w),
     })
+
+  // Back, Edit (or Cancel and Save), the layout's button and the others
+  const buttons = useMostButtons(
+    1 +
+      (mine ? 2 : editable && !textDrawing ? 1 : 0) +
+      (canPreviewDraft ? 1 : 0) +
+      extras.length,
+  )
+  const inMenu = headerInMenu(compact, viewerWidth, buttons)
 
   return (
     <div
@@ -1454,7 +1643,7 @@ export function FileViewer({
             </IconButton>
             <IconButton
               size="sm"
-              onClick={() => save(mine)}
+              onClick={() => (mine.drawing ? saveDrawing() : save(mine))}
               disabled={!dirty || saving || rootMoved || stuck}
               aria-label={t('files.viewer.save')}
               title={t('files.viewer.saveTitle')}
@@ -1464,7 +1653,7 @@ export function FileViewer({
             </IconButton>
           </>
         )}
-        {!mine && editable && (
+        {!mine && editable && !textDrawing && (
           <IconButton
             size="sm"
             onClick={() =>
@@ -1479,7 +1668,7 @@ export function FileViewer({
             <Pencil size={15} aria-hidden="true" />
           </IconButton>
         )}
-        {!compact && canPreviewDraft && (
+        {!inMenu && canPreviewDraft && (
           <IconButton
             size="sm"
             onClick={() => updateSetting('markdownEditLayout', nextLayout)}
@@ -1495,7 +1684,7 @@ export function FileViewer({
         )}
         <HeaderActions
           actions={extras}
-          compact={compact}
+          compact={inMenu}
           menuStart={
             canPreviewDraft && (
               <>
@@ -1562,6 +1751,7 @@ export function FileViewer({
         )}
       {mine &&
         !cells &&
+        !mine.drawing &&
         // One tree for every layout of a Markdown file, so a change of
         // layout (or the draft growing past the preview's limit) never
         // mounts the editor again
@@ -1608,6 +1798,7 @@ export function FileViewer({
                   // Back returns to where the editor was, not the preview
                   followScrollTop={() => scrolled.current ?? 0}
                   onSyncSide={setPreviewSide}
+                  onOutline={setOutline}
                   onFollow={onFollow}
                   notify={notify}
                 />
@@ -1615,6 +1806,24 @@ export function FileViewer({
             />
           )
         })()}
+      {/* One element for viewing and changing, so the first change keeps
+          the view (its zoom, the tool picked) */}
+      {drawKind && drawingShown && (
+        <LazyDrawingPreview
+          key={`${drawEpoch}:${retry}`}
+          kind={drawKind}
+          text={drawSource}
+          readBlob={pngDrawing ? readPng : undefined}
+          onChange={
+            editable && !pngDrawing && !rootMoved ? drawChanged : undefined
+          }
+          onSave={() => void saveDrawing()}
+          controlRef={drawControl}
+          notify={notify}
+          path={path}
+          onFollow={(target, opts) => onFollow(target, 0, opts)}
+        />
+      )}
       {!mine && asImage && !sensitive && (
         <div className="min-h-0 flex-1 overflow-auto">
           <ImagePreview
@@ -1647,6 +1856,7 @@ export function FileViewer({
           scrollTop={scrolled.current}
           onFollow={onFollow}
           notify={notify}
+          onOutline={setOutline}
         />
       )}
       {cells && (
@@ -1716,6 +1926,7 @@ export function FileViewer({
             wrap={wrap}
             scrollTop={scrolled.current}
             line={pick?.line}
+            marks={pick?.marks}
             jump={pick?.jump}
             onLineComment={
               onLineComment &&

@@ -1,5 +1,127 @@
 # Changelog
 
+## [2.35.0](https://github.com/lamngockhuong/termote/compare/v2.34.0...v2.35.0) (2026-11-27)
+
+
+### Features
+
+* **pwa:** let a maximized side panel hide the sidebar and the tabs ([#1019](https://github.com/lamngockhuong/termote/issues/1019)) ([314c694](https://github.com/lamngockhuong/termote/commit/314c6949cbfbd9b9125359c17f6b36dca9945dac))
+* **pwa:** open a file searched as name:line[:col], name:start-end or name:a,b there ([#1015](https://github.com/lamngockhuong/termote/issues/1015)) ([7b9a2a5](https://github.com/lamngockhuong/termote/commit/7b9a2a519216a0344701702303b51583e69c6594))
+* **pwa:** open, change and save Excalidraw files in Files ([#1018](https://github.com/lamngockhuong/termote/issues/1018)) ([aa5ff87](https://github.com/lamngockhuong/termote/commit/aa5ff87c309bc871d27ef9c4cbc268acbb63fe7f))
+
+
+### Bug Fixes
+
+* **pwa:** give a new tab's terminal the keys on a desktop ([#1016](https://github.com/lamngockhuong/termote/issues/1016)) ([5930109](https://github.com/lamngockhuong/termote/commit/59301099c54959c44a6efdc263697dcca6af21b6))
+* **pwa:** show the neighbouring tab when the tab on screen is closed ([#1017](https://github.com/lamngockhuong/termote/issues/1017)) ([95f6742](https://github.com/lamngockhuong/termote/commit/95f67427adf586d6173710232ca403ad17550b72))
+* **server:** end a subagent when its meta file says it finished ([#1013](https://github.com/lamngockhuong/termote/issues/1013)) ([4db8630](https://github.com/lamngockhuong/termote/commit/4db86308fcbbce25e772a69a5451bf35893d3d6d))
+
+## [2.34.0](https://github.com/lamngockhuong/termote/compare/v2.33.0...v2.34.0) (2026-11-25)
+
+
+### Features
+
+* **server:** let job finish remove .env files that are in the main checkout or the user confirms ([#1011](https://github.com/lamngockhuong/termote/issues/1011)) ([6750d91](https://github.com/lamngockhuong/termote/commit/6750d91423a91df62418ae22ba1f27a5a0e1c38a))
+
+
+### Bug Fixes
+
+* **pwa:** align a job's pull request row and size its open link like other small icons ([#1010](https://github.com/lamngockhuong/termote/issues/1010)) ([f753061](https://github.com/lamngockhuong/termote/commit/f7530616e72eee5c322d40f0ec0680fa509b3e3e))
+* security hardening of orchestrator grants, container password, view-only reads and read bounds ([#1012](https://github.com/lamngockhuong/termote/issues/1012)) ([5538601](https://github.com/lamngockhuong/termote/commit/553860133289341799416018cba4f56bc3ae066b))
+* **server:** let job finish remove a worktree whose HEAD is already on the remote ([#1009](https://github.com/lamngockhuong/termote/issues/1009)) ([1df7d6c](https://github.com/lamngockhuong/termote/commit/1df7d6c50e3a3d13ca134d35219d491353c0087c))
+* **server:** uninstall removes the start prompts and the orchestrator skill, names the worktrees ([#1007](https://github.com/lamngockhuong/termote/issues/1007)) ([d70a78b](https://github.com/lamngockhuong/termote/commit/d70a78bd64a35aa8c2ffc0fdadf2cc739fbd79f8))
+
+## [2.33.0](https://github.com/lamngockhuong/termote/compare/v2.32.0...v2.33.0) (2026-11-25)
+
+
+### Features
+
+* **agents:** finish a job by closing its tab and removing its worktree ([#970](https://github.com/lamngockhuong/termote/issues/970)) ([0b07db1](https://github.com/lamngockhuong/termote/commit/0b07db167e9914cff14ee1b2955904ad1dc2868b))
+* **agents:** keep the orchestrator's questions for the user and answer them in the PWA ([#960](https://github.com/lamngockhuong/termote/issues/960)) ([be98fcf](https://github.com/lamngockhuong/termote/commit/be98fcfab0ac76892d9084ae13c8a56e4d3361ee))
+* dismiss an orchestrator question from the PWA ([#982](https://github.com/lamngockhuong/termote/issues/982)) ([06eb75a](https://github.com/lamngockhuong/termote/commit/06eb75a81a11d5ada3cd57fc2357d2ed75ecf824))
+* **jobs:** priority, dependencies and workspace for the job ledger ([#983](https://github.com/lamngockhuong/termote/issues/983)) ([26710b5](https://github.com/lamngockhuong/termote/commit/26710b54c30000780de434b30c25e0b85e950940))
+* **machines:** show a machine's Plan tab and answer its orchestrator's questions ([#969](https://github.com/lamngockhuong/termote/issues/969)) ([fd62c3d](https://github.com/lamngockhuong/termote/commit/fd62c3d12e52cca0b5fb6b9fc3bdb692a86fd203))
+* **pwa:** add an accent color shared by every style ([#959](https://github.com/lamngockhuong/termote/issues/959)) ([e2a6428](https://github.com/lamngockhuong/termote/commit/e2a64289321e40cdfa683e596da078fd2bf2d8f2))
+* **pwa:** copy a job's id from its details to point an agent at it ([#978](https://github.com/lamngockhuong/termote/issues/978)) ([65b226b](https://github.com/lamngockhuong/termote/commit/65b226ba3f90dc8a3e83baa8c981c8025f7857c5))
+* **pwa:** count waiting orchestrator questions on the overview button and list them in its chat ([#973](https://github.com/lamngockhuong/termote/issues/973)) ([41bd303](https://github.com/lamngockhuong/termote/commit/41bd303cbb8dfb517c5d13701dfa26f31e07b3a3))
+* **pwa:** hide workspaces on this browser ([#997](https://github.com/lamngockhuong/termote/issues/997)) ([9b71086](https://github.com/lamngockhuong/termote/commit/9b71086b35fcf5cd20521f88ca3798372c582fcd))
+* **pwa:** show how to install the orchestrator skill from the Plan tab ([#981](https://github.com/lamngockhuong/termote/issues/981)) ([88ae7b4](https://github.com/lamngockhuong/termote/commit/88ae7b4f05694dd3869f6f1a26ec3dd528ed73b3))
+* **server:** hold dialog grants to an allowlist of programs and commands ([#1002](https://github.com/lamngockhuong/termote/issues/1002)) ([7f0869d](https://github.com/lamngockhuong/termote/commit/7f0869ddeedaa6a8bee51b99221edb9eba0c53a6))
+* tell when finished jobs are removed and mark the ones close to it ([#984](https://github.com/lamngockhuong/termote/issues/984)) ([5283525](https://github.com/lamngockhuong/termote/commit/528352586347a43d2c16ea393cb8b4b8102c1f97))
+
+
+### Bug Fixes
+
+* **agents:** mark a turn read on a job in review too ([#968](https://github.com/lamngockhuong/termote/issues/968)) ([f1fe66a](https://github.com/lamngockhuong/termote/commit/f1fe66a6382a2171e4b56b16c639463ada01889c))
+* **agents:** read the host of an SSH remote alias with ssh -G for job ci ([#995](https://github.com/lamngockhuong/termote/issues/995)) ([df85a4a](https://github.com/lamngockhuong/termote/commit/df85a4af797c037daecd80cefd1ea52d4798eb4b))
+* **deps:** update astro monorepo ([#958](https://github.com/lamngockhuong/termote/issues/958)) ([c7b6194](https://github.com/lamngockhuong/termote/commit/c7b6194914d72fa5b48a6f8ab89eb5738b56f6ef))
+* **deps:** update dependency @astrojs/starlight to v0.43.1 ([#785](https://github.com/lamngockhuong/termote/issues/785)) ([410115f](https://github.com/lamngockhuong/termote/commit/410115fe9de5130841c9c3b7b65a23b4cc74b289))
+* **deps:** update dependency lucide-react to v1.77.0 ([#988](https://github.com/lamngockhuong/termote/issues/988)) ([f86edbc](https://github.com/lamngockhuong/termote/commit/f86edbccdd6b054bdba1e8516cdce341c6512654))
+* **deps:** update dependency pdfjs-dist to v6.5.438 ([#989](https://github.com/lamngockhuong/termote/issues/989)) ([fa04bfe](https://github.com/lamngockhuong/termote/commit/fa04bfe79ed2e5f10c2c63b5fd46010dc90ade1b))
+* **deps:** update dependency pele to v1.13.0 ([#990](https://github.com/lamngockhuong/termote/issues/990)) ([450acc4](https://github.com/lamngockhuong/termote/commit/450acc4ffd13b3df63fdbbc989ce102e4fad7d7c))
+* **deps:** update dependency shiki to v4.6.0 ([#991](https://github.com/lamngockhuong/termote/issues/991)) ([ba07e95](https://github.com/lamngockhuong/termote/commit/ba07e95a84df412f2a4453056eec69efc9fe18d8))
+* **deps:** update dependency starlight-versions to v0.10.2 ([#966](https://github.com/lamngockhuong/termote/issues/966)) ([5abf7cd](https://github.com/lamngockhuong/termote/commit/5abf7cd5eb5d4626c1f932b2f401053289c7da69))
+* **deps:** update module golang.org/x/sys to v0.50.0 ([#992](https://github.com/lamngockhuong/termote/issues/992)) ([48d438e](https://github.com/lamngockhuong/termote/commit/48d438e2062593199c89889a1f801e3491abae64))
+* **deps:** update module golang.org/x/text to v0.44.0 ([#993](https://github.com/lamngockhuong/termote/issues/993)) ([9f03ae6](https://github.com/lamngockhuong/termote/commit/9f03ae6ba40827a4cbc32062f316d890f94c0d38))
+* **pwa:** fold the waiting questions in a chat and stop them scrolling the whole chat ([#975](https://github.com/lamngockhuong/termote/issues/975)) ([fa4701d](https://github.com/lamngockhuong/termote/commit/fa4701db45bb4dcefc424f9990d73f7b1da0625c))
+* **pwa:** give selected accent text on the tint 4.5:1 in every style ([#1006](https://github.com/lamngockhuong/termote/issues/1006)) ([2b68a76](https://github.com/lamngockhuong/termote/commit/2b68a76e35a05fb6d6ee8e8ecd305d0f3297e2d6)), closes [#963](https://github.com/lamngockhuong/termote/issues/963)
+* **pwa:** keep a job's details in view beside a long Plan list ([#974](https://github.com/lamngockhuong/termote/issues/974)) ([e9e026c](https://github.com/lamngockhuong/termote/commit/e9e026c8c931e8c648132e7ff328d2bcb98cf785))
+* **pwa:** leave a gap between an accent dot and its selection ring ([#964](https://github.com/lamngockhuong/termote/issues/964)) ([bb5cece](https://github.com/lamngockhuong/termote/commit/bb5cece03ce78779ca30d67153b32db8efc05823))
+* **pwa:** leave a hidden workspace's questions out of the overview ([#998](https://github.com/lamngockhuong/termote/issues/998)) ([4b4e47f](https://github.com/lamngockhuong/termote/commit/4b4e47ff6b8fc8e1262cbb744c80b8d3449dcbcd))
+* **pwa:** make the newer Vietnamese strings read naturally ([#1000](https://github.com/lamngockhuong/termote/issues/1000)) ([6708ece](https://github.com/lamngockhuong/termote/commit/6708ece396ef33ba15db2f06486d3e8ba0ca03de))
+* **pwa:** take only jobs with a server-made id and mark control characters in Copy ID ([#1003](https://github.com/lamngockhuong/termote/issues/1003)) ([555a44a](https://github.com/lamngockhuong/termote/commit/555a44a2ac5d3295fc9d3caf3e725fe2365d0359))
+* **server:** compare worktree and hooks folders without case on macOS and Windows ([#1004](https://github.com/lamngockhuong/termote/issues/1004)) ([b6e5943](https://github.com/lamngockhuong/termote/commit/b6e5943d2dc7dcb113b7510b05576f85e05c9985))
+* **server:** hold grant options to the table and drop tsc from its tools ([#1005](https://github.com/lamngockhuong/termote/issues/1005)) ([35a7174](https://github.com/lamngockhuong/termote/commit/35a717476c93a76dabcfdac709396fef7a8445be))
+* **server:** tighten dialog grants and job finish; align security invariants ([#999](https://github.com/lamngockhuong/termote/issues/999)) ([64214a6](https://github.com/lamngockhuong/termote/commit/64214a64a3a4a9801ac02ea46022cf0967525207))
+* show jobs whose agent waits on a dialog under Waiting for you ([#961](https://github.com/lamngockhuong/termote/issues/961)) ([7302887](https://github.com/lamngockhuong/termote/commit/730288758d86aa3946f1f0a8bc418d32795c58ba))
+
+## [2.32.0](https://github.com/lamngockhuong/termote/compare/v2.31.0...v2.32.0) (2026-11-24)
+
+
+### Features
+
+* **cli:** agents wait --mine waits on every unfinished job made from this pane ([#941](https://github.com/lamngockhuong/termote/issues/941)) ([fdb0104](https://github.com/lamngockhuong/termote/commit/fdb01044a3d37d38b018b707bc8ac4aa081bc17c))
+* **cli:** wait on every unfinished job made from this pane with agents wait --mine ([fdb0104](https://github.com/lamngockhuong/termote/commit/fdb01044a3d37d38b018b707bc8ac4aa081bc17c))
+* job ledger for the orchestrator, Plan section, dialog grants ([#925](https://github.com/lamngockhuong/termote/issues/925)) ([5a16e69](https://github.com/lamngockhuong/termote/commit/5a16e69203692a34906c2d7e90786c503608fa5d))
+* orchestrator that coordinates the agents in other panes ([#912](https://github.com/lamngockhuong/termote/issues/912)) ([3a3c73d](https://github.com/lamngockhuong/termote/commit/3a3c73d31453b724c29c2f6ccee370d178a0254b))
+* orchestrator waits on several agents, stops one, reviews its diff, starts it in a worktree ([#916](https://github.com/lamngockhuong/termote/issues/916)) ([c792d66](https://github.com/lamngockhuong/termote/commit/c792d66725b31b35de8b06bd21dc1bb586ab274f))
+* pull requests and CI of the orchestrator's jobs, failed checks sent to the agent ([#944](https://github.com/lamngockhuong/termote/issues/944)) ([df6d56e](https://github.com/lamngockhuong/termote/commit/df6d56eee0d28d71536b6340cf66dcb9a3e44ae3))
+* **pwa:** agent overview in Agents and Plan tabs, card figures, job details ([#932](https://github.com/lamngockhuong/termote/issues/932)) ([81aa66d](https://github.com/lamngockhuong/termote/commit/81aa66d5a1141f3c3ed64dc5e78dc4701a771510))
+* **pwa:** quote text selected in the Chat into the composer ([#923](https://github.com/lamngockhuong/termote/issues/923)) ([dbbd82a](https://github.com/lamngockhuong/termote/commit/dbbd82a4ce2d920ab796da61f85738d8bfb21594))
+* **pwa:** send one message to several agents from the overview ([#914](https://github.com/lamngockhuong/termote/issues/914)) ([3d176b3](https://github.com/lamngockhuong/termote/commit/3d176b3489b37d64d27114ee2b85c0e0ac5a0c2b))
+* read a Claude Code subagent's conversation from its row ([#926](https://github.com/lamngockhuong/termote/issues/926)) ([77cc227](https://github.com/lamngockhuong/termote/commit/77cc2275a9d6882ef4a0f086b239f1c519e04d8e))
+* remove finished jobs from the CLI; the socket removes finished jobs only ([#940](https://github.com/lamngockhuong/termote/issues/940)) ([edd0c13](https://github.com/lamngockhuong/termote/commit/edd0c1320cea730b9d447a84b61833e36966720a))
+* **server:** hand an agent its first message as it starts ([#913](https://github.com/lamngockhuong/termote/issues/913)) ([a4b7a8f](https://github.com/lamngockhuong/termote/commit/a4b7a8f174d333ddbbe06d65659997e7e2df8362))
+* **server:** start an agent from the Chat view on tmux, Zellij and hc ([#911](https://github.com/lamngockhuong/termote/issues/911)) ([37f1c12](https://github.com/lamngockhuong/termote/commit/37f1c121ba4f9d3555c6c68c8d06ca7ffbfc4202))
+
+
+### Bug Fixes
+
+* agents wait follows a moved tab, start refuses a Windows prompt first, one Stop toast ([#917](https://github.com/lamngockhuong/termote/issues/917)) ([e196ad0](https://github.com/lamngockhuong/termote/commit/e196ad040636346b332c2a08d841293815a96701))
+* job ledger follow-ups (wait --job idle, moved jobs, branch clash, usage, own pane) ([#927](https://github.com/lamngockhuong/termote/issues/927)) ([8fbcf45](https://github.com/lamngockhuong/termote/commit/8fbcf45bbd6ea8762cbc30df4cf4de3e710711c8))
+* mark a turn that ends with a question; skills status gives the skill's SHA-256 ([#933](https://github.com/lamngockhuong/termote/issues/933)) ([ff197ad](https://github.com/lamngockhuong/termote/commit/ff197adc99c236bb20e5b95ec4d1c2d3adbde869))
+* orchestrator waits per pane, stop only stops a running turn ([#922](https://github.com/lamngockhuong/termote/issues/922)) ([f4312c1](https://github.com/lamngockhuong/termote/commit/f4312c19a166b321579e28099f691cfc05920a62))
+* **pwa:** border the active tab, and no focus ring on a renamed tab ([#952](https://github.com/lamngockhuong/termote/issues/952)) ([b621801](https://github.com/lamngockhuong/termote/commit/b6218015dc18bd8c52c396d7b3e67f6bc51fb0a8))
+* **pwa:** keep a job's status line clear of the sheet header on a phone ([#936](https://github.com/lamngockhuong/termote/issues/936)) ([c4b5dc5](https://github.com/lamngockhuong/termote/commit/c4b5dc51b03eac517b16a690406978e8499da7e8))
+* **pwa:** keep the queue's card on a dialog's next tab and after the last wait ([#947](https://github.com/lamngockhuong/termote/issues/947)) ([d0b6e49](https://github.com/lamngockhuong/termote/commit/d0b6e49550e48adb3c927b45d1c3cf4bac7219ca)), closes [#935](https://github.com/lamngockhuong/termote/issues/935)
+* **pwa:** keep the wifi icon whole while a stream opens ([#908](https://github.com/lamngockhuong/termote/issues/908)) ([6353783](https://github.com/lamngockhuong/termote/commit/63537837aacc7ca426daa8c783b091f41b7b8bbb))
+* **pwa:** list the agents used last first, blocked ones by longest wait ([#929](https://github.com/lamngockhuong/termote/issues/929)) ([ce9edc1](https://github.com/lamngockhuong/termote/commit/ce9edc150aa298e9d7c32f8e28c8f8c92db9c8d3))
+* **pwa:** show the plan's empty state as a panel with an icon and a hint ([#951](https://github.com/lamngockhuong/termote/issues/951)) ([f6b3825](https://github.com/lamngockhuong/termote/commit/f6b3825a3860e71e511d6763118fcbe77feeda9e))
+* **pwa:** stop the Herdr terminal view scrolling into a stale screen; Unicode 11 widths ([#946](https://github.com/lamngockhuong/termote/issues/946)) ([3a44424](https://github.com/lamngockhuong/termote/commit/3a444244824ad6630910c1e478718c01d6f602af))
+* read the line that ends a Claude Code turn over blank rows ([#930](https://github.com/lamngockhuong/termote/issues/930)) ([25e7f1c](https://github.com/lamngockhuong/termote/commit/25e7f1c385b3af4cac2741f8444085308b49c721))
+* **server:** agents diff prints status labels without control characters ([#920](https://github.com/lamngockhuong/termote/issues/920)) ([951fce4](https://github.com/lamngockhuong/termote/commit/951fce495d1131e5fd69c20dd8d03bf21c823f18))
+* **server:** agents start --worktree names what stays on every failure ([#918](https://github.com/lamngockhuong/termote/issues/918)) ([5026d90](https://github.com/lamngockhuong/termote/commit/5026d90e36021b1f14147b6a9cb2f6d0c585448b))
+* **server:** agents wait reports the next question of a dialog as a dialog ([#921](https://github.com/lamngockhuong/termote/issues/921)) ([a4b051f](https://github.com/lamngockhuong/termote/commit/a4b051f57c4029e7b07c8fe91987badd110ff6fb))
+* **server:** close the remaining low-severity delegation, ledger and audit gaps ([#949](https://github.com/lamngockhuong/termote/issues/949)) ([afc34a7](https://github.com/lamngockhuong/termote/commit/afc34a7a85859e6f13947712216507bfaae2faa6))
+* **server:** hold delegated commands to their grant's options and log every sent answer ([#942](https://github.com/lamngockhuong/termote/issues/942)) ([acd1995](https://github.com/lamngockhuong/termote/commit/acd19950670efae3480e2cfa6a82a6ffb07aa6ef))
+* **server:** let the binary the service runs answer machine whereami ([#910](https://github.com/lamngockhuong/termote/issues/910)) ([2b1c7f4](https://github.com/lamngockhuong/termote/commit/2b1c7f4992a59a666a1e83387d6702a7784dd580))
+* **server:** no C-c into a new tab when termote agents start starts an agent ([#915](https://github.com/lamngockhuong/termote/issues/915)) ([2e395ae](https://github.com/lamngockhuong/termote/commit/2e395aec7ecf28695347b402086cde9f0db1ce7b))
+* **server:** read background work off Claude Code's mode row ([#945](https://github.com/lamngockhuong/termote/issues/945)) ([b7b0356](https://github.com/lamngockhuong/termote/commit/b7b0356a45aa298d26fcf94c642dc5730ef9e140))
+* **server:** refuse container engines and cargo commands beyond build and test in dialog grants ([#953](https://github.com/lamngockhuong/termote/issues/953)) ([22bf101](https://github.com/lamngockhuong/termote/commit/22bf101b5510dc9f2e5adf71829cd939cebe6d6d))
+* **server:** refuse edits of files git hooks run, more configs, and gawk, mawk, gmake ([#950](https://github.com/lamngockhuong/termote/issues/950)) ([b2f00d5](https://github.com/lamngockhuong/termote/commit/b2f00d57e0477e3f3ce02c81c3a635cab7d222d7))
+* **server:** tighten dialog grants and take only a branch as a branch diff's base ([#948](https://github.com/lamngockhuong/termote/issues/948)) ([b61dfad](https://github.com/lamngockhuong/termote/commit/b61dfadd37f1056e2330528641063f2c526b018e))
+* wait keeps waiting on a pane whose ended turn left background work ([#928](https://github.com/lamngockhuong/termote/issues/928)) ([83cd55c](https://github.com/lamngockhuong/termote/commit/83cd55c43560680feb6cfaa1408735b613835f64))
+
 ## [2.31.0](https://github.com/lamngockhuong/termote/compare/v2.30.0...v2.31.0) (2026-11-21)
 
 

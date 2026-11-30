@@ -1,0 +1,526 @@
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { currentMachine } from '../utils/api-base'
+import { visibleAsks } from '../utils/jobs'
+import { followOverview } from './use-agent-overview'
+import {
+  type Ask,
+  answerAsk,
+  confirmFinishEnv,
+  createGrant,
+  createJob,
+  deleteJob,
+  dismissAsk,
+  dismissFinishEnv,
+  fetchAsks,
+  fetchJobs,
+  type GrantKind,
+  type Job,
+  type JobField,
+  type JobOrderChange,
+  type JobState,
+  jobCI,
+  RequestError,
+  revokeGrant,
+  updateJob,
+} from './use-mux-api'
+import { teardownAllowance } from './use-worktree-setup'
+
+// The job ledger (/api/mux/jobs?all=1) and the orchestrators' questions
+// (/api/mux/asks), read right after each read of the agent overview
+// (use-agent-overview.ts): the same timer, stopped with it while the page is
+// hidden. One copy, shared by every reader.
+
+export interface JobsState {
+  jobs: Job[]
+  // Nothing can be changed here: a newer Termote saved the ledger, or this
+  // device is view-only
+  readOnly: boolean
+  // This browser may give and end grants (signed in with the password or a
+  // full paired device)
+  canGrant: boolean
+  // The server follows the jobs' pull requests (never in a container)
+  ciAvailable: boolean
+  // The fields beyond the first ones the server takes: the editors of the
+  // others, and the workspace filter, are hidden
+  jobFields: JobField[]
+  // How long a finished job not changed is kept (ms) and how many jobs the
+  // ledger holds; null when the server does not say (it prunes nothing then
+  // or is older). A failed read keeps the last ones.
+  finishedKeepMs: number | null
+  jobsMax: number | null
+  // Server time minus this device's (ms), from the last read
+  clockOffset: number
+  loaded: boolean
+  // The last read failed; the jobs are the last ones read
+  error: boolean
+  // The server keeps no ledger (an older Termote, or none could be made):
+  // the Plan section is not shown
+  unavailable: boolean
+  // The machine open in this page runs a Termote from before the ledger:
+  // the Plan section asks for an update instead
+  outdated: boolean
+  // The orchestrators' questions, answered ones too; none from a server
+  // that keeps none. A failed read keeps the last ones read.
+  asks: Ask[]
+  // The asks were read view-only: ids only, no text
+  asksReadOnly: boolean
+  // The machine open in this page keeps a ledger but runs a Termote from
+  // before the asks: Waiting for you asks for an update instead
+  asksOutdated: boolean
+}
+
+const INITIAL: JobsState = {
+  jobs: [],
+  readOnly: false,
+  canGrant: false,
+  ciAvailable: false,
+  jobFields: [],
+  finishedKeepMs: null,
+  jobsMax: null,
+  clockOffset: 0,
+  loaded: false,
+  error: false,
+  unavailable: false,
+  outdated: false,
+  asks: [],
+  asksReadOnly: false,
+  asksOutdated: false,
+}
+
+let state = INITIAL
+const listeners = new Set<() => void>()
+// The readers of the open asks alone (useOpenAsks): they run their own poll
+const askListeners = new Set<() => void>()
+// Only the latest read lands: one begun before a write would undo it
+let readSeq = 0
+let askSeq = 0
+// When the asks were last read (ms), by either poll
+let askReadAt = 0
+// The server keeps no asks: they are read far less often
+let asksMissing = false
+let stopFollowing: (() => void) | undefined
+
+function set(next: Partial<JobsState>) {
+  state = { ...state, ...next }
+  for (const fn of listeners) fn()
+  for (const fn of askListeners) fn()
+}
+
+// Reads the jobs and the asks again, each on its own: a failed read of the
+// asks never touches the jobs. Never rejects.
+export async function reloadJobs(): Promise<void> {
+  await Promise.all([readJobs(), reloadAsks()])
+}
+
+async function readJobs(): Promise<void> {
+  const id = ++readSeq
+  try {
+    const list = await fetchJobs()
+    if (id !== readSeq) return
+    const server = Date.parse(list.serverNow)
+    set({
+      jobs: list.jobs,
+      readOnly: list.readOnly,
+      canGrant: list.canGrant,
+      ciAvailable: list.ciAvailable,
+      // None from a list without them
+      jobFields: list.jobFields ?? [],
+      finishedKeepMs: list.finishedKeepMs ?? null,
+      jobsMax: list.jobsMax ?? null,
+      clockOffset: Number.isNaN(server) ? 0 : server - Date.now(),
+      loaded: true,
+      error: false,
+      unavailable: false,
+      outdated: false,
+    })
+  } catch (err) {
+    if (id !== readSeq) return
+    const outdated = olderMachine(err)
+    const unavailable =
+      !outdated &&
+      err instanceof RequestError &&
+      (err.status === 404 || err.code === 'jobs_unavailable')
+    set({ error: true, unavailable, outdated })
+  }
+}
+
+// A 404 without a code from the machine open in this page: a Termote from
+// before the route, whose catch-all answers so. Every ledger route answers
+// a coded error, and this server refuses a route it does not forward with
+// machine_route_forbidden, so only an older machine gives this one. On
+// this server the same answer is an older Termote too, but the page then
+// comes from it and has no Plan to explain.
+function olderMachine(err: unknown): boolean {
+  return (
+    currentMachine() !== '' &&
+    err instanceof RequestError &&
+    err.status === 404 &&
+    !err.code
+  )
+}
+
+// Reads the asks again. A server without them (404, an older Termote) or
+// without a ledger has none. Never rejects.
+async function reloadAsks(): Promise<void> {
+  const id = ++askSeq
+  askReadAt = Date.now()
+  try {
+    const list = await fetchAsks()
+    if (id !== askSeq) return
+    asksMissing = false
+    set({ asks: list.asks, asksReadOnly: list.readOnly, asksOutdated: false })
+  } catch (err) {
+    if (id !== askSeq) return
+    if (
+      err instanceof RequestError &&
+      (err.status === 404 || err.code === 'jobs_unavailable')
+    ) {
+      asksMissing = true
+      set({ asks: [], asksReadOnly: false, asksOutdated: olderMachine(err) })
+    }
+  }
+}
+
+// The asks alone, read for the screens outside the overview (the badge on
+// its button, the questions in an orchestrator's chat): every poll period
+// while the page is shown, unless the overview's poll read them since; a
+// minute apart from a server that keeps none.
+// The overview's own period (OVERVIEW_POLL)
+const ASKS_POLL = 5000
+const ASKS_MISSING_POLL = 60_000
+let askTimer: ReturnType<typeof setTimeout> | undefined
+
+function askPeriod() {
+  return asksMissing ? ASKS_MISSING_POLL : ASKS_POLL
+}
+
+function scheduleAsks() {
+  clearTimeout(askTimer)
+  askTimer = askListeners.size
+    ? setTimeout(() => void pollAsks(), askPeriod())
+    : undefined
+}
+
+// The readers of the open asks that leave out those of hidden workspaces:
+// the jobs tell an ask's workspace, so the asks' poll reads them too while
+// the overview's does not
+let askJobReaders = 0
+const NO_IDS: ReadonlySet<string> = new Set()
+const NO_JOBS: Job[] = []
+
+// An open ask is about a job: only then do the jobs matter to its readers
+function asksNeedJobs() {
+  return (
+    askJobReaders > 0 &&
+    listeners.size === 0 &&
+    state.asks.some((a) => a.state === 'open' && a.job)
+  )
+}
+
+async function pollAsks() {
+  // A hidden page reads nothing; it reads again once shown
+  if (!document.hidden && Date.now() - askReadAt >= askPeriod() - 250) {
+    await reloadAsks()
+    if (asksNeedJobs()) await readJobs()
+  }
+  scheduleAsks()
+}
+
+function onAsksVisibility() {
+  if (!document.hidden) void pollAsks()
+}
+
+function subscribeAsks(fn: () => void) {
+  askListeners.add(fn)
+  if (askListeners.size === 1) {
+    document.addEventListener('visibilitychange', onAsksVisibility)
+    void pollAsks()
+  }
+  return () => {
+    askListeners.delete(fn)
+    if (askListeners.size === 0) {
+      clearTimeout(askTimer)
+      askTimer = undefined
+      document.removeEventListener('visibilitychange', onAsksVisibility)
+    }
+  }
+}
+
+export interface OpenAsks {
+  // The asks not answered yet, oldest first as the server keeps them
+  open: Ask[]
+  // Read view-only: ids only, no text
+  readOnly: boolean
+}
+
+// The open asks, read on their own while a reader is shown. A view-only
+// device learns how many wait, never what they ask. Those about a job of a
+// hidden workspace (hidden: the groups' ids) are left out.
+export function useOpenAsks(hidden: ReadonlySet<string> = NO_IDS): OpenAsks {
+  const s = useSyncExternalStore(subscribeAsks, get)
+  const hiding = hidden.size > 0
+  const { asks, asksReadOnly } = s
+  // A write of a job changes the list only while it can hide an ask
+  const jobs = hiding ? s.jobs : NO_JOBS
+  useEffect(() => {
+    if (!hiding) return
+    askJobReaders++
+    return () => {
+      askJobReaders--
+    }
+  }, [hiding])
+  return useMemo(
+    () => ({
+      open: visibleAsks(
+        asks.filter((a) => a.state === 'open'),
+        jobs,
+        hidden,
+      ),
+      readOnly: asksReadOnly,
+    }),
+    [asks, asksReadOnly, jobs, hidden],
+  )
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  if (listeners.size === 1) stopFollowing = followOverview(reloadJobs)
+  return () => {
+    listeners.delete(fn)
+    if (listeners.size === 0) {
+      stopFollowing?.()
+      stopFollowing = undefined
+    }
+  }
+}
+
+const get = () => state
+
+// The ledger, read while the agent overview polls (call useAgentOverview
+// too, before this).
+export function useJobs(): JobsState {
+  return useSyncExternalStore(subscribe, get)
+}
+
+// Puts the job a write answered with in place of the one held, so the
+// screen shows it before the next read.
+function put(job: Job) {
+  readSeq++
+  const at = state.jobs.findIndex((j) => j.id === job.id)
+  set({
+    jobs:
+      at === -1
+        ? [...state.jobs, job]
+        : state.jobs.map((j, i) => (i === at ? job : j)),
+  })
+}
+
+// A write's refusal for its caller to explain; a job changed or removed
+// elsewhere is read again first, so what the user looks at next is current.
+async function write<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    if (
+      err instanceof RequestError &&
+      (err.code === 'job_conflict' ||
+        err.code === 'job_not_found' ||
+        err.code === 'grant_not_found')
+    )
+      await reloadJobs()
+    throw err
+  }
+}
+
+const saved = async (job: Promise<Job>) => {
+  const j = await job
+  put(j)
+  return j
+}
+
+// Adds a todo job. Throws RequestError.
+export function addJob(
+  j: {
+    title: string
+    prompt?: string
+    note?: string
+  } & JobOrderChange,
+): Promise<Job> {
+  return write(() => saved(createJob(j)))
+}
+
+// Changes job as it was read. Throws RequestError (job_conflict after
+// reading the jobs again).
+export function changeJob(
+  job: Job,
+  change: JobOrderChange & {
+    title?: string
+    prompt?: string
+    note?: string
+    state?: JobState
+    pane?: string
+  },
+): Promise<Job> {
+  return write(() =>
+    saved(updateJob(job.id, { ...change, updated: job.updated })),
+  )
+}
+
+// Removes job as it was read. Throws RequestError.
+export function removeJob(job: Job): Promise<void> {
+  return write(async () => {
+    await deleteJob(job.id, job.updated)
+    readSeq++
+    set({ jobs: state.jobs.filter((j) => j.id !== job.id) })
+  })
+}
+
+// Attaches and detaches pull requests of job by number. Throws
+// RequestError (job_invalid).
+export function pinJobPRs(
+  job: Job,
+  addPrs: number[],
+  removePrs: number[],
+): Promise<Job> {
+  return write(() =>
+    saved(updateJob(job.id, { addPrs, removePrs, updated: job.updated })),
+  )
+}
+
+// Reads job's pull requests again (refresh) or sends their failed checks
+// to its agent (send); queued: the agent was working. Throws RequestError.
+export function runJobCI(
+  job: Job,
+  action: 'refresh' | 'send',
+): Promise<{ job: Job; queued: boolean }> {
+  return write(async () => {
+    const r = await jobCI(job.id, action)
+    put(r.job)
+    return r
+  })
+}
+
+// Gives job's agent a grant. Throws RequestError.
+export function grantJob(
+  job: Job,
+  g: { kind: GrantKind; prefix?: string; minutes?: number },
+): Promise<Job> {
+  return write(() => saved(createGrant(job.id, g)))
+}
+
+// Ends a grant of job. Throws RequestError.
+export function revokeJobGrant(job: Job, grantId: string): Promise<Job> {
+  return write(() => saved(revokeGrant(job.id, grantId)))
+}
+
+// Runs the cleanup of job the orchestrator asked for, its ignored .env
+// files deleted and its other idle tabs closed with the worktree. A refusal
+// reads the jobs again: what to confirm may have changed. Throws
+// RequestError.
+export async function confirmJobEnv(job: Job): Promise<Job> {
+  try {
+    // The worktree's teardown runs first, for up to its timeout
+    const teardownMs = job.worktree
+      ? await teardownAllowance(job.worktree.groupId)
+      : 0
+    const r = await confirmFinishEnv(
+      job.id,
+      job.updated,
+      job.envConfirm?.files ?? [],
+      (job.envConfirm?.tabs ?? []).map((t) => t.key),
+      teardownMs,
+    )
+    put(r.job)
+    return r.job
+  } catch (err) {
+    await reloadJobs()
+    throw err
+  }
+}
+
+// Drops the cleanup of job waiting for the user's yes. Throws RequestError.
+export function dismissJobEnv(job: Job): Promise<Job> {
+  return write(() => saved(dismissFinishEnv(job.id)))
+}
+
+// The job held now by id, or the one given when it is gone: a sheet opened
+// on a job shows it as the last read has it.
+export function useCurrentJob(job: Job): Job {
+  const { jobs } = useJobs()
+  return jobs.find((j) => j.id === job.id) ?? job
+}
+
+// Answers ask as it was read, with a choice (1-based) or text; the ask is
+// shown answered at once. queued: the orchestrator was working and reads
+// it when it is ready. Throws RequestError: after ask_conflict, ask_closed
+// or ask_not_found the asks are read again first.
+export async function answerQuestion(
+  ask: Ask,
+  answer: { choice: number } | { text: string },
+): Promise<{ queued: boolean }> {
+  try {
+    const r = await answerAsk(ask.id, { ...answer, updated: ask.updated ?? '' })
+    askSeq++
+    // Not recorded (the server could not save it), the ask is still open
+    // there: the orchestrator has the answer and closes it itself, so it is
+    // not offered again until a read says otherwise
+    const answered: Ask =
+      r.ask?.id === ask.id && r.ask.state === 'answered'
+        ? r.ask
+        : { ...ask, state: 'answered' }
+    set({
+      asks: state.asks.map((a) => (a.id === ask.id ? answered : a)),
+    })
+    return { queued: r.queued }
+  } catch (err) {
+    await reloadAsksAfter(err)
+    throw err
+  }
+}
+
+// Dismisses ask as it was read: the ask is shown dismissed at once.
+// Throws RequestError: after ask_conflict, ask_closed or ask_not_found the
+// asks are read again first.
+export async function dismissQuestion(ask: Ask): Promise<void> {
+  try {
+    const r = await dismissAsk(ask.id, ask.updated ?? '')
+    askSeq++
+    const dismissed: Ask =
+      r.ask?.id === ask.id && r.ask.state === 'dismissed'
+        ? r.ask
+        : { ...ask, state: 'dismissed' }
+    set({
+      asks: state.asks.map((a) => (a.id === ask.id ? dismissed : a)),
+    })
+  } catch (err) {
+    await reloadAsksAfter(err)
+    throw err
+  }
+}
+
+// Reads the asks again after a refusal that says the one held is stale.
+async function reloadAsksAfter(err: unknown) {
+  if (
+    err instanceof RequestError &&
+    (err.code === 'ask_conflict' ||
+      err.code === 'ask_closed' ||
+      err.code === 'ask_not_found')
+  )
+    await reloadAsks()
+}
+
+// Forgets what was read (tests).
+export function resetJobs() {
+  stopFollowing?.()
+  stopFollowing = undefined
+  listeners.clear()
+  state = INITIAL
+  readSeq = 0
+  askSeq = 0
+  askReadAt = 0
+  asksMissing = false
+  clearTimeout(askTimer)
+  askTimer = undefined
+  askListeners.clear()
+  document.removeEventListener('visibilitychange', onAsksVisibility)
+}

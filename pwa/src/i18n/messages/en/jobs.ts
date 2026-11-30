@@ -1,0 +1,402 @@
+// The overview's Plan: the jobs an orchestrator agent handed out, their
+// editor and their grants (components/overview-jobs.tsx, job-card.tsx,
+// job-edit-sheet.tsx, job-grant-sheet.tsx)
+export default {
+  'jobs.title': 'Plan',
+  'jobs.new': 'New job',
+  'jobs.readFailed': 'Could not read the plan. Showing the last one read',
+  // The empty plan: a title, then a line under it
+  'jobs.none': 'No job yet',
+  // <link> opens the sheet on setting up the orchestrator
+  'jobs.noneHint':
+    'Add one, or let an <link>orchestrator agent</link> plan the work',
+  'jobs.noneOpen': 'Every job is finished',
+  // A machine open through Machines runs a Termote from before the plan
+  'jobs.outdated.title': 'Termote on this machine is too old to show the plan',
+  'jobs.outdated.hint':
+    'Run termote update on that machine, or brew upgrade termote && termote restart where Homebrew installed it',
+  'jobs.noneOpenHint': 'The finished jobs are in the list below',
+  // The groups; {count}: how many jobs are in it
+  'jobs.group.waiting': 'Waiting for you · {count}',
+  'jobs.group.unread': 'Done, not read · {count}',
+  'jobs.group.running': 'Running · {count}',
+  'jobs.group.review': 'To review · {count}',
+  'jobs.group.todo': 'To do · {count}',
+  'jobs.group.finished': 'Finished · {count}',
+  // With the finished jobs that may be removed soon or are past their keep
+  // time counted: "Finished · 16 · 2 expire soon"
+  'jobs.group.finishedExpiring_one':
+    'Finished · {total} · {count} expires soon',
+  'jobs.group.finishedExpiring_other':
+    'Finished · {total} · {count} expire soon',
+  'jobs.waitingNone': 'No job waits for you',
+  // Above the columns: "2 open jobs · To review 0 · To do 0", the groups
+  // with no job named with their 0
+  'jobs.openCount_one': '{count} open job',
+  'jobs.openCount_other': '{count} open jobs',
+  'jobs.groupEmpty': '{name} 0',
+  'jobs.groupName.unread': 'Done, not read',
+  'jobs.groupName.running': 'Running',
+  'jobs.groupName.review': 'To review',
+  'jobs.groupName.todo': 'To do',
+  // The finished jobs' table
+  'jobs.table.label': 'Finished jobs',
+  'jobs.table.job': 'Job',
+  'jobs.table.state': 'State',
+  'jobs.table.worktree': 'Worktree',
+  'jobs.table.changes': 'Changes',
+  'jobs.table.updated': 'Updated',
+  // The workspace filter above the columns (job-workspace-filter.tsx)
+  'jobs.filter.label': 'Workspace shown',
+  'jobs.filter.all': 'All workspaces',
+  'jobs.filter.none': 'No workspace',
+  'jobs.filter.group': 'Group by workspace',
+  // A job's priority; normal is not marked on a card
+  'jobs.priority.high': 'High priority',
+  'jobs.priority.normal': 'Normal priority',
+  'jobs.priority.low': 'Low priority',
+  // Above the finished jobs' table: the server's two rules for removing
+  // them, never a date (the next change to the ledger removes them)
+  'jobs.finishedKeep_one':
+    'A finished job not changed for {count} day is removed at the next change to the plan; changing a job keeps it.',
+  'jobs.finishedKeep_other':
+    'A finished job not changed for {count} days is removed at the next change to the plan; changing a job keeps it.',
+  'jobs.finishedCap':
+    'When the plan holds {max} jobs, the oldest finished one is removed first to make room.',
+  // Under a finished job's Updated time, and in its details
+  'jobs.expiry.soon_one': 'may be removed in {count} day',
+  'jobs.expiry.soon_other': 'may be removed in {count} days',
+  'jobs.expiry.due': 'awaiting removal',
+  'jobs.expiry.soonLong_one':
+    'This job may be removed in {count} day unless it changes',
+  'jobs.expiry.soonLong_other':
+    'This job may be removed in {count} days unless it changes',
+  'jobs.expiry.dueLong':
+    'Past its keep time: this job is removed at the next change to the plan, unless you change it',
+  'jobs.expiry.dueLongNoEdit':
+    'Past its keep time: this job is removed at the next change to the plan',
+  // A job's state, as the ledger keeps it
+  'jobs.state.todo': 'To do',
+  'jobs.state.active': 'Active',
+  'jobs.state.review': 'Review',
+  'jobs.state.done': 'Done',
+  'jobs.state.failed': 'Failed',
+  'jobs.state.abandoned': 'Abandoned',
+  // What the job's agent does now
+  'jobs.live.working': 'Working',
+  'jobs.live.blocked': 'Waiting for an answer',
+  'jobs.live.background': 'Waiting for background work',
+  'jobs.live.idle': 'Idle',
+  'jobs.live.unread': 'Turn ended, not read yet',
+  'jobs.live.gone': 'Agent no longer running',
+  'jobs.live.unknown': 'Could not be read',
+  // The card
+  'jobs.card.openPane': 'Open pane {ref}',
+  'jobs.card.commits_one': '{count} commit',
+  'jobs.card.commits_other': '{count} commits',
+  'jobs.card.files_one': '{count} file changed',
+  'jobs.card.files_other': '{count} files changed',
+  'jobs.card.filesShort_one': '{count} file',
+  'jobs.card.filesShort_other': '{count} files',
+  'jobs.card.grants': 'Grants in force',
+  'jobs.card.grantCount_one': '{count} grant',
+  'jobs.card.grantCount_other': '{count} grants',
+  'jobs.card.grantsButton': 'Grants',
+  'jobs.card.grantsFor': 'Grants of {title}',
+  'jobs.card.edit': 'Edit',
+  'jobs.card.editFor': 'Edit {title}',
+  'jobs.card.prompt': 'Prompt',
+  'jobs.card.note': 'Note',
+  'jobs.card.dir': 'Worktree folder',
+  'jobs.card.delegated': 'Answered under a grant',
+  'jobs.card.history': 'History',
+  // The jobs a job waits on (after) that are not done yet. Never "blocked"
+  // nor "waiting on you": those are an agent waiting on a dialog
+  'jobs.card.waitsOn_one': 'Waits on {count} job',
+  'jobs.card.waitsOn_other': 'Waits on {count} jobs',
+  'jobs.card.waitsOnFailed_one': '{count} failed or abandoned',
+  'jobs.card.waitsOnFailed_other': '{count} failed or abandoned',
+  // For a screen reader, before the workspace's name the card shows
+  'jobs.card.workspace': 'In workspace {name}',
+  // A job's details (components/job-detail.tsx); {ago}: "3 min ago"
+  'jobs.detail.close': 'Close the details',
+  'jobs.detail.state': 'State',
+  'jobs.detail.agent': 'Agent',
+  'jobs.detail.branch': 'Branch',
+  'jobs.detail.changes': 'Changes',
+  'jobs.detail.folder': 'Folder',
+  // The job's id, and the line its copy button puts on the clipboard for an
+  // agent; the command in it stays as it is in every language
+  'jobs.detail.id': 'ID',
+  'jobs.detail.copyId': 'Copy ID',
+  'jobs.detail.copyIdFor': 'Copy the ID of {title}',
+  'jobs.detail.idLine':
+    'termote job {id} ("{title}"); see: termote agents job show {id}',
+  'jobs.detail.idCopied': 'Copied',
+  'jobs.detail.idCopyFailed': 'Could not copy',
+  'jobs.detail.grantsCount': 'Grants · {count}',
+  'jobs.detail.priority': 'Priority',
+  'jobs.detail.workspace': 'Workspace',
+  // The jobs it waits on, and those that wait on it
+  'jobs.detail.waitsOn': 'Waits on',
+  'jobs.detail.neededBy': 'Needed by',
+  // An id in after the plan no longer has
+  'jobs.detail.jobGone': 'A job no longer in the plan',
+  // A history line, by its kind
+  'jobs.event.created': 'Added',
+  'jobs.event.started': 'Started',
+  'jobs.event.continued': 'Continued',
+  'jobs.event.sent': 'Message sent',
+  'jobs.event.read': 'Turn read',
+  'jobs.event.answered': 'Dialog answered',
+  'jobs.event.delegated': 'Dialog answered under a grant',
+  'jobs.event.reported': 'Dialog reported',
+  'jobs.event.stopped': 'Turn stopped',
+  'jobs.event.diff': 'Changes counted',
+  'jobs.event.state': 'State changed',
+  'jobs.event.agent': 'Given to an agent',
+  'jobs.event.note': 'Note changed',
+  'jobs.event.grant': 'Grant given',
+  'jobs.event.revoked': 'Grant ended',
+  'jobs.event.pr': 'Pull requests attached or detached',
+  'jobs.event.ci': 'Checks',
+  'jobs.event.ci_sent': 'Failed checks sent to the agent',
+  'jobs.event.ci_failed_send': 'Failed checks not sent',
+  'jobs.event.priority': 'Priority changed',
+  'jobs.event.after': 'Jobs it waits on changed',
+  'jobs.event.workspace': 'Workspace changed',
+  'jobs.event.deps': 'A job it waited on left the plan',
+  // The editor
+  'jobs.edit.title': 'Edit {title}',
+  'jobs.edit.titleLabel': 'Title',
+  'jobs.edit.promptLabel': 'Prompt',
+  'jobs.edit.promptHint':
+    'What the agent is asked to do. The orchestrator sends it when it starts the job',
+  'jobs.edit.noteLabel': 'Note',
+  'jobs.edit.stateLabel': 'State',
+  'jobs.edit.paneLabel': 'Agent',
+  'jobs.edit.paneKeep': 'Keep the agent it has',
+  'jobs.edit.paneNone': 'No agent yet',
+  'jobs.edit.paneEndsGrants':
+    'Giving the job to another agent ends every grant it has',
+  'jobs.edit.priorityLabel': 'Priority',
+  'jobs.edit.priority.high': 'High',
+  'jobs.edit.priority.normal': 'Normal',
+  'jobs.edit.priority.low': 'Low',
+  // The jobs it waits on: it is ready to start once they are all done
+  'jobs.edit.afterLabel': 'Waits on',
+  'jobs.edit.afterHint': 'The job is ready to start once each of these is done',
+  'jobs.edit.afterSearch': 'Find a job by its title',
+  'jobs.edit.afterNone': 'No other unfinished job',
+  'jobs.edit.afterNoMatch': 'No job matches',
+  'jobs.edit.afterMax': 'A job waits on {max} jobs at most',
+  // Beside a job that cannot be picked: it waits on this one already
+  'jobs.edit.afterDependent': 'Waits on this job',
+  'jobs.edit.workspaceLabel': 'Workspace',
+  'jobs.edit.workspaceNone': 'No workspace',
+  // A job with an agent or a worktree keeps its workspace
+  'jobs.edit.workspaceBound': 'Set when the job started',
+  'jobs.edit.titleEmpty': 'Give the job a title',
+  'jobs.edit.titleLong': 'The title is longer than {max} characters',
+  'jobs.edit.conflict':
+    'The job was changed elsewhere meanwhile. This is how it is now: make your change again',
+  'jobs.edit.failed': 'Could not save the job',
+  'jobs.edit.save': 'Save',
+  'jobs.edit.add': 'Add',
+  'jobs.edit.delete': 'Delete',
+  'jobs.edit.deleteTitle': 'Delete {title}?',
+  'jobs.edit.deleteBody':
+    'The job and its history leave the plan. Its agent and worktree stay as they are',
+  // The grants
+  'jobs.grant.title': 'Grants of {title}',
+  'jobs.grant.intro':
+    "A grant lets the orchestrator answer one kind of permission dialog of this job's agent for you, until it ends",
+  'jobs.grant.cannot':
+    'Only a browser signed in with the password, or a fully paired device, gives or ends grants. This browser has neither (no sign-in, or Basic auth)',
+  'jobs.grant.machine':
+    'Grants of this machine are given on its own Termote, signed in there. Here they are only shown',
+  'jobs.grant.active': 'In force',
+  'jobs.grant.none': 'No grant is in force',
+  'jobs.grant.runLabel': 'Run: {prefix}',
+  'jobs.grant.editLabel': 'Edit files in the worktree',
+  'jobs.grant.pinnedPane': 'Pinned to the agent in pane {ref}',
+  'jobs.grant.pinnedDir': 'Folder: {dir}',
+  'jobs.grant.pinnedBoth': 'Pinned to the agent in pane {ref}, folder {dir}',
+  'jobs.grant.leftMinutes': 'Ends in {n} min',
+  'jobs.grant.leftHours': 'Ends in {n} h',
+  'jobs.grant.uses_one': 'used {count} time',
+  'jobs.grant.uses_other': 'used {count} times',
+  'jobs.grant.revoke': 'End',
+  'jobs.grant.revokeName': 'End the grant {label}',
+  'jobs.grant.revokeTitle': 'End this grant?',
+  'jobs.envConfirm.note_one':
+    "The orchestrator's cleanup waits for you: removing the worktree deletes {count} .env file git ignores that the main checkout does not hold the same",
+  'jobs.envConfirm.note_other':
+    "The orchestrator's cleanup waits for you: removing the worktree deletes {count} .env files git ignores that the main checkout does not hold the same",
+  'jobs.envConfirm.review': 'Review files',
+  'jobs.envConfirm.dismiss': 'Dismiss',
+  'jobs.envConfirm.title': 'Delete these files with the worktree?',
+  'jobs.envConfirm.body':
+    'They are deleted for good with the worktree, and the job is cleaned up as the orchestrator asked. Save any you still need first.',
+  'jobs.envConfirm.confirm': 'Delete and clean up',
+  'jobs.envConfirm.done': 'The job was cleaned up',
+  'jobs.envConfirm.failed': 'Could not clean up the job',
+  'jobs.envConfirm.noGrant':
+    'Confirm this in the app signed in with the password or a paired device',
+  'jobs.envConfirm.tabsNote_one':
+    "The orchestrator's cleanup waits for you: removing the worktree closes {count} other tab of its workspace, a shell waiting at its prompt",
+  'jobs.envConfirm.tabsNote_other':
+    "The orchestrator's cleanup waits for you: removing the worktree closes {count} other tabs of its workspace, shells waiting at their prompt",
+  'jobs.envConfirm.alsoFiles_one':
+    'It also deletes {count} .env file git ignores that the main checkout does not hold the same',
+  'jobs.envConfirm.alsoFiles_other':
+    'It also deletes {count} .env files git ignores that the main checkout does not hold the same',
+  'jobs.envConfirm.reviewTabs': 'Review tabs',
+  'jobs.envConfirm.reviewBoth': 'Review tabs and files',
+  'jobs.envConfirm.tabsTitle': 'Close these tabs with the worktree?',
+  'jobs.envConfirm.bothTitle':
+    'Close these tabs and delete these files with the worktree?',
+  'jobs.envConfirm.tabsBody':
+    'Each is a shell waiting at its prompt: closing it loses only what it printed. Each is checked again right before it closes, and the cleanup stops at one that runs a program by then.',
+  'jobs.envConfirm.closeConfirm': 'Close and clean up',
+  'jobs.grant.revoked': 'The grant ended',
+  'jobs.grant.new': 'New grant',
+  'jobs.grant.kind': 'What it lets the orchestrator answer',
+  'jobs.grant.kindBash': 'Run a command',
+  'jobs.grant.kindEdit': 'Edit files',
+  'jobs.grant.prefix': 'Command prefix',
+  'jobs.grant.prefixHint':
+    "The prefix names a program and the command you allow, as you would type them: npm test, pnpm run lint, cargo build, go test -run, rg -n. A command the agent asks to run is answered when it is this prefix, or starts with it and a space followed by words that are no option (none starts with -, @, + or /name:). Type the options it needs into the prefix. rg, cat, grep and the other tools read files only inside the job's worktree, or the folder the agent works in when the grant is given",
+  'jobs.grant.runsCode':
+    'A test, build or script command runs code the agent can edit: pnpm test runs its test files and whatever package.json declares for test, go test the tests of the package. Grant one only when you would let the agent run that code',
+  'jobs.grant.problem.empty': 'Type the command prefix',
+  'jobs.grant.problem.length': 'The prefix is longer than 200 characters',
+  'jobs.grant.problem.chars':
+    'Use plain words with one space between them: no quotes, no ; & | $ ( ) { } * ? [ ] ~ \\ ` > < ! # and no tab',
+  'jobs.grant.problem.program':
+    'This program cannot be granted: only npm, pnpm, yarn, cargo, go, dotnet, pip, vitest, biome and ruff with one of their commands, and rg, grep, ls, cat, head, tail, wc, diff, eslint, jest and pytest. Type its bare name, without a path or .exe',
+  'jobs.grant.problem.command':
+    'Type the command you allow after the program, spelled out: npm test, cargo build, pip show. After run, the name of the script too (pnpm run lint, not pnpm lint). install and ci take no package name, and npm audit takes no fix. An option before the command is written --x=y',
+  'jobs.grant.problem.path':
+    'rg, cat, grep and the other tools read only inside the folder the grant keeps (the worktree, or the folder the agent works in): no path starting with / or a drive such as C:, and no ..',
+  'jobs.grant.editHint':
+    "A file edit under the job's worktree is answered, except for the files no grant ever covers",
+  'jobs.grant.editOutsideWorktree':
+    "The job's agent works outside the job's worktree now: a grant to edit files covers only the worktree",
+  'jobs.grant.editNeedsWorktree':
+    'This job has no worktree: a grant to edit files needs one',
+  'jobs.grant.editDenied':
+    'Never covered: agent settings (.claude/, .codex/, .opencode/, .agents/, .mcp.json, opencode.json, CLAUDE.md, AGENTS.md), .git, .cargo/, package.json, lockfiles, Makefile, justfile, CI pipelines, .env files, git hooks (.lefthook/, lefthook.yml, lefthook-local.yml, .husky/, .githooks/, the folder core.hooksPath names), editor settings (.vscode/, .idea/), .github/workflows/, .github/actions/ and node_modules/',
+  'jobs.grant.duration': 'For',
+  'jobs.grant.untilDone': 'Until the job ends (24 h at most)',
+  'jobs.grant.forMinutes': '{n} minutes',
+  'jobs.grant.forHours_one': '{count} hour',
+  'jobs.grant.forHours_other': '{count} hours',
+  'jobs.grant.give': 'Give the grant',
+  'jobs.grant.given': 'The grant is in force',
+  'jobs.grant.noAgent':
+    'A new grant needs the job to be unfinished and given to a running agent',
+  'jobs.grant.failed': 'Could not change the grants',
+  'jobs.grant.kindCI': 'Send failed checks',
+  'jobs.grant.ciLabel': 'Send failed checks to the agent',
+  'jobs.grant.ciHint':
+    'When a pull request of the job fails its checks on a new commit, the server tells the agent its number and how to read the failed checks while the agent is at rest, up to {count} times. It never sends a check’s name, which someone else may have written, and never a pull request from another repository.',
+  'jobs.grant.rounds': 'sent {used} of {most} times',
+  'jobs.ci.title': 'Pull requests',
+  'jobs.ci.none': 'No pull request for the job’s branch yet',
+  'jobs.ci.checked': 'Checked {ago}',
+  'jobs.ci.refresh': 'Check again',
+  'jobs.ci.refreshing': 'Checking…',
+  'jobs.ci.send': 'Send the failed checks to the agent',
+  'jobs.ci.sendAgain': 'Sent · send again',
+  'jobs.ci.sending': 'Sending…',
+  'jobs.ci.sent': 'Sent to the agent',
+  'jobs.ci.queued': 'The agent is working: it reads them when it is done',
+  'jobs.ci.failed': 'Could not do that',
+  'jobs.ci.autoSent': 'Sent on their own: {prs}',
+  'jobs.ci.count_one': '{count} PR',
+  'jobs.ci.count_other': '{count} PRs',
+  'jobs.ci.chipLabel': 'Pull requests {numbers}: {state}',
+  'jobs.ci.worst.fail': 'checks failed',
+  'jobs.ci.worst.pending': 'checks running',
+  'jobs.ci.worst.open': 'open',
+  'jobs.ci.worst.draft': 'draft',
+  'jobs.ci.worst.merged': 'all merged',
+  'jobs.ci.state.open': 'Open',
+  'jobs.ci.state.merged': 'Merged',
+  'jobs.ci.state.closed': 'Closed',
+  'jobs.ci.state.draft': 'Draft',
+  'jobs.ci.checks.pending': 'checks running',
+  'jobs.ci.checks.pass': 'checks passed',
+  'jobs.ci.checks.fail': 'checks failed',
+  'jobs.ci.checks.none': 'no checks',
+  'jobs.ci.attached': 'attached',
+  'jobs.ci.notFound': 'attached, but no pull request of that number was found',
+  'jobs.ci.foreign': 'from another repository: never sent on its own',
+  'jobs.ci.open': 'Open pull request #{n}',
+  'jobs.ci.detach': 'Detach',
+  'jobs.ci.detachName': 'Detach pull request #{n}',
+  'jobs.ci.attach': 'Attach',
+  'jobs.ci.attachLabel': 'Attach a pull request by its number',
+  'jobs.ci.attachInvalid': 'A pull request number is a whole number from 1',
+  'jobs.ci.allMerged':
+    'Every pull request is merged or closed. Set the job done when you are happy with it, then remove its worktree from the workspace’s worktrees.',
+  'jobs.ci.setDone': 'Set done',
+  // The orchestrators' questions above the columns (overview-asks.tsx);
+  // {ref}: the pane that asked, {id}: the question's id (Q3)
+  'jobs.asks.title': 'Waiting on you',
+  'jobs.asks.from': 'Asked from {ref}',
+  'jobs.asks.outdated':
+    'Termote on this machine is too old to keep the orchestrator’s questions. Update it to answer them here',
+  'jobs.asks.about': 'About',
+  'jobs.asks.choices': 'Choices for {id}',
+  'jobs.asks.answerLabel': 'Your answer to {id}',
+  'jobs.asks.send': 'Send',
+  'jobs.asks.sendFor': 'Send the answer to {id}',
+  'jobs.asks.sent': 'Sent',
+  'jobs.asks.queued': 'Sent; the orchestrator reads it when it is ready',
+  'jobs.asks.failed': 'Could not send the answer',
+  // Dismissing a question: confirmed on its card, nothing typed to the
+  // orchestrator
+  'jobs.asks.dismiss': 'Dismiss',
+  'jobs.asks.dismissFor': 'Dismiss {id}',
+  'jobs.asks.dismissConfirm':
+    'Dismiss {id}? The orchestrator is told you chose not to answer it.',
+  'jobs.asks.dismissConfirmGone':
+    'Dismiss {id}? Its orchestrator is no longer running; one that runs again in that pane is told once.',
+  'jobs.asks.dismissCancel': 'Cancel',
+  'jobs.asks.dismissed': '{id} dismissed',
+  'jobs.asks.dismissFailed': 'Could not dismiss the question',
+  'jobs.asks.gone':
+    'The orchestrator that asked is no longer running; answer it in its terminal, or dismiss it',
+  // A view-only device: how many, and their ids, never what they ask
+  'jobs.asks.viewOnly_one':
+    '{count} question waits on a device with full access',
+  'jobs.asks.viewOnly_other':
+    '{count} questions wait on a device with full access',
+  'jobs.asks.more_one': 'Show {count} more question',
+  'jobs.asks.more_other': 'Show {count} more questions',
+  'jobs.asks.less': 'Show only the first',
+  'jobs.asks.scrollMore': 'Scroll to the questions below',
+  'jobs.asks.hide': 'Hide for now',
+  'jobs.asks.show_one': 'Show {count} question',
+  'jobs.asks.show_other': 'Show {count} questions',
+  // The ? button of the Plan and the sheet it opens: how an agent fills the
+  // Plan once the termote-orchestrator skill is installed
+  'jobs.setup.open': 'How the Plan gets filled',
+  'jobs.setup.title': 'Let an agent fill the Plan',
+  'jobs.setup.intro':
+    'New job adds a job now. With the orchestrator skill, a Claude Code or Codex agent plans the work and hands the jobs to your panes.',
+  'jobs.setup.fromTermote': 'From Termote',
+  'jobs.setup.asPlugin': 'As a plugin',
+  'jobs.setup.claude': 'Claude Code',
+  'jobs.setup.codex': 'Codex',
+  'jobs.setup.oneWay':
+    'Pick one way, not both: with both, the agent sees the skill twice.',
+  'jobs.setup.where': 'Run the commands on the machine that runs Termote.',
+  'jobs.setup.native':
+    'The orchestrator needs Termote running natively (termote start). In a container, termote agents is not supported.',
+  'jobs.setup.docs': 'Orchestrator guide',
+  // {command}: the line the button copies
+  'jobs.setup.copy': 'Copy {command}',
+}

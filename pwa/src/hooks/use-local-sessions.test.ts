@@ -122,7 +122,11 @@ vi.mock('./use-user-tasks', async (orig) => ({
 }))
 
 import { isDraftDirty, resetFilesStores } from './use-files'
-import { nextClockOffset, useLocalSessions } from './use-local-sessions'
+import {
+  closeNeighbour,
+  nextClockOffset,
+  useLocalSessions,
+} from './use-local-sessions'
 import { RequestError } from './use-mux-api'
 
 const WIN_SHELL = { id: '0', name: 'shell', active: true, panes: [] }
@@ -180,22 +184,30 @@ describe('useLocalSessions', () => {
 
   it("passes on this server's settings proposal, never a machine's", async () => {
     const ref = { id: 'p1', expiresAt: '2026-11-09T12:15:00Z' }
-    mockSnapshot.extra = { settingsProposal: ref }
+    const setupRef = { id: 's1', expiresAt: '2026-11-09T12:15:00Z' }
+    mockSnapshot.extra = {
+      settingsProposal: ref,
+      worktreeSetupProposal: setupRef,
+    }
     const { result } = renderHook(() => useLocalSessions(1))
     await act(async () => {})
     expect(result.current.settingsProposal).toEqual(ref)
+    expect(result.current.worktreeSetupProposal).toEqual(setupRef)
     const first = result.current.settingsProposal
+    const firstSetup = result.current.worktreeSetupProposal
     // The same proposal read again keeps its object
     await act(async () => {
       await result.current.refreshSessions()
     })
     expect(result.current.settingsProposal).toBe(first)
+    expect(result.current.worktreeSetupProposal).toBe(firstSetup)
     setCurrentMachineForTest('0123456789abcdef')
     try {
       await act(async () => {
         await result.current.refreshSessions()
       })
       expect(result.current.settingsProposal).toBeUndefined()
+      expect(result.current.worktreeSetupProposal).toBeUndefined()
     } finally {
       setCurrentMachineForTest('')
     }
@@ -1465,18 +1477,26 @@ describe('useLocalSessions — worktrees', () => {
     ])
   })
 
-  it('a new worktree shows its workspace', async () => {
+  it('a new worktree shows its workspace, and answers its setup run', async () => {
+    const setup = {
+      runId: 'r1',
+      state: 'running',
+      hasCommands: true,
+      warnings: 0,
+    }
     mockCreateWorktree.mockImplementation(async () => {
       mockSnapshot.extra = { backend: 'herdr', groups: [repo, wt] }
-      return 'w2'
+      return { id: 'w2', setup }
     })
     const { result } = renderHook(() => useLocalSessions(1))
     await act(async () => {})
     const w = { groupId: 'w1', branch: 'feat/x', base: '', label: '' }
+    let run: unknown
     await act(async () => {
-      await result.current.createWorktree(w)
+      run = await result.current.createWorktree(w)
     })
     expect(mockCreateWorktree).toHaveBeenCalledWith(w)
+    expect(run).toEqual(setup)
     expect(result.current.activeSession.id).toBe('w2:t1')
   })
 
@@ -1514,18 +1534,20 @@ describe('useLocalSessions — worktrees', () => {
 
   it('removes a worktree workspace and reads the list again', async () => {
     mockSnapshot.extra = { backend: 'herdr', groups: [repo, wt] }
+    const teardown = { runId: 't1', state: 'failed', exit: 1 }
     mockRemoveWorktree.mockImplementation(async () => {
       mockSnapshot.extra = { backend: 'herdr', groups: [repo] }
+      return { teardown }
     })
     const { result } = renderHook(() => useLocalSessions(1))
     await act(async () => {})
+    const w = { force: true, path: '/wt/feat-x', branch: 'feat/x' }
+    let ran: unknown
     await act(async () => {
-      await result.current.removeWorktree('w2', {
-        force: true,
-        path: '/wt/feat-x',
-        branch: 'feat/x',
-      })
+      ran = await result.current.removeWorktree('w2', w, 60_000)
     })
+    expect(mockRemoveWorktree).toHaveBeenCalledWith('w2', w, 60_000)
+    expect(ran).toEqual(teardown)
     expect(result.current.groups.map((g) => g.id)).toEqual(['w1'])
   })
 
@@ -1570,7 +1592,7 @@ describe('useLocalSessions — worktrees', () => {
         'late',
       )
     })
-    expect(mockRemoveWorktree).toHaveBeenCalledWith('w2', w)
+    expect(mockRemoveWorktree).toHaveBeenCalledWith('w2', w, 0)
     expect(result.current.groups.map((g) => g.id)).toEqual(['w1'])
   })
 })
@@ -1656,7 +1678,7 @@ describe('useLocalSessions with herdr', () => {
     ])
   })
 
-  it('labels panes by agent, then title, then position', async () => {
+  it('labels panes by agent, then title, then position, and carries the title', async () => {
     const { result } = await render()
     expect(result.current.sessions[0].panes).toEqual([
       {
@@ -1673,7 +1695,13 @@ describe('useLocalSessions with herdr', () => {
         agentName: 'codex',
         agentStatus: 'blocked',
       },
-      { id: 'w1:p3', label: 'logs', hasAgent: false, agentStatus: undefined },
+      {
+        id: 'w1:p3',
+        label: 'logs',
+        title: 'logs',
+        hasAgent: false,
+        agentStatus: undefined,
+      },
       { id: 'w1:p4', label: 'Pane 4', hasAgent: false, agentStatus: undefined },
     ])
   })
@@ -1875,9 +1903,11 @@ describe('useLocalSessions with herdr', () => {
       panes: [pane('w2:p9', true)],
     })
     mockSnapshot.extra = withNew
+    let made: boolean | undefined
     await act(async () => {
-      await result.current.addSession('new', '🚀', 'Fresh')
+      made = await result.current.addSession('new', '🚀', 'Fresh')
     })
+    expect(made).toBe(true)
     expect(mockCreateTab).toHaveBeenCalledWith('new', 'w2')
     expect(result.current.activeSession.id).toBe('w2:t9')
     expect(result.current.activeSession.icon).toBe('🚀')
@@ -1902,9 +1932,11 @@ describe('useLocalSessions with herdr', () => {
   it('addSession keeps the current tab when the server refuses', async () => {
     mockCreateTab.mockResolvedValue(null)
     const { result } = await render()
+    let made: boolean | undefined
     await act(async () => {
-      await result.current.addSession('bad name')
+      made = await result.current.addSession('bad name')
     })
+    expect(made).toBe(false)
     expect(result.current.activeSession.id).toBe('w1:t1')
     expect(localStorage.getItem('termote-sessions')).toBeNull()
   })
@@ -1912,9 +1944,11 @@ describe('useLocalSessions with herdr', () => {
   it('addSession survives a failed request', async () => {
     mockCreateTab.mockRejectedValue(new Error('down'))
     const { result } = await render()
+    let made: boolean | undefined
     await act(async () => {
-      await result.current.addSession('new')
+      made = await result.current.addSession('new')
     })
+    expect(made).toBe(false)
     expect(result.current.activeSession.id).toBe('w1:t1')
   })
 
@@ -2837,5 +2871,183 @@ describe('useLocalSessions pane layout', () => {
     })
     expect(mockSplitPane).not.toHaveBeenCalled()
     expect(mockZoomPane).not.toHaveBeenCalled()
+  })
+})
+
+describe('closing the tab on screen shows its neighbour', () => {
+  const tab = (id: string, name: string, active = false) => ({
+    id,
+    name,
+    active,
+    panes: [{ id: id.replace(':t', ':p'), active: true }],
+  })
+  // One workspace of three tabs and one of a single tab; the desktop is on
+  // w1:t1 and w2:t1.
+  const herdr = (w1: ReturnType<typeof tab>[]) => ({
+    backend: 'herdr',
+    caps: { clientSideSelect: true, copyMode: false },
+    groups: [
+      { id: 'w1', name: 'api', tabs: w1 },
+      { id: 'w2', name: 'web', tabs: [tab('w2:t1', 'dev', true)] },
+    ],
+  })
+  const three = () => [
+    tab('w1:t1', 'one', true),
+    tab('w1:t2', 'two'),
+    tab('w1:t3', 'three'),
+  ]
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+    mockCloseTab.mockResolvedValue(true)
+    mockSelectTab.mockResolvedValue(true)
+  })
+
+  // Opens the hook on w1's tabs with shown on screen
+  const open = async (shown: string, w1 = three()) => {
+    mockSnapshot.extra = herdr(w1)
+    const hook = renderHook(() => useLocalSessions(1000))
+    await act(async () => {})
+    await act(async () => {
+      await hook.result.current.switchSession(shown)
+    })
+    expect(hook.result.current.activeSession.id).toBe(shown)
+    return hook
+  }
+  // Closes id, the next snapshot without it
+  const close = async (
+    result: { current: ReturnType<typeof useLocalSessions> },
+    id: string,
+  ) => {
+    mockSnapshot.extra = herdr(three().filter((t) => t.id !== id))
+    await act(async () => {
+      await result.current.removeSession(id)
+    })
+  }
+
+  it('picks the tab after it', async () => {
+    const { result } = await open('w1:t2')
+    await close(result, 'w1:t2')
+    expect(result.current.activeSession.id).toBe('w1:t3')
+    expect(result.current.activeSession.paneId).toBe('w1:p3')
+  })
+
+  it('picks the tab before the last one of its group', async () => {
+    const { result } = await open('w1:t3')
+    await close(result, 'w1:t3')
+    expect(result.current.activeSession.id).toBe('w1:t2')
+  })
+
+  it('keeps the tab on screen when another one is closed', async () => {
+    const { result } = await open('w1:t3')
+    await close(result, 'w1:t1')
+    expect(result.current.activeSession.id).toBe('w1:t3')
+  })
+
+  it("a group's only tab gives way as before", async () => {
+    const { result } = await open('w2:t1')
+    mockSnapshot.extra = {
+      ...herdr(three()),
+      groups: [herdr(three()).groups[0]],
+    }
+    await act(async () => {
+      await result.current.removeSession('w2:t1')
+    })
+    expect(result.current.activeSession.id).toBe('w1:t1')
+  })
+
+  it('a close refused or failed leaves the tab on screen', async () => {
+    const { result } = await open('w1:t2')
+    mockCloseTab.mockResolvedValueOnce(false)
+    await act(async () => {
+      await result.current.removeSession('w1:t2')
+    })
+    expect(result.current.activeSession.id).toBe('w1:t2')
+    mockCloseTab.mockRejectedValueOnce(new Error('network'))
+    await act(async () => {
+      await result.current.removeSession('w1:t2')
+    })
+    expect(result.current.activeSession.id).toBe('w1:t2')
+    mockCloseTab.mockRejectedValueOnce(new RequestError(409, 'changed', 'x'))
+    await act(async () => {
+      await result.current.removeSession('w1:t2').catch(() => {})
+    })
+    expect(result.current.activeSession.id).toBe('w1:t2')
+  })
+
+  it('a tab closed on another device leaves this one where it is', async () => {
+    const { result } = await open('w1:t2')
+    mockSnapshot.extra = herdr(three().filter((t) => t.id !== 'w1:t3'))
+    await act(async () => {
+      await result.current.refreshSessions()
+    })
+    expect(result.current.activeSession.id).toBe('w1:t2')
+  })
+
+  it('tmux: picks the neighbour by its pane when the windows renumber', async () => {
+    mockSnapshot.extra = {}
+    const win = (id: string, key: string, pane: string, active = false) => ({
+      id,
+      key,
+      name: key,
+      active,
+      panes: [{ id: pane, active: true }],
+    })
+    mockFetchTabs.mockResolvedValue([
+      win('0', '@0', '%0'),
+      win('1', '@1', '%1', true),
+      win('2', '@2', '%2'),
+    ])
+    const { result } = renderHook(() => useLocalSessions(1000))
+    await act(async () => {})
+    expect(result.current.activeSession.id).toBe('1')
+    // renumber-windows: the window after the closed one takes its index
+    mockFetchTabs.mockResolvedValue([
+      win('0', '@0', '%0'),
+      win('1', '@2', '%2', true),
+    ])
+    await act(async () => {
+      await result.current.removeSession('1')
+    })
+    expect(mockCloseTab).toHaveBeenCalledWith('1', '@1')
+    expect(mockSelectTab).toHaveBeenCalledWith('%2')
+    expect(result.current.activeSession.key).toBe('@2')
+    expect(result.current.activeSession.id).toBe('1')
+  })
+
+  it('tmux: a refused close selects nothing', async () => {
+    mockSnapshot.extra = {}
+    mockFetchTabs.mockResolvedValue([
+      { ...WIN_SHELL, active: false },
+      { ...WIN_VIM, active: true },
+    ])
+    const { result } = renderHook(() => useLocalSessions(1000))
+    await act(async () => {})
+    mockCloseTab.mockResolvedValueOnce(false)
+    await act(async () => {
+      await result.current.removeSession('1')
+    })
+    expect(mockSelectTab).not.toHaveBeenCalled()
+    expect(result.current.activeSession.id).toBe('1')
+  })
+})
+
+describe('closeNeighbour', () => {
+  const s = (id: string, name: string, groupId = 'g') => ({
+    id,
+    name,
+    icon: '',
+    description: '',
+    groupId,
+  })
+
+  it('follows the tab bar, tab groups gathered', () => {
+    // The bar shows a/x, a/y, b: the group where its first tab is
+    const tabs = [s('1', 'a/x'), s('2', 'b'), s('3', 'a/y'), s('4', 'c', 'h')]
+    expect(closeNeighbour(tabs, tabs[0])?.id).toBe('3')
+    expect(closeNeighbour(tabs, tabs[2])?.id).toBe('2')
+    expect(closeNeighbour(tabs, tabs[1])?.id).toBe('3')
+    expect(closeNeighbour(tabs, tabs[3])).toBeUndefined()
   })
 })

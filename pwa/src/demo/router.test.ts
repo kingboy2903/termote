@@ -193,6 +193,102 @@ describe('router', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
+  it('lists no question, and answers one as the server does', async () => {
+    expect((await call('GET', '/asks')).body).toEqual({
+      asks: [],
+      readOnly: false,
+    })
+    state.asks.push({
+      id: 'Q1',
+      state: 'open',
+      text: 'Which?',
+      choices: ['A', 'B'],
+      created: '2026-11-04T07:00:00.000Z',
+      updated: 'u1',
+    })
+    const post = (body: unknown, id = 'Q1') =>
+      call('POST', `/asks/${id}/answer`, body)
+    expect((await post({ choice: 1 }, 'Q9')).body.code).toBe('ask_not_found')
+    expect((await post({ choice: 1, updated: 'old' })).body.code).toBe(
+      'ask_conflict',
+    )
+    expect((await post({ updated: 'u1' })).body.code).toBe('ask_invalid')
+    expect((await post({ updated: 'u1', choice: 3 })).body.code).toBe(
+      'ask_invalid',
+    )
+    expect((await post({ updated: 'u1', text: ' ' })).body.code).toBe(
+      'ask_invalid',
+    )
+    const ok = await post({ updated: 'u1', choice: 2 })
+    expect(ok.status).toBe(200)
+    expect(ok.body.ask).toMatchObject({
+      state: 'answered',
+      answer: 'B',
+      choice: 2,
+      answeredBy: 'pwa',
+    })
+    expect(
+      (await post({ updated: ok.body.ask.updated, text: 'x' })).body.code,
+    ).toBe('ask_closed')
+    state.asks.push({
+      id: 'Q2',
+      state: 'open',
+      text: 'Name?',
+      created: 'c',
+      updated: 'u2',
+    })
+    expect(
+      (await post({ updated: 'u2', text: ' parse ' }, 'Q2')).body.ask.answer,
+    ).toBe('parse')
+    state.asks.push({
+      id: 'Q3',
+      state: 'open',
+      text: 'Go?',
+      created: 'c',
+      updated: 'u3',
+    })
+    // ?state=open, as the PWA reads them, leaves the answered ones out
+    expect(
+      (await call('GET', '/asks?state=open')).body.asks.map(
+        (a: { id: string }) => a.id,
+      ),
+    ).toEqual(['Q3'])
+    expect((await call('GET', '/asks')).body.asks).toHaveLength(3)
+  })
+
+  it('dismisses an open question as the server does', async () => {
+    state.asks.push({
+      id: 'Q1',
+      state: 'open',
+      text: 'Which?',
+      choices: ['A', 'B'],
+      created: 'c',
+      updated: 'u1',
+    })
+    const post = (body: unknown, id = 'Q1') =>
+      call('POST', `/asks/${id}/dismiss`, body)
+    expect((await post({ updated: 'u1' }, 'Q9')).body.code).toBe(
+      'ask_not_found',
+    )
+    expect((await post({ updated: 'old' })).body.code).toBe('ask_conflict')
+    expect((await post(undefined)).body.code).toBe('ask_conflict')
+    const ok = await post({ updated: 'u1' })
+    expect(ok.status).toBe(200)
+    expect(ok.body.ask).toMatchObject({ state: 'dismissed', answeredBy: 'pwa' })
+    expect(ok.body.ask.answer).toBeUndefined()
+    expect((await post({ updated: ok.body.ask.updated })).body.code).toBe(
+      'ask_closed',
+    )
+    expect(
+      (
+        await call('POST', '/asks/Q1/answer', {
+          updated: ok.body.ask.updated,
+          choice: 1,
+        })
+      ).body.code,
+    ).toBe('ask_closed')
+  })
+
   it('answers the snapshot with the demo workspaces', async () => {
     const { status, body } = await call('GET', '/snapshot')
     expect(status).toBe(200)
@@ -202,6 +298,32 @@ describe('router', () => {
       'web',
       'infra',
     ])
+  })
+
+  it("lists the acme-api agent's subagent and reads its conversation", async () => {
+    const tree = await call('GET', `${pane('w1:p1')}/agent/subagents`)
+    expect(tree.body.nodes.map((n: { id: string }) => n.id)).toEqual([
+      'a1d2e3f4',
+    ])
+    expect(
+      (await call('GET', `${pane('w2:p1')}/agent/subagents`)).body,
+    ).toEqual({ nodes: [] })
+    const read = await call(
+      'GET',
+      `${pane('w1:p1')}/agent/subagents/a1d2e3f4/transcript`,
+    )
+    expect(read.status).toBe(200)
+    expect(read.body.entries[0].role).toBe('user')
+    for (const path of [
+      `${pane('w1:p1')}/agent/subagents/other/transcript`,
+      `${pane('w2:p1')}/agent/subagents/a1d2e3f4/transcript`,
+    ]) {
+      const missing = await call('GET', path)
+      expect([missing.status, missing.body.code]).toEqual([
+        404,
+        'session_not_found',
+      ])
+    }
   })
 
   it('reports an unhandled request and answers 501', async () => {

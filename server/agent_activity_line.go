@@ -29,7 +29,11 @@ type AgentActivity struct {
 	Tokens string `json:"tokens,omitempty"`
 	// Background: set only once the turn is done, what it left running as
 	// the line writes it ("2 shells", "1 shell, 1 monitor"); Label is then
-	// the turn's past-tense word and Elapsed its length
+	// the turn's past-tense word and Elapsed its length, or both empty when
+	// only the mode row under the input box names it ("· 1 shell"). Also set while the
+	// answer is written and the turn only waits on background agents
+	// ("1 background agent"; Label "Waiting", no Elapsed): the agent works
+	// on nothing Esc would stop
 	Background string `json:"background,omitempty"`
 	// Retry: the provider refused and the agent tries again (OpenCode)
 	Retry *ActivityRetry `json:"retry,omitempty"`
@@ -45,15 +49,29 @@ type ActivityRetry struct {
 // activityMaxText bounds every text field of an AgentActivity.
 const activityMaxText = 80
 
-// claudeActivityRows is how far above the input box's top border the working
-// line is looked for: it sits right on it, or over a blank row and the
-// effort row (Claude Code 2.1.312).
-const claudeActivityRows = 4
+// claudeActivityRows is how many rows with text above the input box's top
+// border the working line is looked for in: it sits right on it, or over the
+// effort row (Claude Code 2.1.312). claudeTodoRows: each indented row with
+// text under it (a todo list, one row per item) moves that window up by
+// one, this many at most. Only blank and indented rows are passed over: the
+// first row at column 0 decides, so an answer's line is never taken for it.
+const (
+	claudeActivityRows = 4
+	claudeTodoRows     = 20
+)
+
+// claudeBlankRows: blank rows take no place in those windows, this many at
+// most. A screen not yet filled (a new session, Claude Code 2.1.330) keeps
+// the input box at the bottom with blank rows between it and the last line
+// drawn, as many as the pane has left, so the bound is the tallest pane
+// recorded (herdr-core's headless 120 rows). An older line is not reached
+// over them while a turn draws: its prompt row is at column 0 and decides.
+const claudeBlankRows = 120
 
 // claudeRecapRows: the recap Claude Code (2.1.325) writes under the line
 // that ends a turn ("※ recap: …", its wrapped rows indented) is looked for
-// this far above the input box's top border; the working line is then looked
-// for above it.
+// this many rows with text above the input box's top border; the working
+// line is then looked for above it.
 const claudeRecapRows = 8
 
 var (
@@ -65,6 +83,18 @@ var (
 	// still running", the line that ends a turn while background tasks it
 	// started still run (Claude Code 2.1.312). Its items are read apart.
 	claudeDoneRe = regexp.MustCompile(`^[·✢*✶✻✽] (\S.*?) for ([0-9hms ]+?)((?: · .+)*)$`)
+	// claudeWaitingRe: "✻ Waiting for 1 background agent to finish", the
+	// line under an answer while the turn waits on background agents it
+	// started (Claude Code 2.1.330): the session file still says busy, and
+	// Esc stops nothing.
+	claudeWaitingRe = regexp.MustCompile(`^[·✢*✶✻✽] (Waiting) for ([0-9]+ background .+?) to finish$`)
+	// claudeFooterWorkRe: what the mode row under the input box names as
+	// still running ("⏵⏵ auto mode on · 1 shell", Claude Code 2.1.330), in
+	// the words of the line that ends a turn: a count and a kind, several
+	// joined by ", ".
+	claudeFooterWorkRe = regexp.MustCompile(`^[0-9]+ (?:shells?|monitors?|subagents?|workflows?|teammates?|MCP tasks?|background (?:tasks?|agents?))(?:, [0-9]+ (?:shells?|monitors?|subagents?|workflows?|teammates?|MCP tasks?|background (?:tasks?|agents?)))*$`)
+	// claudeEditorModeRe: the vim mode at the start of the mode row
+	claudeEditorModeRe = regexp.MustCompile(`^-- [A-Z]+(?: [A-Z]+)* --\s*`)
 	// codexActivityRe: "• Working (3s • esc to interrupt) · Running hooks"
 	codexActivityRe = regexp.MustCompile(`^• (.+?) \(([0-9hms ]+) • esc to interrupt\)(?: · (.+))?$`)
 	// durationRe: "0s", "1m 14s", "1h 2m 3s"
@@ -79,13 +109,28 @@ var (
 // top border, nearest first.
 func claudeActivity(above []screenLine) *AgentActivity {
 	above = aboveRecap(above)
-	for i := len(above) - 1; i >= 0 && i >= len(above)-claudeActivityRows; i-- {
+	limit, rows, blanks := claudeActivityRows, 0, 0
+	for i := len(above) - 1; i >= 0 && rows < limit; i-- {
+		if strings.TrimSpace(above[i].text) == "" {
+			if blanks++; blanks > claudeBlankRows {
+				return nil
+			}
+			continue
+		}
+		rows++
 		if !atColumnZero(above[i]) {
-			continue // blank, or the right-aligned effort row
+			// the right-aligned effort row, or a todo item
+			if limit < claudeActivityRows+claudeTodoRows {
+				limit++
+			}
+			continue
 		}
 		line := strings.TrimRight(above[i].text, " ")
 		m := claudeActivityRe.FindStringSubmatch(line)
 		if m == nil {
+			if w := claudeWaitingRe.FindStringSubmatch(line); w != nil {
+				return &AgentActivity{Label: w[1], Background: clipActivity(w[2])}
+			}
 			return claudeDone(line)
 		}
 		a := &AgentActivity{Label: clipActivity(m[1])}
@@ -103,7 +148,15 @@ func claudeActivity(above []screenLine) *AgentActivity {
 // with the rows under it: the nearest row at column 0, when it starts the
 // recap.
 func aboveRecap(above []screenLine) []screenLine {
-	for i := len(above) - 1; i >= 0 && i >= len(above)-claudeRecapRows; i-- {
+	rows, blanks := 0, 0
+	for i := len(above) - 1; i >= 0 && rows < claudeRecapRows; i-- {
+		if strings.TrimSpace(above[i].text) == "" {
+			if blanks++; blanks > claudeBlankRows {
+				break
+			}
+			continue
+		}
+		rows++
 		if !atColumnZero(above[i]) {
 			continue
 		}
@@ -134,6 +187,30 @@ func claudeDone(line string) *AgentActivity {
 		}
 	}
 	return nil
+}
+
+// claudeFooterWork reads the background work the rows under the input box's
+// bottom border name: Claude Code keeps it on the mode row for as long as it
+// runs ("⏵⏵ auto mode on · 1 shell"), also once the line that ends the turn
+// is off the screen (the transcript scrolled up, a later answer under it).
+// Only the row's last " · " item, or the whole row, is read, so the words of
+// a custom statusline in the middle of a row are not.
+func claudeFooterWork(below []screenLine) string {
+	for i := len(below) - 1; i >= 0; i-- {
+		row := strings.TrimSpace(below[i].text)
+		row = strings.TrimSpace(claudeEditorModeRe.ReplaceAllString(row, ""))
+		if row == "" {
+			continue
+		}
+		item := row
+		if k := strings.LastIndex(row, " · "); k >= 0 {
+			item = strings.TrimSpace(row[k+len(" · "):])
+		}
+		if claudeFooterWorkRe.MatchString(item) {
+			return clipActivity(item)
+		}
+	}
+	return ""
 }
 
 // readActivityItem files one " · "-separated item of a working line.

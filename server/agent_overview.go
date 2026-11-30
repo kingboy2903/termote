@@ -51,23 +51,35 @@ type overviewUsage struct {
 	Exact          bool     `json:"exact"`
 }
 
-// overviewAccount is one Codex account's rate limits, as the newest
-// token_count row of any pane using it recorded them. Key is a keyed hash of
-// its CODEX_HOME (accountKey), never the path.
+// overviewAccount is one account's rate limits: a Codex account's as the
+// newest token_count row of any pane using it recorded them, or a Claude or
+// Codex account's plan limits (plan_limits.go). Key is a keyed hash of its
+// CODEX_HOME (accountKey) or Claude config dir (claudeAccountKey), never
+// the path. State says whether the limits could be read (ok, expired,
+// unreadable, unavailable; absent means ok), Source where they came from
+// (transcript, api, statusline). Email is sent to a full client only.
 type overviewAccount struct {
 	Key       string        `json:"key"`
 	Agent     string        `json:"agent"`
 	Plan      string        `json:"plan,omitempty"`
+	Email     string        `json:"email,omitempty"`
+	State     string        `json:"state,omitempty"`
+	Source    string        `json:"source,omitempty"`
 	Windows   []usageWindow `json:"windows"`
-	UpdatedAt string        `json:"updatedAt"`
+	UpdatedAt string        `json:"updatedAt,omitempty"`
 }
 
 // usageWindow is one rate limit window: the share used, its length and when
-// it resets (RFC 3339, absent when unknown).
+// it resets (RFC 3339, absent when unknown). Kind (session, weekly,
+// monthly), Model (a weekly window of one model: "Weekly · Opus") and Label
+// (a limit the provider names) come with the plan limits.
 type usageWindow struct {
 	UsedPercent   float64 `json:"usedPercent"`
 	WindowMinutes int     `json:"windowMinutes"`
 	ResetsAt      string  `json:"resetsAt,omitempty"`
+	Kind          string  `json:"kind,omitempty"`
+	Model         string  `json:"model,omitempty"`
+	Label         string  `json:"label,omitempty"`
 }
 
 // overviewPane is one card's data. Unavailable names what could not be read
@@ -89,9 +101,19 @@ type overviewPane struct {
 	// Cursor: the signed cursor of the conversation the card sums up, which
 	// its Stop button names so it never reaches another session.
 	Cursor string `json:"cursor,omitempty"`
+	// Background: what a working Claude Code pane only waits for, as its
+	// working line names it ("1 background agent"); its turn is done, so
+	// the card shows no Stop button.
+	Background string `json:"background,omitempty"`
+	// working: a Claude Code pane the snapshot shows working, whose screen
+	// is read for Background.
+	working bool
 	// change: the pane's directory as last read, for the role check of
 	// each request (a view-only client never sees a home dir's changes).
 	change *overviewChange
+	// claudeDir: a Claude Code pane's config dir, whose account's plan
+	// limits the pane is given (AccountKey) when there are any.
+	claudeDir string
 }
 
 type overviewResponse struct {
@@ -139,13 +161,27 @@ func (a *agentAPI) handleOverview(w http.ResponseWriter, r *http.Request) {
 	default:
 		read = overviewRead{panes: []overviewPane{}}
 	}
-	res := overviewResponse{ServerNow: time.Now().UTC().Format(activityTimeFormat),
-		Panes: make([]overviewPane, len(read.panes)), Accounts: read.accounts}
 	viewOnly := isViewOnly(r)
+	// Another termote's clients never get this machine's emails.
+	noEmail := viewOnly || isBridge(r.Context())
+	// ?limits=1: the client shows plan limits, so the reads that are due
+	// may start; any other read gets only what is kept.
+	ask := r.URL.Query().Get("limits") == "1"
+	res := overviewResponse{ServerNow: time.Now().UTC().Format(activityTimeFormat),
+		Panes: make([]overviewPane, len(read.panes)), Accounts: a.planLimits.accountsFor(read.accounts, noEmail, ask)}
+	accounts := map[string]bool{}
+	for _, acc := range res.Accounts {
+		accounts[acc.Key] = true
+	}
 	for i, p := range read.panes {
 		if c := p.change; c != nil && c.status && !(viewOnly && c.viewHidden) {
 			n := c.changed
 			p.Branch, p.Changed, p.ChangedTruncated = c.branch, &n, c.truncated
+		}
+		if p.AccountKey == "" && p.claudeDir != "" {
+			if k := claudeAccountKey(canonicalDir(p.claudeDir)); accounts[k] {
+				p.AccountKey = k
+			}
 		}
 		res.Panes[i] = p
 	}
@@ -179,7 +215,8 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 		for _, t := range g.Tabs {
 			for _, p := range t.Panes {
 				if p.Agent != nil && len(panes) < overviewMaxPanes && (only == "" || p.ID == only) {
-					panes = append(panes, overviewPane{PaneID: p.ID, Key: activityKey(t, p)})
+					panes = append(panes, overviewPane{PaneID: p.ID, Key: activityKey(t, p),
+						working: p.Agent.Name == "claude" && p.Agent.Status == "working"})
 				}
 			}
 		}
@@ -213,6 +250,7 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 		err         error
 		usage       *overviewSessionUsage
 		usageFailed bool
+		background  string
 	}
 	results := make(chan result, len(panes))
 	sem := make(chan struct{}, overviewParallel)
@@ -224,6 +262,9 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 			res := result{i: i, sum: sum, err: err}
 			if err == nil {
 				res.usage, res.usageFailed = a.paneSessionUsage(panes[i].PaneID)
+			}
+			if panes[i].working {
+				res.background = a.paneBackground(panes[i].PaneID)
 			}
 			results <- res
 		}()
@@ -238,6 +279,7 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 		case r := <-results:
 			done[r.i] = true
 			p := &panes[r.i]
+			p.Background = r.background
 			switch {
 			case r.err == nil:
 				p.LastText, p.LastTS, p.Usage, p.Cursor = r.sum.lastText, r.sum.lastTS, r.sum.usage, r.sum.cursor
@@ -249,6 +291,7 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 					p.AccountKey = accountKey(r.sum.codexHome)
 					limits[r.i] = r.sum.limits
 				}
+				p.claudeDir = r.sum.claudeDir
 			case errors.Is(r.err, errNoAgentSession), errors.Is(r.err, errNoTranscript), errors.Is(r.err, errAgentUnsupported):
 				// Nothing to summarize: no card text, nothing pending.
 			default:
@@ -305,6 +348,41 @@ func gatherAccounts(limits []paneLimits) []overviewAccount {
 	return out
 }
 
+// paneBackground is what a working Claude Code pane only waits for, read
+// off its screen through the capture cache the prompt route uses: empty when
+// a turn runs, a dialog is open, or the screen cannot be read.
+func (a *agentAPI) paneBackground(paneID string) string {
+	return a.screenBackground(paneID, true)
+}
+
+// screenBackground is the background work a Claude Code pane's screen
+// names: with working, only while its session works (what it only waits
+// for); else also once its turn ended ("1 shell still running"), never
+// while it is blocked.
+func (a *agentAPI) screenBackground(paneID string, working bool) string {
+	wr, ok := a.m.(agentWriter)
+	if !ok || a.loc == nil {
+		return ""
+	}
+	s, err := a.session(paneID)
+	if err != nil || s.Agent != "claude" || (working && s.Status != "working") || s.Status == "blocked" {
+		return ""
+	}
+	screen, err := a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+		defer cancel()
+		return wr.Capture(ctx, s.Target)
+	})
+	if err != nil {
+		return ""
+	}
+	sc := readAgentScreen(s.Agent, screen)
+	if sc.prompt != nil || sc.activity == nil {
+		return ""
+	}
+	return sc.activity.Background
+}
+
 // summarizePane reads the end of the pane's transcript through the cache
 // the Chat view's first read uses.
 func (a *agentAPI) summarizePane(paneID string) (transcriptSummary, error) {
@@ -327,14 +405,27 @@ func (a *agentAPI) summarizePane(paneID string) (transcriptSummary, error) {
 			sum.usage.ContextWindow, sum.usage.ContextPercent, sum.usage.Exact = window, &pct, exact
 		}
 	}
-	if sum.limits != nil {
-		sum.codexHome = codexAccountHome(s, os.Getenv, a.home)
+	switch s.Agent {
+	case "codex":
+		home := codexAccountHome(s, a.codexEnv, a.home)
+		if sum.limits != nil {
+			sum.codexHome = home
+		}
+		if s.CodexHome != "" {
+			a.planLimits.seen("codex", home)
+		}
+	case "claude":
+		sum.claudeDir = s.ClaudeDir
+		a.planLimits.seen("claude", s.ClaudeDir)
 	}
 	// An agent waiting on its subagents writes nothing itself: when one of
 	// them wrote later, that is the agent's last activity.
 	if w, err := a.subagentLastWrite(s); err == nil && !w.IsZero() {
 		if last, err := time.Parse(time.RFC3339Nano, sum.lastTS); err != nil || w.After(last) {
 			sum.lastTS = w.UTC().Format(activityTimeFormat)
+		}
+		if last, err := time.Parse(time.RFC3339Nano, sum.agentTS); err != nil || w.After(last) {
+			sum.agentTS = w.UTC().Format(activityTimeFormat)
 		}
 	}
 	return sum, nil
@@ -366,11 +457,19 @@ type transcriptSummary struct {
 	cursor   string // the conversation read (transcriptResponse.Cursor)
 	lastText string
 	lastTS   string
-	usage    *overviewUsage
+	// agentTS: the time of the agent's newest entry (assistant), or of a
+	// later write of one of its subagents: what the job ledger counts as
+	// a turn to read (a message of the user's is not one)
+	agentTS string
+	// entryTS: agentTS from the transcript alone, never a subagent's write
+	entryTS string
+	usage   *overviewUsage
 	// provider: the provider of an OpenCode answer's model
 	provider  string
 	limits    *codexLimits
 	codexHome string
+	// claudeDir: a Claude Code session's config dir
+	claudeDir string
 }
 
 // summarizeTranscript reads, from the newest entry back: the time of the
@@ -385,6 +484,9 @@ func summarizeTranscript(entries []TranscriptEntry, s AgentSession) transcriptSu
 		e := entries[i]
 		if sum.lastTS == "" && e.TS != "" {
 			sum.lastTS = e.TS
+		}
+		if sum.agentTS == "" && e.TS != "" && e.Role == "assistant" {
+			sum.agentTS, sum.entryTS = e.TS, e.TS
 		}
 		if e.Role != "assistant" {
 			continue

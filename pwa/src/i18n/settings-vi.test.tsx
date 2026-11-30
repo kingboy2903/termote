@@ -56,20 +56,24 @@ const SETTINGS: Settings = {
   tabGroupsLayout: 'inline',
   tabGroupsSort: false,
   toolbarPosition: 'header',
+  showKeyToolbar: true,
   pollInterval: 5,
   welcomeSeenVersion: 0,
   language: 'auto',
   languageNoticeSeen: false,
   hasSeenLocalhostNotice: false,
   terminalFont: '',
+  uiAccent: 'auto',
   uiStyle: 'neutral',
   driveTerminalSize: false,
   sidebarFilter: 'all',
   sidebarLayout: 'detailed',
   sortBlockedFirst: false,
   markdownPreview: true,
+  markdownOutline: true,
   tablePreview: true,
   svgPreview: false,
+  drawingPreview: true,
   sidePanelWidth: 440,
   sidebarWidth: 256,
   findIncludeIgnored: false,
@@ -79,16 +83,20 @@ const SETTINGS: Settings = {
   searchRegex: false,
   notifyAgents: false,
   appBadge: true,
+  pageTitle: true,
   gpuRenderer: true,
   stuckMinutes: 10,
   showUsageChip: true,
   showCost: true,
+  planLimitsMode: 'used',
+  planLimitsWindow: 'weekly',
   showHostChip: true,
   editorFontSize: 13,
   editorTabSize: 4,
   editorWrap: false,
   editorVim: false,
   taskHistoryLines: 400,
+  showTasksView: true,
 }
 
 const device = (over: Partial<PairedDevice> = {}): PairedDevice => ({
@@ -136,6 +144,9 @@ describe('Settings in Vietnamese', () => {
     for (const group of ['Giao diện', 'Bàn phím', 'Terminal', 'Phiên', 'File'])
       expect(screen.getByRole('heading', { name: group })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Trung tính' })).toBeTruthy()
+    expect(screen.getByRole('radiogroup', { name: 'Màu nhấn' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Theo style' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Xanh ngọc' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Chỉ gửi chữ' })).toBeTruthy()
     // The paste buffer's name without one from the backend
     expect(screen.getByRole('radio', { name: 'Buffer của phiên' })).toBeTruthy()

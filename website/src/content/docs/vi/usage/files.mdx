@@ -40,6 +40,9 @@ Ngoài ra không đổi được gì khác: không đổi tên thư mục và kh
   - Nút **Maximize panel** ở đầu panel cho panel tạm che terminal hoặc view Chat; bấm lại nút đó
     hoặc Escape để trả về như cũ. Terminal bên dưới giữ nguyên kích thước, nên các thiết bị khác
     đang xem cùng cửa sổ tmux không thấy gì thay đổi.
+  - Nút **Ẩn sidebar và hàng tab** ngay bên phải vừa phóng to panel vừa ẩn sidebar, hàng tab ở header và
+    hàng chọn pane, nên panel chiếm cả cửa sổ, chỉ chừa thanh bên phải. Bấm lại để hiện chúng mà
+    panel vẫn phóng to; Escape trả mọi thứ về như cũ.
 - **Điện thoại**: Files và Changes là các view trong nút view trên header, cùng với Terminal (và
   Chat, khi pane chạy Claude Code). Nút này hiện icon của view đang mở; chạm vào để chọn view
   khác. Mỗi view chiếm cả màn hình.
@@ -214,6 +217,10 @@ gốc. Kết quả thay chỗ cây thư mục sau một nhịp ngừng gõ ngắ
 - Chạm vào một kết quả, hoặc nhấn Enter khi đang chọn nó, để mở file; cây thư mục mở sẵn tới file
   đó, và nút Back đưa bạn về danh sách kết quả. Phím mũi tên chuyển giữa ô nhập và các kết quả,
   Escape xoá nội dung ô.
+- Số dòng, và số cột, viết sau tên (`repo.ts:519` hoặc `repo.ts:519:7`) không được đưa vào tìm
+  kiếm: file bạn chọn sẽ mở ở dòng đó. Với một khoảng dòng (`repo.ts:391-398`), file mở ở dòng
+  đầu và cả khoảng được tô sáng; với một danh sách (`repo.ts:176,183`), từng dòng trong đó được tô
+  sáng.
 - File mà git bỏ qua (ignored) chỉ được tìm khi bật **Include ignored** (công tắc cạnh ô nhập, chỉ
   hiện trong repo git). Kết quả loại này hiện mờ, kèm nhãn `ignored`. Thiết bị này nhớ lựa chọn của
   bạn.

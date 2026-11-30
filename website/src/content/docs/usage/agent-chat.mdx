@@ -36,8 +36,17 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
 - The whole conversation of the current session, read from the transcript Claude Code writes to
   disk: your messages, replies rendered as markdown, and tool calls. A command shows as `$ command`
   with its output folded behind `Output · N lines` (opened, the last 10 lines; a failed one is open
-  already). Three steps or more in a row fold into one line such as `3 commands, 2 reads`; the steps
-  the agent is running now stay open on the newest ones.
+  already). The agent's steps in a row, a single command too, fold into one line such as
+  `Worked for 15s · 3 commands, 2 reads · 1 failed`, the count of failures never cut. The steps the
+  agent is running now stay open on the newest ones under `Working… · 15s`, counting the seconds
+  (`Needs you`, the count stopped, while the agent waits on a permission or a question for you),
+  and fold once the turn ends while you are at the bottom of the conversation; reading further up,
+  they wait until you are back, and a group you clicked or focused in stays open. A tap on that
+  line folds them at once; the next tap opens every step of the group. Opened, each step
+  is one line, such as `Ran npm test`, that a tap opens to its full card. A skill Claude Code runs
+  is never folded into a group: it shows between them as a chip with its name and
+  `Skill invoked`, so you see which one took the turn and can stop a wrong one; a tap on the chip
+  shows what the skill was asked to do.
 - New turns within about two seconds. After `/clear` or a resume, the view switches to the new
   session without mixing the two.
 - While a turn runs, a row under the conversation shows what the terminal's working line says:
@@ -51,14 +60,22 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
   (`2 subagents running`) and lists them as the terminal does: each one's type, description, the
   last tool it called, how long it has run and the tokens of its last request. A subagent started by
   another is indented under it. Tap the strip to fold it; it goes away once none runs. The
-  [overview](/usage/overview/) lists the finished ones too.
+  [overview](/usage/overview/) lists the finished ones too. Tap a Claude Code subagent, here or in an
+  overview card's history, to read its own conversation, read only: it follows the subagent while it
+  runs and stays open when it ends. OpenCode's subagents and a view-only device do not have it.
+- Each message's time and a Copy button: under the agent's messages (at the right, over the steps
+  that follow, when the agent goes on), to the left of yours. With a mouse they show when you hover
+  over or focus the message; on a phone the Copy button is always there under the answer that ends
+  a turn, and the time shows at the start of each turn.
 - Code blocks framed with their language, highlighted, with a Copy button. A ` ```mermaid ` block
   is drawn as a diagram, with the same Show source, export and full-screen buttons as the
   [Markdown preview](/usage/file-previews/#markdown-preview); one that cannot be drawn stays code
   with the reason.
 - File paths as links to the pane's [Files view](/usage/files/): the path on a tool card,
   inline code that names a file (`src/app.ts`, `./run.sh`, `src/app.ts:42`, `src/app.ts#L42`) and a
-  relative Markdown link. Tapping one opens that file in Files, at the line when one is given. A
+  relative Markdown link. Tapping one opens that file in Files, at the line when one is given; a
+  range (`src/app.ts:42-50`, `src/app.ts#L42-L50`) opens at its first line with the whole range
+  highlighted, and a list (`src/app.ts:42,57`) with each line in it highlighted, as in [Quick Open](/usage/keyboard-shortcuts/#going-to-a-file). A
   relative path is taken from the pane's directory, then from its root. An absolute path outside the
   root, such as a note the agent wrote in its scratchpad under `/tmp`, opens read only in a Files tab
   of its own, beside the pane's files, when the agent's own conversation names it: the server checks
@@ -72,6 +89,10 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
   `/clear`, is a slash command, not a file.
 - Images in a reply as text links. They are never loaded, so a reply cannot make your browser
   contact another site.
+- Your own messages exactly as you typed them, line breaks kept and never read as markdown. An
+  `http`/`https` link in one opens in a new tab, and a command or skill the agent knows (`/model`,
+  `/my-skill`, a Codex `$skill`) shows as a chip, its description on hover. A word naming none,
+  such as a path, stays plain text.
 
 ## Sending a Message
 
@@ -79,10 +100,26 @@ Type in the box at the bottom and tap the send button (Ctrl+Enter on desktop). T
 alone, pick **Enter** under **Settings → Keyboard → Send messages and comments with**; Shift+Enter then
 starts a new line. Multi-line messages arrive as one turn, exactly as written.
 
+When a turn ends, Claude Code often proposes your next message, drawn faint in its own input box.
+The chat box shows the same text in place of its placeholder; press Tab in the empty box to take it,
+as in the terminal, or tap the **Use the suggestion** button beside the box (a phone keyboard has no
+Tab key), then edit or send it.
+
+To answer several questions in one message, select a question in the conversation and press the
+quote button beside the box (**Quote selected text**): it goes into the draft as a Markdown quote
+(`> …`, a numbered list keeps its numbers), with the caret on the line under it for your answer.
+Quote the next question, answer it, and send once. On a phone the selection is kept until you
+quote it or tap elsewhere in the conversation. A quote holds what the Chat shows: the hidden lines of a
+folded command or diff and folded thinking stay out, a character that shows nothing appears as `⟨U+XXXX⟩`, and it is
+cut after 60 lines or 4 KB. Nothing is sent until you send it.
+
 Termote only sends when the screen shows Claude Code's input box empty. While Claude Code works,
-the message still goes: Claude Code puts it in its own queue and reads it when it is ready, and
-the Chat view says `Queued: Claude Code reads it when it is ready.` In the terminal it shows as a
-queued message, which you can edit there (Up). Otherwise the message is refused and the pane
+the message still goes: Claude Code puts it in its own queue and reads it when it is ready. In
+the terminal it shows as a queued message, which you can edit there (Up). Every message waiting
+in that queue, whoever sent it (this device, another one, an orchestrator agent, the terminal),
+shows at the end of the conversation as a dashed bubble marked `Queued`, read off the terminal
+screen, until Claude Code takes it and it shows in the conversation. A long message there can be
+cut short with `…`, as the terminal shows it. Otherwise the message is refused and the pane
 gets no key at all:
 
 | Message                                                    | Code                      | Meaning                                                                                      |
@@ -102,7 +139,8 @@ Every refusal that leaves something to check offers **Open terminal**.
 
 ### Stopping the Agent
 
-While Claude Code, Codex or OpenCode works, a **Stop** button sits beside the send button. It ends
+While Claude Code, Codex or OpenCode works, a red **Stop** button sits beside the send button,
+which keeps its place and still queues a message. It ends
 the turn the agent is running, as Esc does in its terminal (OpenCode is stopped through its own
 service, without a key). It asks nothing first, and shows as stopping until the agent's status
 changes, at most 10 seconds. Termote stops only the conversation the Chat view shows, only while
@@ -133,6 +171,12 @@ The images are stored on the host as described in
 image button is hidden when the server cannot store uploads, and in view-only mode. A copy that holds
 both an image and text pastes the text.
 
+In a sent message each image shows small, with its number (`#N`) on it. Images load as you scroll
+to them, one at a time; one that cannot be loaded shows as a chip (`[image #N]`) instead. Click an
+image (or its chip) to open it full screen: zoom with pinch, the wheel, the buttons or `+` `-` `0`, open it in a new tab or download it.
+When the message holds several images, the bar at the bottom (`Image 2 of 3`) and the `←` `→` keys
+go to the one before or after it, without closing the viewer.
+
 ## Slash Commands
 
 Type `/` at the start of a message and a list of commands opens above the box. Keep typing to
@@ -155,7 +199,11 @@ Skills carry a `skill` tag as well.
 
 Tap a row, or press Enter or Tab, and the box becomes `/name ` so you can type arguments; it is
 not sent until you send it. The arrow keys move through the list and Escape closes it, as does a
-space after the name.
+space after the name; typing more of the name opens it again.
+
+Claude Code also runs a custom command or skill named further on in a message, so `/` at the start
+of a later word lists those (not the built-ins, which run only at the start). Picking one replaces
+that word; a path such as `/usr/bin` opens no list.
 
 A few commands open a screen the Chat view cannot drive, such as `/model`, `/config`,
 `/permissions`, `/resume` and `/mcp`. They are marked `opens in Terminal`: picking one sends it
@@ -213,7 +261,8 @@ as markdown, commands with their output, file changes as diffs. You send a messa
 at the bottom, under the same rules as for Claude Code: Termote only sends when the screen shows
 Codex's input box empty, and a refusal leaves the pane untouched. While Codex works, the message
 is sent with Tab, which queues it for after the turn (Codex lists it under "Queued follow-up
-inputs"), instead of Enter, which would steer the turn it is running. A `/` command is not
+inputs"), instead of Enter, which would steer the turn it is running. Those queued messages show
+at the end of the conversation marked `Queued`, as Claude Code's do. A `/` command is not
 queued: send it once Codex is done.
 
 Approval dialogs (run a command, make file edits) depend on the backend:
@@ -331,7 +380,9 @@ activity log and notifications. A turn that fails (a rate limit, a provider erro
 interrupt shows as a note with OpenCode's error message.
 
 From the view you send messages (with pasted images), as Tasks and Review do too. A message sent
-while OpenCode works waits in its queue for the turn to end, as with Claude Code. While a turn
+while OpenCode works waits in its queue for the turn to end, as with Claude Code; its queue is not
+read, so the composer says `Queued: OpenCode reads it when it is ready.` until your message shows
+in the conversation. While a turn
 runs, the working row shows how long it has run, and when the provider refuses a request (a rate
 limit) the attempt OpenCode retries and the provider's error.
 

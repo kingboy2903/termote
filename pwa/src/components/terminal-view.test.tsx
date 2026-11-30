@@ -1,7 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { createRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StreamControl, TermSize } from '../hooks/use-term-socket'
+import css from '../index.css?raw'
+import { type AccentColor, UI_ACCENTS } from '../ui-style'
 import { paneSelection, resetPaneSelections } from '../utils/pane-selection'
 import { terminalFontFamily } from '../utils/terminal-font'
 import {
@@ -14,6 +17,7 @@ import {
   type TerminalHandle,
   TerminalView,
   THEMES,
+  terminalTheme,
   wheelRows,
   zoomFontSize,
 } from './terminal-view'
@@ -30,6 +34,7 @@ const { FakeTerminal, FakeFit } = vi.hoisted(() => {
       fontFamily?: string
       theme: unknown
       disableStdin?: boolean
+      scrollback?: number
       linkHandler?: { activate: (event: MouseEvent, uri: string) => void }
       overviewRuler?: { width?: number }
       macOptionClickForcesSelection?: boolean
@@ -77,11 +82,13 @@ const { FakeTerminal, FakeFit } = vi.hoisted(() => {
     dispose = vi.fn()
     open = vi.fn()
     loadAddon = vi.fn()
+    unicode = { activeVersion: '6' }
     clearTextureAtlas = vi.fn()
     constructor(opts: {
       fontSize: number
       fontFamily?: string
       theme: unknown
+      scrollback?: number
       linkHandler?: { activate: (event: MouseEvent, uri: string) => void }
       overviewRuler?: { width?: number }
       macOptionClickForcesSelection?: boolean
@@ -90,6 +97,7 @@ const { FakeTerminal, FakeFit } = vi.hoisted(() => {
         fontSize: opts.fontSize,
         fontFamily: opts.fontFamily,
         theme: opts.theme,
+        scrollback: opts.scrollback,
         linkHandler: opts.linkHandler,
         overviewRuler: opts.overviewRuler,
         macOptionClickForcesSelection: opts.macOptionClickForcesSelection,
@@ -149,6 +157,7 @@ interface SocketOpts {
   streamKey?: string
   paneSeen?: unknown
   getSize: () => TermSize | null
+  sizeReady?: () => Promise<void> | undefined
   drive?: () => boolean
   visible?: boolean
   spareToken?: boolean
@@ -196,7 +205,11 @@ const bridge = vi.hoisted(() => ({
 vi.mock('../utils/terminal-bridge', () => bridge)
 
 const webgl = vi.hoisted(() => {
-  const handle = { active: vi.fn(() => true), dispose: vi.fn() }
+  const handle = {
+    active: vi.fn(() => true),
+    dispose: vi.fn(),
+    ready: Promise.resolve(),
+  }
   return { handle, loadWebgl: vi.fn(() => handle) }
 })
 vi.mock('../utils/terminal-webgl', () => ({ loadWebgl: webgl.loadWebgl }))
@@ -236,6 +249,95 @@ function renderView(
   const view = render(<TerminalView ref={ref} paneId="0" {...props} />)
   return { ...view, ref, term: FakeTerminal.last, fit: FakeFit.last }
 }
+
+// The terminal backgrounds of every style block in index.css, by mode
+const TERM_BGS = [...css.matchAll(/\n(:root[^{]*)\{([^}]*)\}/g)].flatMap(
+  ([, selector, body]) => {
+    const bg = body.match(/--tm-term-bg:\s*(#[0-9a-f]{6});/)?.[1]
+    if (!bg) return []
+    const mode: 'light' | 'dark' = selector.includes('.dark') ? 'dark' : 'light'
+    return [{ mode, bg }]
+  },
+)
+
+// WCAG contrast ratio of two #rrggbb colours
+const channels = (hex: string) =>
+  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16))
+function luminance(hex: string) {
+  const [r, g, b] = channels(hex).map((v) => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contrast(a: string, b: string) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+// rgba(r, g, b, a) over an opaque #rrggbb
+function over(rgba: string, bottom: string) {
+  const [r, g, b, a] = rgba.match(/[\d.]+/g)!.map(Number)
+  const below = channels(bottom)
+  return `#${[r, g, b]
+    .map((c, i) =>
+      Math.round(c * a + below[i] * (1 - a))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
+}
+
+describe('terminalTheme', () => {
+  const colors = UI_ACCENTS.filter((a): a is AccentColor => a.id !== 'auto')
+
+  it('reads a terminal background from every style and mode', () => {
+    expect(TERM_BGS.filter((t) => t.mode === 'light')).toHaveLength(3)
+    expect(TERM_BGS.filter((t) => t.mode === 'dark')).toHaveLength(3)
+  })
+
+  it('keeps THEMES itself for auto without the stylesheet', () => {
+    expect(terminalTheme('dark')).toBe(THEMES.dark)
+    expect(terminalTheme('light', 'auto')).toBe(THEMES.light)
+  })
+
+  it('paints the cursor and selection with a chosen accent', () => {
+    expect(terminalTheme('dark', 'teal')).toEqual({
+      ...THEMES.dark,
+      cursor: '#2dd4bf',
+      selectionBackground: 'rgba(45, 212, 191, 0.32)',
+    })
+    expect(terminalTheme('light', 'teal')).toMatchObject({
+      cursor: '#0f766e',
+      selectionBackground: 'rgba(15, 118, 110, 0.28)',
+      selectionForeground: THEMES.light.selectionForeground,
+    })
+  })
+
+  it.each(
+    colors.flatMap((a) =>
+      TERM_BGS.map((t) => ({ name: `${a.id} ${t.mode} on ${t.bg}`, a, ...t })),
+    ),
+  )('$name: the cursor and selected text stay readable', ({ a, mode, bg }) => {
+    const root = document.documentElement
+    root.style.setProperty('--tm-term-bg', bg)
+    try {
+      const t = terminalTheme(mode, a.id)
+      expect(t.cursorAccent).toBe(bg)
+      expect(contrast(t.cursor, bg), 'cursor').toBeGreaterThanOrEqual(3)
+      // The character under a block cursor
+      expect(
+        contrast(t.cursorAccent, t.cursor),
+        'cursorAccent',
+      ).toBeGreaterThanOrEqual(4.5)
+      expect(
+        contrast(t.selectionForeground, over(t.selectionBackground, bg)),
+        'selection',
+      ).toBeGreaterThanOrEqual(4.5)
+    } finally {
+      root.style.removeProperty('--tm-term-bg')
+    }
+  })
+})
 
 describe('stripTerminalReplies', () => {
   it('removes DA, DSR and focus replies and keeps typed text', () => {
@@ -336,6 +438,13 @@ describe('TerminalView', () => {
     expect(term.loadAddon).toHaveBeenCalledWith(fit)
     expect(term.open).toHaveBeenCalledWith(screen.getByTestId('terminal-view'))
     expect(fit.fit).toHaveBeenCalled()
+  })
+
+  it('measures characters with the Unicode 11 widths programs use', () => {
+    // An emoji such as ✅ is two cells wide there and one under Unicode 6
+    const { term } = renderView()
+    expect(term.loadAddon).toHaveBeenCalledWith(expect.any(Unicode11Addon))
+    expect(term.unicode.activeVersion).toBe('11')
   })
 
   it('keeps the scrollbar as thin as the other scrollbars', () => {
@@ -755,6 +864,15 @@ describe('TerminalView', () => {
       expect(muxApi.scrollPane).toHaveBeenCalledWith('w1:p2', -10000)
       expect(socket.send).toHaveBeenLastCalledWith('x')
     })
+  })
+
+  it('serverScroll: keeps no scrollback, which xterm.js would scroll besides the backend', () => {
+    const { term, ref, rerender } = renderView({ paneId: 'w1:p2' })
+    expect(term.options.scrollback).toBe(5000)
+    rerender(<TerminalView ref={ref} paneId="w1:p2" serverScroll />)
+    expect(term.options.scrollback).toBe(0)
+    rerender(<TerminalView ref={ref} paneId="w1:p2" />)
+    expect(term.options.scrollback).toBe(5000)
   })
 
   it('serverScroll: rows pending for a pane are not sent to the next one', async () => {
@@ -1536,6 +1654,25 @@ describe('TerminalView', () => {
     }
   })
 
+  it('creates the terminal with the accent cursor and repaints it on a new accent', () => {
+    const { ref, rerender, term } = renderView({
+      theme: 'dark',
+      uiAccent: 'teal',
+    })
+    expect(term.options.theme).toMatchObject({ cursor: '#2dd4bf' })
+
+    rerender(<TerminalView ref={ref} paneId="0" theme="dark" uiAccent="pink" />)
+    expect(bridge.setTerminalTheme).toHaveBeenLastCalledWith(
+      ref.current,
+      expect.objectContaining({ cursor: '#f472b6' }),
+    )
+    rerender(<TerminalView ref={ref} paneId="0" theme="dark" uiAccent="auto" />)
+    expect(bridge.setTerminalTheme).toHaveBeenLastCalledWith(
+      ref.current,
+      THEMES.dark,
+    )
+  })
+
   describe('copy', () => {
     const key = (init: KeyboardEventInit) =>
       new KeyboardEvent('keydown', { code: 'KeyC', key: 'C', ...init })
@@ -1789,6 +1926,14 @@ describe('TerminalView', () => {
       expect(webgl.handle.dispose.mock.invocationCallOrder[0]).toBeLessThan(
         term.dispose.mock.invocationCallOrder[0],
       )
+    })
+
+    it('has the stream wait for it before measuring the size', () => {
+      const { rerender, ref } = renderView({ gpuRenderer: true })
+      expect(socketOpts.sizeReady?.()).toBe(webgl.handle.ready)
+      // Without WebGL nothing is waited for
+      rerender(<TerminalView ref={ref} paneId="0" gpuRenderer={false} />)
+      expect(socketOpts.sizeReady?.()).toBeUndefined()
     })
 
     it('never loads it with the setting off', () => {

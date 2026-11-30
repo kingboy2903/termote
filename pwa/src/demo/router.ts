@@ -1,6 +1,7 @@
 import { type Handler, unsupported } from './http'
 import { AGENT_ROUTES, advanceTurns } from './routes-agent'
 import { FILES_ROUTES } from './routes-files'
+import { JOB_ROUTES } from './routes-jobs'
 import { MUX_ROUTES } from './routes-mux'
 import { STORE_ROUTES } from './routes-store'
 import type { DemoState } from './state'
@@ -26,6 +27,17 @@ const REFUSED: Record<string, Handler> = {
   'POST /worktrees': unsupported,
   'POST /worktrees/open': unsupported,
   'DELETE /worktrees/{id}': unsupported,
+  // No worktree setup either: the snapshot never offers it (caps.worktreeSetup)
+  'GET /worktree-setup': unsupported,
+  'PUT /worktree-setup': unsupported,
+  'DELETE /worktree-setup': unsupported,
+  'GET /worktree-setup/suggest': unsupported,
+  'POST /worktree-setup/rerun': unsupported,
+  'GET /worktree-setup/runs/{id}': unsupported,
+  'GET /worktree-setup/runs/{id}/log': unsupported,
+  'GET /worktree-setup/proposal': unsupported,
+  'POST /worktree-setup/proposal/apply': unsupported,
+  'DELETE /worktree-setup/proposal': unsupported,
 }
 
 export const ROUTES: Record<string, Handler> = {
@@ -33,6 +45,7 @@ export const ROUTES: Record<string, Handler> = {
   ...AGENT_ROUTES,
   ...FILES_ROUTES,
   ...STORE_ROUTES,
+  ...JOB_ROUTES,
   ...REFUSED,
 }
 

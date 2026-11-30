@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -25,21 +27,44 @@ import (
 const agentsUsage = `usage: termote agents list [--json]
        termote agents read <pane> [--all] [--json]
        termote agents send <pane> <text | ->
-       termote agents wait <pane>... [--after <seq>] [--timeout <duration>]
-       termote agents answer <pane> [<option number> | cancel | next | --text <answer>]
+       termote agents wait <pane>[@<seq>]... [--after <seq>] [--timeout <duration>]
+       termote agents wait --job <id>... [--timeout <duration>]
+       termote agents wait --mine [--timeout <duration>]
+       termote agents answer <pane> [<option number> | cancel | next | --text <answer> | --delegated]
        termote agents stop <pane> --cursor <cursor>
        termote agents diff <pane> [--stat] [--base <branch>]
        termote agents start --workspace <id | name> --kind <claude | codex | opencode> [--name <tab name>]
-                            [--worktree <new branch> [--base <branch>]] [<prompt> | -]`
+                            [--worktree <new branch> [--base <branch>]] [--title <title> | --job <id>] [<prompt> | -]
+       termote agents jobs [--workspace <id | name>] [--mine] [--ready] [--all] [--json]
+       termote agents job add --title <title> [--pane <pane>] [--note <text | ->] [--priority high|normal|low] [--after <job>]... [--workspace <id | name>] [--json]
+       termote agents job show <id> [--json]
+       termote agents job set <id> [--state active|review|done|failed|abandoned] [--title <title>] [--note <text | ->] [--pane <pane>] [--pr <number>]... [--no-pr <number>]... [--priority high|normal|low] [--after <job>]... [--no-after <job>]... [--workspace <id | name> | --no-workspace]
+       termote agents job ci <id> [--refresh] [--send] [--json]
+       termote agents job remove <id>
+       termote agents job finish <id> [--close] [--remove-worktree] [--close-tabs <key>[,<key>...]] [--json]
+       termote agents jobs prune [--older-than <duration>] [--dry-run] [--json]
+       termote agents ask add --text <question | -> [--choice <choice>]... [--job <id>] [--json]
+       termote agents ask list [--all] [--json]
+       termote agents ask close <Qn> [--answer <answer>]`
 
 // The exit statuses of agents wait besides 0 (a turn ended), 1 (an error)
-// and 2 (usage). With several panes ending at once, the gravest wins.
+// and 2 (usage). With several panes ending at once, the gravest wins. stop
+// has its own (agentsExitStillWorking).
 const (
 	agentsExitDialog  = 3 // the agent waits on a dialog
 	agentsExitTimeout = 4 // still working when --timeout passed
 	agentsExitGone    = 5 // the pane no longer runs an agent
 	agentsExitIdle    = 6 // no pane works and none ended since the mark
 	agentsExitReset   = 7 // the server dropped the changes after the mark
+	// agentsExitStillWorking: stop sent Esc but the agent still works
+	agentsExitStillWorking = 8
+	// agentsExitNotDelegated: answer --delegated found no grant that covers
+	// the dialog; the user answers it
+	agentsExitNotDelegated = 9
+	// agentsExitNothingFailed: job ci --send found no failed check
+	agentsExitNothingFailed = 10
+	// agentsExitNoAgent: job ci --send found the job's agent gone
+	agentsExitNoAgent = 11
 )
 
 // The longest each kind of request may take. A message can wait minutes for
@@ -58,6 +83,10 @@ var (
 	agentsWaitFailures = 5
 	// agentsStartEvery: how often start follows the agent's start.
 	agentsStartEvery = time.Second
+	// agentsStopEvery: how often stop looks whether the turn ended, for at
+	// most agentsStopWait.
+	agentsStopEvery = time.Second
+	agentsStopWait  = 8 * time.Second
 )
 
 // agentsReadMax bounds an answer the CLI reads: a transcript tail is up to
@@ -76,6 +105,12 @@ func (c *cli) cmdAgents(args []string) error {
 	case "send":
 		return c.agentsSend(args[1:])
 	case "wait":
+		if waitMineArg(args[1:]) {
+			return c.agentsWaitMine(args[1:])
+		}
+		if slices.Contains(args[1:], "--job") || slices.Contains(args[1:], "-job") {
+			return c.agentsWaitJobs(args[1:])
+		}
 		return c.agentsWait(args[1:])
 	case "answer":
 		return c.agentsAnswer(args[1:])
@@ -85,6 +120,12 @@ func (c *cli) cmdAgents(args []string) error {
 		return c.agentsDiff(args[1:])
 	case "start":
 		return c.agentsStart(args[1:])
+	case "jobs":
+		return c.agentsJobs(args[1:])
+	case "job":
+		return c.agentsJob(args[1:])
+	case "ask":
+		return c.agentsAsk(args[1:])
 	}
 	return usageError("unknown agents command: %s\n%s", args[0], agentsUsage)
 }
@@ -188,14 +229,38 @@ func agentsRefusal(r agentsReply) error {
 		hint = "; read the dialog again: termote agents answer <pane>"
 	case "agent_not_working":
 		hint = "; nothing to stop"
+	case "agent_no_turn":
+		hint = "; its answer may be written already: read it (termote agents read <pane>)"
 	case "agent_blocked":
 		hint = "; it waits on a dialog: termote agents answer <pane>"
+	case "answer_always_refused":
+		hint = "; only the user picks an option that stops it asking: ask the user, or answer Yes (this once) or No"
+	case "grant_pwa_only":
+		hint = "; only the user gives a grant, from the PWA"
+	case "ci_gh_auth":
+		hint = "; the user runs gh auth login on the server's machine"
+	case "ci_gh_missing":
+		hint = "; the user installs the GitHub CLI (gh) on the server's machine"
+	case "ci_no_repo":
+		hint = "; attach the pull request's number with termote agents job set <id> --pr <number> once the job's branch is on GitHub"
+	case "ci_busy":
+		hint = "; try again in a minute"
+	case "job_workspace_bound":
+		hint = "; its workspace is the one it was started in"
+	case "job_cycle":
+		hint = "; see the order: termote agents job show <id>"
+	case "job_after_missing":
+		hint = "; see the jobs: termote agents jobs --all"
+	case "job_workspace_unknown":
+		hint = "; see the workspaces: termote agents list"
 	case "interrupt_pending":
 		hint = "; it was just stopped: check it with termote agents list"
 	case "busy":
 		hint = "; another worktree change is still running: try again in a moment"
 	case "linked_source":
 		hint = "; run start from the main checkout's workspace, not from a worktree"
+	case "pane_busy":
+		hint = "; the pane runs a program, not its bare shell"
 	case "branch_exists":
 		hint = "; pick a new branch name"
 	case "invalid_name":
@@ -204,6 +269,10 @@ func agentsRefusal(r agentsReply) error {
 		hint = "; the worktree was made: open it from the PWA, then start the agent there"
 	case "unknown":
 		hint = "; check the PWA's worktrees before trying again"
+	case "job_unfinished":
+		hint = "; finish it first: termote agents job set <id> --state abandoned"
+	case "job_conflict":
+		hint = "; read it again: termote agents job show <id>"
 	}
 	if e.Code == "input_not_ready" && strings.Contains(msg, "dialog") {
 		hint = "; answer it first: termote agents answer <pane>"
@@ -312,16 +381,37 @@ func (c *cli) agentsSnapshot(port int) (Snapshot, error) {
 
 // agentsPane resolves name to a pane running an agent.
 func (c *cli) agentsPane(port int, name string) (snapPane, error) {
+	p, _, err := c.agentsPaneIn(port, name)
+	return p, err
+}
+
+// agentsPaneIn is agentsPane with the snapshot it resolved name in.
+func (c *cli) agentsPaneIn(port int, name string) (snapPane, Snapshot, error) {
 	s, err := c.agentsSnapshot(port)
 	if err != nil {
-		return snapPane{}, err
+		return snapPane{}, s, err
 	}
 	p, err := resolvePane(s, name)
 	if err != nil {
-		return snapPane{}, err
+		return snapPane{}, s, err
 	}
 	if p.pane.Agent == nil {
-		return snapPane{}, fmt.Errorf("pane %s (%s) runs no agent", plainText(p.pane.ID), plainText(p.ref()))
+		return snapPane{}, s, fmt.Errorf("pane %s (%s) runs no agent", plainText(p.pane.ID), plainText(p.ref()))
+	}
+	return p, s, nil
+}
+
+// agentsOtherPane is agentsPane refusing the pane this command runs in,
+// with refusal (its %s the pane id), when its environment says so for sure
+// (selfPaneID); where it cannot tell (herdr-core, psmux, Windows), the pane
+// is not refused.
+func (c *cli) agentsOtherPane(port int, name, refusal string) (snapPane, error) {
+	p, s, err := c.agentsPaneIn(port, name)
+	if err != nil {
+		return snapPane{}, err
+	}
+	if p.pane.ID == c.selfPaneID(s) {
+		return snapPane{}, fmt.Errorf(refusal, plainText(p.pane.ID))
 	}
 	return p, nil
 }
@@ -347,6 +437,13 @@ type agentRow struct {
 	ContextPercent *float64 `json:"contextPercent,omitempty"`
 	LastText       string   `json:"lastText,omitempty"`
 	LastTS         string   `json:"lastTs,omitempty"`
+	// Self: the pane this command runs in, when its environment says so
+	// for sure (selfPaneID).
+	Self bool `json:"self,omitempty"`
+	// Background: what Claude Code still runs in the background once its
+	// turn's answer is written ("1 background agent", "2 shells"), as its
+	// screen says; with status working, the turn only waits on it.
+	Background string `json:"background,omitempty"`
 }
 
 // workspaceRow is one workspace: its directory when every pane that reports
@@ -358,8 +455,14 @@ type workspaceRow struct {
 }
 
 type agentsListing struct {
-	Backend    string         `json:"backend"`
-	AgentStart bool           `json:"agentStart"`
+	Backend    string `json:"backend"`
+	AgentStart bool   `json:"agentStart"`
+	// Latest: the mark a first wait on any of these agents starts from,
+	// read after the snapshot listed, so a change it showed is not after it;
+	// absent when the server could not say (one older than the activity).
+	Latest *uint64 `json:"latest,omitempty"`
+	// Self: the pane this command runs in, empty when not known for sure.
+	Self       string         `json:"self,omitempty"`
 	Agents     []agentRow     `json:"agents"`
 	Workspaces []workspaceRow `json:"workspaces"`
 }
@@ -391,7 +494,11 @@ func (c *cli) agentsList(args []string) error {
 	for _, p := range ov.Panes {
 		byPane[p.PaneID] = p
 	}
-	l := agentsListing{Backend: s.Backend, AgentStart: s.Caps.AgentStart, Agents: []agentRow{}, Workspaces: []workspaceRow{}}
+	l := agentsListing{Backend: s.Backend, AgentStart: s.Caps.AgentStart, Self: c.selfPaneID(s),
+		Agents: []agentRow{}, Workspaces: []workspaceRow{}}
+	if latest, err := c.activityLatest(port); err == nil {
+		l.Latest = &latest
+	}
 	for _, g := range s.Groups {
 		l.Workspaces = append(l.Workspaces, workspaceRow{ID: g.ID, Name: g.Name, Cwd: groupCwd(g)})
 	}
@@ -401,7 +508,10 @@ func (c *cli) agentsList(args []string) error {
 		}
 		row := agentRow{Pane: p.pane.ID, Name: p.label(), Workspace: p.group.Name, WorkspaceID: p.group.ID,
 			Tab: p.tab.Name, TabID: p.tab.ID, Agent: p.pane.Agent.Name, Status: p.pane.Agent.Status,
-			Since: p.pane.Agent.Since, Cwd: p.cwd()}
+			Since: p.pane.Agent.Since, Cwd: p.cwd(), Self: l.Self != "" && p.pane.ID == l.Self}
+		if row.Agent == "claude" && row.Status != "blocked" {
+			row.Background = c.paneBackground(port, p.pane.ID)
+		}
 		if o, ok := byPane[p.pane.ID]; ok {
 			row.Branch, row.Changed, row.LastText, row.LastTS = o.Branch, o.Changed, o.LastText, o.LastTS
 			if o.Usage != nil {
@@ -419,16 +529,28 @@ func (c *cli) agentsList(args []string) error {
 		tw := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "PANE\tWORKSPACE/NAME\tAGENT\tSTATUS\tSINCE\tDIR")
 		for _, r := range l.Agents {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", plainText(r.Pane), plainText(r.Workspace+"/"+r.Name),
-				plainText(r.Agent), dash(plainText(r.Status)), dash(sinceText(r.Since)), dash(plainText(r.Cwd)))
+			name := r.Workspace + "/" + r.Name
+			if r.Self {
+				name += " (this pane)"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", plainText(r.Pane), plainText(name),
+				plainText(r.Agent), dash(plainText(statusText(r))), dash(sinceText(r.Since)), dash(plainText(r.Cwd)))
 		}
 		tw.Flush()
+		for _, r := range l.Agents {
+			if r.Background != "" {
+				fmt.Fprintf(c.out, "%s still runs in the background: %s\n", plainText(r.Workspace+"/"+r.Name), clipLine(r.Background, 80))
+			}
+		}
 		for _, r := range l.Agents {
 			if r.LastText != "" {
 				fmt.Fprintf(c.out, "\n%s: %s", plainText(r.Workspace+"/"+r.Name), clipLine(r.LastText, 200))
 			}
 		}
 		fmt.Fprintln(c.out)
+	}
+	if l.Latest != nil {
+		fmt.Fprintf(c.out, "\nA first wait starts after %d (termote agents wait <pane>@%d).\n", *l.Latest, *l.Latest)
 	}
 	fmt.Fprintln(c.out, "\nWorkspaces:")
 	tw := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
@@ -437,6 +559,15 @@ func (c *cli) agentsList(args []string) error {
 	}
 	tw.Flush()
 	return nil
+}
+
+// statusText is the status list prints: background for a turn that only
+// waits on background work, its answer written.
+func statusText(r agentRow) string {
+	if r.Status == "working" && r.Background != "" {
+		return "background"
+	}
+	return r.Status
 }
 
 // groupCwd is the directory every pane of g that reports one is in, or ""
@@ -539,18 +670,42 @@ func (c *cli) agentsRead(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The job's mark is read first: what the transcript holds by then is
+	// printed below, so the read covers it.
+	jobs, jobsErr := c.jobsGet(port, false)
 	var t transcriptResponse
 	if err := c.agentsGet(port, panePath(p.pane.ID, "/agent/transcript"), &t); err != nil {
 		return err
+	}
+	// The open questions of the pane's job, and those the user may have
+	// answered in the pane since they were asked.
+	var openAsks, wroteAfter []string
+	if jobsErr != nil {
+		c.jobWarn(jobsErr)
+	} else if js := readJobs(jobs, p.pane.ID); len(js) > 0 {
+		if t.Cursor != "" {
+			for _, j := range js {
+				if err := c.jobEvent(port, j.ID, jobEventInput{Kind: "read", LastTS: j.Live.LastTS, Cursor: t.Cursor}); err != nil {
+					c.jobWarn(err)
+				}
+			}
+		}
+		openAsks, wroteAfter = c.askHints(port, js[0], t.Entries)
 	}
 	entries := t.Entries
 	if !all {
 		entries = lastTurn(entries)
 	}
+	question := endsWithQuestion(t.Entries)
 	if asJSON {
 		// cursor: the conversation read, which a stop names so it never
 		// reaches another session.
-		return writeJSON(c.out, map[string]any{"pane": p.pane.ID, "agent": t.Agent, "status": p.status(), "cursor": t.Cursor, "entries": entries})
+		out := map[string]any{"pane": p.pane.ID, "agent": t.Agent, "status": p.status(), "cursor": t.Cursor,
+			"endsWithQuestion": question, "entries": entries}
+		if len(openAsks) > 0 {
+			out["openAsks"], out["userWroteAfter"] = openAsks, append([]string{}, wroteAfter...)
+		}
+		return writeJSON(c.out, out)
 	}
 	if len(entries) == 0 {
 		fmt.Fprintf(c.out, "%s (%s) has no messages yet.\n", plainText(p.ref()), plainText(p.pane.ID))
@@ -571,6 +726,12 @@ func (c *cli) agentsRead(args []string) error {
 	}
 	if st := p.status(); st != "" {
 		fmt.Fprintf(c.out, "\n[status: %s]\n", plainText(st))
+	}
+	if question {
+		fmt.Fprintln(c.out, "[it ends with a question for the user: ask them, and send their answer]")
+	}
+	for _, id := range wroteAfter {
+		fmt.Fprintf(c.out, "[the user wrote in this pane after %s was asked; if that answers it: termote agents ask close %s --answer '…']\n", id, id)
 	}
 	return nil
 }
@@ -647,7 +808,7 @@ func (c *cli) agentsSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	p, err := c.agentsPane(port, args[0])
+	p, err := c.agentsOtherPane(port, args[0], "pane %s is the pane this command runs in; send the message to the agent that does the work, nothing was sent")
 	if err != nil {
 		return err
 	}
@@ -663,6 +824,7 @@ func (c *cli) agentsSend(args []string) error {
 	} else {
 		c.infof("Sent to %s (%s)%s", plainText(p.ref()), plainText(p.pane.ID), hint)
 	}
+	c.jobNote(port, p.pane.ID, jobEventInput{Kind: "sent", Text: text})
 	return nil
 }
 
@@ -703,6 +865,9 @@ const (
 	waitDone   waitEnd = "done"
 	waitDialog waitEnd = "dialog"
 	waitGone   waitEnd = "gone"
+	// waitBackground: its turn's answer is written and it only waits on
+	// background work, still busy for its session file (Claude Code).
+	waitBackground waitEnd = "background"
 )
 
 // waitExit is the exit status for an end: the gravest one wins (gone over
@@ -717,21 +882,23 @@ func (e waitEnd) exit() int {
 	return 0
 }
 
-// waitVerdict is how each of keys ended in events, the activity after the
-// mark, with s the snapshot read just before them. A pane is followed by
-// its activity key, not its id: a tmux pane whose id is its window's
-// changes id when the tab moves, and keeps its key. A pane ends when its
-// turn ends (working or blocked to idle or done), when it goes to a dialog
-// that it still shows, or when its agent goes. A status it had before the
-// mark (a dialog shown, a turn done) ends nothing: only a change after it
-// does, so a pane that finished while the caller was busy elsewhere is
-// still reported, and one already reported is not reported again.
-func waitVerdict(events []activityEvent, keys []string, s Snapshot) map[string]waitEnd {
+// waitVerdict is how each of keys ended in events, the activity after its
+// mark (marks, by key), with s the snapshot read just before them. A pane is
+// followed by its activity key, not its id: a tmux pane whose id is its
+// window's changes id when the tab moves, and keeps its key. A pane ends when
+// its turn ends (working or blocked to idle or done), when it goes to a
+// dialog that it still shows, or when its agent goes. A status it had before
+// its mark (a dialog shown, a turn done) ends nothing: only a change after it
+// does, so a pane that finished while the caller was busy elsewhere is still
+// reported, and one already reported is not reported again. Each pane has
+// its own mark: a turn of one pane that ended before the mark another pane's
+// send printed is still after its own.
+func waitVerdict(events []activityEvent, keys []string, marks map[string]uint64, s Snapshot) map[string]waitEnd {
 	out := map[string]waitEnd{}
 	for _, key := range keys {
 		ended, blocked, gone := false, false, false
 		for _, e := range events {
-			if e.Key != key {
+			if e.Key != key || e.Seq <= marks[key] {
 				continue
 			}
 			gone = e.To == ""
@@ -767,12 +934,29 @@ func (c *cli) activityLatest(port int) (uint64, error) {
 
 // afterHint is how a command that just gave an agent work says where a wait
 // for it starts, so the turn is counted even when it ends before the wait.
+// The mark is the pane's own (pane@seq): a wait on several panes takes one
+// for each, so a turn another pane ended before this mark is still
+// reported from that pane's mark.
 func (c *cli) afterHint(port int, paneID string) string {
 	latest, err := c.activityLatest(port)
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("; wait for it: termote agents wait %s --after %d", plainText(paneID), latest)
+	return fmt.Sprintf("; wait for it: termote agents wait %s@%d", plainText(paneID), latest)
+}
+
+// splitWaitMark reads a pane named with its own mark, pane@seq; a name
+// without a number after its last "@" has none.
+func splitWaitMark(arg string) (name string, mark uint64, ok bool) {
+	i := strings.LastIndex(arg, "@")
+	if i <= 0 || i == len(arg)-1 {
+		return arg, 0, false
+	}
+	n, err := strconv.ParseUint(arg[i+1:], 10, 64)
+	if err != nil {
+		return arg, 0, false
+	}
+	return arg[:i], n, true
 }
 
 func (c *cli) agentsWait(args []string) error {
@@ -807,11 +991,14 @@ func (c *cli) agentsWait(args []string) error {
 		return err
 	}
 	// Every name is resolved before the wait starts, and a pane named twice
-	// is waited on once. A pane is followed by its key; seen keeps how it
-	// was named then, for a pane no longer in the snapshot.
+	// is waited on once, from the older of its marks. A pane is followed by
+	// its key; seen keeps how it was named then, for a pane no longer in the
+	// snapshot. own: the marks given as pane@seq, by key.
 	var keys []string
 	seen := map[string]snapPane{}
-	for _, name := range pos {
+	own := map[string]uint64{}
+	for _, arg := range pos {
+		name, mark, hasMark := splitWaitMark(arg)
 		p, err := resolvePane(s, name)
 		if err != nil {
 			return err
@@ -819,23 +1006,43 @@ func (c *cli) agentsWait(args []string) error {
 		if p.pane.Agent == nil {
 			return fmt.Errorf("pane %s (%s) runs no agent", plainText(p.pane.ID), plainText(p.ref()))
 		}
-		if _, dup := seen[p.key()]; !dup {
-			keys = append(keys, p.key())
-			seen[p.key()] = p
+		key := p.key()
+		if _, dup := seen[key]; !dup {
+			keys = append(keys, key)
+			seen[key] = p
+		}
+		if m, had := own[key]; hasMark && (!had || mark < m) {
+			own[key] = mark
 		}
 	}
 	w := waitPanes{keys: keys, seen: seen}
-	if !hasAfter {
+	// A pane without a mark of its own waits from --after, else from now.
+	if !hasAfter && len(own) < len(keys) {
 		if after, err = c.activityLatest(port); err != nil {
 			return err
 		}
 	}
+	marks := map[string]uint64{}
+	from := uint64(0)
+	for i, key := range keys {
+		m, ok := own[key]
+		if !ok {
+			m = after
+		}
+		marks[key] = m
+		if i == 0 || m < from {
+			from = m
+		}
+	}
 	start := time.Now()
 	deadline := start.Add(timeout)
-	// mark: where this wait started, which a pane that did not end keeps
-	// for the next one; after moves on with each page read, and events
-	// keeps the waited panes' changes since mark.
-	mark := after
+	// busyAt: when a pane was last seen busy (from the start): the next turn
+	// starts a moment after background work ends, so the grace runs again
+	// from there.
+	busyAt := start
+	// marks: where this wait started for each pane, which a pane that did
+	// not end keeps for the next wait; from moves on with each page read,
+	// and events keeps the waited panes' changes since the oldest mark.
 	var events []activityEvent
 	waited := map[string]bool{}
 	for _, key := range keys {
@@ -845,13 +1052,16 @@ func (c *cli) agentsWait(args []string) error {
 	actFailures, snapFailures := 0, 0
 	for {
 		var page activityPage
-		if err := c.agentsGet(port, "/api/mux/activity?after="+strconv.FormatUint(after, 10), &page); err != nil {
+		if err := c.agentsGet(port, "/api/mux/activity?after="+strconv.FormatUint(from, 10), &page); err != nil {
 			if actFailures++; actFailures >= agentsWaitFailures {
 				return err
 			}
 		} else {
 			actFailures = 0
-			if page.Reset {
+			// A mark past the newest change is from before the server
+			// restarted (its seqs start again): reset, as for an old one,
+			// rather than skip the pane's changes up to it.
+			if page.Reset || marksPast(marks, page.Latest) {
 				return c.waitReset(s, w, page.Latest)
 			}
 			for _, e := range page.Events {
@@ -859,24 +1069,29 @@ func (c *cli) agentsWait(args []string) error {
 					events = append(events, e)
 				}
 			}
-			after = max(after, page.Latest)
-			if ends := waitVerdict(events, keys, s); len(ends) > 0 {
-				return c.waitEnded(s, w, ends, mark, page.Latest)
+			from = max(from, page.Latest)
+			if ends := waitVerdict(events, keys, marks, s); len(ends) > 0 {
+				w.jobs = c.paneJobIDs(port)
+				return c.waitEnded(port, s, w, ends, nil, marks, page.Latest)
 			}
-			if time.Since(start) >= agentsWaitGrace && !anyWorking(s, keys) {
-				return c.waitNothing(s, w, page.Latest)
+			if ends, what := c.waitBackgroundOnly(port, s, events, keys, marks); len(ends) > 0 {
+				w.jobs = c.paneJobIDs(port)
+				return c.waitEnded(port, s, w, ends, what, marks, page.Latest)
+			}
+			// A pane whose turn ended while work it started runs in the
+			// background (a shell, a background agent) is still waited on:
+			// that work ending starts its next turn.
+			if time.Since(start) >= agentsWaitGrace {
+				if len(c.busyPanes(port, s, w, keys)) > 0 {
+					busyAt = time.Now()
+				} else if time.Since(busyAt) >= agentsWaitGrace {
+					return c.waitNothing(s, w, page.Latest)
+				}
 			}
 		}
 		if time.Now().After(deadline) {
-			var working []string
-			for _, key := range keys {
-				if p, ok := findPaneByKey(s, key); ok && p.status() == "working" {
-					ref, pid := w.name(s, key)
-					working = append(working, fmt.Sprintf("%s (%s)", ref, pid))
-				}
-			}
-			fmt.Fprintf(c.out, "still working after %s: %s\n", timeout, dash(strings.Join(working, ", ")))
-			fmt.Fprintf(c.out, "next: termote agents wait %s --after %d\n", w.ids(s, keys), mark)
+			fmt.Fprintf(c.out, "still working after %s: %s\n", timeout, dash(strings.Join(c.busyPanes(port, s, w, keys), ", ")))
+			c.waitNext(s, w, keys, marks)
 			return &exitError{code: agentsExitTimeout}
 		}
 		time.Sleep(agentsWaitEvery)
@@ -894,14 +1109,69 @@ func (c *cli) agentsWait(args []string) error {
 	}
 }
 
-// anyWorking: one of keys shows its agent working in s.
-func anyWorking(s Snapshot, keys []string) bool {
+// waitBackgroundOnly finds the panes among keys whose Claude Code started
+// working after its mark and is still busy in s, but whose screen shows its
+// turn's answer written and only background work left ("Waiting for 1
+// background agent to finish"): a wait would otherwise last until that work
+// ends. Once reported, the next wait's mark is past the start, so the same
+// wait on background work is not reported again; the turn's end is.
+func (c *cli) waitBackgroundOnly(port int, s Snapshot, events []activityEvent, keys []string, marks map[string]uint64) (map[string]waitEnd, map[string]string) {
+	ends, what := map[string]waitEnd{}, map[string]string{}
 	for _, key := range keys {
-		if p, ok := findPaneByKey(s, key); ok && p.status() == "working" {
+		p, ok := findPaneByKey(s, key)
+		if !ok || p.status() != "working" || p.pane.Agent.Name != "claude" || !startedAfter(events, key, marks[key]) {
+			continue
+		}
+		if bg := c.paneBackground(port, p.pane.ID); bg != "" {
+			ends[key], what[key] = waitBackground, bg
+		}
+	}
+	return ends, what
+}
+
+// startedAfter: key went to working after mark in events.
+func startedAfter(events []activityEvent, key string, mark uint64) bool {
+	for _, e := range events {
+		if e.Key == key && e.Seq > mark && e.To == "working" {
 			return true
 		}
 	}
 	return false
+}
+
+// paneBackground is the background work the agent's screen says it still
+// runs once its turn's answer is written ("1 background agent", "2
+// shells"), or "" when it shows none or cannot be read.
+func (c *cli) paneBackground(port int, paneID string) string {
+	var pr promptResponse
+	if err := c.agentsGet(port, panePath(paneID, "/agent/prompt"), &pr); err != nil || pr.Prompt != nil || pr.Activity == nil {
+		return ""
+	}
+	return pr.Activity.Background
+}
+
+// busyPanes names the panes of keys whose agent works in s, or whose
+// Claude Code ended its turn but still runs work it started in the
+// background ("1 shell"), which starts its next turn when it ends; the
+// background work is named.
+func (c *cli) busyPanes(port int, s Snapshot, w waitPanes, keys []string) []string {
+	var busy []string
+	for _, key := range keys {
+		p, ok := findPaneByKey(s, key)
+		if !ok || p.pane.Agent == nil {
+			continue
+		}
+		ref, pid := w.name(s, key)
+		switch {
+		case p.status() == "working":
+			busy = append(busy, fmt.Sprintf("%s (%s)", ref, pid))
+		case p.pane.Agent.Name == "claude" && p.status() != "blocked":
+			if bg := c.paneBackground(port, p.pane.ID); bg != "" {
+				busy = append(busy, fmt.Sprintf("%s (%s, in the background: %s)", ref, pid, plainText(clipLine(bg, 80))))
+			}
+		}
+	}
+	return busy
 }
 
 // waitPanes are the panes a wait follows, by key in the order named, and
@@ -909,6 +1179,8 @@ func anyWorking(s Snapshot, keys []string) bool {
 type waitPanes struct {
 	keys []string
 	seen map[string]snapPane
+	// jobs: the active job of each pane id, read once the wait ends
+	jobs map[string]string
 }
 
 // name is how the pane of key is printed: its ref and id in s, the ones
@@ -919,34 +1191,98 @@ func (w waitPanes) name(s Snapshot, key string) (ref, id string) {
 	if !ok {
 		p = w.seen[key]
 	}
-	return plainText(p.ref()), plainText(p.pane.ID)
+	ref = plainText(p.ref())
+	if j := w.jobs[p.pane.ID]; j != "" {
+		ref += " [job " + plainText(j) + "]"
+	}
+	return ref, plainText(p.pane.ID)
 }
 
-// ids are the current ids of keys, for the next wait to name.
-func (w waitPanes) ids(s Snapshot, keys []string) string {
+// paneJobIDs maps each pane id to its active job's id; none when the
+// ledger cannot be read.
+func (c *cli) paneJobIDs(port int) map[string]string {
+	list, err := c.jobsGet(port, false)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for i := len(list) - 1; i >= 0; i-- { // newest last, so it wins
+		j := list[i]
+		if j.State == "active" && j.Live.PaneID != "" && j.Live.Status != "gone" {
+			out[j.Live.PaneID] = j.ID
+		}
+	}
+	return out
+}
+
+// waitNext prints the wait that follows, always in one form: each of keys
+// by its current id with its own mark (pane@seq), or that none is left.
+func (c *cli) waitNext(s Snapshot, w waitPanes, keys []string, marks map[string]uint64) {
+	if len(keys) == 0 {
+		fmt.Fprintln(c.out, "next: no pane left to wait on (send and start print the pane@seq to wait on for the pane they give work to)")
+		return
+	}
 	out := make([]string, len(keys))
 	for i, key := range keys {
-		_, out[i] = w.name(s, key)
+		_, id := w.name(s, key)
+		out[i] = fmt.Sprintf("%s@%d", id, marks[key])
 	}
-	return strings.Join(out, " ")
+	fmt.Fprintf(c.out, "next: termote agents wait %s\n", strings.Join(out, " "))
+}
+
+// marksPast: a mark is after latest, the newest change the server has.
+func marksPast(marks map[string]uint64, latest uint64) bool {
+	for _, m := range marks {
+		if m > latest {
+			return true
+		}
+	}
+	return false
+}
+
+// sameMarks is every key with mark m.
+func sameMarks(keys []string, m uint64) map[string]uint64 {
+	out := make(map[string]uint64, len(keys))
+	for _, key := range keys {
+		out[key] = m
+	}
+	return out
 }
 
 // waitEnded prints every pane that ended, in the order named, and the wait
-// that follows the others: from mark still, so a change of theirs recorded
-// after the snapshot this verdict read is not skipped.
-func (c *cli) waitEnded(s Snapshot, w waitPanes, ends map[string]waitEnd, mark, latest uint64) error {
+// that follows the others: each from its own mark still, so a change of
+// theirs recorded after the snapshot this verdict read is not skipped.
+// what: the background work of each pane that ended with it, which a later
+// wait from latest follows to its turn's end.
+func (c *cli) waitEnded(port int, s Snapshot, w waitPanes, ends map[string]waitEnd, what map[string]string, marks map[string]uint64, latest uint64) error {
 	code := 0
 	var rest []string
+	next := maps.Clone(marks)
 	for _, key := range w.keys {
 		end, ok := ends[key]
 		if !ok {
 			rest = append(rest, key)
 			continue
 		}
+		// A pane on a dialog or only waiting on background work is still
+		// in its turn: the next wait follows it from latest, past what was
+		// reported (after an answer: the dialog's next question, or the
+		// turn's end).
+		if end == waitBackground || end == waitDialog {
+			rest = append(rest, key)
+			next[key] = latest
+		}
 		ref, pid := w.name(s, key)
 		switch end {
 		case waitDone:
-			fmt.Fprintf(c.out, "%s (%s) is done; read it: termote agents read %s\n", ref, pid, pid)
+			if p, ok := findPaneByKey(s, key); ok && c.paneEndsWithQuestion(port, p.pane.ID) {
+				fmt.Fprintf(c.out, "%s (%s) is done and ends with a question for the user; read it: termote agents read %s\n", ref, pid, pid)
+			} else {
+				fmt.Fprintf(c.out, "%s (%s) is done; read it: termote agents read %s\n", ref, pid, pid)
+			}
+		case waitBackground:
+			fmt.Fprintf(c.out, "%s (%s) wrote its answer and only waits on background work (%s); read it: termote agents read %s; its turn ends when that work does (next: waits on it)\n",
+				ref, pid, clipLine(what[key], 80), pid)
 		case waitDialog:
 			fmt.Fprintf(c.out, "%s (%s) waits on a dialog; see it: termote agents answer %s\n", ref, pid, pid)
 		case waitGone:
@@ -954,11 +1290,7 @@ func (c *cli) waitEnded(s Snapshot, w waitPanes, ends map[string]waitEnd, mark, 
 		}
 		code = max(code, end.exit())
 	}
-	if len(rest) > 0 {
-		fmt.Fprintf(c.out, "next: termote agents wait %s --after %d\n", w.ids(s, rest), mark)
-	} else {
-		fmt.Fprintf(c.out, "next wait starts after %d (termote agents wait <pane>... --after %d)\n", latest, latest)
-	}
+	c.waitNext(s, w, rest, next)
 	if code != 0 {
 		return &exitError{code: code}
 	}
@@ -982,21 +1314,21 @@ func (c *cli) waitStatus(s Snapshot, w waitPanes) {
 	}
 }
 
-// waitNothing: no pane works and none ended since the mark, so nothing
+// waitNothing: no pane works and none ended since its mark, so nothing
 // would ever end the wait.
 func (c *cli) waitNothing(s Snapshot, w waitPanes, latest uint64) error {
-	fmt.Fprintln(c.out, "Nothing to wait for: no pane is working and none ended a turn since the mark.")
+	fmt.Fprintln(c.out, "Nothing to wait for: no pane is working and none ended a turn since its mark.")
 	c.waitStatus(s, w)
-	fmt.Fprintf(c.out, "next wait starts after %d\n", latest)
+	c.waitNext(s, w, w.keys, sameMarks(w.keys, latest))
 	return &exitError{code: agentsExitIdle}
 }
 
-// waitReset: the server dropped the changes after the mark (too many, or it
+// waitReset: the server dropped the changes after a mark (too many, or it
 // restarted), so each pane is read again rather than guessed.
 func (c *cli) waitReset(s Snapshot, w waitPanes, latest uint64) error {
 	fmt.Fprintln(c.out, "history was reset; check each pane with read")
 	c.waitStatus(s, w)
-	fmt.Fprintf(c.out, "next: termote agents wait %s --after %d\n", w.ids(s, w.keys), latest)
+	c.waitNext(s, w, w.keys, sameMarks(w.keys, latest))
 	return &exitError{code: agentsExitReset}
 }
 
@@ -1022,14 +1354,15 @@ func findAgentPane(s Snapshot, id string) (snapPane, bool) {
 
 func (c *cli) agentsAnswer(args []string) error {
 	text := ""
-	hasText := false
+	hasText, delegated := false, false
 	fs := c.newFlagSet("agents answer")
 	fs.Func("text", "", func(s string) error { text, hasText = s, true; return nil })
+	fs.BoolVar(&delegated, "delegated", false, "")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
-	if len(pos) < 1 || len(pos) > 2 || (hasText && len(pos) == 2) {
+	if len(pos) < 1 || len(pos) > 2 || (hasText && len(pos) == 2) || (delegated && (hasText || len(pos) != 1)) {
 		return usageError(agentsUsage)
 	}
 	var choice any
@@ -1064,7 +1397,7 @@ func (c *cli) agentsAnswer(args []string) error {
 		}
 		return nil
 	}
-	if choice == nil {
+	if choice == nil && !delegated {
 		c.printPrompt(*pr.Prompt, p.pane.ID)
 		return nil
 	}
@@ -1075,22 +1408,57 @@ func (c *cli) agentsAnswer(args []string) error {
 		}
 		return errors.New("the dialog cannot be answered right now (it was just answered, or the agent does not show it waiting yet); check again in a moment")
 	}
-	r, err := c.agentsCall(port, http.MethodPost, panePath(p.pane.ID, "/agent/answer"),
-		map[string]any{"promptId": pr.Prompt.PromptID, "choice": choice}, agentsWriteTimeout)
+	req := map[string]any{"promptId": pr.Prompt.PromptID, "choice": choice}
+	if delegated {
+		req = map[string]any{"promptId": pr.Prompt.PromptID, "delegated": true}
+	}
+	r, err := c.agentsCall(port, http.MethodPost, panePath(p.pane.ID, "/agent/answer"), req, agentsWriteTimeout)
 	if err != nil {
 		return err
 	}
+	if r.status == http.StatusNoContent && delegated {
+		// The server noted it on the job, with the grant used.
+		c.infof("Answered the dialog of %s (%s) under the user's grant: Yes, this once", plainText(p.ref()), plainText(p.pane.ID))
+		return nil
+	}
 	if r.status == http.StatusNoContent {
 		c.infof("Answered the dialog of %s (%s)", plainText(p.ref()), plainText(p.pane.ID))
+		c.jobNote(port, p.pane.ID, jobEventInput{Kind: "answered", Text: answerText(*pr.Prompt, choice)})
 		return nil
 	}
 	e := r.failure()
+	if delegated && e.Code == "delegation_out_of_scope" {
+		var why struct {
+			Reason string `json:"reason"`
+		}
+		json.Unmarshal(r.body, &why)
+		c.printPrompt(*pr.Prompt, p.pane.ID)
+		fmt.Fprintf(c.out, "No grant of the user covers this dialog (%s); nothing was answered: ask the user\n", plainText(why.Reason))
+		return &exitError{code: agentsExitNotDelegated}
+	}
 	var now AgentPrompt
 	if e.Code == "prompt_changed" && json.Unmarshal(e.Prompt, &now) == nil && now.Kind != "" {
 		fmt.Fprintln(c.out, "The dialog changed; it now reads:")
 		c.printPrompt(now, p.pane.ID)
 	}
 	return agentsRefusal(r)
+}
+
+// answerText is an answer as a job's history keeps it: the option's number
+// and label, cancel, next, or that a text was typed (never the text).
+func answerText(p AgentPrompt, choice any) string {
+	switch v := choice.(type) {
+	case int:
+		for i, o := range p.Options {
+			if i+1 == v {
+				return fmt.Sprintf("%d. %s (%s)", v, o.Label, p.Title)
+			}
+		}
+		return fmt.Sprintf("%d (%s)", v, p.Title)
+	case string:
+		return v + " (" + p.Title + ")"
+	}
+	return "a typed answer (" + p.Title + ")"
 }
 
 // agentsStop ends the turn the agent in a pane is running, as Esc in its
@@ -1123,13 +1491,53 @@ func (c *cli) agentsStop(args []string) error {
 		return agentsRefusal(r)
 	}
 	id := plainText(p.pane.ID)
-	c.infof("Stopped the turn of %s (%s); it may take a moment to settle: termote agents list", plainText(p.ref()), id)
+	stopped, background := c.followStop(port, p)
+	result := "stopped"
+	switch {
+	case !stopped:
+		result = "still working after Esc"
+	case background != "":
+		result = "stopped; still waits for background work"
+	}
+	c.jobNote(port, p.pane.ID, jobEventInput{Kind: "stopped", Text: result})
+	switch {
+	case !stopped:
+		c.infof("Esc was sent, but %s (%s) still works; look at it: termote agents read %s", plainText(p.ref()), id, id)
+		return &exitError{code: agentsExitStillWorking}
+	case background != "":
+		c.infof("Stopped the turn of %s (%s); it still waits for background work (%s)", plainText(p.ref()), id, plainText(background))
+	default:
+		c.infof("Stopped the turn of %s (%s)", plainText(p.ref()), id)
+	}
 	if p.pane.Agent.Name == "claude" {
 		// Claude Code puts the messages it had queued back into its input
 		// box when its turn is interrupted.
 		c.warnf("a message queued for it may be back in its input box; a send is then refused (input_has_draft) until the user sends or clears it")
 	}
 	return nil
+}
+
+// followStop reads the pane until its agent stops working, or only waits for
+// background work (what it names), for at most agentsStopWait. A pane gone
+// or no longer running an agent counts as stopped; reads that fail are
+// tried again.
+func (c *cli) followStop(port int, p snapPane) (stopped bool, background string) {
+	deadline := time.Now().Add(agentsStopWait)
+	for {
+		if s, err := c.agentsSnapshot(port); err == nil {
+			now, ok := findPaneByKey(s, p.key())
+			if !ok || now.status() != "working" {
+				return true, ""
+			}
+			if bg := c.paneBackground(port, now.pane.ID); bg != "" {
+				return true, bg
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return false, ""
+		}
+		time.Sleep(agentsStopEvery)
+	}
 }
 
 // printPrompt prints a dialog and how to answer it.
@@ -1172,19 +1580,26 @@ func (c *cli) printPrompt(p AgentPrompt, paneID string) {
 }
 
 func (c *cli) agentsStart(args []string) error {
-	var workspace, kind, name, branch, base string
+	var workspace, kind, name, branch, base, title, jobID string
 	fs := c.newFlagSet("agents start")
 	fs.StringVar(&workspace, "workspace", "", "")
 	fs.StringVar(&kind, "kind", "", "")
 	fs.StringVar(&name, "name", "", "")
 	fs.StringVar(&branch, "worktree", "", "")
 	fs.StringVar(&base, "base", "", "")
+	fs.StringVar(&title, "title", "", "")
+	fs.StringVar(&jobID, "job", "", "")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
-	if workspace == "" || kind == "" || len(pos) > 1 || base != "" && branch == "" {
+	if workspace == "" || kind == "" || len(pos) > 1 || base != "" && branch == "" || title != "" && jobID != "" {
 		return usageError(agentsUsage)
+	}
+	if title != "" {
+		if _, err := validJobTitle(title); err != nil {
+			return usageError("--title: %v", err)
+		}
 	}
 	if _, ok := agentStartArgs[kind]; !ok {
 		return usageError("--kind is claude, codex or opencode")
@@ -1220,6 +1635,28 @@ func (c *cli) agentsStart(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A job the user made in the PWA: its prompt, when none is given.
+	var todo *jobView
+	if jobID != "" {
+		list, err := c.jobsGet(port, true)
+		if err != nil {
+			return err
+		}
+		j, ok := findJob(list, jobID)
+		switch {
+		case !ok:
+			return fmt.Errorf("no job %s; see: termote agents jobs", plainText(jobID))
+		case j.State != "todo" || j.Agent != nil:
+			return fmt.Errorf("job %s is %s, not a job waiting for an agent (todo); see: termote agents job show %s", plainText(jobID), plainText(j.State), plainText(jobID))
+		case len(j.WaitsOn) > 0:
+			return fmt.Errorf("job %s waits on %s; start it when they are done, or drop them: termote agents job set %s --no-after %s",
+				plainText(jobID), waitsText(list, j.WaitsOn, j.WaitsOnFailed), plainText(jobID), plainText(j.WaitsOn[0]))
+		}
+		todo = &j
+		if prompt == "" {
+			prompt = j.Prompt
+		}
+	}
 	// A prompt the server refuses for sure is refused before a worktree or
 	// a tab is made for it: on Windows every shell is refused one
 	// (startShellOK). This command reaches the server over the local socket
@@ -1238,7 +1675,16 @@ func (c *cli) agentsStart(args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.startInPane(port, t, kind, prompt)
+	rec := startRecord{snap: s, group: g, kind: kind, title: title, prompt: prompt, todo: todo, branch: branch, base: base, made: t.made}
+	if t.running != nil {
+		return c.continueInWorktree(port, t, rec)
+	}
+	err = c.startInPane(port, t, kind, prompt)
+	var ee *exitError
+	if err == nil || errors.As(err, &ee) && ee.code == agentsExitDialog {
+		c.recordStart(port, t, rec)
+	}
+	return err
 }
 
 // startTarget is the fresh shell an agent starts in, and how to name it.
@@ -1254,6 +1700,15 @@ type startTarget struct {
 	// used: the pane was not opened by this command (a worktree workspace
 	// a run before opened), so its shell may hold the user's typing.
 	used bool
+	// worktree: dir is a git worktree the start made or went on in; made:
+	// this start made it.
+	worktree, made bool
+	// setupCommands: the worktree's repository has setup commands, which
+	// install what the dependencies hint would remind of.
+	setupCommands bool
+	// running: the worktree's first pane, which runs an agent already (a
+	// start run again): the task goes to it, if it can take it.
+	running *snapPane
 }
 
 // fail is err of a start refused for sure, with what it made undone, or
@@ -1341,6 +1796,14 @@ func (c *cli) startInPane(port int, t startTarget, kind, prompt string) error {
 	// typed and follows the start as if it was; starting: one is already
 	// under way there. Both are followed, as the PWA does.
 	if code := r.failure().Code; r.status != http.StatusOK && code != "start_unknown" && code != "starting" {
+		// A pane a run before opened may run this task's agent by now.
+		if code == "pane_busy" && t.used {
+			if s, err := c.agentsSnapshot(port); err == nil {
+				if p, ok := findAgentPane(s, paneID); ok && p.pane.Agent != nil {
+					return t.fail(agentStillRuns(p))
+				}
+			}
+		}
 		return t.fail(agentsRefusal(r))
 	}
 	// Only a 200 says whether the prompt was taken; start_unknown and
@@ -1359,10 +1822,17 @@ func (c *cli) startInPane(port int, t startTarget, kind, prompt string) error {
 	if took {
 		withPrompt = " with the prompt" + hint
 	}
+	deps := ""
+	if t.worktree && !t.setupCommands {
+		deps = worktreeDepsHint(t.dir)
+	}
 	switch state {
 	case startReady:
 	case startBlocked:
 		c.infof("Started %s in pane %s (%s, in %s)%s; it waits on a dialog: termote agents answer %s", kind, plainText(paneID), t.where, dir, withPrompt, plainText(paneID))
+		if deps != "" {
+			c.infof("%s", deps)
+		}
 		return &exitError{code: agentsExitDialog}
 	case startExited:
 		return t.fail(fmt.Errorf("%s did not start in pane %s: its command ended (is it installed?)", kind, plainText(paneID)))
@@ -1370,6 +1840,9 @@ func (c *cli) startInPane(port int, t startTarget, kind, prompt string) error {
 		return t.note(fmt.Errorf("%s did not start in pane %s (%s); see: termote agents list", kind, plainText(paneID), plainText(state)))
 	}
 	c.infof("Started %s in pane %s (%s, in %s)%s", kind, plainText(paneID), t.where, dir, withPrompt)
+	if deps != "" {
+		c.infof("%s", deps)
+	}
 	return nil
 }
 

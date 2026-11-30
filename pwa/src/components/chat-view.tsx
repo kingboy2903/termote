@@ -1,6 +1,7 @@
 import { ArrowDown, History } from 'lucide-react'
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,36 +9,56 @@ import {
   useState,
 } from 'react'
 import type { ViewProps } from '../app-views'
-import { agentLabel, chatInputAgent, subagentAgent } from '../chat-agents'
+import {
+  agentLabel,
+  chatInputAgent,
+  queueShownAgent,
+  subagentAgent,
+} from '../chat-agents'
 import { useAgentPrompt } from '../hooks/use-agent-prompt'
 import { useAgentTranscript } from '../hooks/use-agent-transcript'
+import { useChatCommands } from '../hooks/use-chat-commands'
 import { useDomSelection } from '../hooks/use-dom-selection'
 import {
   FOLLOW_NOTICES,
   followPathInFiles,
   openOutsideInFiles,
 } from '../hooks/use-files'
-import type { ResumeWhere } from '../hooks/use-mux-api'
+import type { ResumeWhere, SubagentNode } from '../hooks/use-mux-api'
 import { useNewKeys } from '../hooks/use-new-keys'
 import { useResumeSession } from '../hooks/use-resume-session'
 import type { StartRecord } from '../hooks/use-start-agent'
 import { useT } from '../i18n/i18n-context'
 import { toAgentStatus } from '../types/session'
 import { canResumeHere, canStartAgent } from '../utils/agent-start'
+import { selectionText } from '../utils/chat-quote'
+import { setChatSelection } from '../utils/chat-selection'
+import type { LineMark } from '../utils/file-position'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { FILES_VIEW_ID } from '../view-ids'
 import { AgentStatusBadge } from './agent-status-badge'
 import { ChatActivity, ChatBackground } from './chat-activity-row'
+import { ChatAsks } from './chat-asks'
 import { ChatFileLinkContext } from './chat-file-link'
 import { ChatImageViewer } from './chat-image-viewer'
-import { ChatMarkdownContext } from './chat-message'
+import { ChatCommandsContext, ChatMarkdownContext } from './chat-message'
+import { ChatQueued } from './chat-queued'
 import { ChatSubagents } from './chat-subagents'
-import type { RunMode, RunState } from './chat-tool-run'
+import {
+  keepRun,
+  keepRunAt,
+  type RunMode,
+  type RunState,
+} from './chat-tool-run'
 import { ChatTranscriptList, useChatMarkdown } from './chat-transcript-list'
 import { OpenTerminalButton } from './open-terminal-button'
 import { PromptCard } from './prompt-card'
 import { RecentSessions } from './recent-sessions'
 import { StartAgentPanel } from './start-agent-panel'
+import {
+  type SubagentTarget,
+  SubagentTranscriptSheet,
+} from './subagent-transcript-sheet'
 import { Button, IconButton } from './ui/button'
 
 // Entries rendered at once; scrolling to the top shows more.
@@ -199,8 +220,10 @@ function AgentChat({
   isMobile,
   clockOffset,
   openHistory,
+  hiddenGroupIds,
 }: ViewProps) {
   const t = useAgentTranscript(session.paneId)
+  const commands = useChatCommands(session.paneId, session.agentName)
   const { t: translate } = useT()
   // A message that came in after the conversation showed fades in: not its
   // history, nor older messages loaded above it (before the first one known)
@@ -218,20 +241,42 @@ function AgentChat({
   )
   const agent = agentLabel(session.agentName)
   const listRef = useRef<HTMLDivElement>(null)
-  // Text selected in the conversation, for a template's {{selection}}
-  useDomSelection(listRef, session.paneId, 'chat.fill.from.chat')
+  // Text selected in the conversation, for a template's {{selection}} and
+  // the composer's Quote button (kept as shown, until quoted or touched
+  // again)
+  // (called only with a pane, inside the list)
+  useDomSelection(listRef, session.paneId, 'chat.fill.from.chat', (range) =>
+    setChatSelection(
+      session.paneId as string,
+      selectionText(range, listRef.current as HTMLElement),
+    ),
+  )
+  // The pane left (another one, the view closed) forgets its selection
+  useEffect(() => {
+    const id = session.paneId
+    return () => {
+      if (id) setChatSelection(id, null)
+    }
+  }, [session.paneId])
   const contentRef = useRef<HTMLDivElement>(null)
   // The first entry on screen while reading above the bottom, and how far
   // below the list's top it was
   const readingRef = useRef<{ entry: Element; top: number } | null>(null)
   const markdown = useChatMarkdown(listRef, notify)
-  // A path the agent wrote, opened in the Files view; none without one
   const paneId = session.paneId ?? ''
+  // The subagent whose conversation is open: held here, so it stays open
+  // when the last running one ends and the strip it was opened from goes
+  const [subagent, setSubagent] = useState<SubagentTarget>()
+  const openSubagent = useCallback(
+    (node: SubagentNode) => setSubagent({ paneId, node }),
+    [paneId],
+  )
+  // A path the agent wrote, opened in the Files view; none without one
   const openFile = useMemo(
     () =>
       mux.caps.files && paneId
-        ? async (path: string, line?: number) => {
-            const result = await followPathInFiles(paneId, path, line)
+        ? async (path: string, line?: number, marks?: LineMark[]) => {
+            const result = await followPathInFiles(paneId, path, line, marks)
             if (result === 'opened') showView(FILES_VIEW_ID)
             else if (result === 'outside') {
               const notice = await openOutsideInFiles(paneId, path, {
@@ -446,11 +491,13 @@ function AgentChat({
     held: heldRef.current,
     tails: tailsRef.current,
     follow: atBottom,
+    clockOffset: clockOffset ?? 0,
     setMode: (ids, mode) =>
       setRunModes((m) => ({
         ...m,
         ...Object.fromEntries(ids.map((id) => [id, mode])),
       })),
+    keep: (id) => setRunModes((m) => keepRun(m, id)),
   }
   // A call left without a result (an interrupted one) keeps nothing open
   // once the agent says it is done.
@@ -489,69 +536,153 @@ function AgentChat({
           </IconButton>
         )}
       </header>
-      <section
-        ref={listRef}
-        onScroll={onScroll}
-        aria-label={translate('chat.view.conversation')}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3"
-        data-native-menu
-      >
-        <ChatFileLinkContext.Provider value={openFile}>
-          <ChatImageViewer paneId={paneId}>
-            <ChatMarkdownContext.Provider value={markdown}>
-              <div ref={contentRef} className="space-y-3">
-                {(hidden > 0 || t.before) && (
-                  <div className="flex justify-center">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={t.loadingOlder}
-                      onClick={showEarlier}
-                    >
-                      {t.loadingOlder
-                        ? translate('chat.view.loadingOlder')
-                        : translate('chat.view.showEarlier')}
-                    </Button>
+      {/* The jump to the end sits on the list's bottom edge, above the
+          subagents and questions under it */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <section
+          ref={listRef}
+          onScroll={onScroll}
+          // A run clicked or focused inside stays open once the agent is done
+          onFocusCapture={(e) => keepRunAt(e, runs)}
+          onClickCapture={(e) => keepRunAt(e, runs)}
+          // A click or tap that leaves nothing selected: the selection kept is
+          // not quoted (a right click, a tap on the selected text keep it; a
+          // new selection replaces it)
+          onClick={() => {
+            if (session.paneId && document.getSelection()?.isCollapsed) {
+              setChatSelection(session.paneId, null)
+            }
+          }}
+          aria-label={translate('chat.view.conversation')}
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3"
+          data-native-menu
+        >
+          <ChatFileLinkContext.Provider value={openFile}>
+            <ChatImageViewer paneId={paneId} notify={notify}>
+              <ChatMarkdownContext.Provider value={markdown}>
+                <ChatCommandsContext.Provider value={commands}>
+                  <div ref={contentRef} className="space-y-3">
+                    {(hidden > 0 || t.before) && (
+                      <div className="flex justify-center">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={t.loadingOlder}
+                          onClick={showEarlier}
+                        >
+                          {t.loadingOlder
+                            ? translate('chat.view.loadingOlder')
+                            : translate('chat.view.showEarlier')}
+                        </Button>
+                      </div>
+                    )}
+                    {visible.length === 0 && (
+                      <p className="text-center text-fg-muted">
+                        {translate('chat.view.empty')}
+                      </p>
+                    )}
+                    <ChatTranscriptList
+                      entries={t.entries}
+                      hidden={hidden}
+                      runs={runs}
+                      working={status === 'working'}
+                      waiting={status === 'blocked'}
+                      settled={settled}
+                      enters={(id, index) => isNew(id) && index > firstKnown}
+                    />
+                    {/* The messages waiting in its queue, as the terminal
+                        shows them above the working line */}
+                    {queueShownAgent(session.agentName) && session.paneId && (
+                      <ChatQueued
+                        paneId={session.paneId}
+                        status={status}
+                        agent={agent}
+                        entries={t.entries}
+                      />
+                    )}
+                    {status === 'working' ? (
+                      <ChatActivity
+                        paneId={
+                          chatInputAgent(session.agentName)
+                            ? session.paneId
+                            : undefined
+                        }
+                        status={status}
+                        agent={agent}
+                      />
+                    ) : (
+                      chatInputAgent(session.agentName) &&
+                      session.paneId && (
+                        <ChatBackground
+                          paneId={session.paneId}
+                          status={status}
+                        />
+                      )
+                    )}
                   </div>
-                )}
-                {visible.length === 0 && (
-                  <p className="text-center text-fg-muted">
-                    {translate('chat.view.empty')}
-                  </p>
-                )}
-                <ChatTranscriptList
-                  entries={t.entries}
-                  hidden={hidden}
-                  runs={runs}
-                  working={status === 'working'}
-                  settled={settled}
-                  enters={(id, index) => isNew(id) && index > firstKnown}
-                />
-                {status === 'working' ? (
-                  <ChatActivity
-                    paneId={
-                      chatInputAgent(session.agentName)
-                        ? session.paneId
-                        : undefined
-                    }
-                    status={status}
-                    agent={agent}
-                  />
-                ) : (
-                  chatInputAgent(session.agentName) &&
-                  session.paneId && (
-                    <ChatBackground paneId={session.paneId} status={status} />
-                  )
-                )}
-              </div>
-            </ChatMarkdownContext.Provider>
-          </ChatImageViewer>
-        </ChatFileLinkContext.Provider>
-      </section>
+                </ChatCommandsContext.Provider>
+              </ChatMarkdownContext.Provider>
+            </ChatImageViewer>
+          </ChatFileLinkContext.Provider>
+        </section>
+        {unseen ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <Button
+              size="sm"
+              variant="primary"
+              className="pointer-events-auto shadow-md"
+              onClick={jumpToBottom}
+            >
+              <ArrowDown size={14} aria-hidden="true" />
+              {translate('chat.view.newMessages')}
+            </Button>
+          </div>
+        ) : (
+          // Scrolled up with nothing new: a round button back to the end
+          !atBottom && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+              <IconButton
+                size="sm"
+                variant="secondary"
+                className="pointer-events-auto rounded-full! shadow-md"
+                aria-label={translate('chat.view.scrollToBottom')}
+                title={translate('chat.view.scrollToBottom')}
+                onClick={jumpToBottom}
+              >
+                <ArrowDown size={16} aria-hidden="true" />
+              </IconButton>
+            </div>
+          )
+        )}
+      </div>
       {/* Only Claude Code's and OpenCode's sessions have a subagent tree */}
       {subagentAgent(session.agentName) && paneId && (
-        <ChatSubagents paneId={paneId} clockOffset={clockOffset} />
+        <ChatSubagents
+          paneId={paneId}
+          clockOffset={clockOffset}
+          // Only Claude Code's subagents have a conversation to read, and a
+          // view-only device does not read it (their task and report are
+          // plain text there)
+          onOpen={
+            session.agentName === 'claude' && !readOnly
+              ? openSubagent
+              : undefined
+          }
+        />
       )}
+      {!readOnly && paneId && (
+        <ChatAsks
+          paneId={paneId}
+          clockOffset={clockOffset ?? 0}
+          hiddenGroupIds={hiddenGroupIds}
+        />
+      )}
+      <SubagentTranscriptSheet
+        target={subagent?.paneId === paneId ? subagent : undefined}
+        onClose={() => setSubagent(undefined)}
+        notify={notify}
+        clockOffset={clockOffset}
+      />
       {readOnly && p.prompt && (
         <PromptCard
           readOnly
@@ -562,19 +693,6 @@ function AgentChat({
           onAnswered={p.refresh}
           onChanged={p.show}
         />
-      )}
-      {unseen && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <Button
-            size="sm"
-            variant="primary"
-            className="pointer-events-auto shadow-md"
-            onClick={jumpToBottom}
-          >
-            <ArrowDown size={14} aria-hidden="true" />
-            {translate('chat.view.newMessages')}
-          </Button>
-        </div>
       )}
     </div>
   )

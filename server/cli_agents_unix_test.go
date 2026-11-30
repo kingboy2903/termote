@@ -166,6 +166,7 @@ func startAgentsServer(t *testing.T, tc *testCLI, dir string, m Mux) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	cfg := testConfig(t)
 	cfg.LocalSocketDir = dir
+	cfg.JobsDir = filepath.Join(dir, "jobs")
 	h, hub, _, _, err := buildServerWith(cfg, m)
 	if err != nil {
 		t.Fatal(err)
@@ -313,15 +314,41 @@ func TestAgentsStopOverLocalSocket(t *testing.T) {
 		Cursor string `json:"cursor"`
 	}
 	json.Unmarshal(tc.stdout.Bytes(), &r)
+	// Busy, its answer written, waiting on a background agent: no key.
 	f.mu.Lock()
 	f.session.Status = "working"
+	f.screen = fixtureScreen(t, "2.1.330-wait-background-agent")
 	f.mu.Unlock()
-	if err := tc.dispatch("agents", []string{"stop", "%2", "--cursor", r.Cursor}); err != nil {
+	if err := tc.dispatch("agents", []string{"stop", "%2", "--cursor", r.Cursor}); err == nil || !strings.Contains(err.Error(), "(agent_no_turn); its answer may be written already") || len(f.keys) != 0 {
+		t.Errorf("background only: %v, keys %v", err, f.keys)
+	}
+	f.setScreen(fixtureScreen(t, "2.1.310-working"))
+	// Esc ends the turn: the CLI sees it end.
+	f.mu.Lock()
+	f.onKeys = func(w *fakeWriter, _ []string) {
+		w.mu.Lock()
+		w.session.Status = "idle"
+		w.screen = fixtureScreen(t, "2.1.312-done")
+		w.mu.Unlock()
+		f.setStatus("%2", "idle")
+	}
+	f.mu.Unlock()
+	time.Sleep(agentCacheTTL) // the screen read last
+	if err := tc.dispatch("agents", []string{"stop", "%2", "--cursor", r.Cursor}); err != nil ||
+		!strings.Contains(tc.stdout.String(), "Stopped the turn of") {
 		t.Fatalf("%v (%s)", err, tc.stdout)
 	}
 	if len(f.keys) != 1 || f.keys[0][0] != "Escape" {
 		t.Errorf("keys %v", f.keys)
 	}
+	// Working again at once: a second Esc within the gap is refused.
+	f.mu.Lock()
+	f.onKeys = nil
+	f.session.Status = "working"
+	f.screen = fixtureScreen(t, "2.1.310-working")
+	f.mu.Unlock()
+	f.setStatus("%2", "working")
+	time.Sleep(agentCacheTTL)
 	if err := tc.dispatch("agents", []string{"stop", "%2", "--cursor", r.Cursor}); err == nil || !strings.Contains(err.Error(), "(interrupt_pending)") {
 		t.Errorf("again: %v", err)
 	}
@@ -331,6 +358,30 @@ func TestAgentsStopOverLocalSocket(t *testing.T) {
 	}
 	if len(f.keys) != 1 {
 		t.Errorf("keys %v", f.keys)
+	}
+}
+
+// A turn that ends on a question for the user is marked in read, as text
+// and in --json; one that ends on a statement is not.
+func TestAgentsReadEndsWithQuestion(t *testing.T) {
+	tc, _ := agentsTest(t, userLine("add a row?")+line(9, "Added the parser.\n\nBạn có muốn bổ sung một dòng cho nó không?"))
+	if err := tc.dispatch("agents", []string{"read", "%1"}); err != nil || !strings.Contains(tc.stdout.String(), "[it ends with a question for the user: ask them, and send their answer]") {
+		t.Errorf("read: %v\n%s", err, tc.stdout)
+	}
+	tc.stdout.Reset()
+	var r struct {
+		EndsWithQuestion *bool `json:"endsWithQuestion"`
+	}
+	if err := tc.dispatch("agents", []string{"read", "%1", "--json"}); err != nil || json.Unmarshal(tc.stdout.Bytes(), &r) != nil || r.EndsWithQuestion == nil || !*r.EndsWithQuestion {
+		t.Errorf("read --json: %v %s", err, tc.stdout)
+	}
+	plain, _ := agentsTest(t, userLine("fix it?")+line(9, "done, fixed"))
+	if err := plain.dispatch("agents", []string{"read", "%1", "--json"}); err != nil || json.Unmarshal(plain.stdout.Bytes(), &r) != nil || r.EndsWithQuestion == nil || *r.EndsWithQuestion {
+		t.Errorf("plain --json: %v %s", err, plain.stdout)
+	}
+	plain.stdout.Reset()
+	if plain.dispatch("agents", []string{"read", "%1"}); strings.Contains(plain.stdout.String(), "ends with a question") {
+		t.Errorf("plain: %s", plain.stdout)
 	}
 }
 
@@ -346,7 +397,7 @@ func TestAgentsSend(t *testing.T) {
 	if err := tc.dispatch("agents", []string{"send", "ui", "hello\x1b[2J there"}); err != nil {
 		t.Fatalf("%v (%s)", err, tc.stderr)
 	}
-	if len(f.pasted) != 1 || f.pasted[0] != "hello[2J there" || !strings.Contains(tc.stdout.String(), "Sent to web/ui (%2); wait for it: termote agents wait %2 --after ") {
+	if len(f.pasted) != 1 || f.pasted[0] != "hello[2J there" || !strings.Contains(tc.stdout.String(), "Sent to web/ui (%2); wait for it: termote agents wait %2@") {
 		t.Errorf("pasted %q, out %s", f.pasted, tc.stdout)
 	}
 	// From standard input.
@@ -393,14 +444,19 @@ func shortWait(t *testing.T) {
 	t.Cleanup(func() { agentsWaitEvery, agentsWaitGrace = every, grace })
 }
 
-// waitMark is the mark a wait that found nothing to wait for printed.
+// waitMark is the mark of the first pane the last wait's next line names.
 func waitMark(t *testing.T, out string) string {
 	t.Helper()
-	i := strings.LastIndex(out, "next wait starts after ")
+	const next = "next: termote agents wait "
+	i := strings.LastIndex(out, next)
 	if i < 0 {
 		t.Fatalf("no mark in %q", out)
 	}
-	return strings.Fields(out[i+len("next wait starts after "):])[0]
+	_, mark, ok := splitWaitMark(strings.Fields(out[i+len(next):])[0])
+	if !ok {
+		t.Fatalf("no pane@seq in %q", out)
+	}
+	return strconv.FormatUint(mark, 10)
 }
 
 func TestAgentsWait(t *testing.T) {
@@ -482,7 +538,7 @@ func TestAgentsWaitTabMoved(t *testing.T) {
 	err := tc.dispatch("agents", []string{"wait", "web/ui", "web/api"})
 	out := tc.stdout.String()
 	if err != nil || !strings.Contains(out, "web/ui ($1:0) is done") || strings.Contains(out, "no longer runs an agent") ||
-		!strings.Contains(out, "next: termote agents wait $1:1 --after ") {
+		!strings.Contains(out, "next: termote agents wait $1:1@") {
 		t.Errorf("moved: %v\n%s", err, out)
 	}
 }
@@ -506,7 +562,7 @@ func TestAgentsWaitSeveral(t *testing.T) {
 		t.Fatalf("%v %s", err, tc.stdout)
 	}
 	out := tc.stdout.String()
-	if !strings.Contains(out, "web/ui (%2) is done") || strings.Contains(out, "(%1) is done") || !strings.Contains(out, "next: termote agents wait %1 --after ") {
+	if !strings.Contains(out, "web/ui (%2) is done") || strings.Contains(out, "(%1) is done") || !strings.Contains(out, "next: termote agents wait %1@"+mark+"\n") {
 		t.Errorf("one done:\n%s", out)
 	}
 	// Both end before the wait reads: both are printed, the gravest exit
@@ -526,7 +582,8 @@ func TestAgentsWaitSeveral(t *testing.T) {
 	err = tc.dispatch("agents", []string{"wait", "%1", "%2", "--after", strconv.FormatUint(m, 10)})
 	out = tc.stdout.String()
 	if exitCode(err) != agentsExitDialog || !strings.Contains(out, "web/api (%1) waits on a dialog") || !strings.Contains(out, "web/ui (%2) is done") ||
-		!strings.Contains(out, "next wait starts after") {
+		!strings.Contains(out, "next: termote agents wait %1@") || strings.Contains(out, "%2@") {
+		// The pane on a dialog stays, from the latest mark; the done one goes.
 		t.Errorf("both: %v\n%s", err, out)
 	}
 	// A mark from before a restart: the history is reset.
@@ -666,5 +723,44 @@ func TestStartTookPrompt(t *testing.T) {
 		if got := startTookPrompt(agentsReply{status: http.StatusOK, body: []byte(body)}); got != want {
 			t.Errorf("%s: %v", body, got)
 		}
+	}
+}
+
+// A pane whose turn ended while work it started runs in the background is
+// still waited on: that work ending starts its next turn, which ends the
+// wait; ended with no new turn, there is nothing to wait for.
+func TestAgentsWaitBackgroundShell(t *testing.T) {
+	shortWait(t)
+	tc, f := agentsTest(t, lines(0, 1))
+	f.setStatus("%1", "done")
+	f.setScreen(shellScreen())
+	// Past the grace, the timeout: still waiting, the shell named.
+	tc.stdout.Reset()
+	err := tc.dispatch("agents", []string{"wait", "%1", "--timeout", "500ms"})
+	if exitCode(err) != agentsExitTimeout || !strings.Contains(tc.stdout.String(), "web/api (%1, in the background: 1 shell)") {
+		t.Errorf("background shell: exit %d %s", exitCode(err), tc.stdout)
+	}
+	// The shell ends and the agent takes up its result: the turn's end is
+	// reported.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		f.setScreen(boxScreen(""))
+		settle() // the server's screen read
+		f.setStatus("%1", "working")
+		time.Sleep(150 * time.Millisecond)
+		f.setStatus("%1", "done")
+	}()
+	tc.stdout.Reset()
+	if err := tc.dispatch("agents", []string{"wait", "%1", "--timeout", "5s"}); err != nil || !strings.Contains(tc.stdout.String(), "is done") {
+		t.Errorf("next turn: %v %s", err, tc.stdout)
+	}
+	// The shell ends with no new turn: nothing to wait for.
+	f.setScreen(shellScreen())
+	settle()
+	go func() { time.Sleep(300 * time.Millisecond); f.setScreen(boxScreen("")) }()
+	start := time.Now()
+	tc.stdout.Reset()
+	if err := tc.dispatch("agents", []string{"wait", "%1", "--timeout", "5s"}); exitCode(err) != agentsExitIdle || time.Since(start) < 300*time.Millisecond {
+		t.Errorf("shell ended, no turn: exit %d after %v %s", exitCode(err), time.Since(start), tc.stdout)
 	}
 }

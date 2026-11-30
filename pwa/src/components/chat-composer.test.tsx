@@ -6,8 +6,15 @@ import {
   type AgentCommand,
   type AgentPrompt,
   AgentRequestError,
+  type TranscriptEntry,
 } from '../hooks/use-mux-api'
 import { requestDraftInsert } from '../utils/chat-draft'
+import {
+  chatSelection,
+  hasChatSelection,
+  resetChatSelections,
+  setChatSelection,
+} from '../utils/chat-selection'
 import {
   onTemplateFill,
   type TemplateFill,
@@ -18,6 +25,7 @@ import { byteLength, ChatComposer, MAX_MESSAGE_BYTES } from './chat-composer'
 const transcript = {
   cursor: 'cur1' as string | undefined,
   status: 'idle' as string | undefined,
+  entries: [] as TranscriptEntry[],
   refresh: vi.fn(),
 }
 const mockAnswerPrompt = vi.fn(() => Promise.resolve())
@@ -27,13 +35,23 @@ const promptStore = {
   refresh: vi.fn(),
   show: vi.fn(),
   status: undefined as unknown,
+  background: undefined as string | undefined,
+  suggestion: '',
 }
 vi.mock('../hooks/use-agent-prompt', () => ({
+  useAgentActivity: () => ({
+    activity: promptStore.background
+      ? { label: 'Waiting', background: promptStore.background }
+      : null,
+    dialog: false,
+    queued: [],
+  }),
   useAgentPrompt: (_pane: string, status: unknown) => {
     promptStore.status = status
     return {
       prompt: promptStore.prompt,
       loaded: promptStore.loaded,
+      suggestion: promptStore.suggestion,
       refresh: promptStore.refresh,
       show: promptStore.show,
     }
@@ -41,7 +59,7 @@ vi.mock('../hooks/use-agent-prompt', () => ({
 }))
 vi.mock('../hooks/use-agent-transcript', () => ({
   useAgentTranscript: () => ({
-    entries: [],
+    entries: transcript.entries,
     loaded: true,
     loadingOlder: false,
     cursor: transcript.cursor,
@@ -83,10 +101,12 @@ vi.mock('../hooks/use-prompt-templates', () => ({
 }))
 const mockSend = vi.fn()
 const mockInterrupt = vi.fn()
+const mockSubmitDraft = vi.fn()
 vi.mock('../hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('../hooks/use-mux-api')>()),
   sendAgentMessage: (...a: unknown[]) => mockSend(...a),
   interruptAgent: (...a: unknown[]) => mockInterrupt(...a),
+  submitAgentDraft: (...a: unknown[]) => mockSubmitDraft(...a),
   answerAgentPrompt: (...a: unknown[]) => mockAnswerPrompt(...(a as [])),
 }))
 
@@ -140,8 +160,11 @@ beforeEach(() => {
   sessionStorage.clear()
   transcript.cursor = 'cur1'
   transcript.status = 'idle'
+  transcript.entries = []
   promptStore.prompt = null
   promptStore.loaded = true
+  promptStore.background = undefined
+  promptStore.suggestion = ''
   mockAnswerPrompt.mockResolvedValue(undefined)
   mockSend.mockResolvedValue({ queued: false })
   mockInterrupt.mockResolvedValue(undefined)
@@ -1135,10 +1158,11 @@ describe('ChatComposer', () => {
       expect(mockSend).not.toHaveBeenCalled()
     })
 
-    it('not in the middle of a message; a space or a new line closes it', () => {
+    it('no built-in in the middle of a message; a space or a new line closes it', () => {
       render(<ChatComposer {...props()} />)
       type('hello /comp')
       expect(screen.queryByRole('listbox')).toBeNull()
+      expect(box()).not.toHaveAttribute('aria-controls')
       type('/compact ')
       expect(screen.queryByRole('listbox')).toBeNull()
       type('/compact\n')
@@ -1180,20 +1204,65 @@ describe('ChatComposer', () => {
       )
     })
 
-    it('Escape closes it until the "/" is gone', () => {
+    it('Escape closes it until the word changes', () => {
       render(<ChatComposer {...props()} />)
       type('/co')
       key('Escape')
       expect(screen.queryByRole('listbox')).toBeNull()
       expect(box()).not.toHaveAttribute('aria-activedescendant')
       type('/com')
-      expect(screen.queryByRole('listbox')).toBeNull()
+      expect(names()[0]).toBe('/compact')
+      key('Escape')
+      type('/co')
+      expect(screen.getByRole('listbox')).toBeTruthy()
       type('')
       type('/')
       expect(screen.getByRole('listbox')).toBeTruthy()
       // Escape with the list closed does nothing special
       type('x')
       key('Escape')
+    })
+
+    it('offers the custom commands and skills after "/" anywhere in a message', () => {
+      commandsStore.list = [
+        {
+          name: 'deploy',
+          description: 'Ship it',
+          source: 'project',
+          kind: 'command',
+        },
+        { name: 'review-pr', source: 'user', kind: 'skill' },
+      ]
+      render(<ChatComposer {...props()} />)
+      type('ship it /')
+      expect(commandsStore.enabled).toBe(true)
+      expect(names()).toEqual(['/deploy', '/review-pr'])
+      type('ship it /rev')
+      expect(names()).toEqual(['/review-pr'])
+      key('Enter')
+      expect(box()).toHaveValue('ship it /review-pr ')
+      expect(screen.queryByRole('listbox')).toBeNull()
+      // A path is no command; a built-in is offered at the start only
+      type('see /usr/bin')
+      expect(screen.queryByRole('listbox')).toBeNull()
+      type('see /comp')
+      expect(screen.queryByRole('listbox')).toBeNull()
+      commandsStore.list = []
+    })
+
+    it('editing the first word of "/name args" offers the built-ins again', () => {
+      render(<ChatComposer {...props()} />)
+      type('/co now')
+      expect(screen.queryByRole('listbox')).toBeNull()
+      const el = box() as HTMLTextAreaElement
+      el.setSelectionRange(3, 3)
+      fireEvent.select(el)
+      expect(names()).toContain('/compact')
+      // A command that opens a screen is typed in, not sent with the rest
+      // dropped
+      fireEvent.click(options()[names().indexOf('/config')])
+      expect(mockSend).not.toHaveBeenCalled()
+      expect(box()).toHaveValue('/config now')
     })
 
     it('says when nothing matches, and the keys do nothing then', () => {
@@ -1522,7 +1591,8 @@ describe('ChatComposer', () => {
         key('Escape')
         expect(screen.queryByRole('listbox')).toBeNull()
         type('$ski')
-        expect(screen.queryByRole('listbox')).toBeNull()
+        expect(names()).toEqual(['$skill-a'])
+        key('Escape')
         type('$ski $')
         expect(screen.getByRole('listbox')).toBeTruthy()
       })
@@ -1812,11 +1882,132 @@ describe('ChatComposer prompt templates', () => {
   })
 })
 
+describe('ChatComposer quotes', () => {
+  beforeEach(() => resetChatSelections())
+  const quoteButton = () =>
+    screen.queryByRole('button', { name: 'Quote selected text' })
+  const quote = (text: string) => {
+    act(() => setChatSelection('%3', text))
+    fireEvent.click(quoteButton() as HTMLElement)
+  }
+  const area = () => box() as HTMLTextAreaElement
+
+  it('shows the button only while the pane keeps a selection', () => {
+    render(<ChatComposer {...props()} />)
+    expect(quoteButton()).toBeNull()
+    act(() => setChatSelection('%4', 'other pane'))
+    expect(quoteButton()).toBeNull()
+    act(() => setChatSelection('%3', 'a'))
+    expect(quoteButton()).toHaveAttribute('title', 'Quote selected text')
+    act(() => setChatSelection('%3', null))
+    expect(quoteButton()).toBeNull()
+  })
+
+  it('quotes into an empty draft, then again in order, the caret under each', () => {
+    const clear = vi.spyOn(
+      document.getSelection() as Selection,
+      'removeAllRanges',
+    )
+    render(<ChatComposer {...props()} />)
+    quote('1. Which port?')
+    expect(box()).toHaveValue('> 1. Which port?\n\n')
+    expect(box()).toHaveFocus()
+    expect(area().selectionStart).toBe(area().value.length)
+    // Quoted: forgotten, the button gone, the page's selection cleared
+    expect(hasChatSelection('%3')).toBe(false)
+    expect(quoteButton()).toBeNull()
+    expect(clear).toHaveBeenCalled()
+    type(`${area().value}7680`)
+    quote('2. Which user?')
+    quote('3. Which [Image #1]?')
+    expect(box()).toHaveValue(
+      '> 1. Which port?\n\n7680\n\n> 2. Which user?\n\n> 3. Which [Image 1]?\n\n',
+    )
+    expect(area().selectionStart).toBe(area().value.length)
+    expect(mockSend).not.toHaveBeenCalled()
+  })
+
+  it('goes after the caret as a paragraph of its own, replacing nothing', () => {
+    render(<ChatComposer {...uploadsProps()} />)
+    type('see [Image #1] here\nnext')
+    fireEvent.focus(box())
+    // What is selected in the box stays
+    area().setSelectionRange(4, 14)
+    quote('q')
+    expect(box()).toHaveValue('see [Image #1]\n\n> q\n\n\n\n here\nnext')
+    expect(area().selectionStart).toBe('see [Image #1]\n\n> q\n\n'.length)
+    // At the start of a line: one more line feed makes the blank line
+    type('one\n\n\ntwo')
+    area().setSelectionRange(4, 4)
+    quote('q')
+    expect(box()).toHaveValue('one\n\n> q\n\n\n\ntwo')
+  })
+
+  it('a draft ending on a blank line gets no more', () => {
+    sessionStorage.setItem('termote-chat-draft:%3', 'a\n\n')
+    render(<ChatComposer {...props()} />)
+    quote('q')
+    expect(box()).toHaveValue('a\n\n> q\n\n')
+  })
+
+  it('a selection of only whitespace offers no quote', () => {
+    render(<ChatComposer {...props()} />)
+    act(() => setChatSelection('%3', ' \u00a0\n'))
+    expect(quoteButton()).toBeNull()
+    expect(chatSelection('%3')).toBe('')
+  })
+
+  it('keeps the focus where it is on a press, and is off while sending', async () => {
+    let finish: (v: unknown) => void = () => {}
+    mockSend.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          finish = r
+        }),
+    )
+    render(<ChatComposer {...props()} />)
+    act(() => setChatSelection('%3', 'a'))
+    const down = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+    })
+    ;(quoteButton() as HTMLElement).dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(fireEvent.pointerDown(quoteButton() as HTMLElement)).toBe(false)
+    type('hi')
+    await send()
+    expect(quoteButton()).toBeDisabled()
+    await act(async () => {
+      finish({ queued: false })
+    })
+    expect(quoteButton()).not.toBeDisabled()
+  })
+
+  it('has no button while the agent asks', () => {
+    promptStore.prompt = {
+      promptId: 'id1',
+      kind: 'permission',
+      title: 'Bash command',
+      options: [{ index: 1, label: 'Yes' }],
+    }
+    act(() => setChatSelection('%3', 'a'))
+    render(<ChatComposer {...props()} />)
+    expect(quoteButton()).toBeNull()
+  })
+})
+
 describe('ChatComposer while the agent works', () => {
-  it('sends to the agent, which queues it, and says so', async () => {
+  // OpenCode's queue is not read off a screen: the composer says a message
+  // went into it
+  const opencodeProps = () => {
+    const p = props()
+    return { ...p, session: { ...p.session, agentName: 'opencode' } }
+  }
+
+  it('sends to the agent, which queues it, and says so for OpenCode', async () => {
     transcript.status = 'working'
     mockSend.mockResolvedValueOnce({ queued: true })
-    render(<ChatComposer {...props()} />)
+    render(<ChatComposer {...opencodeProps()} />)
     type('next step')
     await send()
     expect(mockSend).toHaveBeenCalledWith(
@@ -1829,8 +2020,70 @@ describe('ChatComposer while the agent works', () => {
     )
     expect(box()).toHaveValue('')
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Queued: Claude Code reads it when it is ready.',
+      'Queued: OpenCode reads it when it is ready.',
     )
+  })
+
+  it('says nothing for an agent whose queue the Chat view shows', async () => {
+    transcript.status = 'working'
+    for (const agentName of ['claude', 'codex']) {
+      mockSend.mockResolvedValueOnce({ queued: true })
+      const p = props()
+      const { unmount } = render(
+        <ChatComposer {...p} session={{ ...p.session, agentName }} />,
+      )
+      type('next step')
+      await send()
+      expect(mockSend).toHaveBeenCalled()
+      expect(box()).toHaveValue('')
+      expect(screen.queryByText(/Queued/)).toBeNull()
+      unmount()
+    }
+  })
+
+  it('says queued only until the agent takes the message', async () => {
+    const said = (id: string, text: string): TranscriptEntry => ({
+      id,
+      role: 'user',
+      parts: [{ kind: 'text', text }],
+    })
+    transcript.status = 'working'
+    transcript.entries = [said('u1', 'first')]
+    mockSend.mockResolvedValueOnce({ queued: true })
+    const { rerender } = render(<ChatComposer {...opencodeProps()} />)
+    type('next step')
+    await send()
+    expect(screen.getByRole('status')).toHaveTextContent('Queued')
+    // A tool result on the user's side is not the message taken
+    transcript.entries = [
+      ...transcript.entries,
+      { id: 'r', role: 'user', parts: [{ kind: 'tool', result: 'ok' }] },
+    ]
+    rerender(<ChatComposer {...opencodeProps()} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Queued')
+    transcript.entries = [...transcript.entries, said('u2', 'next step')]
+    rerender(<ChatComposer {...opencodeProps()} />)
+    expect(screen.queryByText(/Queued/)).toBeNull()
+  })
+
+  it('says nothing queued once the agent took it before the send came back', async () => {
+    transcript.status = 'working'
+    let finish = () => {}
+    mockSend.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          finish = () => r({ queued: true })
+        }),
+    )
+    const { rerender } = render(<ChatComposer {...opencodeProps()} />)
+    type('next step')
+    await send()
+    transcript.entries = [
+      { id: 'u2', role: 'user', parts: [{ kind: 'text', text: 'next step' }] },
+    ]
+    rerender(<ChatComposer {...opencodeProps()} />)
+    await act(async () => finish())
+    expect(screen.queryByText(/Queued/)).toBeNull()
   })
 
   it('a queued command that opens a screen keeps the Chat view', async () => {
@@ -1881,20 +2134,110 @@ describe('ChatComposer over a draft in the terminal', () => {
     ).toBeNull()
   })
 
-  it('does not offer it while the agent works', async () => {
-    transcript.status = 'working'
-    refuse()
+  it('shows the draft the box holds when the server read it', async () => {
+    mockSend.mockRejectedValueOnce(
+      new AgentRequestError(409, 'input_has_draft', 'a draft', {
+        draft: 'half typed',
+      }),
+    )
     render(<ChatComposer {...props()} />)
     type('hello')
     await send()
     expect(
       screen.getAllByText(
-        "Not sent: The terminal's input box already holds text; send or clear it there.",
+        'Not sent: the input box in the terminal already holds “half typed”. Send or clear it there.',
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getByRole('button', { name: 'Clear it and send' }),
+    ).toBeTruthy()
+  })
+
+  const refuseWithDraft = () =>
+    mockSend.mockRejectedValueOnce(
+      new AgentRequestError(409, 'input_has_draft', 'a draft', {
+        draft: 'half typed',
+      }),
+    )
+  const sendIt = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send it' }))
+    })
+  }
+
+  it('sends the terminal draft as it is, keeping this message', async () => {
+    refuseWithDraft()
+    mockSubmitDraft.mockResolvedValueOnce(undefined)
+    render(<ChatComposer {...props()} />)
+    type('hello')
+    await send()
+    await sendIt()
+    expect(mockSubmitDraft).toHaveBeenLastCalledWith('%3', 'cur1', 'half typed')
+    expect(box()).toHaveValue('hello')
+    expect(
+      screen.getAllByText(
+        'Sent what the terminal held. Your message is still here; send it when you want.',
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Send it' })).toBeNull()
+  })
+
+  it('tells why the terminal draft was not sent', async () => {
+    refuseWithDraft()
+    mockSubmitDraft.mockRejectedValueOnce(
+      new AgentRequestError(409, 'draft_changed', 'changed'),
+    )
+    render(<ChatComposer {...props()} />)
+    type('hello')
+    await send()
+    await sendIt()
+    expect(
+      screen.getAllByText(
+        'Not sent: The input box in the terminal changed since; nothing was sent.',
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(box()).toHaveValue('hello')
+  })
+
+  it('reloads the conversation when the session changed meanwhile', async () => {
+    refuseWithDraft()
+    mockSubmitDraft.mockRejectedValueOnce(
+      new AgentRequestError(409, 'session_changed', 'changed'),
+    )
+    render(<ChatComposer {...props()} />)
+    type('hello')
+    await send()
+    await sendIt()
+    expect(
+      screen.getAllByText(
+        'The conversation changed; it has been reloaded. Send again if you still want to.',
+      ).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('offers no Send it without the draft', async () => {
+    refuse()
+    render(<ChatComposer {...props()} />)
+    type('hello')
+    await send()
+    expect(screen.queryByRole('button', { name: 'Send it' })).toBeNull()
+  })
+
+  it('does not offer it while the agent works', async () => {
+    transcript.status = 'working'
+    refuseWithDraft()
+    render(<ChatComposer {...props()} />)
+    type('hello')
+    await send()
+    expect(
+      screen.getAllByText(
+        'Not sent: the input box in the terminal already holds “half typed”. Send or clear it there.',
       ).length,
     ).toBeGreaterThan(0)
     expect(
       screen.queryByRole('button', { name: 'Clear it and send' }),
     ).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Send it' })).toBeNull()
   })
 })
 
@@ -1918,6 +2261,33 @@ describe('ChatComposer Stop', () => {
     transcript.cursor = undefined
     rerender(<ChatComposer {...working()} />)
     expect(stopButton()).toBeNull()
+  })
+
+  it('stands out filled red before Send, which stays to queue a message', () => {
+    render(<ChatComposer {...working()} />)
+    const stop = stopButton() as HTMLElement
+    expect(stop).toHaveClass('bg-danger')
+    const send = screen.getByRole('button', { name: 'Send' })
+    expect(
+      stop.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('none while only background work is left, kept while stopping', async () => {
+    promptStore.background = '1 background agent'
+    const p = working()
+    const { rerender } = render(<ChatComposer {...p} />)
+    expect(stopButton()).toBeNull()
+    promptStore.background = undefined
+    rerender(<ChatComposer {...p} />)
+    await act(async () => {
+      fireEvent.click(stopButton() as HTMLElement)
+    })
+    promptStore.background = '1 shell'
+    rerender(<ChatComposer {...p} />)
+    expect(
+      screen.getByRole('button', { name: 'Stopping Claude Code…' }),
+    ).toBeDisabled()
   })
 
   it('stops the conversation shown, then waits for the status to change', async () => {
@@ -1992,5 +2362,57 @@ describe('ChatComposer Stop', () => {
     )
     expect(transcript.refresh).toHaveBeenCalled()
     expect(mockInterrupt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ChatComposer suggestion', () => {
+  it('shows the suggestion and Tab takes it into an empty box', () => {
+    promptStore.suggestion = 'Run the tests again'
+    render(<ChatComposer {...props()} />)
+    expect(box()).toHaveAttribute('placeholder', 'Run the tests again')
+    expect(screen.getByText('Tab to use the suggestion')).toBeInTheDocument()
+    fireEvent.keyDown(box(), { key: 'Tab' })
+    expect(box()).toHaveValue('Run the tests again')
+    expect(screen.getByText('Ctrl+Enter to send')).toBeInTheDocument()
+  })
+
+  it('leaves a typed draft and Shift+Tab alone', () => {
+    promptStore.suggestion = 'Run the tests again'
+    render(<ChatComposer {...props()} />)
+    const shift = fireEvent.keyDown(box(), { key: 'Tab', shiftKey: true })
+    expect(shift).toBe(true)
+    expect(box()).toHaveValue('')
+    type('mine')
+    expect(fireEvent.keyDown(box(), { key: 'Tab' })).toBe(true)
+    expect(box()).toHaveValue('mine')
+  })
+
+  it('the Use the suggestion button takes it, shown only while the box is empty', () => {
+    promptStore.suggestion = 'Run the tests again'
+    render(<ChatComposer {...props({ isMobile: true })} />)
+    const use = screen.getByRole('button', { name: 'Use the suggestion' })
+    // Pressing it keeps the box focused (the phone keyboard stays open)
+    expect(fireEvent.pointerDown(use)).toBe(false)
+    expect(fireEvent.mouseDown(use)).toBe(false)
+    fireEvent.click(use)
+    expect(box()).toHaveValue('Run the tests again')
+    expect(box()).toHaveFocus()
+    expect(
+      screen.queryByRole('button', { name: 'Use the suggestion' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the usual placeholder without one or for a view-only device', () => {
+    const { unmount } = render(<ChatComposer {...props()} />)
+    expect(box()).toHaveAttribute('placeholder', 'Message')
+    unmount()
+    promptStore.suggestion = 'Run the tests again'
+    render(<ChatComposer {...props({ readOnly: true })} />)
+    expect(box()).toHaveAttribute('placeholder', 'Message')
+    expect(
+      screen.queryByRole('button', { name: 'Use the suggestion' }),
+    ).not.toBeInTheDocument()
+    expect(fireEvent.keyDown(box(), { key: 'Tab' })).toBe(true)
+    expect(box()).toHaveValue('')
   })
 })

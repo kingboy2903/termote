@@ -26,6 +26,14 @@
       "description": "Visual style of the app chrome"
     },
     {
+      "key": "uiAccent",
+      "store": "settings",
+      "type": "enum",
+      "values": ["auto", "indigo", "blue", "teal", "green", "orange", "pink", "violet"],
+      "default": "auto",
+      "description": "Accent color of buttons, the selected item and the terminal cursor; auto keeps the style's own"
+    },
+    {
       "key": "language",
       "store": "settings",
       "type": "enum",
@@ -104,6 +112,13 @@
       "description": "Desktop: view and pane controls in the header or on a bar at the right"
     },
     {
+      "key": "showKeyToolbar",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "Desktop: the key toolbar under the terminal (its actions stay in the command palette)"
+    },
+    {
       "key": "showSessionTabs",
       "store": "settings",
       "type": "boolean",
@@ -147,11 +162,34 @@
       "description": "Overview and history: the estimated cost (API list prices) beside token counts"
     },
     {
+      "key": "planLimitsMode",
+      "store": "settings",
+      "type": "enum",
+      "values": ["off", "used", "remaining"],
+      "default": "used",
+      "description": "Plan limits: the share used, the share left, or none, everywhere a limit shows"
+    },
+    {
+      "key": "planLimitsWindow",
+      "store": "settings",
+      "type": "enum",
+      "values": ["weekly", "session"],
+      "default": "weekly",
+      "description": "Plan limits: the window the sidebar's chip shows"
+    },
+    {
       "key": "showHostChip",
       "store": "settings",
       "type": "boolean",
       "default": true,
       "description": "Header: CPU, memory and battery of the server's machine"
+    },
+    {
+      "key": "pageTitle",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "The page's title names the open tab and starts with a mark while an agent waits on you"
     },
     {
       "key": "pollInterval",
@@ -232,6 +270,13 @@
       "description": "Files: Markdown rendered, else its source"
     },
     {
+      "key": "markdownOutline",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "Files/Changes: the headings of rendered Markdown listed beside it where there is room"
+    },
+    {
       "key": "markdownEditLayout",
       "store": "settings",
       "type": "enum",
@@ -252,6 +297,13 @@
       "type": "boolean",
       "default": false,
       "description": "Files and Changes: an SVG shown as an image, else as text"
+    },
+    {
+      "key": "drawingPreview",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "Files: an Excalidraw file (.excalidraw, .excalidrawlib, .excalidraw.svg, .excalidraw.png, .excalidraw.md) shown as its drawing, else its source"
     },
     {
       "key": "findIncludeIgnored",
@@ -344,6 +396,13 @@
       "description": "Tasks: lines read for Send to agent"
     },
     {
+      "key": "showTasksView",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "The Tasks view: its button, its command and its line in the welcome"
+    },
+    {
       "key": "shortcuts",
       "store": "shortcuts",
       "type": "shortcuts",
@@ -387,6 +446,11 @@
         "window.openNew",
         "terminal.fontIncrease",
         "terminal.fontDecrease",
+        "terminal.selectText",
+        "terminal.commandHistory",
+        "terminal.attachImage",
+        "terminal.ime",
+        "terminal.tmuxCopy",
         "theme.light",
         "theme.dark",
         "theme.system"

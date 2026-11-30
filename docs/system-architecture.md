@@ -53,7 +53,7 @@ streams its bytes straight to xterm.js. ttyd was removed in 1.0.0.
 
 React SPA with:
 
-- **Terminal View**: xterm.js terminal fed directly by the `/api/mux/stream` WebSocket, in-place theme switching (no reload). Drawn by WebGL2 (`@xterm/addon-webgl`, its own chunk loaded with `import()`, `utils/terminal-webgl.ts`) while the device setting `gpuRenderer` is on (default; `deviceOnly`, never exported nor proposed by an agent): no WebGL2, a WebGL renderer drawing on the CPU (SwiftShader, llvmpipe, softpipe, Basic Render Driver, read once from `WEBGL_debug_renderer_info`; the chunk is then not fetched), a failed load or a lost context keeps or gives back xterm.js's DOM renderer, a context lost is replaced by a new addon when the page is shown again, and at most 8 terminals of a page use WebGL (`MAX_WEBGL_TERMINALS`; a Herdr layout view past it draws the rest with the DOM). The glyph atlas is cleared when the font changes and when a font finishes loading (the Nerd Font symbols load with the first icon). The same stream opening again (pane and stream key as before: the page shown again, the network back) keeps its screen: the backend's redraw is held `REDRAW_HOLD_MS` (50 ms; tmux's attach clears the screen in a frame of its own) and written after a RIS (`ESC c`, xterm.js's `reset()`), so no blank frame shows; another stream (another tmux session, another pane) is reset at once, so keys never go out under the old screen or with the old program's modes
+- **Terminal View**: xterm.js terminal fed directly by the `/api/mux/stream` WebSocket, in-place theme switching (no reload). Drawn by WebGL2 (`@xterm/addon-webgl`, its own chunk loaded with `import()`, `utils/terminal-webgl.ts`) while the device setting `gpuRenderer` is on (default; `deviceOnly`, never exported nor proposed by an agent): no WebGL2, a WebGL renderer drawing on the CPU (SwiftShader, llvmpipe, softpipe, Basic Render Driver, read once from `WEBGL_debug_renderer_info`; the chunk is then not fetched), a failed load or a lost context keeps or gives back xterm.js's DOM renderer, a context lost is replaced by a new addon when the page is shown again, and at most 8 terminals of a page use WebGL (`MAX_WEBGL_TERMINALS`; a Herdr layout view past it draws the rest with the DOM). The addon class is kept once imported, so a terminal made later (each Herdr pane mounts its own) starts on WebGL at once, and a stream measures the size it opens at only after `WebglHandle.ready` (WebGL attached or the DOM renderer kept, at most `WEBGL_READY_WAIT_MS`, 1 s): WebGL's cells are narrower than the DOM renderer's, and a size measured before would open a Herdr stream driving the pane at fewer columns than the terminal then fits. The glyph atlas is cleared when the font changes and when a font finishes loading (the Nerd Font symbols load with the first icon). The same stream opening again (pane and stream key as before: the page shown again, the network back) keeps its screen: the backend's redraw is held `REDRAW_HOLD_MS` (50 ms; tmux's attach clears the screen in a frame of its own) and written after a RIS (`ESC c`, xterm.js's `reset()`), so no blank frame shows; another stream (another tmux session, another pane) is reset at once, so keys never go out under the old screen or with the old program's modes
 - **Hammer.js**: Touch gesture recognition (mobile only)
 - **Session Sidebar**: Switch between groups (tmux sessions, Herdr workspaces or Zellij sessions), add/edit/remove (collapsible on desktop)
 - **Tab groups** (`utils/tab-group.ts`, `components/session-tabs.tsx`): the desktop tab bar gathers a workspace's tabs by the part of their name before the first `/` (`review/PR 1` is the tab `PR 1` of the group `review`), each group's tabs after its coloured name (the avatar colour of the name) where its first tab is, shown without that part; tabs in no group stay where they are. The setting `tabGroups` (default on) turns this off: every tab then shows by its whole name, with no tab group in a tab's menu or the new tab form. The setting `tabGroupsLayout` (`inline`, the default, or `row`) moves the groups' names to a row above the tab bar (`components/tab-group-row.tsx`: a line of the header's whole width, the tabs in none under **No group**, `+` for a new group), and the bar then shows the tabs of the group on screen only, as plain tabs (`SessionTabs` `onlyGroup`): a move is still solved against every tab of the workspace, and collapsing, a group's own menu and drops into a group are the inline layout's; a group dragged along the row (or Alt+Arrow on it) has its tabs put together just before the first tab of the group that then follows it (`rowMoveSteps`), one move after the other (`hooks/use-tab-move-steps.ts`, which the tab bar's own group move uses too). Closing the tab on screen first shows its neighbour as the bar draws it (`tabAfterClose`: the tab before it in its group, else after; with the group empty, the first tab of the group before, else after), picked before the close so neither the backend's pick nor the workspace's first tab shows. The setting `tabGroupsSort` (default off) shows a group's tabs by name in either layout (`sortTabsByName`: numbers by their value, any case); only the drawing changes, so a bar asked for another order of them is solved as the sorted one (`sortStripTabs`): a drop or a step within the group asks no move, and a tab that joins takes the place of its name. **Sort tabs by name** (the group's menu, or a tab's in it, with `onMove`) changes the server's order instead: the group's tabs together where its first tab is, by name (`sortGroupOrder`), one move after the other; off when they already are. A click on the name collapses the group (only the tab on screen of its tabs stays), kept per browser in `localStorage` by workspace and name. Nothing else is stored and no route is added: the name the backend keeps is the whole one, so every move in or out is a rename (where `caps.renameTab`): the tab's menu (**Add to tab group**), the group's menu (rename, ungroup: each tab renamed in turn), or a drag that lands after a group's name or between its tabs (joins) or away from its own (leaves), renamed before any move since a tmux move renumbers windows. A move is worked out against what the bar shows (`solveTabMove`: no move, then a move of the tab, then of another tab, whichever leaves the bar as dropped), since the bar draws a group where its first tab is on the server; a group dragged by its name (or Alt+Arrow on it) moves as one, with a single move where one is enough, else its tabs one after the other, each found again by its lasting key since a tmux move renumbers windows. Alt+Arrow on a tab steps it within its group, out of it at its edge, or past a whole group; a new tab takes the group of the tab on screen or the one the new session form names
@@ -65,7 +65,7 @@ React SPA with:
 - **Agent Status Badge**: Per-pane coding-agent status (idle/working/blocked/done) shown next to the pane. Herdr and hc report it; tmux and Zellij read it from the agent's session file (`claudeStatus`, Codex) as idle, working or blocked, and the activity tracker shows a turn no one saw as done (see Agent notifications)
 - **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium)
 - **Keyboard Toolbar**: Virtual keys, Ctrl combos, scroll controls (respects default expanded setting)
-- **More Menu**: Font size (mobile), theme (light/dark/system), Settings, Help & gestures, About, Copy link, Clear cache & reload
+- **More Menu**: Font size (mobile), Settings, Help & gestures, About, Copy link, Clear cache & reload
 - **Interface Styles**: Neutral, Terminal, Native; semantic tokens in `pwa/src/index.css`, selected by `data-ui-style` on `<html>` (see [design-guidelines.md](design-guidelines.md))
 - **Settings**: grouped sheet/dialog; IME behavior, interface style, toolbar expanded, context menu control, session tabs visibility, poll interval, welcome screen and tour (and their language), update check (inline toast), history clear
 - **Session Poll Interval**: Configurable sync frequency (3s-5m, default 5s) to control snapshot polling rate
@@ -324,7 +324,7 @@ fetched then. A view-only device and a page whose caps are not in yet never keep
 
 ```bash
 GET    /api/mux/snapshot          → {apiVersion, backend, caps, serverNow, groups:[{id,name,worktree?:{linked,branch?},meta?,tabs:[{id,key,name,active,processes?,panes:[{id,active,title,name?,agent?:{name,status,since?,sinceFirstSeen?},process?,meta?:[{key,value}]}]}]}]}   (meta: Herdr, not to a view-only client)
-GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex",plan?,windows:[{usedPercent,windowMinutes,resetsAt?}],updatedAt}]}
+GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex"|"claude",plan?,email?,state?,source?,windows:[{usedPercent,windowMinutes,resetsAt?,kind?,model?,label?}],updatedAt?}]}
 GET    /api/mux/activity?after=   → {events:[{seq,ts,key,groupId,tabId,paneId,agent,from,to}], latest, oldest, reset?, serverNow} | 400 invalid_after
 GET    /api/mux/panes/{id}/agent/subagents → {nodes:[{id,type,description?,status:running|done|stopped|error,statusGuessed?,startTs?,endTs?,lastTool?,tokens?,depth,children}], truncated?} | 404
 POST   /api/mux/tabs               body: {groupId, name}       → {ok, id}
@@ -339,9 +339,15 @@ POST   /api/mux/groups             body: {name, cwd}            → {ok, id} | {
 PATCH  /api/mux/groups/{id}        body: {name}                 → {ok} | {error, code}
 DELETE /api/mux/groups/{id}                                     → {ok} | {error, code}
 GET    /api/mux/worktrees?groupId=                              → {repoName, worktrees:[{path,branch?,linked,openable,groupId?}], branches} | {error, code}   (caps.worktrees)
-POST   /api/mux/worktrees          body: {groupId, branch, base, label}  → {ok, id} | {error, code}
+POST   /api/mux/worktrees          body: {groupId, branch, base, label}  → {ok, id, setup?} | {error, code}
 POST   /api/mux/worktrees/open     body: {groupId, branch}      → {ok, id, alreadyOpen} | {error, code}
-DELETE /api/mux/worktrees/{id}     body: {force, path, branch}  → {ok} | {error, code}
+DELETE /api/mux/worktrees/{id}     body: {force, path, branch}  → {ok, teardown?} | {error, code}
+GET    /api/mux/worktree-setup?groupId=                     → {repoName, entry|null, readOnly, serverPath, herdrPlugin, canGrant, defaults}   (caps.worktreeSetup, full client)
+PUT    /api/mux/worktree-setup     body: {groupId, entry, updated}  → {ok, entry} | 409 worktree_setup_conflict {current}   (canGrant; DELETE: {groupId, updated})
+GET    /api/mux/worktree-setup/suggest?groupId=&q=          → {files, truncated}   (ignored files, names only)
+POST   /api/mux/worktree-setup/rerun body: {groupId, path, branch} → {ok, setup:{runId,state,hasCommands,warnings,timeoutSec}}   (canGrant)
+GET    /api/mux/worktree-setup/runs/{runId}[/log]           → {runId, kind, state, exit?, warnings, ...} | text/plain
+GET    /api/mux/worktree-setup/proposal                     → {id, repoName, entry, current, stale, expiresAt, canGrant}   (POST: local socket only; apply/DELETE: canGrant)
 POST   /api/mux/panes/{id}/keys    body: {keys}                 → {ok}
 POST   /api/mux/panes/{id}/scroll  body: {lines}                → {ok}   (caps.scroll or caps.altScroll, else 501)
 GET    /api/mux/panes/{id}/text?lines=N                         → {text, lines, truncated, more} | {error, code}   (caps.paneText; full only)
@@ -355,10 +361,18 @@ POST   /api/mux/push/subscribe     body: {endpoint, keys:{p256dh, auth}}  → {o
 DELETE /api/mux/push/subscribe     body: {endpoint}             → {ok}   (unknown endpoint too)
 GET    /api/mux/panes/{id}/agent/transcript?cursor=&before=     → {agent, sessionId, status, entries, cursor, before, reset}
 GET    /api/mux/panes/{id}/agent/image?src=<part.image>          → the image bytes (PNG/JPEG/GIF/WebP) | 404 not_found | 429 busy
-POST   /api/mux/panes/{id}/agent/message  body: {text, cursor, images?, at?}  → 204
+POST   /api/mux/panes/{id}/agent/message  body: {text, cursor, images?, at?, replaceDraft?}  → 204 | 202 (queued) | 409 input_has_draft {draft}
+POST   /api/mux/panes/{id}/agent/submit-draft body: {cursor, draft} → 204 | 409 draft_changed | input_not_ready | session_changed | 403 draft_cli_refused | 502 draft_not_submitted
 GET    /api/mux/panes/{id}/agent/prompt                          → {prompt: null | {promptId, kind, title, body, options, steps, freeText}}
-POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | interrupt_pending | session_changed
-POST   /api/mux/panes/{id}/agent/answer   body: {promptId, choice} → 204
+POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | agent_no_turn | interrupt_pending | session_changed
+GET    /api/mux/jobs?all=1&workspace=                            → {jobs, readOnly, serverNow, canGrant}   (view-only: id, title, state, branch, live, updated)
+POST   /api/mux/jobs                       body: {title, prompt?, note?, state?, pane?, createdBy? (socket), workspace?, worktree? (socket)} → 201 {job}
+PATCH  /api/mux/jobs/{id}                  body: {title?, prompt?, note?, state?, pane?, worktree? (socket), updated (browser)} → {job} | 409 job_conflict {job}
+DELETE /api/mux/jobs/{id}?updated=                               → {ok}
+POST   /api/mux/jobs/{id}/event            body: {kind, text?, lastTs?, cursor?, sig?, diff?} (socket only) → {job}
+POST   /api/mux/jobs/{id}/grants           body: {kind: bash|edit, prefix?, minutes?} (signed-in browser only) → 201 {job, grant}
+DELETE /api/mux/jobs/{id}/grants/{gid}     (signed-in browser only)  → {job}
+POST   /api/mux/panes/{id}/agent/answer   body: {promptId, choice} | {promptId, delegated: true} (socket) → 204 | 403 answer_always_refused | 409 delegation_out_of_scope {reason}
 GET    /api/mux/panes/{id}/agent/commands                        → {commands: [{name, description, source, kind}]}
 POST   /api/mux/panes/{id}/agent/start    body: {kind, prompt?} → {ok, state: "starting", prompt} | {error, code}   (caps.agentStart; codex: caps.agentStartCodex)
 GET    /api/mux/panes/{id}/agent/start                           → {kind, state} | 404 no_start
@@ -489,7 +503,9 @@ GET lists the worktrees of the group's repository (`worktree.list`, or `git work
 its local branches, newest commit first, read by the server's
 own git (`for-each-ref`, at most 500). The POST checks out `branch` in a new worktree, made from
 `base` (empty: the current HEAD) when the branch is new; Herdr ignores the base of a branch that
-exists, so that pair answers 409 `branch_exists` instead. `open` opens an existing linked
+exists, so that pair answers 409 `branch_exists` instead. A new name git keeps from being made
+beside another branch (`test/x` while `test` exists, or the other way round: a branch name cannot
+also be a folder of branch names) answers 409 `branch_clash`, before anything is made. `open` opens an existing linked
 worktree (by its branch), never a branch without one. The DELETE carries the path and branch the
 user confirmed and removes nothing unless the workspace still shows that linked checkout (409
 `changed`); without `force` a worktree with changes answers 409 `dirty`, which the PWA asks
@@ -508,6 +524,18 @@ snapshot lists a repository's linked worktrees right after its own checkout, who
 `parent` (the PWA indents them under it); with the checkout not open they stay together where
 the first one is. Only the snapshot is reordered: a move reads the backend's own order (hc's moves through the
 nested view, so a linked worktree alone is 409 `linked_worktree`). See Security Model.
+
+The worktree setup (`server/worktree_setup_*.go`) is kept per repository in the state dir, keyed by
+the main checkout's real path, and changed only from the PWA by a browser that may give a grant; an
+agent reads it or proposes one (`termote worktree-setup show|propose`, over the local socket). After
+a create, still in the worktree slot, termote copies the chosen files from the main checkout through
+`os.Root` (never overwriting) and makes the symlinks, then runs the setup commands in the background
+(`/bin/sh -c`, or Windows PowerShell; the worktree's variables, no `TERMOTE_*` or `GIT_*`; one
+timeout for the block, which ends the whole process tree). `agents start --worktree` waits for them
+before it starts the agent. Before the remove route and `agents job finish` remove a worktree, its
+teardown commands run there; a failure never keeps it. Each run's output goes only to its own log
+under the state dir, which a full client reads; the worktree list and the job ledger carry its
+state.
 
 `/move` reorders. `index` is the final 0-based position: for a tab, among its own group's tabs
 (never into another group); for a group, among the groups that can move. It must be a JSON
@@ -824,7 +852,11 @@ paste; any other draft is refused `input_has_draft`, unless the body carries `re
 only for an idle agent, and sends the message once the box shows empty. A working agent (status `working`) still shows its input box and takes
 the message into its own queue, read when it is ready (Claude Code 2.1.310 shows "Press up to
 edit queued messages" in the box, read as empty): the route then answers 202 instead of 204, and
-the Chat view says the message is queued. A `blocked` agent is still refused. On psmux `paste-buffer -b` finds no buffer (3.3.8), so `Paste` types the
+the Chat view shows it waiting (OpenCode, whose queue is not read: the composer says it is queued). `GET .../agent/prompt` also returns `queued`: the
+messages waiting in the agent's queue, read off its screen (`server/agent_queued.go`: Claude Code's
+`❯` blocks on a background above the "… to send now" row, Codex's rows under "Queued follow-up
+inputs"), which the Chat view shows at the end of the conversation until the transcript has them
+(`pwa/src/components/chat-queued.tsx`). A `blocked` agent is still refused. On psmux `paste-buffer -b` finds no buffer (3.3.8), so `Paste` types the
 bracketed paste (`ESC[200~` … `ESC[201~`, LF sent as CR) as hex bytes through `send-keys -H -t
 <exact target>`, in chunks of at most 4096 bytes cut at rune starts (`send-keys -l` turns a line
 break into the text `\n`); a chunk failing after the first, or the first cut short by the
@@ -1502,7 +1534,10 @@ chip is on or its sheet open; `termote status` asks once.
 `server/agent_activity.go` records, for each pane with an agent, its status and when it began,
 and keeps the last 500 status changes (an agent appearing has `from: ""`, going `to: ""`).
 It is fed only by the snapshot reads that already run: the snapshot route, a stream
-attaching and the push watcher's tick. With no page open and no push subscription nothing
+attaching and the push watcher's tick; besides those, a dialog answered through
+`agent/answer` moves its pane from `blocked` to `working`, so the next read that still shows
+it blocked (the next question of the same dialog, another tab) records a new dialog that
+`termote agents wait` reports. With no page open and no push subscription nothing
 is recorded, and a restart starts over: every agent is then first seen (`sinceFirstSeen`,
 shown as "≥"). Each read takes a generation before it starts; one finishing after a newer one
 changes nothing. The snapshot carries each agent's `since` and the server's `serverNow`, from
@@ -1555,15 +1590,118 @@ The same rows carry the account's rate limits (5 h and 7 d windows for a ChatGPT
 once per `CODEX_HOME` as `accounts`, the newest row of any pane using it winning; panes name theirs
 by `accountKey`. An API-key login records none, and there is no line. `?pane=<id>`, which the
 header's usage chip polls, reads that pane alone and never queues its changes, so the chip costs
-what one card does; the overview screen keeps its own full read. Claude's 5 h and weekly
-limits are not shown: Claude Code writes them nowhere termote reads (only its status line input and
-an undocumented OAuth endpoint have them, and termote neither edits `settings.json` nor reads
-credentials).
+what one card does; the overview screen keeps its own full read.
+
+#### Plan limits
+
+`server/plan_limits.go` adds every Claude and Codex account of the machine to `accounts`, merged per
+request (state `ok|expired|unreadable|unavailable`, source `transcript|api|statusline`, email to a full
+client only; windows carry `kind`, a weekly window of one model its `model`). Three sources, one rule:
+a Claude config dir whose status line reported in the last 30 minutes uses that report and its API is
+not called; otherwise, once the user consented in the PWA (`<stateDir>/plan-limits/consent.json`),
+the provider's usage API with the user's own login (`plan_limits_claude.go`: `.credentials.json` or
+the macOS Keychain, `api.anthropic.com/api/oauth/usage`; `plan_limits_codex.go`: `auth.json`,
+`chatgpt.com/backend-api/wham/usage`); Codex without the API keeps its transcript's limits. The
+directories are the defaults `start` saved (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and those the panes'
+agents run with, each pane one read only after its own confirm. Reads start only from an overview
+request with `?limits=1` (the PWA sends it only while plan limits are not off in that browser), every
+15 minutes per account at most (`planRefreshEvery`), in the background; any other read gets what is
+kept, and a refresh asks at once (once a minute at most). The token is read for each request and
+dropped. The status line source (`statusline.go`, `cli_statusline.go`): the PWA puts
+`<stableExe> statusline` in Claude Code's `statusLine`, keeping the original in
+`<stateDir>/plan-limits/statusline.json`; the hook runs the original and posts the normalized
+`rate_limits` to `POST /api/mux/plan-limits/report` over the local socket within 150 ms; `termote
+uninstall` puts the original back. Routes: `GET /api/mux/plan-limits` (state),
+`POST /api/mux/plan-limits/{refresh,consent,statusline,report}`. The PWA shows them in the sidebar's
+footer (`plan-limits-chip.tsx`), its popover, the overview's Accounts strip and the header chip, as
+used or remaining (`planLimitsMode`). Invariants:
+[`security-invariants/agents.md`](security-invariants/agents.md), Plan limits.
 
 When a Claude session has running subagents, `lastTs` is the newest of the transcript's last row
 and those subagents' files, so an agent waiting on its subagents is not taken as stuck. That read
 only takes the transcript's new rows and the directory listing (shared for 2 s), never a meta or
 subagent file.
+
+For a pane the snapshot shows running Claude Code `working`, the read also captures its screen
+through the prompt route's cache and sends `background`, what its working line says it only waits
+for (a background agent, shells): the card hides Stop for it, as the Chat composer does.
+
+### Job ledger (`/api/mux/jobs*`)
+
+`server/job_store.go` keeps the work an orchestrator agent hands out, in
+`<stateDir>/jobs/jobs.json` (the tasks file's pattern: a lock file, read again before every
+change, a corrupt or newer file never written). `termote agents start` records a job, the other
+`agents` commands add to its history (`/event`, socket only), and the PWA's Plan section lists,
+adds and edits jobs. A job's agent is the one the pane's agent lookup found when it was given the
+job (`server/job_identity.go`): its activity key with the process id and start time, or, without
+a process (Herdr's own agents), its session id, so an agent at a tmux `%N` reused after a restart
+is not the job's. Nothing the ledger stores is about what the agent does now: each `GET` reads it
+from the tracker's last snapshot, the cached agent lookup, the overview's background read and the
+agent's newest transcript entry (never a message of the user's), and calls a turn `unread` when that
+entry is later than the read mark the CLI's `read` moved, or belongs to another conversation. `wait --job` polls this, so a turn that
+ended before the wait or while the server was down is still reported. A job moved to `review`
+pushes `job_review` with its id.
+
+A job also has a priority (`high`, `normal`, `low`), the jobs it waits on (`after`) and a workspace
+(`server/job_deps.go`). These only change what is shown, which jobs `jobs --ready` lists and the
+refusal of `start --job` while a job it waits on is not done; no state change reads them. Only a
+`done` job satisfies a dependency: a failed or abandoned one keeps the job waiting, flagged, for the
+user to decide, and a change that would make jobs wait on each other is refused (`job_cycle`). A
+finished job (`done`, `failed`, `abandoned`) is removed 30 days after its last change, at the next
+write of the ledger, with the questions it leaves with nothing to wait for; the PWA marks the ones
+close to it, and `jobs prune` removes them earlier.
+
+A user signed in to the PWA gives a job's agent grants (`server/job_grants.go`): run commands that
+start with a prefix, or edit files in the job's worktree, for up to a day. A prefix names a program
+and the command the user allows (`npm test`, `pnpm run lint`, `cargo build`, `rg`), and only the ones
+in one table, `server/delegate_programs.json`, are taken. `termote agents answer
+<pane> --delegated` asks the server to answer the open permission dialog under one; the server
+compares the dialog on screen with the single tool call the main transcript has waiting, applies
+the rules of `server/agent_delegate_rules.go` and chooses the option labelled `Yes`
+(`server/agent_delegate.go`). The full list of checks is the Dialog delegation entry of
+[`security-invariants/agents.md`](security-invariants/agents.md).
+
+The server also follows each unfinished job's pull requests (`server/job_ci.go`, native only):
+with the `gh` the user signed in on the server's machine (`server/gh_runner.go`, the only place
+`gh` runs, with one `--repo=` the server works out from the job's worktree or agent folder
+through `gitRunner`, never in a repository), it reads the pull requests of the job's branch,
+those of an `upstream` remote for a fork, and any attached by number, every 20 s to 5 minutes,
+and keeps a summary on the job. A new set of failed checks or every pull request merged is
+pushed by the job's id. `POST /api/mux/jobs/{id}/ci` reads them again or sends the failed checks'
+names to the job's agent (`server/job_ci_send.go`); a `ci` grant given in the PWA lets the server
+send them on its own, at most three times, without the checks' names. termote never writes to GitHub. The checks are the Job
+pull requests entry of [`security-invariants/agents.md`](security-invariants/agents.md).
+
+`termote agents job finish <id>` (`POST /api/mux/jobs/{id}/finish`, local socket only,
+`server/job_finish.go`) ends a job after the user said yes: it closes the job's tab and removes its
+worktree through the same backend calls as the PWA's close tab and remove worktree. Every check
+runs before anything closes and again under the pane's lock right before it: the agent at rest with
+its last turn read, nothing else in its tab or the worktree, the worktree made by the job, clean, and
+its work pushed or merged (`server/job_finish_git.go`). The other tabs of the worktree's workspace
+close with it only when every pane in them is a shell waiting at an empty prompt and the user
+confirmed exactly those tabs, with `--close-tabs` or in the PWA (`server/job_finish_tabs.go`). A job
+in review becomes `done`. The checks
+are the Finishing a job entry of [`security-invariants/agents.md`](security-invariants/agents.md).
+
+### Orchestrator questions (`/api/mux/asks*`)
+
+`server/ask_store.go` keeps the questions an orchestrator puts to the user (`termote agents ask
+add`), in the job ledger's file under its lock, so a question outlives a compacted conversation and
+keeps its id (`Q1`, `Q2`... from a counter that only grows). A question belongs to the pane of the
+orchestrator that added it: its activity key and the agent that ran there, which an answer must
+still find there. At most 20 open per pane and 200 in all; answered ones make room, oldest first.
+
+Only `termote agents`, over the local socket, adds, closes or marks one reported; the server looks
+up the orchestrator's agent from the pane named in the body, never from a key in the request
+(`server/ask_routes.go`). A full client reads them and answers one: the server types a fixed English
+message (`Answer to Q3 (choice 2): ...`) into the orchestrator's input box, checked under the pane's
+lock as a job's failed checks are, and records the answer; or dismisses one, typing nothing, and
+`wait --mine` tells the orchestrator once. A view-only client sees how many wait and their ids, never
+their text. The machine proxy forwards the list, an answer and a dismissal only, so another
+termote's browser answers through its Machines, never its CLI. The PWA reads them with the ledger
+after each overview read (`use-jobs.ts`) and shows them in the Plan, in the chat of the orchestrator
+that asked and as a count on the overview button. The checks are the Orchestrator asks entry of
+[`security-invariants/agents.md`](security-invariants/agents.md).
 
 ### Agent tokens and estimated cost (`/agent/usage`, `/agent/usage/summary`, `/usage`)
 
@@ -1920,10 +2058,14 @@ termote uninstall [--purge]
 ```
 
 Removes the service registration, Termote's Tailscale mapping, the `termote` command, the
-install root and the upload store (a cache); the saved config and logs stay unless `--purge` is
+install root, the upload store and the `agents start` prompt files (caches, `removeUploads` and
+`removeStartPrompts`) and the orchestrator skill termote wrote (`removeInstalledSkills`, the same
+checks as `skills uninstall`; not from a checkout while a release is installed); the saved config and logs stay unless `--purge` is
 given (the command prints both paths). The trash of the Files view's deletes
 (`<cache dir>/termote/trash`) stays too, since those are the user's files and not a cache; the
-command prints its path, and `--purge` removes it (`removeTrash` in `server/install_layout.go`). On Windows the running binary stays locked, so
+command prints its path, and `--purge` removes it (`removeTrash` in `server/install_layout.go`). The
+worktrees of `agents start --worktree` (`~/.termote/worktrees`) are the user's code: never removed,
+`--purge` included; the command prints the folder. On Windows the running binary stays locked, so
 `uninstall` starts a windowless PowerShell in a console of its own (`CREATE_NO_WINDOW`; with
 `DETACHED_PROCESS` Windows PowerShell exits without running the script) that waits for its PID
 to exit, then removes what was left (`removeLater` in `server/install_layout.go`). The

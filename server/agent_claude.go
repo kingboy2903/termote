@@ -25,7 +25,8 @@ import (
 //	{"type":"assistant","message":{"content":[text|thinking|tool_use...]}}
 //
 // plus bookkeeping rows (mode, permission-mode, ai-title, attachment,
-// file-history-*, ...) that are skipped. Rows marked isSidechain are a
+// file-history-*, ...) that are skipped, except the attachment a message the
+// user sent mid-turn is written as (claudeQueuedPrompt). Rows marked isSidechain are a
 // subagent's own conversation and isMeta rows are injected for the model, so
 // neither is shown. The filtering follows collie (MIT), which reads the same
 // files: github.com/AltanS/collie bridge/journal/claude.ts.
@@ -149,14 +150,41 @@ type claudeRow struct {
 	IsCompactSummary bool   `json:"isCompactSummary"`
 	// ToolUseResult: Claude Code's structured record of the row's tool
 	// result; read only for an Artifact publish (claudeArtifactRef)
-	ToolUseResult json.RawMessage `json:"toolUseResult"`
-	Message       *struct {
-		Content any `json:"content"`
-		// Model and Usage are on assistant rows; every row of one
-		// message repeats the same usage.
-		Model string       `json:"model"`
-		Usage *claudeUsage `json:"usage"`
-	} `json:"message"`
+	ToolUseResult json.RawMessage   `json:"toolUseResult"`
+	Message       *claudeMessage    `json:"message"`
+	Attachment    *claudeAttachment `json:"attachment"`
+}
+
+type claudeMessage struct {
+	Content any `json:"content"`
+	// Model and Usage are on assistant rows; every row of one
+	// message repeats the same usage.
+	Model string       `json:"model"`
+	Usage *claudeUsage `json:"usage"`
+}
+
+// claudeAttachment is the part of an attachment row read: a message the
+// user sent while Claude Code worked, absorbed into the running turn, is
+// written only as one of these (type queued_command), never as a user row.
+type claudeAttachment struct {
+	Type        string `json:"type"`
+	Prompt      any    `json:"prompt"`
+	CommandMode string `json:"commandMode"`
+	Origin      *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// claudeQueuedPrompt reports an attachment that is a prompt the user typed
+// into the queue (origin human, mode prompt), and its content. A queued
+// task notification or a subagent's hand-back (origin peer) is plumbing,
+// left out as every other attachment is.
+func claudeQueuedPrompt(rowType string, a *claudeAttachment) (any, bool) {
+	if rowType != "attachment" || a == nil || a.Type != "queued_command" ||
+		a.CommandMode != "prompt" || a.Origin == nil || a.Origin.Kind != "human" || a.Prompt == nil {
+		return nil, false
+	}
+	return a.Prompt, true
 }
 
 // claudeUsage is the token counts of an assistant row's request.
@@ -184,6 +212,12 @@ func claudeInputSensitive(in map[string]any) bool {
 // its place. A tool result is returned as its own orphan part;
 // foldToolResults attaches it to its call.
 func (claudeJournal) Parse(r io.Reader, start int64) ([]TranscriptEntry, int64) {
+	return parseClaudeLines(r, start, false)
+}
+
+// parseClaudeLines is claudeJournal.Parse; sidechain keeps the rows of a
+// subagent's conversation, which the session's transcript leaves out.
+func parseClaudeLines(r io.Reader, start int64, sidechain bool) ([]TranscriptEntry, int64) {
 	br := lineReaders.Get().(*bufio.Reader)
 	br.Reset(r)
 	defer func() {
@@ -208,7 +242,7 @@ func (claudeJournal) Parse(r io.Reader, start int64) ([]TranscriptEntry, int64) 
 			}
 			off = lineStart + n
 			if !clip.overflow {
-				if e, ok := parseClaudeRow(clip.out, lineStart); ok {
+				if e, ok := parseClaudeRowAs(clip.out, lineStart, sidechain); ok {
 					entries = addClaudeEntry(entries, e)
 				}
 				continue
@@ -225,10 +259,11 @@ func (claudeJournal) Parse(r io.Reader, start int64) ([]TranscriptEntry, int64) 
 		lineStart := off
 		off += int64(len(line))
 		// Most rows are bookkeeping; skip those without decoding them.
-		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) {
+		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) &&
+			!bytes.Contains(line, []byte(`"queued_command"`)) {
 			continue
 		}
-		if e, ok := parseClaudeRow(line, lineStart); ok {
+		if e, ok := parseClaudeRowAs(line, lineStart, sidechain); ok {
 			entries = addClaudeEntry(entries, e)
 		}
 	}
@@ -293,11 +328,24 @@ func (c *longLineClipper) write(p []byte) {
 }
 
 func parseClaudeRow(line []byte, off int64) (TranscriptEntry, bool) {
+	return parseClaudeRowAs(line, off, false)
+}
+
+// parseClaudeRowAs is parseClaudeRow; sidechain keeps a row of a subagent's
+// conversation (isSidechain), which every row of a subagent's own file is.
+func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, bool) {
 	var row claudeRow
-	if json.Unmarshal(line, &row) != nil || row.Message == nil {
+	if json.Unmarshal(line, &row) != nil {
 		return TranscriptEntry{}, false
 	}
-	if (row.Type != "user" && row.Type != "assistant") || row.IsSidechain {
+	if prompt, ok := claudeQueuedPrompt(row.Type, row.Attachment); ok {
+		// What the terminal shows as the user's message mid-turn
+		row.Type, row.Message = "user", &claudeMessage{Content: prompt}
+	}
+	if row.Message == nil {
+		return TranscriptEntry{}, false
+	}
+	if (row.Type != "user" && row.Type != "assistant") || (row.IsSidechain && !sidechain) {
 		return TranscriptEntry{}, false
 	}
 	if row.IsMeta {
@@ -361,7 +409,7 @@ func parseClaudeRow(line []byte, off int64) (TranscriptEntry, bool) {
 				}
 				in, _ := b["input"].(map[string]any)
 				e.Parts = append(e.Parts, TranscriptPart{
-					Kind: "tool", Tool: name, ToolID: jsonStr(b["id"]), Input: summarizeToolInput(in),
+					Kind: "tool", Tool: name, ToolID: jsonStr(b["id"]), Input: claudeToolInput(name, in),
 					Detail: claudeToolDetail(name, in),
 				})
 			case "tool_result":
@@ -681,6 +729,17 @@ func toolResultText(content any) string {
 	return ""
 }
 
+// claudeToolInput is a Claude Code call's input in one line: for its Skill
+// tool the skill that ran (its args, sorted first, say only what for).
+func claudeToolInput(name string, in map[string]any) string {
+	if name == "Skill" {
+		if s := strings.TrimSpace(jsonStr(in["skill"])); s != "" {
+			return oneLine(s)
+		}
+	}
+	return summarizeToolInput(in)
+}
+
 // summarizeToolInput turns a tool call's input into one line: the argument
 // that names what the call acts on, else its first string value.
 func summarizeToolInput(in map[string]any) string {
@@ -720,13 +779,19 @@ func summarizeToolInput(in map[string]any) string {
 }
 
 // claudeToolDetail reads what a tool call's card shows: the description the
-// model gave it, a Bash command whole, and the text of Edit, MultiEdit and
-// Write. Edits of a file the Files view would not show without reveal are
-// left out, as its diff is.
+// model gave it (a Skill's args), a Bash command whole, and the text of Edit,
+// MultiEdit and Write. Edits of a file the Files view would not show without
+// reveal are left out, as its diff is.
 func claudeToolDetail(tool string, in map[string]any) *ToolDetail {
 	d := &ToolDetail{}
 	if s := jsonStr(in["description"]); strings.TrimSpace(s) != "" {
 		d.Description = oneLine(s)
+	}
+	// A skill's args say what it was asked to do, as a description would
+	if tool == "Skill" {
+		if s := jsonStr(in["args"]); strings.TrimSpace(s) != "" {
+			d.Description = oneLine(s)
+		}
 	}
 	if tool == "Bash" {
 		if s := strings.TrimSpace(jsonStr(in["command"])); s != "" {
@@ -845,12 +910,15 @@ func (f claudeSessionFile) procStart() string {
 }
 
 // claudeStatus maps a session file status to the badge statuses: busy while
-// a turn runs, waiting while a dialog is open, idle otherwise.
+// a turn runs, waiting while a dialog is open, idle otherwise. shell: the
+// turn is done and background shells it started still run (Claude Code
+// 2.1.330; before, the file said idle then): it takes a message as when
+// idle, and its screen's line names what still runs.
 func claudeStatus(s string) string {
 	switch s {
 	case "busy":
 		return "working"
-	case "idle":
+	case "idle", "shell":
 		return "idle"
 	case "waiting": // a dialog is open (measured on 2.1.286)
 		return "blocked"

@@ -52,6 +52,18 @@ type serveConfig struct {
 	// HcEnv is the core's session (HC_SESSION, HC_SOCKET): saved by start,
 	// else (no saved config) the environment's.
 	HcEnv hcEnv
+	// ClaudeConfigDir and CodexHome are the default directories plan limits
+	// read: saved by start, else (no saved config) the environment's; ""
+	// is ~/.claude, ~/.codex.
+	ClaudeConfigDir string
+	CodexHome       string
+	// PlanLimitsDir holds the plan limits' consent and the status line's
+	// manifest (<stateDir>/plan-limits); empty: the consent cannot be
+	// given. StatuslineExe and StatuslineInstall are the stable executable
+	// and the install kind the status line wrapper runs (installKind).
+	PlanLimitsDir     string
+	StatuslineExe     string
+	StatuslineInstall string
 	// AllowLocalAddr also accepts the address a request arrived on as its
 	// Host (LAN access; see hostAllowlist).
 	AllowLocalAddr bool
@@ -108,6 +120,12 @@ type serveConfig struct {
 	// TasksDir holds the tasks the user defined, shared by every device;
 	// empty disables them.
 	TasksDir string
+	// JobsDir holds the job ledger of termote agents (job_store.go); empty
+	// disables it.
+	JobsDir string
+	// WorktreeSetupDir holds each repository's worktree setup and the logs
+	// of its runs (worktree_setup_store.go); empty disables it.
+	WorktreeSetupDir string
 	// InstanceDir keeps the server's instance id (the snapshot's
 	// instanceId); empty gives one that lasts until the server stops.
 	InstanceDir string
@@ -149,6 +167,8 @@ func newServeConfigFromEnv() serveConfig {
 		HerdrAllowNoAuth: os.Getenv("TERMOTE_HERDR_ALLOW_NO_AUTH") == "true",
 		HcAllowNoAuth:    os.Getenv("TERMOTE_HC_ALLOW_NO_AUTH") == "true",
 		HcEnv:            hcEnv{Session: os.Getenv("HC_SESSION"), Socket: os.Getenv("HC_SOCKET")},
+		ClaudeConfigDir:  absEnv("CLAUDE_CONFIG_DIR"),
+		CodexHome:        absEnv("CODEX_HOME"),
 		Places:           parsePlacesEnv(os.Getenv("TERMOTE_PLACES")),
 		// Set by container up only with the port published on loopback:
 		// what reaches the container then comes from the host, so the
@@ -610,6 +630,8 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	}
 	agent.templates = templates != nil
 	registerTemplateRoutes(mux, templates, allowed)
+	agent.planLimits = newServePlanLimits(cfg)
+	agent.registerPlanLimitsRoutes(mux)
 	agent.settings = newSettingsProposals()
 	registerSettingsProposalRoutes(mux, agent.settings, allowed)
 	var userTasks *taskStore
@@ -621,12 +643,25 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	}
 	agent.userTasks = userTasks != nil
 	registerUserTaskRoutes(mux, userTasks, allowed)
+	if cfg.JobsDir != "" {
+		jobs, err := newJobStore(cfg.JobsDir)
+		if err != nil {
+			log.Printf("job ledger disabled: %v", err)
+		} else {
+			agent.jobs = jobs
+		}
+	}
 	agent.system = newSystemSampler(systemScope(), collectSystem)
 	registerSystemRoute(mux, agent.system, allowed)
 	registerStreamRoutes(mux, m, tokenStore, allowed, hub, agent.activity)
 	if z, ok := m.(*zellijMux); ok {
 		// A Zellij group's ids change with its session's name.
-		z.onRename = agent.activity.renameGroup
+		z.onRename = func(from, to string) {
+			agent.activity.renameGroup(from, to)
+			if agent.jobs != nil {
+				agent.jobs.renameGroup(from, to)
+			}
+		}
 	}
 	// The upload store and the trash are never read through the Files view
 	// either: with a pane in the home dir, a deleted .env would otherwise
@@ -650,6 +685,9 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 		}
 	}
 	agent.registerCommandsRoute(mux, files, allowed)
+	if agent.jobs != nil && files != nil && !runningInContainer() {
+		agent.ci = newCIPoller(agent, files, cfg.JobsDir)
+	}
 	registerTaskRoutes(mux, files, userTasks, agent.input)
 	agent.tasks = runsTasks(m)
 	var recent *recentGroupStore
@@ -673,7 +711,16 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	if hc, ok := m.(*hcMux); ok {
 		hc.nester = nester
 	}
-	registerWorktreeRoutes(mux, m, worktreeMuxFor(m, files, nester), files.git, allowed)
+	agent.wm = worktreeMuxFor(m, files, nester)
+	agent.worktreeSlot = newWorktreeSlot()
+	agent.setup = newServeWorktreeSetup(cfg.WorktreeSetupDir, m)
+	agent.setupProposals = newWorktreeSetupProposals()
+	if agent.setup != nil && agent.jobs != nil {
+		agent.setup.runs.setOnChange(agent.setupRunChanged)
+	}
+	registerWorktreeRoutes(mux, m, agent.wm, files.git, allowed, agent.worktreeSlot, agent.setup)
+	registerWorktreeSetupRoutes(mux, &worktreeSetupAPI{m: m, wm: agent.wm, git: files.git, allowed: allowed,
+		slot: agent.worktreeSlot, setup: agent.setup, proposals: agent.setupProposals})
 	// Streams forwarded to machines have a hub of their own (they never push
 	// this server's out), closed with the main one and asking the same
 	// device and session stores.
@@ -832,11 +879,26 @@ func runServer(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) err
 	// Here, not in buildServer: a handler built for a test sends nothing
 	// and reads no host stats in the background.
 	defer agent.machines.stop()
+	// No setup or teardown command outlives the server.
+	if agent.setup != nil {
+		defer agent.setup.runs.stopAll()
+	}
 	if agent.machinePoll != nil {
 		go agent.machinePoll.run(ctx)
 	}
 	if w := startPushWatcher(ctx, m, push, agent.activity, agent.machinePoll); w != nil {
 		agent.settings.setNotify(w.notifySettings)
+		agent.setupProposals.setNotify(w.notifyWorktreeSetup)
+		if agent.jobs != nil {
+			agent.jobs.setOnReview(w.notifyJobReview)
+		}
+		if agent.ci != nil {
+			agent.ci.onFailed, agent.ci.onMerged = w.notifyJobCIFailed, w.notifyJobMerged
+		}
+	}
+	// After the push hooks: a read that finds something new pushes it.
+	if agent.ci != nil {
+		go agent.ci.run(ctx)
 	}
 	stopSystem := startSystemSampler(ctx, agent.system)
 	defer stopSystem()

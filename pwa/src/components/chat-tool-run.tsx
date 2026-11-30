@@ -1,16 +1,26 @@
 import { ChevronRight } from 'lucide-react'
-import type { ReactElement } from 'react'
-import { EDIT_TOOLS } from '../hooks/use-agent-transcript'
+import type { ReactElement, SyntheticEvent } from 'react'
 import type { TranscriptEntry, TranscriptPart } from '../hooks/use-mux-api'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
-import { ChatMessage, chatSide, Step, Time } from './chat-message'
+import { formatElapsed } from './chat-activity-row'
+import { ChatMessage, chatSide, REVEAL, Step, Time } from './chat-message'
+import { useServerSeconds } from './chat-subagents'
+import {
+  isSkillCall,
+  STEP_ROW,
+  type StepKind,
+  stepKind,
+} from './chat-tool-card'
 
-// The agent's steps one after another (tool calls, thinking) fold into one
-// line saying what they were, so a turn of twenty commands does not push its
-// answer off screen. A tap opens them. A run still going at the end of the
-// list stays open on its newest steps, and stays so once done: folding it
-// then would pull the card out from under the eye.
+// The agent's steps one after another (tool calls, thinking), one call
+// alone too, fold into one line saying what they were, so a turn of twenty
+// commands does not push its answer off screen. A tap opens them, each step a line of its own that a
+// tap opens in turn. A run still going at the end of the list stays open on
+// its newest steps. Once the agent is done it folds, but only while the
+// reader follows the bottom: read above, folding would pull the lines out
+// from under the eye, so it waits until the reader is back. A run the reader
+// pressed or focused inside stays open.
 //
 // A run is drawn as rows of the list beside its entries, never around them:
 // an entry keeps its element (and what the reader opened in it) when the
@@ -18,9 +28,6 @@ import { ChatMessage, chatSide, Step, Time } from './chat-message'
 // hold the reading position by. What the reader chose for a run is kept by
 // the list per entry, so it holds when the run grows at either end.
 
-// Steps a run needs before it folds: two read as two things that happened,
-// and folding them buys a line and costs a tap.
-export const MIN_RUN = 3
 // Entries an open live run shows; the rest wait behind one tap.
 export const LIVE_TAIL = 6
 
@@ -29,17 +36,15 @@ export type ChatItem =
   // Entries [start, end) of the list
   | { kind: 'run'; start: number; end: number }
 
-// An entry holding only steps: a tool call or thinking, on the agent's side
+// An entry holding only steps: a tool call or thinking, on the agent's side.
+// A skill run is not one: it stays shown between runs.
 function isSteps(entry: TranscriptEntry) {
   return (
     chatSide(entry) === 'agent' &&
     entry.parts.length > 0 &&
-    entry.parts.every((p) => p.kind === 'tool' || p.kind === 'thinking')
+    entry.parts.every((p) => p.kind === 'tool' || p.kind === 'thinking') &&
+    !entry.parts.some(isSkillCall)
   )
-}
-
-function stepCount(entries: TranscriptEntry[]) {
-  return entries.reduce((n, e) => n + e.parts.length, 0)
 }
 
 function toolsOf(entries: TranscriptEntry[]) {
@@ -52,7 +57,8 @@ export function chatItems(entries: TranscriptEntry[]): ChatItem[] {
   let start = 0
   const flush = (end: number) => {
     const run = entries.slice(start, end)
-    if (stepCount(run) >= MIN_RUN && toolsOf(run).length > 0) {
+    // One call is a run too: folded, it is a line like any other run
+    if (toolsOf(run).length > 0) {
       out.push({ kind: 'run', start, end })
     } else {
       for (let i = start; i < end; i++) out.push({ kind: 'entry', index: i })
@@ -66,17 +72,6 @@ export function chatItems(entries: TranscriptEntry[]): ChatItem[] {
   })
   flush(entries.length)
   return out
-}
-
-type StepKind = 'command' | 'edit' | 'read' | 'search' | 'other'
-
-function stepKind(p: TranscriptPart): StepKind {
-  const tool = p.tool ?? ''
-  if (p.detail?.command || tool === 'Bash') return 'command'
-  if (EDIT_TOOLS.has(tool)) return 'edit'
-  if (tool === 'Read' || tool === 'ViewImage') return 'read'
-  if (/grep|glob|search|fetch/i.test(tool)) return 'search'
-  return 'other'
 }
 
 const NOUNS: [StepKind, MessageKey][] = [
@@ -97,14 +92,12 @@ export function runSummary(tools: TranscriptPart[], t: Translate<MessageKey>) {
     .join(', ')
 }
 
-// The newest step in a few words: what the model said it does, else the
-// command or the tool and what it acted on
-export function stepLine(p: TranscriptPart, t: Translate<MessageKey>) {
-  if (p.detail?.description) return p.detail.description
-  if (p.detail?.command) return `$ ${p.detail.command.split('\n')[0]}`
-  return [p.orphan ? t('chat.tool.result') : p.tool, p.input]
-    .filter(Boolean)
-    .join(' ')
+// Seconds from start to end, both entry times; undefined when either is
+// missing or they do not make a span
+export function runSeconds(start?: string, end?: string) {
+  if (!start || !end) return undefined
+  const ms = Date.parse(end) - Date.parse(start)
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms / 1000) : undefined
 }
 
 // A call without its result yet
@@ -126,34 +119,129 @@ function runDot(tools: TranscriptPart[]) {
 
 type Layout = { showTime: boolean; joinsNext: boolean }
 
-export type RunMode = 'open' | 'closed'
+// kept: the reader pressed or focused inside the run, which then never
+// folds by itself
+export type RunMode = 'open' | 'closed' | 'kept'
 
 // What the list keeps for its runs, by entry id: the reader's choice, the
 // runs that were live on screen, and where a live run's tail starts. follow:
 // the list is at its bottom; read above it, the tail stays where it was,
-// or each new step would move the lines being read.
+// or each new step would move the lines being read. clockOffset: the
+// server's clock less this device's (ms), for the time a live run counts.
 export interface RunState {
   modes: Record<string, RunMode>
   held: Set<string>
   tails: Map<string, string>
   follow: boolean
+  clockOffset?: number
   setMode: (ids: string[], mode: RunMode) => void
+  // The reader pressed or focused inside the entry id of a run
+  keep: (id: string) => void
 }
 
-const HEADER =
-  'flex w-full min-w-0 items-center gap-1.5 text-left text-[12px] text-fg-muted hover:text-fg pointer-coarse:min-h-touch'
+// The modes with the run of entry id kept, unless the reader chose already
+export function keepRun(modes: Record<string, RunMode>, id: string) {
+  return modes[id] ? modes : { ...modes, [id]: 'kept' as const }
+}
 
-// The rows of a run: its header, then the entries it shows. live: the
-// agent is in this run now. runKey: the id of the run's first entry in the
-// whole list, which holds while the list's window cuts the run's top.
+// The run an event inside the list happened in, kept open: for the list's
+// focus and click capture. A click, not a pointer down: a finger that
+// scrolls the list starts with one too, and reading is no choice to keep.
+export function keepRunAt(e: SyntheticEvent, runs: RunState) {
+  const at = (e.target as Element).closest?.('[data-run-entry]')
+  const id = at?.getAttribute('data-run-entry')
+  if (id) runs.keep(id)
+}
+
+// Where a run sits in its conversation. key: the id of the run's first
+// entry in the whole list, which holds while the list's window cuts the
+// run's top. ids: the ids of the whole run, the window's cut included.
+// start: the time of that entry; end: the time of the agent's entry after
+// the run, when there is one. settled: the agent says the turn is done.
+// waiting: the agent waits on the reader.
+export interface RunAt {
+  key?: string
+  ids?: string[]
+  start?: string
+  end?: string
+  settled?: boolean
+  waiting?: boolean
+}
+
+// The line over a run: "Working… · 15s · 3 commands · 1 failed" while it
+// runs, a second at a time, "Needs you · …" while the agent waits on the
+// reader (no time: the wait is not work), then "Worked for 15s · …". The count of failed
+// steps is a span of its own the summary's cut never reaches. The button
+// is named by the whole line, so a screen reader says the parts as words.
+function RunHeader({
+  open,
+  live,
+  waiting,
+  start,
+  end,
+  clockOffset,
+  label,
+  failed,
+  onClick,
+  t,
+}: {
+  open: boolean
+  live: boolean
+  waiting: boolean
+  start?: string
+  end?: string
+  clockOffset: number
+  label: string
+  failed: number
+  onClick: () => void
+  t: Translate<MessageKey>
+}) {
+  const ticking = live && !waiting
+  const now = useServerSeconds(ticking, clockOffset)
+  const seconds = ticking
+    ? runSeconds(start, new Date(now).toISOString())
+    : runSeconds(start, end)
+  const title = waiting
+    ? t('chat.run.needsYou')
+    : live
+      ? t('chat.run.working')
+      : seconds === undefined
+        ? t('chat.run.worked')
+        : t('chat.run.workedFor', { duration: formatElapsed(seconds) })
+  const elapsed = ticking && seconds !== undefined && formatElapsed(seconds)
+  const failures = failed > 0 && t('chat.run.failed', { count: failed })
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={[title, elapsed, label, failures].filter(Boolean).join(' · ')}
+      onClick={onClick}
+      className={STEP_ROW}
+    >
+      <ChevronRight
+        size={14}
+        aria-hidden="true"
+        className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+      />
+      <span className="shrink-0 font-medium">{title}</span>
+      {elapsed && <span className="shrink-0 tabular-nums">· {elapsed}</span>}
+      <span className="min-w-0 truncate tabular-nums">· {label}</span>
+      {failures && <span className="shrink-0 text-danger">· {failures}</span>}
+    </button>
+  )
+}
+
+// The rows of a run: its header, then the entries it shows, each step a
+// line. live: the agent is in this run now.
 export function toolRunRows(
   entries: TranscriptEntry[],
   layout: Layout[],
   live: boolean,
   state: RunState,
   t: Translate<MessageKey>,
-  runKey = entries[0].id,
+  at: RunAt = {},
 ): ReactElement[] {
+  const runKey = at.key ?? entries[0].id
   const tools = toolsOf(entries)
   // Cut by the list's window down to thinking only: no run left to say
   if (!tools.length) {
@@ -169,98 +257,85 @@ export function toolRunRows(
   const ids = entries.map((e) => e.id)
   if (live) for (const id of ids) state.held.add(id)
   const chosen = ids.map((id) => state.modes[id]).find(Boolean)
+  // The turn done, and the reader at the bottom: the run folds, and stays
+  // so (the part the window cuts too, or it would open again shown)
+  if (
+    !live &&
+    at.settled &&
+    !chosen &&
+    state.follow &&
+    ids.some((id) => state.held.has(id))
+  ) {
+    for (const id of at.ids ?? ids) state.held.delete(id)
+    state.tails.delete(runKey)
+  }
+  const failed = tools.filter((p) => p.isError).length
   const summary = runSummary(tools, t)
   const dot = runDot(tools)
   const setMode = (mode: RunMode) => state.setMode(ids, mode)
-  const tail = !chosen && ids.some((id) => state.held.has(id))
-  if (chosen === 'open' || tail) {
-    let start = 0
-    if (tail) {
-      const kept = state.tails.get(runKey)
-      // Read above the bottom, the tail starts where it did; once the window
-      // has moved past that entry, at the top of what is left
-      start =
-        state.follow || kept === undefined
-          ? Math.max(0, entries.length - LIVE_TAIL)
-          : Math.max(0, ids.indexOf(kept))
-      state.tails.set(runKey, ids[start])
-    }
-    const earlier = toolsOf(entries.slice(0, start)).length
-    const label =
-      start === 0
-        ? summary
-        : earlier
-          ? t('chat.run.earlier', { count: earlier, summary })
-          : t('chat.run.earlierSteps', { summary })
-    return [
-      <div
-        key={`run:${runKey}`}
-        data-run
-        data-role="assistant"
-        className="flex flex-col gap-3"
-      >
-        {layout[start].showTime && <Time ts={entries[start].ts} />}
-        <Step dot={dot} line>
-          <button
-            type="button"
-            aria-expanded={start === 0}
-            onClick={() => setMode(start === 0 ? 'closed' : 'open')}
-            className={HEADER}
-          >
-            <ChevronRight
-              size={14}
-              aria-hidden="true"
-              className={`shrink-0 transition-transform ${start === 0 ? 'rotate-90' : ''}`}
-            />
-            <span className="min-w-0 truncate tabular-nums">{label}</span>
-          </button>
-        </Step>
-      </div>,
-      ...entries
-        .slice(start)
-        .map((e, i) => (
-          <ChatMessage
-            key={e.id}
-            entry={e}
-            showTime={i > 0 && layout[start + i].showTime}
-            joinsNext={layout[start + i].joinsNext}
-          />
-        )),
-    ]
+  const tail =
+    (!chosen || chosen === 'kept') && ids.some((id) => state.held.has(id))
+  const open = chosen === 'open' || tail
+  let start = 0
+  if (tail) {
+    const kept = state.tails.get(runKey)
+    // Read above the bottom, the tail starts where it did; once the window
+    // has moved past that entry, at the top of what is left
+    start =
+      state.follow || kept === undefined
+        ? Math.max(0, entries.length - LIVE_TAIL)
+        : Math.max(0, ids.indexOf(kept))
+    state.tails.set(runKey, ids[start])
   }
-  const failed = tools.filter((p) => p.isError).length
-  const last = tools[tools.length - 1]
-  return [
+  const earlier = toolsOf(entries.slice(0, start)).length
+  const label =
+    start === 0
+      ? summary
+      : earlier
+        ? t('chat.run.earlier', { count: earlier, summary })
+        : t('chat.run.earlierSteps', { summary })
+  const header = (
     <div
       key={`run:${runKey}`}
       data-run
       data-role="assistant"
-      className="flex flex-col gap-3"
+      // Open, its lines follow it flush: one place on the timeline
+      className={`group/msg flex flex-col gap-3 ${open ? 'mb-0' : ''}`}
     >
-      {layout[0].showTime && <Time ts={entries[0].ts} />}
-      <Step dot={dot} line={layout[layout.length - 1].joinsNext}>
-        <button
-          type="button"
-          aria-expanded={false}
-          onClick={() => setMode('open')}
-          className="flex w-full min-w-0 flex-col gap-0.5 rounded-control border border-border bg-surface px-2 py-1.5 text-left text-[12px] text-fg-muted hover:text-fg pointer-coarse:min-h-touch"
-        >
-          <span className="flex min-w-0 items-center gap-1.5 font-medium">
-            <ChevronRight size={14} aria-hidden="true" className="shrink-0" />
-            <span className="min-w-0 truncate tabular-nums">{summary}</span>
-            {failed > 0 && (
-              <span className="shrink-0 text-danger">
-                {t('chat.run.failed', { count: failed })}
-              </span>
-            )}
-          </span>
-          <span
-            className={`min-w-0 truncate pl-5 ${last.detail?.description ? '' : 'font-mono text-[11px]'}`}
-          >
-            {stepLine(last, t)}
-          </span>
-        </button>
+      {layout[start].showTime && (
+        <Time ts={entries[start].ts} className={`self-end ${REVEAL}`} />
+      )}
+      <Step dot={dot} row line={open || layout[layout.length - 1].joinsNext}>
+        <RunHeader
+          open={open}
+          live={live}
+          waiting={live && !!at.waiting}
+          start={at.start ?? entries[0].ts}
+          end={at.end}
+          clockOffset={state.clockOffset ?? 0}
+          label={label}
+          failed={failed}
+          // A tail shown is open: the tap folds it, the next opens it whole
+          onClick={() => setMode(open ? 'closed' : 'open')}
+          t={t}
+        />
       </Step>
-    </div>,
+    </div>
+  )
+  if (!open) return [header]
+  return [
+    header,
+    ...entries
+      .slice(start)
+      .map((e, i, shown) => (
+        <ChatMessage
+          key={e.id}
+          entry={e}
+          steps
+          className={i < shown.length - 1 ? 'mb-0' : undefined}
+          showTime={i > 0 && layout[start + i].showTime}
+          joinsNext={layout[start + i].joinsNext}
+        />
+      )),
   ]
 }

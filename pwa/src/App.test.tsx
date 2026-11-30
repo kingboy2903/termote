@@ -23,7 +23,10 @@ import App from './App'
 import { APP_VIEWS, type AppView, type ViewProps } from './app-views'
 import { KeyboardToolbar } from './components/keyboard-toolbar'
 import type { QuickActionHandlers } from './components/quick-actions-menu'
-import { PanelMaximizeButton } from './components/side-panel'
+import {
+  PanelFullWindowButton,
+  PanelMaximizeButton,
+} from './components/side-panel'
 import { TerminalView } from './components/terminal-view'
 import { useHistoryClose } from './hooks/use-history-close'
 import { type MuxSnapshot, RequestError } from './hooks/use-mux-api'
@@ -85,6 +88,22 @@ const mockFetchSettingsProposal = vi.fn(
   async (): Promise<import('./hooks/use-mux-api').SettingsProposal | null> =>
     null,
 )
+const mockGetSetupProposal = vi.fn(
+  async (): Promise<
+    import('./hooks/use-mux-api').WorktreeSetupProposal | null
+  > => null,
+)
+const mockApplySetupProposal = vi.fn(async (_id: string) => null)
+const mockDismissSetupProposal = vi.fn(async (_id: string) => {})
+// The runs a new worktree's setup follows, ended by the tests
+const setupFollows = vi.hoisted(
+  () =>
+    [] as Array<{
+      runId: string
+      name: string
+      end: (run: import('./hooks/use-mux-api').SetupRunRef) => void
+    }>,
+)
 const mockRunTermoteUpdate = vi.fn(
   async (
     _paneId: string,
@@ -100,6 +119,9 @@ vi.mock('./hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('./hooks/use-mux-api')>()),
   runTermoteUpdate: (paneId: string) => mockRunTermoteUpdate(paneId),
   fetchSettingsProposal: () => mockFetchSettingsProposal(),
+  getWorktreeSetupProposal: () => mockGetSetupProposal(),
+  applyWorktreeSetupProposal: (id: string) => mockApplySetupProposal(id),
+  dismissWorktreeSetupProposal: (id: string) => mockDismissSetupProposal(id),
   selectTab: (id: string) => mockSelectTab(id),
   fetchOverview: () => mockFetchOverview(),
   logout: () => mockLogout(),
@@ -107,6 +129,15 @@ vi.mock('./hooks/use-mux-api', async (orig) => ({
     viewOnlyListener = listener
     return () => {}
   },
+}))
+vi.mock('./hooks/use-worktree-setup', async (orig) => ({
+  ...(await orig<typeof import('./hooks/use-worktree-setup')>()),
+  useSetupRunFollower:
+    (
+      onEnd: (r: import('./hooks/use-mux-api').SetupRunRef, n: string) => void,
+    ) =>
+    (runId: string, name: string) =>
+      setupFollows.push({ runId, name, end: (r) => onEnd(r, name) }),
 }))
 // Real, but spied: what the App asks of Web Push
 vi.mock('./hooks/use-push-subscription', async (orig) => {
@@ -272,6 +303,7 @@ const mockUseSettings = vi.fn(() => ({
     toolbarDefaultExpanded: false,
     disableContextMenu: true,
     showSessionTabs: false,
+    showKeyToolbar: true,
     pollInterval: 5,
   },
   updateSetting: vi.fn(),
@@ -283,8 +315,12 @@ vi.mock('./hooks/use-settings', async (orig) => ({
     (mockUseSettings as (...a: any[]) => unknown)(...args),
 }))
 
+const sidebarCollapsed = vi.hoisted(() => ({ value: false }))
 vi.mock('./hooks/use-sidebar-collapsed', () => ({
-  useSidebarCollapsed: () => ({ isCollapsed: false, toggle: vi.fn() }),
+  useSidebarCollapsed: () => ({
+    isCollapsed: sidebarCollapsed.value,
+    toggle: vi.fn(),
+  }),
 }))
 
 // ─── Mock utils ───────────────────────────────────────────────────────────────
@@ -402,6 +438,7 @@ let layoutShown = false
 let stackProps: { onLayoutSignal?: () => void } = {}
 beforeEach(() => {
   layoutShown = false
+  sidebarCollapsed.value = false
   mockFinePointer.mockReturnValue(false)
 })
 vi.mock('./components/terminal-stack', async (importOriginal) => {
@@ -491,7 +528,19 @@ function QuickActionsMock({ onSendKey, onSendText }: QuickActionHandlers) {
 
 vi.mock('./components/keyboard-toolbar', () => ({
   KeyboardToolbar: vi.fn((props: Record<string, unknown>) => (
-    <div data-testid="keyboard-toolbar">
+    <div data-testid="keyboard-toolbar" data-ime={String(!!props.imeMode)}>
+      <button
+        onClick={() =>
+          (props.onImeModeChange as (on: boolean) => void)?.(false)
+        }
+      >
+        CloseIme
+      </button>
+      <button
+        onClick={() => (props.onImeModeChange as (on: boolean) => void)?.(true)}
+      >
+        OpenIme
+      </button>
       <button onClick={() => (props.onKey as (k: string) => void)?.('Tab')}>
         KeyTab
       </button>
@@ -573,6 +622,7 @@ vi.mock('./components/session-sidebar', () => ({
     reorder,
     onOpenOverview,
     layout,
+    hidden,
     onSelectGroup,
     onOpenAgent,
     sessions,
@@ -580,7 +630,18 @@ vi.mock('./components/session-sidebar', () => ({
     width,
     onWidthChange,
     onResizingChange,
+    groups,
+    hideActions,
   }: {
+    groups?: { id: string; name: string }[]
+    hideActions?: {
+      hiddenIds: ReadonlySet<string>
+      revealed: boolean
+      onHide: (group: object) => void
+      onUnhide: (group: object) => void
+      onReveal: () => void
+      onRehide: () => void
+    }
     machines?: import('react').ReactNode
     width?: unknown
     onWidthChange?: (width: number) => void
@@ -614,14 +675,40 @@ vi.mock('./components/session-sidebar', () => ({
     isOpen?: boolean
     onFilterChange?: (filter: string) => void
     onRemove?: (id: string) => void
+    hidden?: boolean
   }) => (
     <div
       data-testid="session-sidebar"
+      hidden={hidden}
       data-open={String(!!isOpen)}
       data-layout={layout}
       data-width={width === undefined ? undefined : String(width)}
     >
       {machines}
+      {hideActions && (
+        <span
+          data-testid="sb-hidden"
+          data-ids={[...hideActions.hiddenIds].join(',')}
+          data-revealed={String(hideActions.revealed)}
+        >
+          <button
+            onClick={() =>
+              hideActions.onHide(groups!.find((g) => g.id === 'main')!)
+            }
+          >
+            SBHideMain
+          </button>
+          <button
+            onClick={() =>
+              hideActions.onUnhide(groups!.find((g) => g.id === 'main')!)
+            }
+          >
+            SBUnhideMain
+          </button>
+          <button onClick={hideActions.onReveal}>SBReveal</button>
+          <button onClick={hideActions.onRehide}>SBRehide</button>
+        </span>
+      )}
       {onResizingChange && (
         <>
           <button onClick={() => onResizingChange(true)}>SBDragStart</button>
@@ -1053,6 +1140,18 @@ vi.mock('./components/worktree-dialog', async (importOriginal) => ({
       >
         RemoveYes
       </button>
+      <button
+        onClick={() =>
+          onConfirm({
+            force: false,
+            path: '/wt/feat-x',
+            branch: 'feat/x',
+            teardownMs: 120_000,
+          } as { force: boolean; path: string; branch: string })
+        }
+      >
+        RemoveTeardown
+      </button>
     </div>
   ),
 }))
@@ -1146,6 +1245,7 @@ describe('App', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -1192,6 +1292,92 @@ describe('App', () => {
     })
   })
 
+  describe('page title', () => {
+    const withTitle = (pageTitle: boolean) => {
+      const base = mockUseSettings()
+      mockUseSettings.mockReturnValue({
+        ...base,
+        settings: { ...base.settings, pageTitle } as typeof base.settings,
+      })
+    }
+    const settingsImpl = mockUseSettings.getMockImplementation()
+    const sessionsImpl = mockUseLocalSessions.getMockImplementation()
+    afterEach(() => {
+      if (settingsImpl) mockUseSettings.mockImplementation(settingsImpl)
+      if (sessionsImpl) mockUseLocalSessions.mockImplementation(sessionsImpl)
+      document.title = ''
+    })
+
+    it('names the open tab in the main window', async () => {
+      withTitle(true)
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('Shell · Termote'))
+    })
+
+    it('starts with a mark while an agent waits on you', async () => {
+      withTitle(true)
+      const base = mockUseLocalSessions()
+      mockUseLocalSessions.mockReturnValue({
+        ...base,
+        sessions: [
+          base.sessions[0],
+          {
+            ...base.sessions[0],
+            id: '2',
+            name: 'Agent',
+            paneId: 'pane2',
+            agentStatus: 'blocked',
+          } as (typeof base.sessions)[number],
+        ],
+      })
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('● Shell · Termote'))
+    })
+
+    it('names a tab by the task its agent named', async () => {
+      withTitle(true)
+      const base = mockUseLocalSessions()
+      const tab = {
+        ...base.activeSession,
+        panes: [
+          { id: 'pane1', label: 'claude', hasAgent: true, title: '✳ Fix bug' },
+        ],
+      }
+      mockUseLocalSessions.mockReturnValue({
+        ...base,
+        activeSession: tab,
+        sessions: [tab],
+      } as ReturnType<typeof mockUseLocalSessions>)
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('Fix bug · Termote'))
+    })
+
+    it('names the Overview when it is open', async () => {
+      withTitle(true)
+      window.history.replaceState(null, '', '/#/overview')
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('Overview · Termote'))
+    })
+
+    it('names no tab while the tabs are loading', async () => {
+      withTitle(true)
+      const base = mockUseLocalSessions()
+      // The placeholder use-local-sessions shows before the list arrives
+      mockUseLocalSessions.mockReturnValue({
+        ...base,
+        activeSession: { ...base.activeSession, id: '0', name: 'Loading...' },
+      })
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('Termote'))
+    })
+
+    it('keeps the tab out of the title when the setting is off', async () => {
+      withTitle(false)
+      render(<App />)
+      await waitFor(() => expect(document.title).toBe('Termote'))
+    })
+  })
+
   it('lists the machines and names the open one in the title', async () => {
     const id = '0123456789abcdef'
     mockMachines = [{ id, label: 'Box', status: 'online' }]
@@ -1201,7 +1387,7 @@ describe('App', () => {
       expect(
         await screen.findByRole('button', { name: /^Box/ }),
       ).toHaveAttribute('aria-current', 'true')
-      expect(document.title).toBe('Box — Termote')
+      expect(document.title).toBe('Box · Termote')
       unmount()
       expect(document.title).not.toContain('Box')
     } finally {
@@ -2357,6 +2543,123 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'STRename' })).toBeNull()
   })
 
+  describe('a new tab', () => {
+    // The frames asked for, run by hand
+    let frames: FrameRequestCallback[]
+    const runFrames = () =>
+      act(() => {
+        for (const cb of frames.splice(0)) cb(0)
+      })
+    const tabBar = (addSession: (...args: any[]) => Promise<unknown>) => {
+      mockUseLocalSessions.mockReturnValue({
+        ...mockUseLocalSessions(),
+        addSession,
+      } as any)
+      mockUseSettings.mockReturnValue({
+        ...mockUseSettings(),
+        settings: { ...mockUseSettings().settings, showSessionTabs: true },
+      })
+    }
+    const add = async () => {
+      render(<App />)
+      await screen.findByTestId('session-tabs')
+      const plus = screen.getByRole('button', { name: 'STAdd' })
+      plus.focus()
+      frames.splice(0)
+      mockFocusTerminal.mockClear()
+      await act(async () => {
+        fireEvent.click(plus)
+      })
+      return plus
+    }
+    beforeEach(() => {
+      frames = []
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        frames.push(cb)
+        return frames.length
+      })
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      terminalHandle = null
+      mockIsMobile.mockReturnValue(false)
+    })
+
+    it('gives its terminal the keys on a desktop once its xterm is there', async () => {
+      const handle = { paste: vi.fn(), term: null as object | null }
+      terminalHandle = handle
+      tabBar(vi.fn(async () => true))
+      await add()
+      // The xterm comes frames after the add
+      runFrames()
+      runFrames()
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+      handle.term = {}
+      runFrames()
+      expect(mockFocusTerminal).toHaveBeenCalledTimes(1)
+      expect(mockFocusTerminal).toHaveBeenCalledWith(handle)
+      runFrames()
+      expect(mockFocusTerminal).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops waiting for a terminal that never comes', async () => {
+      terminalHandle = { paste: vi.fn() } as any
+      tabBar(vi.fn(async () => true))
+      await add()
+      for (let i = 0; i < 70; i++) runFrames()
+      expect(frames).toHaveLength(0)
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+    })
+
+    it('leaves the focus moved elsewhere meanwhile where it is', async () => {
+      const handle = { paste: vi.fn(), term: null as object | null }
+      terminalHandle = handle
+      tabBar(vi.fn(async () => true))
+      await add()
+      screen.getByRole('button', { name: 'STAddNamed' }).focus()
+      handle.term = {}
+      runFrames()
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+    })
+
+    it('keeps the focus on + when the tab was not made', async () => {
+      terminalHandle = { paste: vi.fn(), term: {} } as any
+      tabBar(vi.fn(async () => false))
+      const plus = await add()
+      runFrames()
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+      expect(plus).toHaveFocus()
+      cleanup()
+      tabBar(
+        vi.fn(async () => {
+          throw new Error('down')
+        }),
+      )
+      await add()
+      runFrames()
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+    })
+
+    it('leaves the keyboard down on a phone', async () => {
+      terminalHandle = { paste: vi.fn(), term: {} } as any
+      mockIsMobile.mockReturnValue(true)
+      const addSession = vi.fn(async () => true)
+      tabBar(addSession)
+      render(<App />)
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Open sessions menu' }),
+      )
+      frames.splice(0)
+      mockFocusTerminal.mockClear()
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'MobileAdd' }))
+      })
+      expect(addSession).toHaveBeenCalled()
+      runFrames()
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+    })
+  })
+
   it('keeps a phone on its own sheet and settings with a compact sidebar saved', async () => {
     mockIsMobile.mockReturnValue(true)
     // Not a literal: the mock's settings type has no sidebarLayout
@@ -2390,6 +2693,7 @@ describe('App', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: true,
         pollInterval: 5,
@@ -3089,6 +3393,7 @@ describe('App', () => {
         imeSendBehavior: 'send-enter' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -3646,6 +3951,7 @@ describe('shouldShowPasteError (via handlePaste)', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -3753,6 +4059,7 @@ describe('getClipboardErrorMsg long-press variant (via CtrlShiftV toast)', () =>
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -3852,6 +4159,7 @@ describe('App with tmux paste source', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'tmux' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -3877,6 +4185,7 @@ describe('App server reachability effect', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -3966,6 +4275,7 @@ describe('App welcome screen (mobile)', () => {
         imeSendBehavior: 'send-only' as const,
         pasteSource: 'clipboard' as const,
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: false,
         pollInterval: 5,
@@ -4067,6 +4377,7 @@ describe('App groups and panes', () => {
         imeSendBehavior: 'send-only',
         pasteSource: 'clipboard',
         toolbarDefaultExpanded: false,
+        showKeyToolbar: true,
         disableContextMenu: true,
         showSessionTabs: true,
         pollInterval: 5,
@@ -4667,6 +4978,29 @@ describe('App views, view-only and deep links', () => {
     ).toBe(false)
   })
 
+  it('Tasks turned off in Settings: no Tasks tab, a pane that was on it shows the terminal', async () => {
+    const base = mockUseLocalSessions()
+    mockUseLocalSessions.mockReturnValue({
+      ...base,
+      mux: { ...base.mux, caps: { ...base.mux.caps, tasks: true } },
+    } as any)
+    const settings = mockUseSettings()
+    const { rerender } = render(<App />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tasks' }))
+    expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    mockUseSettings.mockReturnValue({
+      ...settings,
+      settings: { ...settings.settings, showTasksView: false } as any,
+    })
+    rerender(<App />)
+    expect(screen.queryByRole('tab', { name: 'Tasks' })).toBeNull()
+    expect(terminalPanel()).not.toHaveClass('invisible')
+    mockUseSettings.mockReturnValue(settings)
+  })
+
   it('back on the terminal, the view fades out over it, inert, then goes', async () => {
     const { rerender } = render(<App views={VIEWS} />)
     await screen.findByRole('tablist', { name: 'View' })
@@ -4994,6 +5328,7 @@ describe('App views, view-only and deep links', () => {
       Panel: () => (
         <div data-testid="files-panel">
           <PanelMaximizeButton />
+          <PanelFullWindowButton />
         </div>
       ),
     }
@@ -5050,6 +5385,11 @@ describe('App views, view-only and deep links', () => {
       expect(coveredNow()).toBe(true)
       // Nobody sees the pane under the maximized panel
       expect(watchedNow()).toBe(false)
+      // Only the main area: the sidebar and the header stay
+      expect(screen.getByTestId('session-sidebar')).not.toHaveAttribute(
+        'hidden',
+      )
+      expect(document.querySelector('header')).not.toHaveAttribute('hidden')
       fireEvent.keyDown(screen.getByRole('button', { name: 'Restore panel' }), {
         key: 'Escape',
       })
@@ -5058,6 +5398,101 @@ describe('App views, view-only and deep links', () => {
       expect(toolbar().closest('[inert]')).toBeNull()
       expect(coveredNow()).toBe(false)
       expect(watchedNow()).toBe(true)
+    })
+
+    it('the full window button hides the sidebar, the header and the pane strip', async () => {
+      const base = mockUseLocalSessions()
+      mockUseLocalSessions.mockReturnValue({
+        ...base,
+        activeSession: {
+          ...base.sessions[0],
+          paneId: 'w1:t1:p1',
+          panes: [
+            { id: 'w1:t1:p1', label: 'one', hasAgent: true },
+            { id: 'w1:t1:p2', label: 'two', hasAgent: true },
+          ],
+        },
+      } as any)
+      render(<App views={[...APP_VIEWS, SIZED]} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
+      const sidebar = screen.getByTestId('session-sidebar')
+      const header = document.querySelector('header')!
+      const strip = () => screen.queryByRole('group', { name: 'Panes' })
+      expect(strip()).toBeInTheDocument()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Hide sidebar and tabs' }),
+      )
+      const panel = screen.getByRole('complementary', { name: 'Files' })
+      // Maximized too, the sidebar and header kept mounted
+      expect(panel).toHaveClass('absolute', 'inset-0')
+      expect(sidebar).toHaveAttribute('hidden')
+      expect(header).toHaveAttribute('hidden')
+      expect(strip()).toBeNull()
+      // In the header's place, a row under the window controls that drags
+      // the window, shown only with the title bar folded into the page
+      const titlebar = header.previousElementSibling
+      expect(titlebar).toHaveAttribute('data-titlebar')
+      expect(titlebar).toHaveClass(
+        'hidden',
+        'wco:block',
+        'wco:h-(--titlebar-height)',
+      )
+      // Shown again, the panel stays maximized
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Show sidebar and tabs' }),
+      )
+      expect(sidebar).not.toHaveAttribute('hidden')
+      expect(header).not.toHaveAttribute('hidden')
+      expect(strip()).toBeInTheDocument()
+      expect(header.previousElementSibling).toBeNull()
+      expect(panel).toHaveClass('absolute')
+      // Escape restores the panel and leaves the full window with it
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Hide sidebar and tabs' }),
+      )
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(panel).not.toHaveClass('absolute')
+      expect(sidebar).not.toHaveAttribute('hidden')
+      expect(header).not.toHaveAttribute('hidden')
+      fireEvent.click(screen.getByRole('button', { name: 'Maximize panel' }))
+      expect(sidebar).not.toHaveAttribute('hidden')
+    })
+
+    it('tells the header what is left of it, for window controls drawn there', async () => {
+      const { unmount } = render(<App views={APP_VIEWS} />)
+      await screen.findByTestId('session-sidebar')
+      // Beside the expanded sidebar: nothing to clear
+      expect(document.querySelector('header')!.className).not.toMatch(/wco:pl-/)
+      unmount()
+      sidebarCollapsed.value = true
+      render(<App views={APP_VIEWS} />)
+      await screen.findByTestId('session-sidebar')
+      expect(document.querySelector('header')).toHaveClass(
+        'wco:pl-[max(0.5rem,calc(var(--titlebar-left)_-_3.5rem))]',
+      )
+    })
+
+    it('closing the panel in full window shows the sidebar again', async () => {
+      render(<App views={[...APP_VIEWS, SIZED]} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Hide sidebar and tabs' }),
+      )
+      expect(screen.getByTestId('session-sidebar')).toHaveAttribute('hidden')
+      // The header's Files button is hidden with it, as the right bar's is not
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Files', hidden: true }),
+      )
+      expect(screen.getByTestId('session-sidebar')).not.toHaveAttribute(
+        'hidden',
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Files' }))
+      expect(
+        screen.getByRole('button', { name: 'Hide sidebar and tabs' }),
+      ).toHaveAttribute('aria-pressed', 'false')
+      expect(
+        screen.getByRole('complementary', { name: 'Files' }),
+      ).not.toHaveClass('absolute')
     })
 
     it('maximizing the panel closes the command history', async () => {
@@ -6148,6 +6583,10 @@ describe('App views, view-only and deep links', () => {
       expect(screen.queryByTestId('session-sidebar')).toBeNull()
       expect(screen.queryByTestId('session-tabs')).toBeNull()
       expect(screen.queryByRole('button', { name: /logs/ })).toBeNull()
+      // The header starts at the window's edge, under controls drawn there
+      expect(document.querySelector('header')).toHaveClass(
+        'wco:pl-[max(0.5rem,var(--titlebar-left))]',
+      )
       expect(
         screen.getByRole('button', { name: 'Open in main window' }),
       ).toBeInTheDocument()
@@ -6155,7 +6594,7 @@ describe('App views, view-only and deep links', () => {
       // The address keeps solo, so a reload is a focus window again
       await act(async () => {})
       expect(window.location.hash).toBe(`${P1}?solo=1`)
-      expect(document.title).toBe('w1:t1 — Termote')
+      expect(document.title).toBe('w1:t1 · Termote')
     })
 
     it('a file of a Place opens in that Place, which the address keeps', async () => {
@@ -6210,7 +6649,7 @@ describe('App views, view-only and deep links', () => {
       expect(window.location.hash).toBe(
         `${P1}?view=files&solo=1&file=src%2Fa.ts`,
       )
-      expect(document.title).toBe('a.ts — Termote')
+      expect(document.title).toBe('a.ts · Termote')
     })
 
     it('a diff opens its side in the Changes panel', async () => {
@@ -6262,7 +6701,7 @@ describe('App views, view-only and deep links', () => {
       expect(streamedPane()).toBe('w1:t1:p1')
       await act(async () => {})
       expect(window.location.hash).toBe(`${P1}?solo=1`)
-      expect(document.title).toBe('w1:t1 — Termote')
+      expect(document.title).toBe('w1:t1 · Termote')
     })
 
     it('hands its target to the window that opened it, then closes', async () => {
@@ -6387,7 +6826,7 @@ describe('App views, view-only and deep links', () => {
       expect(screen.queryByTestId('session-sidebar')).toBeNull()
       await act(async () => {})
       expect(window.location.hash).toBe('#/overview?solo=1')
-      expect(document.title).toBe('Overview — Termote')
+      expect(document.title).toBe('Overview · Termote')
     })
 
     it("a main window opens a link's file in the panel, not maximized", async () => {
@@ -6404,7 +6843,7 @@ describe('App views, view-only and deep links', () => {
       ).not.toHaveClass('absolute')
       expect(screen.getByTestId('session-sidebar')).toBeInTheDocument()
       expect(streamedPane()).toBe('w1:t1:p1')
-      expect(document.title).toBe('')
+      expect(document.title).toBe('Termote')
     })
   })
 
@@ -6803,6 +7242,27 @@ describe('App views, view-only and deep links', () => {
       )
     })
 
+    it("a card's terminal opens the terminal of a pane left on its Chat view", async () => {
+      window.history.replaceState(null, '', '/#/overview')
+      render(<App views={VIEWS} />)
+      await screen.findByRole('region', { name: 'Agents' })
+      // The pane is left on its Chat view
+      fireEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+      await waitFor(() => expect(overview()).toBeNull())
+      expect(screen.getByTestId('chat-main')).toBeInTheDocument()
+      window.history.replaceState(null, '', '/#/overview')
+      await act(async () => {
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      // The link leaves the terminal out: the pane must not come back on chat
+      fireEvent.click(
+        await screen.findByRole('button', { name: /^Open terminal: Agent/ }),
+      )
+      await waitFor(() => expect(overview()).toBeNull())
+      await waitFor(() => expect(screen.queryByTestId('chat-main')).toBeNull())
+      expect(window.location.hash).toBe('#/s/w1/w1%3At1/w1%3At1%3Ap1')
+    })
+
     it('a card opens its pane, the close button the pane on screen', async () => {
       window.history.replaceState(null, '', '/#/overview')
       render(<App />)
@@ -7058,6 +7518,56 @@ describe('App — group actions', () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByText('GroupNew'))
     expect(screen.queryByLabelText('Name')).toBeNull()
+  })
+
+  describe('hidden workspaces', () => {
+    beforeEach(() => localStorage.removeItem('termote-hidden-workspaces'))
+    afterEach(() => {
+      localStorage.removeItem('termote-hidden-workspaces')
+      mockIsMobile.mockReturnValue(false)
+    })
+
+    it('mobile: the workspace on screen stays open under a common label', async () => {
+      mockIsMobile.mockReturnValue(true)
+      withGroups()
+      render(<App />)
+      const hiddenState = () => {
+        const el = screen.getByTestId('sb-hidden')
+        return `${el.dataset.ids} ${el.dataset.revealed}`
+      }
+      expect(await screen.findByText(/^main · 2/)).toBeInTheDocument()
+      fireEvent.click(screen.getByText('SBHideMain'))
+      expect(hiddenState()).toBe('main false')
+      expect(screen.getByText(/^Hidden · 2/)).toBeInTheDocument()
+      fireEvent.click(screen.getByText('SBReveal'))
+      expect(screen.getByText(/^main · 2/)).toBeInTheDocument()
+      // Still hidden for notifications while shown
+      expect(hiddenState()).toBe('main true')
+      fireEvent.click(screen.getByText('SBRehide'))
+      expect(screen.getByText(/^Hidden · 2/)).toBeInTheDocument()
+      fireEvent.click(screen.getByText('SBUnhideMain'))
+      expect(screen.getByText(/^main · 2/)).toBeInTheDocument()
+    })
+
+    it("shows a workspace made with a hidden one's name", async () => {
+      withGroups()
+      render(<App />)
+      fireEvent.click(await screen.findByText('SBHideMain'))
+      fireEvent.click(screen.getByText('GroupNew'))
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: 'main' },
+      })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+      })
+      expect(createGroup).toHaveBeenCalledWith('main', '', expect.any(Function))
+      expect(screen.getByTestId('sb-hidden').dataset.ids).toBe('')
+      // Shown for a while, the dialog lists every recent one
+      fireEvent.click(screen.getByText('SBHideMain'))
+      fireEvent.click(screen.getByText('SBReveal'))
+      fireEvent.click(screen.getByText('GroupNew'))
+      expect(screen.getByText('New tmux session')).toBeInTheDocument()
+    })
   })
 
   it('creates a group from the dialog', async () => {
@@ -7364,21 +7874,114 @@ describe('App — group actions', () => {
       render(<App />)
       fireEvent.click(await screen.findByText('WorktreeRemove'))
       await act(async () => fireEvent.click(screen.getByText('RemoveYes')))
-      expect(removeWorktree).toHaveBeenCalledWith('$3', {
-        force: false,
-        path: '/wt/feat-x',
-        branch: 'feat/x',
-      })
+      expect(removeWorktree).toHaveBeenCalledWith(
+        '$3',
+        { force: false, path: '/wt/feat-x', branch: 'feat/x' },
+        0,
+      )
       expect(screen.getByTestId('worktree-remove')).toHaveTextContent(
         'second $3',
       )
       await act(async () => fireEvent.click(screen.getByText('RemoveYes')))
-      expect(removeWorktree).toHaveBeenLastCalledWith('$3', {
-        force: true,
-        path: '/wt/feat-x',
-        branch: 'feat/x',
-      })
+      expect(removeWorktree).toHaveBeenLastCalledWith(
+        '$3',
+        { force: true, path: '/wt/feat-x', branch: 'feat/x' },
+        0,
+      )
       expect(screen.queryByTestId('worktree-remove')).toBeNull()
+    })
+
+    it("tells a new worktree's setup: running, then how it ended", async () => {
+      withWorktrees(true)
+      setupFollows.length = 0
+      createWorktree.mockResolvedValueOnce({
+        runId: 'r1',
+        state: 'running',
+        hasCommands: true,
+        warnings: 0,
+      } as never)
+      render(<App />)
+      fireEvent.click(await screen.findByText('WorktreeNew'))
+      await act(async () => fireEvent.click(screen.getByText('DlgCreate')))
+      expect(screen.getByTestId('toast')).toHaveTextContent(
+        'Setting up worktree feat/x…',
+      )
+      expect(setupFollows.map((f) => [f.runId, f.name])).toEqual([
+        ['r1', 'feat/x'],
+      ])
+      for (const [run, words, variant] of [
+        [{ state: 'failed', exit: 2 }, 'Setup: failed (exit 2)', 'danger'],
+        [{ state: 'ok' }, 'Setup: done', 'success'],
+        [{ state: 'stopped' }, 'Setup: stopped', 'warning'],
+      ] as const) {
+        act(() => setupFollows[0].end({ runId: 'r1', ...run }))
+        expect(screen.getByTestId('toast')).toHaveTextContent(
+          `Worktree feat/x: ${words}`,
+        )
+        expect(screen.getByTestId('toast')).toHaveAttribute(
+          'data-variant',
+          variant,
+        )
+      }
+    })
+
+    it('tells a setup that ended at once only when it went wrong', async () => {
+      withWorktrees(true)
+      setupFollows.length = 0
+      createWorktree
+        .mockResolvedValueOnce({
+          runId: 'r1',
+          state: 'ok',
+          hasCommands: false,
+          warnings: 2,
+        } as never)
+        .mockResolvedValueOnce({
+          runId: 'r2',
+          state: 'ok',
+          hasCommands: false,
+          warnings: 0,
+        } as never)
+      render(<App />)
+      fireEvent.click(await screen.findByText('WorktreeNew'))
+      await act(async () => fireEvent.click(screen.getByText('DlgCreate')))
+      expect(screen.getByTestId('toast')).toHaveTextContent(
+        'Worktree feat/x: Setup: done with warnings (2 refused)',
+      )
+      fireEvent.click(screen.getByText('CloseToast'))
+      await act(async () => fireEvent.click(screen.getByText('DlgCreate')))
+      expect(screen.queryByTestId('toast')).toBeNull()
+      expect(setupFollows).toEqual([])
+    })
+
+    it('says a teardown runs first, then how it went when it went wrong', async () => {
+      withWorktrees(true)
+      let finish: (r: unknown) => void = () => {}
+      removeWorktree.mockImplementationOnce(
+        () => new Promise((r) => (finish = r)) as never,
+      )
+      render(<App />)
+      fireEvent.click(await screen.findByText('WorktreeRemove'))
+      await act(async () => fireEvent.click(screen.getByText('RemoveTeardown')))
+      expect(removeWorktree).toHaveBeenCalledWith(
+        '$3',
+        expect.objectContaining({ branch: 'feat/x' }),
+        120_000,
+      )
+      expect(screen.getByTestId('toast')).toHaveTextContent(
+        'Running the teardown, then removing feat/x…',
+      )
+      await act(async () => finish({ runId: 't1', state: 'timeout' }))
+      expect(screen.getByTestId('toast')).toHaveTextContent(
+        'Worktree feat/x removed. Teardown: timed out',
+      )
+      removeWorktree.mockResolvedValueOnce({
+        runId: 't2',
+        state: 'ok',
+      } as never)
+      fireEvent.click(screen.getByText('CloseToast'))
+      fireEvent.click(screen.getByText('WorktreeRemove'))
+      await act(async () => fireEvent.click(screen.getByText('RemoveYes')))
+      expect(screen.queryByTestId('toast')).toBeNull()
     })
 
     it('words other refusals and reads the list again', async () => {
@@ -7885,6 +8488,68 @@ describe('App command palette and shortcuts', () => {
       vi.useRealTimers()
     }
   })
+
+  describe('with the key toolbar hidden', () => {
+    const hideToolbar = () =>
+      mockUseSettings.mockReturnValue({
+        settings: {
+          ...mockUseSettings.getMockImplementation()!().settings,
+          showKeyToolbar: false,
+        },
+        updateSetting: vi.fn(),
+      })
+    afterEach(() => mockUseSettings.mockReset())
+
+    it('hides it on a desktop and keeps its actions in the palette', async () => {
+      hideToolbar()
+      render(<App />)
+      await screen.findByTestId('terminal-view')
+      expect(screen.queryByTestId('keyboard-toolbar')).toBeNull()
+
+      await run('Terminal: select text')
+      expect(screen.getByTestId('select-text-sheet')).toBeInTheDocument()
+      fireEvent.click(screen.getByText('CloseSelectText'))
+
+      await run('Terminal: command history')
+      expect(screen.getByTestId('history-dropdown')).toBeInTheDocument()
+      fireEvent.click(screen.getByText('CloseHistory'))
+
+      await run('Terminal: tmux copy mode')
+      expect(mockToggleTmuxCopyMode).toHaveBeenCalled()
+
+      // The IME input shows while open, and goes with the toolbar on close
+      await run('Terminal: IME input')
+      expect(screen.getByTestId('keyboard-toolbar')).toHaveAttribute(
+        'data-ime',
+        'true',
+      )
+      mockFocusTerminal.mockClear()
+      fireEvent.click(screen.getByText('CloseIme'))
+      expect(screen.queryByTestId('keyboard-toolbar')).toBeNull()
+      expect(mockFocusTerminal).toHaveBeenCalled()
+    })
+
+    it('leaves the focus where it is when a shown toolbar closes the IME input', async () => {
+      render(<App />)
+      const toolbar = await screen.findByTestId('keyboard-toolbar')
+      fireEvent.click(screen.getByText('OpenIme'))
+      expect(toolbar).toHaveAttribute('data-ime', 'true')
+      mockFocusTerminal.mockClear()
+      fireEvent.click(screen.getByText('CloseIme'))
+      expect(screen.getByTestId('keyboard-toolbar')).toHaveAttribute(
+        'data-ime',
+        'false',
+      )
+      expect(mockFocusTerminal).not.toHaveBeenCalled()
+    })
+
+    it('keeps it on a phone', async () => {
+      hideToolbar()
+      mockIsMobile.mockReturnValue(true)
+      render(<App />)
+      expect(await screen.findByTestId('keyboard-toolbar')).toBeInTheDocument()
+    })
+  })
 })
 
 describe('App prompt templates', () => {
@@ -8051,6 +8716,175 @@ describe('App settings proposals', () => {
     render(<App />)
     await act(async () => {})
     expect(mockFetchSettingsProposal).not.toHaveBeenCalled()
+  })
+})
+
+describe('App worktree setup proposals', () => {
+  const expiresAt = () => new Date(Date.now() + 60_000).toISOString()
+  const setupProposal = (
+    id: string,
+    canGrant: boolean,
+  ): import('./hooks/use-mux-api').WorktreeSetupProposal => ({
+    id,
+    repoName: 'web',
+    entry: {
+      copy: ['.env.local'],
+      symlink: [],
+      setup: ['pnpm install'],
+      teardown: [],
+      setupTimeout: 10,
+      teardownTimeout: 5,
+      updated: '',
+    },
+    current: null,
+    stale: false,
+    expiresAt: expiresAt(),
+    canGrant,
+  })
+  const bar = () =>
+    within(
+      screen
+        .getByText('An agent proposes a worktree setup for web')
+        .closest('[role="status"]') as HTMLElement,
+    )
+  const withProposal = (id: string, canGrant = true, enabled = true) => {
+    const base = mockUseLocalSessions()
+    const p = setupProposal(id, canGrant)
+    mockUseLocalSessions.mockReturnValue({
+      ...base,
+      mux: { ...base.mux, caps: { ...base.mux.caps, worktreeSetup: enabled } },
+      worktreeSetupProposal: { id, expiresAt: p.expiresAt },
+      clockOffset: 0,
+    } as any)
+    mockGetSetupProposal.mockResolvedValue(p)
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    mockGetSetupProposal.mockReset()
+    mockGetSetupProposal.mockResolvedValue(null)
+    mockApplySetupProposal.mockReset()
+    mockApplySetupProposal.mockResolvedValue(null)
+    mockDismissSetupProposal.mockReset()
+    mockDismissSetupProposal.mockResolvedValue(undefined)
+    HTMLDialogElement.prototype.showModal = vi.fn(function (
+      this: HTMLDialogElement,
+    ) {
+      this.setAttribute('open', '')
+    })
+    HTMLDialogElement.prototype.close = vi.fn()
+  })
+
+  it('shows the proposal, reviews it and applies it', async () => {
+    withProposal('s1')
+    render(<App />)
+    expect(
+      await screen.findByText('An agent proposes a worktree setup for web'),
+    ).toBeVisible()
+    fireEvent.click(bar().getByRole('button', { name: 'Review' }))
+    const dialog = screen.getByRole('dialog', {
+      name: 'Proposed worktree setup',
+    })
+    expect(dialog).toHaveTextContent('pnpm install')
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' })),
+    )
+    expect(mockApplySetupProposal).toHaveBeenCalledWith('s1')
+    expect(screen.getByTestId('toast')).toHaveTextContent(
+      'Worktree setup applied',
+    )
+    expect(
+      screen.queryByText('An agent proposes a worktree setup for web'),
+    ).toBeNull()
+  })
+
+  it('dismisses it on the server from the bar', async () => {
+    withProposal('s2')
+    render(<App />)
+    await screen.findByText('An agent proposes a worktree setup for web')
+    await act(async () =>
+      fireEvent.click(bar().getByRole('button', { name: 'Dismiss' })),
+    )
+    expect(mockDismissSetupProposal).toHaveBeenCalledWith('s2')
+    expect(
+      screen.queryByText('An agent proposes a worktree setup for web'),
+    ).toBeNull()
+  })
+
+  it('keeps it and says so when the dismissal is refused', async () => {
+    withProposal('s3')
+    mockDismissSetupProposal.mockRejectedValueOnce(new Error('offline'))
+    render(<App />)
+    await screen.findByText('An agent proposes a worktree setup for web')
+    await act(async () =>
+      fireEvent.click(bar().getByRole('button', { name: 'Dismiss' })),
+    )
+    expect(screen.getByTestId('toast')).toHaveTextContent(
+      'Could not apply the proposal',
+    )
+    expect(
+      screen.getByText('An agent proposes a worktree setup for web'),
+    ).toBeVisible()
+  })
+
+  it('a dialog left open on a proposal gone turns Apply off, and dismisses here only without the right', async () => {
+    withProposal('s4', false)
+    const { rerender } = render(<App />)
+    await screen.findByText('An agent proposes a worktree setup for web')
+    fireEvent.click(bar().getByRole('button', { name: 'Review' }))
+    const base = mockUseLocalSessions()
+    mockUseLocalSessions.mockReturnValue({
+      ...base,
+      worktreeSetupProposal: { id: 's5', expiresAt: expiresAt() },
+    } as any)
+    rerender(<App />)
+    const dialog = screen.getByRole('dialog', {
+      name: 'Proposed worktree setup',
+    })
+    expect(dialog).toHaveTextContent('This proposal was replaced or expired.')
+    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeDisabled()
+    await act(async () =>
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' })),
+    )
+    expect(mockDismissSetupProposal).not.toHaveBeenCalled()
+    expect(localStorage.getItem('termote-worktree-setup-proposal-seen')).toBe(
+      '["s4"]',
+    )
+    expect(
+      screen.queryByRole('dialog', { name: 'Proposed worktree setup' }),
+    ).toBeNull()
+  })
+
+  it('a proposal that went away while reviewed says so, and the dialog closes', async () => {
+    withProposal('s7')
+    const { rerender } = render(<App />)
+    await screen.findByText('An agent proposes a worktree setup for web')
+    fireEvent.click(bar().getByRole('button', { name: 'Review' }))
+    const base = mockUseLocalSessions()
+    mockUseLocalSessions.mockReturnValue({
+      ...base,
+      worktreeSetupProposal: undefined,
+    } as any)
+    rerender(<App />)
+    const dialog = screen.getByRole('dialog', {
+      name: 'Proposed worktree setup',
+    })
+    expect(dialog).toHaveTextContent('This proposal was replaced or expired.')
+    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeDisabled()
+    // The footer's Close (the header has its own)
+    const closes = within(dialog).getAllByRole('button', { name: 'Close' })
+    fireEvent.click(closes[closes.length - 1])
+    expect(
+      screen.queryByRole('dialog', { name: 'Proposed worktree setup' }),
+    ).toBeNull()
+    expect(mockDismissSetupProposal).not.toHaveBeenCalled()
+  })
+
+  it('reads nothing without the cap', async () => {
+    withProposal('s6', true, false)
+    render(<App />)
+    await act(async () => {})
+    expect(mockGetSetupProposal).not.toHaveBeenCalled()
   })
 })
 

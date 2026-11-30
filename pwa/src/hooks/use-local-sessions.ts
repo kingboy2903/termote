@@ -13,6 +13,7 @@ import {
 } from '../types/session'
 import { currentMachine } from '../utils/api-base'
 import { adoptChatDrafts, remapChatDrafts } from '../utils/chat-draft'
+import { setChatSelectionServer } from '../utils/chat-selection'
 import {
   adoptPersisted,
   regroupPersisted,
@@ -35,7 +36,7 @@ import {
 import { setSelectionServer } from '../utils/pane-selection'
 import { adoptReviewDrafts, remapReviewDrafts } from '../utils/review-draft'
 import { uniqueNames } from '../utils/running-commands'
-import { newTabName } from '../utils/tab-group'
+import { newTabName, stripItems } from '../utils/tab-group'
 import { zellijGroupId } from '../utils/zellij-group'
 import { renameActivityGroup } from './use-activity-log'
 import { hydrateDrafts } from './use-files'
@@ -63,6 +64,8 @@ import {
   type ResizeDirection,
   renameTab,
   type SettingsProposalRef,
+  type SetupRunRef,
+  type SetupRunStart,
   type SplitDirection,
   type SwapDirection,
   selectTab,
@@ -231,6 +234,22 @@ function shiftSelection(sel: Selection, shift: PaneShift): Selection {
   return { ...sel, tabId: follow(sel.tabId) ?? '', paneId: follow(sel.paneId) }
 }
 
+// The tab shown once the tab on screen is closed, as a browser does: the
+// one after it in its group's tab bar (tab groups gathered, none collapsed),
+// else the one before it. None when it is its group's only tab.
+export function closeNeighbour(
+  sessions: readonly Session[],
+  closing: Session,
+): Session | undefined {
+  const tabs = stripItems(
+    sessions.filter((s) => s.groupId === closing.groupId),
+    () => false,
+    closing.id,
+  ).flatMap((it) => (it.kind === 'tab' ? [it.session] : []))
+  const at = tabs.indexOf(closing)
+  return tabs[at + 1] ?? tabs[at - 1]
+}
+
 // Point a tab at one of its panes.
 function withPane(session: Session, paneId: string | undefined): Session {
   const pane = session.panes?.find((p) => p.id === paneId)
@@ -278,6 +297,7 @@ export function buildSessions(
           t('dialogs.pane.fallback', { n: i + 1 }),
         ...(p.name && { name: p.name }),
         ...(p.meta?.length && { meta: p.meta }),
+        ...(p.title && { title: p.title }),
         hasAgent: !!p.agent,
         agentName: p.agent?.name,
         agentStatus: toAgentStatus(p.agent?.status),
@@ -357,6 +377,9 @@ export function useLocalSessions(pollInterval = 5) {
   // with the server's times (an agent's since).
   const [clockOffset, setClockOffset] = useState(0)
   const [settingsProposal, setSettingsProposal] = useState<
+    SettingsProposalRef | undefined
+  >()
+  const [worktreeSetupProposal, setWorktreeSetupProposal] = useState<
     SettingsProposalRef | undefined
   >()
   const metaRef = useRef<Record<string, SessionMeta>>(loadMeta())
@@ -453,6 +476,7 @@ export function useLocalSessions(pollInterval = 5) {
       setTemplatesServer(snap.instanceId ?? null, !!snap.caps.templates)
       setUserTasksServer(snap.instanceId ?? null, !!snap.caps.userTasks)
       setSelectionServer(snap.instanceId ?? null)
+      setChatSelectionServer(snap.instanceId ?? null)
       if (shift.stale.size) {
         remapPanes(shift)
         remapChatDrafts(shift)
@@ -554,6 +578,15 @@ export function useLocalSessions(pollInterval = 5) {
         prev?.id === proposal?.id && prev?.expiresAt === proposal?.expiresAt
           ? prev
           : proposal,
+      )
+      const setupProposal = currentMachine()
+        ? undefined
+        : snap.worktreeSetupProposal
+      setWorktreeSetupProposal((prev) =>
+        prev?.id === setupProposal?.id &&
+        prev?.expiresAt === setupProposal?.expiresAt
+          ? prev
+          : setupProposal,
       )
       applySnapshot(snap, version)
       setIsReady(true)
@@ -681,7 +714,8 @@ export function useLocalSessions(pollInterval = 5) {
 
   // A refusal the user can act on (RequestError 'no_client': Zellij needs a
   // client attached to the session) reaches the caller, after the refresh;
-  // other failures show on the next snapshot.
+  // other failures show on the next snapshot. Resolves to whether the tab
+  // was made.
   const addSession = useCallback(
     async (asked: string, icon?: string, description = '') => {
       const meta = newMeta(icon, description)
@@ -740,6 +774,7 @@ export function useLocalSessions(pollInterval = 5) {
         setSessions((prev) => prev.map(withMeta))
         setActiveSession((prev) => prev && withMeta(prev))
       }
+      return !!id
     },
     [refreshSessions, sessions, activeSession?.groupId, storeSelection],
   )
@@ -751,15 +786,39 @@ export function useLocalSessions(pollInterval = 5) {
       const session = sessions.find((s) => s.id === sessionId)
       if (!session) return
 
+      // Closing the tab on screen shows its neighbour, once it is closed
+      const neighbour =
+        session.id === activeSession?.id
+          ? closeNeighbour(sessions, session)
+          : undefined
+
       // Close mux tab, only while the id still names it: a tab whose id a
       // move shifted is refused (RequestError 'changed') for the caller to
       // tell. Other failures show on the next snapshot.
+      let closed = false
       try {
-        await closeTab(sessionId, session.key)
+        closed = await closeTab(sessionId, session.key)
       } catch (err) {
         if (err instanceof RequestError && err.code === 'changed') {
           await refreshSessions()
           throw err
+        }
+      }
+
+      if (closed && neighbour) {
+        if (muxRef.current.caps.clientSideSelect) {
+          // A shift of its id (Zellij) is followed by key on the refresh
+          select(neighbour, neighbour.paneId)
+        } else {
+          // tmux: the close may have renumbered the windows, so the window
+          // is picked by its pane (%N), which keeps its id. Shown right
+          // away, as switchSession does.
+          selectionVersionRef.current++
+          storeSelection({ tabId: neighbour.id, groupId: neighbour.groupId })
+          setActiveSession(neighbour)
+          /* v8 ignore next */
+          await selectTab(neighbour.paneId ?? neighbour.id).catch(() => {})
+          selectionVersionRef.current++
         }
       }
 
@@ -778,7 +837,7 @@ export function useLocalSessions(pollInterval = 5) {
       // Refresh to update list
       await refreshSessions()
     },
-    [sessions, refreshSessions],
+    [sessions, activeSession?.id, refreshSessions, select, storeSelection],
   )
 
   // Close a pane of the current tab, never its last one (that is closing the
@@ -998,14 +1057,16 @@ export function useLocalSessions(pollInterval = 5) {
     [refreshSessions],
   )
 
-  // Create a worktree workspace from groupId's repository and show it.
+  // Create a worktree workspace from groupId's repository and show it;
+  // resolves to the setup run the server started in it, if any.
   const createWorktree = useCallback(
     async (
       w: { groupId: string; branch: string; base: string; label: string },
       show: () => boolean = () => true,
-    ) => {
-      const id = await apiCreateWorktree(w).catch(refreshOnUnknown)
-      await showNewGroup(id, show)
+    ): Promise<SetupRunStart | undefined> => {
+      const made = await apiCreateWorktree(w).catch(refreshOnUnknown)
+      await showNewGroup(made.id, show)
+      return made.setup
     },
     [refreshOnUnknown, showNewGroup],
   )
@@ -1057,11 +1118,20 @@ export function useLocalSessions(pollInterval = 5) {
 
   // Remove a worktree workspace: its checkout is deleted and the workspace
   // closed, like closeGroup.
+  // teardownMs: how long the repository's teardown may add. Resolves to the
+  // teardown run, when one ran.
   const removeWorktree = useCallback(
-    async (id: string, w: { force: boolean; path: string; branch: string }) => {
-      await apiRemoveWorktree(id, w).catch(refreshOnUnknown)
+    async (
+      id: string,
+      w: { force: boolean; path: string; branch: string },
+      teardownMs = 0,
+    ): Promise<SetupRunRef | undefined> => {
+      const removed = await apiRemoveWorktree(id, w, teardownMs).catch(
+        refreshOnUnknown,
+      )
       forgetGroup(id)
       await refreshSessions()
+      return removed.teardown
     },
     [forgetGroup, refreshOnUnknown, refreshSessions],
   )
@@ -1137,5 +1207,6 @@ export function useLocalSessions(pollInterval = 5) {
     capsLoaded,
     clockOffset,
     settingsProposal,
+    worktreeSetupProposal,
   }
 }

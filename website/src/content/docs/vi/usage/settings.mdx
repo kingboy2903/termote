@@ -21,14 +21,23 @@ ngay và được lưu trong trình duyệt này.
 
 | Kiểu     | Diện mạo                                             | Mặc định |
 | -------- | ---------------------------------------------------- | -------- |
-| Neutral  | Cân bằng, màu nhấn chàm                              | ✓        |
-| Terminal | Nhãn chữ đơn cách, góc bo nhỏ, màu nhấn xanh lá      |          |
-| Native   | Góc bo lớn, cảm giác như ứng dụng hệ thống, màu nhấn xanh dương |   |
+| Neutral  | Cân bằng, màu nhấn mặc định là chàm                  | ✓        |
+| Terminal | Nhãn chữ đơn cách, góc bo nhỏ, màu nhấn mặc định là xanh lá |   |
+| Native   | Góc bo lớn, cảm giác như ứng dụng hệ thống, màu nhấn mặc định là xanh dương | |
 
 Kiểu giao diện không phụ thuộc vào **theme** (Light, Dark, System). Theme chọn ngay bên dưới, ở
-Settings → Appearance → **Theme**, hoặc trong menu **More** (⋯). Kiểu nào cũng dùng được với theme
+Settings → Appearance → **Theme**, hoặc gõ lệnh trong bảng lệnh (Chế độ màu: sáng, tối hoặc theo hệ thống). Kiểu nào cũng dùng được với theme
 nào. Nếu hệ điều hành của bạn đã bật giảm chuyển
 động, Termote bỏ qua các hiệu ứng động.
+
+## Màu nhấn
+
+Settings → Appearance → **Accent color**, ngay dưới kiểu giao diện, chọn màu của nút, liên kết, mục
+đang chọn và con trỏ terminal. **Follow style** (mặc định) giữ màu nhấn riêng của từng kiểu; bảy màu
+còn lại (Indigo, Blue, Teal, Green, Orange, Pink, Violet) dùng được cho mọi kiểu, cả sáng lẫn tối. Khi
+chọn một trong bảy màu này, con trỏ terminal và nền của chữ đang được chọn cũng đổi theo. Mỗi chấm
+màu có nửa trái là màu ở chế độ sáng, nửa phải là màu ở chế độ tối; tên màu đang chọn hiện ngay dưới
+hàng chấm. Thay đổi có hiệu lực ngay và được lưu trong trình duyệt này.
 
 ## Hành vi gửi text
 
@@ -244,8 +253,9 @@ chuyển về bố cục chi tiết.
 
 ## Chi phí ước tính
 
-Hiện chi phí của token agent theo giá API niêm yết cạnh số token: trên thẻ và dải của
-[màn hình tổng quan](/vi/usage/overview/#token-và-chi-phí), và trong lịch sử phiên. Gói thuê bao
+Hiện chi phí của token agent theo giá API niêm yết cạnh số token: trên thẻ của
+[màn hình tổng quan](/vi/usage/overview/#token-và-chi-phí) và trong dải mở từ nút token của nó (chính
+nút token không bao giờ hiện chi phí), và trong lịch sử phiên. Gói thuê bao
 không tính tiền theo token, nên chi phí chỉ là ước tính. Với OpenCode, đó là chi phí OpenCode tự ghi
 theo giá của provider bạn dùng. Khi tắt, mọi nơi chỉ hiện số token.
 
@@ -326,6 +336,28 @@ Giới hạn:
 | Tắt      | Không hiện số trên icon                                 |          |
 | Bật      | Đếm agent đang chờ hoặc có lượt chưa ai xem             | ✓        |
 
+## Tên tab trong tiêu đề trang
+
+Settings → Sessions → **Tab in the page title** đặt tên tab đang mở vào tiêu đề của tab trình duyệt
+và của cửa sổ app đã cài (thấy ở thanh taskbar và khi chuyển cửa sổ), ví dụ `Tab 5 · Termote`. Khi
+có agent đang chờ bạn, tính giống số trên icon ở trên, tiêu đề bắt đầu bằng `●`. Khi mở màn Tổng
+quan, tiêu đề là tên màn đó; khi đang mở máy khác thì thêm tên máy: `Tab 5 · pi · Termote`.
+
+Khi pane đang mở chạy một agent, tiêu đề cho biết agent đang làm gì thay vì tên tab: đó là tiêu đề
+agent tự đặt cho terminal của nó, ví dụ bản tóm tắt việc đang làm của Claude Code
+(`Fix the login bug · Termote`), đã bỏ ký hiệu spinner ở đầu. Pane không có agent, hoặc agent không
+đặt tiêu đề, thì vẫn dùng tên tab. Cách này áp dụng cho mọi backend: tmux, Herdr, Zellij và
+herdr-core.
+
+Trình duyệt lưu tiêu đề vào lịch sử, cả lịch sử đồng bộ sang thiết bị khác. Muốn tên tab không nằm
+trong đó thì tắt cài đặt này: tiêu đề khi đó là `Termote`, hoặc tên máy khi đang mở máy khác. Cửa sổ
+mở bằng **Open in new window** luôn mang tên tab hoặc file của nó.
+
+| Tùy chọn | Hành vi                                              | Mặc định |
+| -------- | ---------------------------------------------------- | -------- |
+| Tắt      | `Termote`, không có tên tab và không có dấu          |          |
+| Bật      | Tên tab đang mở, thêm `●` ở đầu khi có agent đang chờ | ✓        |
+
 ## Font terminal
 
 Font mà terminal dùng, nhập theo tên (ví dụ `JetBrainsMono Nerd Font`). Font phải được cài trên thiết bị đang chạy trình duyệt; nếu chưa cài, terminal quay về font chữ đơn cách của hệ thống. Có thể nhập nhiều tên, cách nhau bằng dấu phẩy. Giá trị được lưu khi rời khỏi ô nhập hoặc khi nhấn Enter.
@@ -386,7 +418,9 @@ nhập chúng dưới dạng JSON. Thiết bị chỉ xem chỉ liệt kê và x
 
 Settings → Tasks giữ các lệnh bạn chạy từ view Tasks của một pane: tạo, sửa và xoá chúng. Mục này
 cũng chỉnh **History read for Send to agent**, tức số dòng của tab task được đọc để tìm đầu ra của lần
-chạy (mặc định 400); chỉ đầu ra của chính lần chạy đó được gửi đi. Thiết bị chỉ xem không có mục Tasks.
+chạy (mặc định 400); chỉ đầu ra của chính lần chạy đó được gửi đi. **Show Tasks** mặc định bật; tắt nó
+thì view Tasks bị ẩn: nút của nó giữa các view của pane, lệnh mở nó trong palette và dòng giới thiệu nó trong
+màn hình chào. Mục Tasks vẫn còn để bật lại. Thiết bị chỉ xem không có mục Tasks.
 Xem [Task](/vi/usage/tasks/).
 
 ## Cập nhật (Updates)

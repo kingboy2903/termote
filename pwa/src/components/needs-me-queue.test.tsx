@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentPrompt } from '../hooks/use-mux-api'
@@ -121,6 +122,36 @@ describe('NeedsMeQueue', () => {
     ).toBeInTheDocument()
   })
 
+  it('says how long the agent on top has waited and the job it works on', async () => {
+    render(
+      <NeedsMeQueue
+        cards={[card('a', 1)]}
+        readOnly={false}
+        canAnswer={() => true}
+        onOpen={vi.fn()}
+        now={Date.parse('2026-10-13T09:06:00Z')}
+        jobOf={(id) => (id === 'a' ? 'Fix the lo\u202egin' : undefined)}
+      />,
+    )
+    const queue = screen.getByRole('region', {
+      name: 'Needs you: Claude Code, w / a',
+    })
+    expect(queue).toHaveTextContent('· 5 min ago')
+    expect(queue).toHaveTextContent('Job · Fix the lo⟨U+202E⟩gin')
+    // The answers beside the question on a wide screen
+    const dialog = await within(queue).findByRole('alertdialog')
+    expect(dialog.firstElementChild).toHaveClass('md:grid')
+  })
+
+  it('names no time or job without them', () => {
+    setup([card('a', 1)])
+    const queue = screen.getByRole('region', {
+      name: 'Needs you: Claude Code, w / a',
+    })
+    expect(queue).not.toHaveTextContent('ago')
+    expect(queue).not.toHaveTextContent('Job ·')
+  })
+
   it('shows the one waiting longest, and reads only its dialog', async () => {
     setup([card('new', 5), card('old', 1), card('busy', 2, 'working')])
     expect(
@@ -232,6 +263,33 @@ describe('NeedsMeQueue', () => {
     await act(async () => {})
     expect(screen.queryByText('Answered.')).toBeNull()
     expect(screen.getByText('Run the tests of a?')).toBeInTheDocument()
+  })
+
+  it('the next tab of a dialog, a new wait for the server, keeps the card', async () => {
+    const tab2: AgentPrompt = {
+      ...dialog('a'),
+      promptId: 'id-a2',
+      title: 'Which drink?',
+    }
+    let step = 0
+    mockFetchPrompt.mockImplementation(async (id: string) =>
+      id === 'a' ? [dialog('a'), tab2, null][step] : dialog(id),
+    )
+    mockAnswer.mockImplementation(async () => {
+      step++
+    })
+    const { update } = setup([card('a', 1), card('b', 2)])
+    await screen.findByText('Run the tests of a?')
+    await act(async () => fireEvent.click(yes()))
+    // The snapshot shows the pane blocked since the step was answered
+    update([card('a', 3), card('b', 2)])
+    await screen.findByText('Which drink?')
+    expect(screen.queryByText('Answered.')).toBeNull()
+    expect(screen.getByText('1 more waiting')).toBeInTheDocument()
+    await act(async () => fireEvent.click(yes()))
+    await answered()
+    await next('Next (1 left)')
+    await screen.findByText('Run the tests of b?')
   })
 
   it('view-only: the dialog without buttons, and why', async () => {

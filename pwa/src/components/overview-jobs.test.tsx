@@ -1,0 +1,888 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { JobsState } from '../hooks/use-jobs'
+import type { Job } from '../hooks/use-mux-api'
+import { OverviewJobs } from './overview-jobs'
+
+const store = vi.hoisted(() => ({ state: {} as JobsState }))
+vi.mock('../hooks/use-jobs', () => ({
+  useJobs: () => store.state,
+  useCurrentJob: (j: Job) => j,
+  addJob: vi.fn(),
+  changeJob: vi.fn(),
+  removeJob: vi.fn(),
+  grantJob: vi.fn(),
+  revokeJobGrant: vi.fn(),
+  answerQuestion: vi.fn(),
+}))
+
+const agent = { key: 'k', paneId: '%1', kind: 'claude' }
+const job = (id: string, over: Partial<Job> = {}): Job => ({
+  id,
+  title: `job ${id}`,
+  state: 'todo',
+  updated: 'u',
+  live: {},
+  ...over,
+})
+
+const JOBS = [
+  job('w', {
+    state: 'active',
+    agent,
+    live: { status: 'blocked', paneId: '%1', ref: 'web:claude' },
+  }),
+  job('u', {
+    state: 'active',
+    live: { status: 'idle', unread: true, paneId: '%7', ref: 'x:y' },
+  }),
+  job('r', {
+    state: 'active',
+    agent,
+    live: { status: 'working', paneId: '%1' },
+  }),
+  job('v', { state: 'review' }),
+  job('t'),
+  job('d', { state: 'done', agent }),
+  job('f', { state: 'failed' }),
+]
+
+const AGENTS = [{ paneId: '%1', name: 'Claude Code', place: 'web' }]
+
+function loaded(over: Partial<JobsState> = {}): JobsState {
+  return {
+    jobs: JOBS,
+    readOnly: false,
+    canGrant: true,
+    ciAvailable: true,
+    jobFields: [],
+    finishedKeepMs: null,
+    jobsMax: null,
+    clockOffset: 0,
+    loaded: true,
+    error: false,
+    unavailable: false,
+    outdated: false,
+    asks: [],
+    asksReadOnly: false,
+    asksOutdated: false,
+    ...over,
+  }
+}
+
+function show(
+  over: Partial<JobsState> = {},
+  readOnly = false,
+  focus?: object,
+  extra: Partial<Parameters<typeof OverviewJobs>[0]> = {},
+) {
+  store.state = loaded(over)
+  const onOpenPane = vi.fn()
+  const view = render(
+    <OverviewJobs
+      readOnly={readOnly}
+      agents={AGENTS}
+      onOpenPane={onOpenPane}
+      focus={focus}
+      {...extra}
+    />,
+  )
+  return { onOpenPane, ...view }
+}
+
+const plan = () => screen.getByRole('region', { name: 'Plan' })
+const column = (heading: string) =>
+  screen.getByRole('heading', { name: heading }).parentElement!
+const titles = (heading: string) =>
+  within(column(heading))
+    .getAllByRole('article')
+    .map((a) => a.getAttribute('aria-label'))
+const pick = (title: string) =>
+  fireEvent.click(
+    within(screen.getByRole('article', { name: title })).getByRole('button'),
+  )
+const finished = () => screen.getByRole('button', { name: /^Finished · / })
+
+describe('OverviewJobs', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    HTMLDialogElement.prototype.showModal = vi.fn(function (
+      this: HTMLDialogElement,
+    ) {
+      this.setAttribute('open', '')
+    })
+    HTMLDialogElement.prototype.close = vi.fn(function (
+      this: HTMLDialogElement,
+    ) {
+      this.removeAttribute('open')
+    })
+  })
+
+  it('groups the jobs by what they need from the user', () => {
+    show()
+    expect(plan()).toBeVisible()
+    expect(titles('Waiting for you · 1')).toEqual(['job w'])
+    expect(titles('Done, not read · 1')).toEqual(['job u'])
+    expect(titles('Running · 1')).toEqual(['job r'])
+    expect(titles('To review · 1')).toEqual(['job v'])
+    expect(titles('To do · 1')).toEqual(['job t'])
+    expect(screen.getByText('5 open jobs')).toBeVisible()
+    // Finished jobs are folded away, in a table
+    expect(screen.queryByRole('table')).toBeNull()
+    fireEvent.click(finished())
+    expect(finished()).toHaveAttribute('aria-expanded', 'true')
+    const table = screen.getByRole('table', { name: 'Finished jobs' })
+    expect(
+      within(table)
+        .getAllByRole('rowheader')
+        .map((h) => h.textContent),
+    ).toEqual(['job d', 'job f'])
+    fireEvent.click(finished())
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('always shows Waiting for you, and names the empty groups in one line', () => {
+    show({ jobs: [job('t'), job('v', { state: 'review' })] })
+    expect(column('Waiting for you · 0')).toHaveTextContent(
+      'No job waits for you',
+    )
+    expect(screen.queryByRole('heading', { name: /^Running/ })).toBeNull()
+    // Above the columns, with the groups that have no job
+    expect(screen.getByText('2 open jobs', { exact: false })).toHaveTextContent(
+      '2 open jobs · Done, not read 0 · Running 0',
+    )
+  })
+
+  it('leaves out the finished columns no job has a value for', () => {
+    show({
+      jobs: [
+        job('d', { state: 'done' }),
+        job('f', {
+          state: 'failed',
+          branch: 'feat/\u202ex',
+          diff: { commits: 2, files: 1, at: 'x' },
+          updated: '2026-01-01T00:00:00Z',
+        }),
+      ],
+    })
+    fireEvent.click(finished())
+    const table = screen.getByRole('table')
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Job', 'State', 'Worktree', 'Changes', 'Updated'])
+    expect(within(table).getByText('feat/⟨U+202E⟩x')).toBeVisible()
+    expect(within(table).getByText('2 commits · 1 file changed')).toBeVisible()
+  })
+
+  describe('finished jobs past or near their keep time', () => {
+    const DAY = 86_400_000
+    const NOW = Date.parse('2026-11-24T12:00:00Z')
+    const KEEP = 30 * DAY
+    // A finished job with left ms of its keep time remaining
+    const aged = (id: string, left: number) =>
+      job(id, {
+        state: 'done',
+        updated: new Date(NOW - KEEP + left).toISOString(),
+      })
+    const JOBS_AGED = [
+      aged('far', 10 * DAY),
+      aged('soon', 2.5 * DAY),
+      aged('due', -DAY),
+      job('new', {
+        state: 'failed',
+        updated: new Date(NOW - 3_600_000).toISOString(),
+      }),
+    ]
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(NOW)
+    })
+    afterEach(() => vi.useRealTimers())
+    const cell = (title: string) =>
+      within(screen.getByRole('row', { name: new RegExp(`^${title} `) }))
+        .getAllByRole('cell')
+        .at(-1)!
+
+    it('counts them on the group, tells the rules and marks each row', () => {
+      show({ jobs: JOBS_AGED, finishedKeepMs: KEEP, jobsMax: 200 })
+      expect(finished()).toHaveTextContent('Finished · 4 · 2 expire soon')
+      fireEvent.click(finished())
+      expect(
+        screen.getByText(
+          'A finished job not changed for 30 days is removed at the next change to the plan; changing a job keeps it. When the plan holds 200 jobs, the oldest finished one is removed first to make room.',
+        ),
+      ).toBeVisible()
+      expect(cell('job far')).toHaveTextContent(/^20 d ago$/)
+      expect(cell('job soon')).toHaveTextContent(
+        '27 d agomay be removed in 3 days',
+      )
+      expect(cell('job due')).toHaveTextContent('31 d agoawaiting removal')
+      expect(cell('job new')).toHaveTextContent(/^1h ago$|^1 h ago$/)
+    })
+
+    it('names one expiring job, and leaves out the limit the server does not give', () => {
+      show({ jobs: [aged('due', -1)], finishedKeepMs: DAY })
+      expect(finished()).toHaveTextContent('Finished · 1 · 1 expires soon')
+      fireEvent.click(finished())
+      expect(
+        screen.getByText(
+          'A finished job not changed for 1 day is removed at the next change to the plan; changing a job keeps it.',
+        ),
+      ).toBeVisible()
+    })
+
+    it('tells and marks nothing when the server keeps no limit', () => {
+      show({ jobs: JOBS_AGED })
+      expect(finished()).toHaveTextContent(/^Finished · 4$/)
+      fireEvent.click(finished())
+      expect(screen.queryByText(/is removed at the next change/)).toBeNull()
+      expect(screen.queryByText(/may be removed|awaiting removal/)).toBeNull()
+    })
+
+    it('tells it in the details of a finished job', () => {
+      show({ jobs: JOBS_AGED, finishedKeepMs: KEEP })
+      fireEvent.click(finished())
+      fireEvent.click(screen.getByRole('button', { name: 'job soon' }))
+      expect(
+        within(screen.getByRole('dialog', { name: 'job soon' })).getByText(
+          'This job may be removed in 3 days unless it changes',
+        ),
+      ).toBeVisible()
+    })
+  })
+
+  it('opens the details of a job in a sheet, the editor and grants from there', () => {
+    show()
+    pick('job w')
+    expect(
+      within(screen.getByRole('article', { name: 'job w' })).getByRole(
+        'button',
+      ),
+    ).toHaveAttribute('aria-pressed', 'true')
+    const details = screen.getByRole('dialog', { name: 'job w' })
+    fireEvent.click(
+      within(details).getByRole('button', { name: 'Grants of job w' }),
+    )
+    // One modal at a time: the details step aside for the grants
+    expect(screen.queryByRole('dialog', { name: 'job w' })).toBeNull()
+    const grants = screen.getByRole('dialog', { name: 'Grants of job w' })
+    fireEvent.click(within(grants).getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('dialog', { name: 'job w' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit job w' }))
+    expect(screen.getByRole('dialog', { name: 'Edit job w' })).toBeVisible()
+    expect(screen.queryByRole('dialog', { name: 'job w' })).toBeNull()
+    // The same card again closes the details, as does the sheet's close
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    pick('job w')
+    expect(screen.queryByRole('dialog', { name: 'job w' })).toBeNull()
+    pick('job w')
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'job w' })).getByRole(
+        'button',
+        { name: 'Close the details' },
+      ),
+    )
+    expect(screen.queryByRole('dialog', { name: 'job w' })).toBeNull()
+    expect(
+      within(screen.getByRole('article', { name: 'job w' })).getByRole(
+        'button',
+      ),
+    ).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps a column, and the focus on its card, when its count changes', () => {
+    const props = { readOnly: false, agents: AGENTS, onOpenPane: vi.fn() }
+    store.state = loaded()
+    const { rerender } = render(<OverviewJobs {...props} />)
+    const button = within(
+      screen.getByRole('article', { name: 'job r' }),
+    ).getByRole('button')
+    act(() => button.focus())
+    store.state = loaded({
+      jobs: [
+        ...JOBS,
+        job('r2', { state: 'active', live: { status: 'working' } }),
+      ],
+    })
+    rerender(<OverviewJobs {...props} />)
+    expect(titles('Running · 2')).toEqual(['job r', 'job r2'])
+    expect(button).toHaveFocus()
+  })
+
+  it('opens a finished job from its row', () => {
+    show()
+    fireEvent.click(finished())
+    const row = screen.getByRole('button', { name: 'job d' })
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-pressed', 'true')
+    const details = screen.getByRole('dialog', { name: 'job d' })
+    // Finished: nothing to grant
+    expect(
+      within(details).queryByRole('button', { name: 'Grants of job d' }),
+    ).toBeNull()
+    expect(
+      within(details).getByRole('button', { name: 'Edit job d' }),
+    ).toBeVisible()
+  })
+
+  it('offers grants for an unfinished job with an agent or grants', () => {
+    show({
+      jobs: [
+        ...JOBS,
+        job('g', {
+          state: 'review',
+          grants: [
+            {
+              id: 'g1',
+              agent,
+              kind: 'edit',
+              created: 'c',
+              expires: '2000-01-01T00:00:00Z',
+            },
+          ],
+        }),
+      ],
+    })
+    const grantsIn = (title: string) => {
+      pick(title)
+      const found = within(
+        screen.getByRole('dialog', { name: title }),
+      ).queryByRole('button', { name: `Grants of ${title}` })
+      pick(title)
+      return found
+    }
+    expect(grantsIn('job w')).not.toBeNull()
+    expect(grantsIn('job g')).not.toBeNull()
+    expect(grantsIn('job t')).toBeNull()
+  })
+
+  it("opens the pane of a job's agent the overview shows", () => {
+    const { onOpenPane } = show()
+    pick('job w')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open pane web:claude' }),
+    )
+    expect(onOpenPane).toHaveBeenCalledWith('%1')
+    pick('job w')
+    // %7 is no agent the overview shows
+    pick('job u')
+    expect(screen.getByRole('dialog', { name: 'job u' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Open pane x:y' })).toBeNull()
+  })
+
+  it("shows the open questions above the columns, a question's job opening its details", () => {
+    show({
+      asks: [
+        {
+          id: 'Q1',
+          state: 'open',
+          text: 'Which way?',
+          job: 'w',
+          jobTitle: 'job w',
+          created: new Date().toISOString(),
+          updated: 'q',
+        },
+        { id: 'Q2', state: 'answered', created: '', text: 'done' },
+      ],
+    })
+    const waiting = screen.getByRole('region', { name: 'Waiting on you' })
+    expect(
+      within(waiting)
+        .getAllByRole('article')
+        .map((a) => a.ariaLabel),
+    ).toEqual(['Q1'])
+    fireEvent.click(within(waiting).getByRole('button', { name: 'job w' }))
+    expect(screen.getByRole('dialog', { name: 'job w' })).toBeVisible()
+  })
+
+  it("opens a question's job beside the columns on a wide screen, closing the Activity", () => {
+    const onCloseActivity = vi.fn()
+    show(
+      {
+        asks: [
+          {
+            id: 'Q1',
+            state: 'open',
+            text: 'Which way?',
+            job: 'w',
+            jobTitle: 'job w',
+            created: new Date().toISOString(),
+            updated: 'q',
+          },
+        ],
+      },
+      false,
+      undefined,
+      { wide: true, detailSlot: document.body, onCloseActivity },
+    )
+    const waiting = screen.getByRole('region', { name: 'Waiting on you' })
+    fireEvent.click(within(waiting).getByRole('button', { name: 'job w' }))
+    expect(onCloseActivity).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('complementary', { name: 'job w' })).toBeVisible()
+  })
+
+  it("leaves out the questions about a hidden workspace's jobs", () => {
+    const open = (id: string, j?: string) => ({
+      id,
+      state: 'open' as const,
+      text: `question ${id}`,
+      job: j,
+      created: new Date().toISOString(),
+      updated: id,
+    })
+    show(
+      {
+        jobs: [job('a', { workspace: 'w2' }), job('b', { workspace: 'w1' })],
+        asks: [open('Q1', 'a'), open('Q2', 'b'), open('Q3')],
+      },
+      false,
+      undefined,
+      { hiddenGroupIds: new Set(['w2']) },
+    )
+    const waiting = screen.getByRole('region', { name: 'Waiting on you' })
+    expect(
+      within(waiting)
+        .getAllByRole('article')
+        .map((a) => a.ariaLabel),
+    ).toEqual(['Q2', 'Q3'])
+    expect(screen.queryByText('question Q1')).toBeNull()
+  })
+
+  it('shows no questions section with none open', () => {
+    show({ asks: [{ id: 'Q2', state: 'answered', created: '' }] })
+    expect(screen.queryByRole('region', { name: 'Waiting on you' })).toBeNull()
+  })
+
+  it('offers no way to change or open anything on a view-only device', () => {
+    show(
+      {
+        jobs: [
+          job('w', {
+            state: 'active',
+            live: { status: 'blocked', paneId: '%1', ref: 'web:claude' },
+          }),
+          job('d', { state: 'done' }),
+        ],
+      },
+      true,
+    )
+    expect(within(plan()).queryByRole('button', { name: 'New job' })).toBeNull()
+    expect(
+      within(screen.getByRole('article', { name: 'job w' })).queryByRole(
+        'button',
+      ),
+    ).toBeNull()
+    fireEvent.click(finished())
+    expect(within(screen.getByRole('table')).queryByRole('button')).toBeNull()
+    expect(
+      within(screen.getByRole('table'))
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Job', 'State'])
+  })
+
+  it('offers nothing to change in a ledger a newer Termote saved', () => {
+    show({ readOnly: true })
+    expect(within(plan()).queryByRole('button', { name: 'New job' })).toBeNull()
+    expect(
+      within(screen.getByRole('article', { name: 'job t' })).queryByRole(
+        'button',
+      ),
+    ).toBeNull()
+  })
+
+  it.each([
+    ['with full access', false],
+    ['view only', true],
+  ])('opens the orchestrator setup from its ? button, %s', (_, readOnly) => {
+    show({}, readOnly)
+    const help = within(plan()).getByRole('button', {
+      name: 'How the Plan gets filled',
+    })
+    help.focus()
+    fireEvent.click(help)
+    expect(
+      screen.getByRole('dialog', { name: 'Let an agent fill the Plan' }),
+    ).toBeVisible()
+    expect(screen.getByText('termote skills install')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(help).toHaveFocus()
+  })
+
+  it('opens the orchestrator setup from the empty plan', () => {
+    show({ jobs: [] })
+    const link = screen.getByRole('button', { name: 'orchestrator agent' })
+    link.focus()
+    fireEvent.click(link)
+    expect(
+      screen.getByRole('dialog', { name: 'Let an agent fill the Plan' }),
+    ).toBeVisible()
+    // Escape: the dialog's cancel event
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(link).toHaveFocus()
+  })
+
+  it('adds a job in its sheet', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'New job' }))
+    expect(screen.getByRole('dialog', { name: 'New job' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes the details of a job gone, unless its editor is open', () => {
+    const props = { readOnly: false, agents: AGENTS, onOpenPane: vi.fn() }
+    store.state = loaded()
+    const { rerender } = render(<OverviewJobs {...props} />)
+    pick('job v')
+    expect(screen.getByRole('dialog', { name: 'job v' })).toBeVisible()
+    store.state = loaded({ jobs: JOBS.filter((j) => j.id !== 'v') })
+    rerender(<OverviewJobs {...props} />)
+    expect(screen.queryByRole('dialog', { name: 'job v' })).toBeNull()
+    // With its editor open, the editor stays to say the job is gone
+    store.state = loaded()
+    rerender(<OverviewJobs {...props} />)
+    pick('job t')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit job t' }))
+    store.state = loaded({ jobs: JOBS.filter((j) => j.id !== 't') })
+    rerender(<OverviewJobs {...props} />)
+    expect(screen.getByRole('dialog', { name: 'Edit job t' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the details beside the columns on a wide screen, making room with the Activity', () => {
+    const onCloseActivity = vi.fn()
+    const props = {
+      readOnly: false,
+      agents: AGENTS,
+      onOpenPane: vi.fn(),
+      wide: true,
+      detailSlot: document.body,
+      onCloseActivity,
+    }
+    store.state = loaded()
+    const { rerender } = render(
+      <OverviewJobs {...props} activityOpen={false} />,
+    )
+    pick('job w')
+    const aside = screen.getByRole('complementary', { name: 'job w' })
+    expect(onCloseActivity).toHaveBeenCalledTimes(1)
+    // A column of its own beside the list, scrolling on its own
+    expect(aside.parentElement).toBe(document.body)
+    // Its scrollbar shows only under the pointer, as the sidebar's
+    expect(aside.className).toContain('scrollbar-hover')
+    // Not a modal: no dialog
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit job w' }))
+    expect(screen.getByRole('dialog', { name: 'Edit job w' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(
+      within(aside).getByRole('button', { name: 'Close the details' }),
+    )
+    expect(screen.queryByRole('complementary')).toBeNull()
+    // The Activity opened: the details close
+    pick('job w')
+    expect(screen.getByRole('complementary', { name: 'job w' })).toBeVisible()
+    rerender(<OverviewJobs {...props} activityOpen />)
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('shows the hidden characters of a title in its card, row and details', () => {
+    show({
+      jobs: [
+        job('x', { title: 'a\u202eb', state: 'todo' }),
+        job('y', { title: 'c\u200bd', state: 'done' }),
+      ],
+    })
+    pick('a⟨U+202E⟩b')
+    expect(screen.getByRole('dialog', { name: 'a⟨U+202E⟩b' })).toBeVisible()
+    pick('a⟨U+202E⟩b')
+    fireEvent.click(finished())
+    expect(screen.getByRole('button', { name: 'c⟨U+200B⟩d' })).toBeVisible()
+  })
+
+  it('tells an empty plan and one with every job finished', () => {
+    const { unmount } = show({ jobs: [] })
+    expect(screen.getByText('No job yet')).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'orchestrator agent' }),
+    ).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Finished/ })).toBeNull()
+    unmount()
+    show({ jobs: [job('d', { state: 'done' })] })
+    expect(screen.getByText('Every job is finished')).toBeVisible()
+    expect(screen.getByText(/in the list below/)).toBeVisible()
+  })
+
+  it('shows nothing before the first read, nor on a server without a ledger', () => {
+    const { container, unmount } = show({ loaded: false })
+    expect(container).toBeEmptyDOMElement()
+    unmount()
+    const again = show({ unavailable: true, error: true })
+    expect(again.container).toBeEmptyDOMElement()
+  })
+
+  it('asks to update a machine without the ledger, offering nothing to change', () => {
+    show({ outdated: true, error: true, loaded: false, jobs: [] })
+    const plan = screen.getByRole('region', { name: 'Plan' })
+    expect(plan.textContent).toContain(
+      'Termote on this machine is too old to show the plan',
+    )
+    expect(plan.textContent).toContain('termote update')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByText(/Could not read the plan/)).toBeNull()
+  })
+
+  it('asks to update a machine without the asks above the jobs', () => {
+    show({ asksOutdated: true })
+    const region = screen.getByRole('region', { name: 'Waiting on you' })
+    expect(region.textContent).toContain('too old to keep the orchestrator')
+    expect(screen.getByRole('button', { name: /New job/ })).toBeTruthy()
+  })
+
+  it('tells a failed read, over the last jobs read or none', () => {
+    const { unmount } = show({ error: true })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Could not read the plan',
+    )
+    expect(screen.getByRole('article', { name: 'job t' })).toBeVisible()
+    unmount()
+    show({ error: true, loaded: false, jobs: [] })
+    expect(screen.getByRole('status')).toBeVisible()
+    expect(screen.queryByText(/No job yet/)).toBeNull()
+  })
+
+  it('brings its title into view when asked, once it shows, and says so', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    // The page as the overview draws it: a clipped app around the
+    // overview's own scroller
+    const app = document.createElement('div')
+    app.style.overflow = 'hidden'
+    const scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    app.append(scroller)
+    document.body.append(app)
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+    const top = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const y = this === scroller ? 100 : this.tagName === 'H3' ? 340 : 0
+        return { top: y } as DOMRect
+      })
+    store.state = loaded({ loaded: false })
+    const onFocused = vi.fn()
+    const props = {
+      readOnly: false,
+      agents: AGENTS,
+      onOpenPane: vi.fn(),
+      focus: {},
+      onFocused,
+    }
+    const { rerender } = render(<OverviewJobs {...props} />, {
+      container: scroller,
+    })
+    expect(scroller.scrollTop).toBe(0)
+    store.state = loaded()
+    rerender(<OverviewJobs {...props} />)
+    // Only the scroller moves, by the title's distance from its top; the
+    // clipped ancestors stay put
+    expect(scroller.scrollTop).toBe(240)
+    expect(app.scrollTop).toBe(0)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+    expect(onFocused).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: 'Plan' })).toHaveFocus()
+    // Asked again, scrolled away
+    scroller.scrollTop = 0
+    act(() => {
+      rerender(<OverviewJobs {...props} focus={{}} />)
+    })
+    expect(scroller.scrollTop).toBe(240)
+    top.mockRestore()
+    focusSpy.mockRestore()
+    app.remove()
+  })
+
+  describe('priority, dependencies and workspaces', () => {
+    const GROUPS = [
+      { id: 'w1', name: 'acme-api' },
+      { id: 'w2', name: 'web' },
+    ]
+    const FIELDS: JobsState['jobFields'] = ['priority', 'after', 'workspace']
+    const PLANNED = [
+      job('a', { workspace: 'w1' }),
+      job('b', { priority: 'low', workspace: 'w2' }),
+      job('c', { priority: 'high', waitsOn: ['a'], after: ['a'] }),
+      job('d', { priority: 'high', workspace: 'gone1' }),
+      job('e', { state: 'review', workspace: 'w2' }),
+      job('f', { state: 'review', priority: 'high', workspace: 'w1' }),
+      job('g', { state: 'done', workspace: 'w1' }),
+    ]
+    const planned = (over: Partial<JobsState> = {}, readOnly = false) =>
+      show({ jobs: PLANNED, jobFields: FIELDS, ...over }, readOnly, undefined, {
+        groups: GROUPS,
+      })
+    const filter = () =>
+      screen.getByRole('combobox', { name: 'Workspace shown' })
+    const groupSwitch = () =>
+      screen.getByRole('switch', { name: 'Group by workspace' })
+
+    it('sorts each column by priority, the ready jobs to do first', () => {
+      planned()
+      expect(titles('To do · 4')).toEqual(['job d', 'job a', 'job b', 'job c'])
+      expect(titles('To review · 2')).toEqual(['job f', 'job e'])
+    })
+
+    it("labels each card with its workspace's name, else its id", () => {
+      planned()
+      const card = (t: string) => screen.getByRole('article', { name: t })
+      expect(
+        within(card('job a')).getByText('In workspace acme-api'),
+      ).toBeInTheDocument()
+      expect(
+        within(card('job d')).getByText('In workspace gone1'),
+      ).toBeInTheDocument()
+      expect(within(card('job c')).queryByText(/In workspace/)).toBeNull()
+      expect(within(card('job c')).getByText('Waits on 1 job')).toBeVisible()
+      expect(within(card('job d')).getByText('High priority')).toBeVisible()
+    })
+
+    it("leaves a hidden workspace's jobs and name out", () => {
+      localStorage.clear()
+      show({ jobs: PLANNED, jobFields: FIELDS }, false, undefined, {
+        groups: GROUPS,
+        hiddenGroupIds: new Set(['w2']),
+      })
+      expect(titles('To do · 3')).toEqual(['job d', 'job a', 'job c'])
+      expect(titles('To review · 1')).toEqual(['job f'])
+      expect(
+        within(filter())
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['All workspaces', 'acme-api', 'gone1', 'No workspace'])
+      expect(screen.queryByText(/web/)).toBeNull()
+      // A new job cannot be put in it
+      fireEvent.click(screen.getByRole('button', { name: 'New job' }))
+      const dialog = screen.getByRole('dialog', { name: 'New job' })
+      expect(
+        within(within(dialog).getByLabelText('Workspace'))
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['No workspace', 'acme-api'])
+    })
+
+    it('shows no job when every one is in a hidden workspace', () => {
+      show(
+        { jobs: [job('b', { workspace: 'w2' })], jobFields: FIELDS },
+        false,
+        undefined,
+        { groups: GROUPS, hiddenGroupIds: new Set(['w2']) },
+      )
+      expect(screen.queryByText('job b')).toBeNull()
+      expect(
+        screen.queryByRole('combobox', { name: 'Workspace shown' }),
+      ).toBeNull()
+    })
+
+    it('filters by workspace, remembering the choice in this browser', () => {
+      const { unmount } = planned()
+      expect(filter()).toHaveValue('all')
+      expect(
+        within(filter())
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['All workspaces', 'acme-api', 'web', 'gone1', 'No workspace'])
+      fireEvent.change(filter(), { target: { value: 'ws:w2' } })
+      expect(titles('To do · 1')).toEqual(['job b'])
+      expect(titles('To review · 1')).toEqual(['job e'])
+      expect(screen.getByText('2 open jobs')).toBeVisible()
+      unmount()
+      planned()
+      expect(filter()).toHaveValue('ws:w2')
+      fireEvent.change(filter(), { target: { value: 'none' } })
+      expect(titles('To do · 1')).toEqual(['job c'])
+      // The finished ones are filtered too
+      fireEvent.change(filter(), { target: { value: 'ws:w1' } })
+      expect(finished()).toHaveTextContent('Finished · 1')
+    })
+
+    it('falls back to every workspace when the one chosen has no job any more', () => {
+      localStorage.setItem(
+        'termote-plan-view:',
+        JSON.stringify({ filter: 'ws:w9', grouped: false }),
+      )
+      planned()
+      expect(filter()).toHaveValue('all')
+      expect(titles('To do · 4')).toHaveLength(4)
+      // Kept for when a job is listed there again
+      expect(JSON.parse(localStorage.getItem('termote-plan-view:')!)).toEqual({
+        filter: 'ws:w9',
+        grouped: false,
+      })
+    })
+
+    it('splits each column by workspace under a heading', () => {
+      planned()
+      fireEvent.click(groupSwitch())
+      expect(groupSwitch()).toHaveAttribute('aria-checked', 'true')
+      const todo = column('To do · 4')
+      expect(
+        within(todo)
+          .getAllByRole('heading', { level: 5 })
+          .map((h) => h.textContent),
+      ).toEqual(['acme-api', 'web', 'gone1', 'No workspace'])
+      const sub = (name: string) =>
+        within(within(todo).getByRole('heading', { name }).parentElement!)
+          .getAllByRole('article')
+          .map((a) => a.getAttribute('aria-label'))
+      expect(sub('acme-api')).toEqual(['job a'])
+      expect(sub('No workspace')).toEqual(['job c'])
+      expect(JSON.parse(localStorage.getItem('termote-plan-view:')!)).toEqual({
+        filter: 'all',
+        grouped: true,
+      })
+    })
+
+    it('gives a view-only device the labels and the filter', () => {
+      planned({}, true)
+      expect(filter()).toBeVisible()
+      expect(screen.getAllByText('In workspace acme-api').length).toBe(2)
+    })
+
+    it('hides the filter, and groups nothing, on a server without workspaces', () => {
+      localStorage.setItem(
+        'termote-plan-view:',
+        JSON.stringify({ filter: 'ws:w2', grouped: true }),
+      )
+      planned({ jobFields: ['priority'] })
+      expect(
+        screen.queryByRole('combobox', { name: 'Workspace shown' }),
+      ).toBeNull()
+      expect(titles('To do · 4')).toHaveLength(4)
+      expect(screen.queryByRole('heading', { level: 5 })).toBeNull()
+    })
+
+    it('opens a job it waits on from the details, and offers the editor its fields', () => {
+      planned()
+      pick('job c')
+      const details = screen.getByRole('dialog', { name: 'job c' })
+      fireEvent.click(within(details).getByRole('button', { name: 'job a' }))
+      const a = screen.getByRole('dialog', { name: 'job a' })
+      expect(within(a).getByText('Needed by')).toBeVisible()
+      fireEvent.click(within(a).getByRole('button', { name: 'Edit job a' }))
+      const editor = screen.getByRole('dialog', { name: 'Edit job a' })
+      expect(
+        within(editor).getByRole('radiogroup', { name: 'Priority' }),
+      ).toBeVisible()
+      expect(
+        within(editor).getByRole('combobox', { name: 'Workspace' }),
+      ).toHaveValue('w1')
+    })
+  })
+})

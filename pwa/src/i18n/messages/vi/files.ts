@@ -419,6 +419,9 @@ export default {
   'files.viewer.image': 'Ảnh',
   'files.viewer.showSource': 'Hiện văn bản gốc',
   'files.viewer.showPreview': 'Hiện bản xem trước',
+  'files.viewer.outline': 'Mục lục',
+  'files.viewer.showOutline': 'Hiện mục lục',
+  'files.viewer.hideOutline': 'Ẩn mục lục',
   'files.viewer.showImage': 'Hiện dạng ảnh',
   'files.viewer.comment': 'Bình luận dòng',
   'files.viewer.commentTitle': 'Bình luận về các dòng đã chọn',
@@ -438,6 +441,14 @@ export default {
   'files.viewer.reapply': 'Tải lại và áp dụng lại',
   'files.viewer.unpreviewable':
     'Không xem trước được (file nhị phân, file đặc biệt hoặc lớn hơn 4 MiB)',
+  'files.drawing.unreadable':
+    'File này không chứa bản vẽ nào Excalidraw đọc được',
+  'files.drawing.libraryOnly':
+    'Chỉ thư viện được lưu: những gì bạn vẽ trên canvas thì không',
+  'files.drawing.writeFailed':
+    'Chưa ghi được thay đổi này của bản vẽ: vẽ tiếp để thử lại',
+  'files.drawing.pngReadOnly':
+    'Bản vẽ PNG chỉ để xem: muốn sửa, hãy mở file .excalidraw hoặc .excalidraw.svg',
   'files.viewer.closeTab': 'Đóng tab',
   'files.viewer.sensitive': 'File này có thể chứa bí mật',
   'files.viewer.sensitiveViewOnly': 'Thiết bị chỉ xem không mở được file này',
@@ -501,6 +512,7 @@ export default {
   'files.markdown.unavailable': 'không có',
   'files.markdown.frontMatter': 'Front matter',
   'files.markdown.headingMissing': 'Không tìm thấy tiêu đề',
+  'files.markdown.outline': 'Mục lục',
   'files.markdown.table.tools': 'Công cụ bảng',
   'files.markdown.table.expand': 'Mở rộng bảng',
   'files.markdown.table.fullScreen': 'Mở bảng toàn màn hình',
@@ -539,6 +551,10 @@ export default {
   'files.zoom.inKey': 'Phóng to (+)',
   'files.zoom.fit': 'Vừa khung',
   'files.zoom.fitKey': 'Vừa khung (0)',
+  'files.viewer.previousImage': 'Ảnh trước',
+  'files.viewer.previousImageKey': 'Ảnh trước (←)',
+  'files.viewer.nextImage': 'Ảnh sau',
+  'files.viewer.nextImageKey': 'Ảnh sau (→)',
   'files.docx.imageOmitted': '[đã lược ảnh]',
   'files.docx.truncated': 'Quá dài để hiện hết',
   'files.docx.imagesOmitted_other': 'Không hiện {count} ảnh',

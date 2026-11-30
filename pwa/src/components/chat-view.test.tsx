@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ViewProps } from '../app-views'
 import { ThemeProvider } from '../contexts/theme-context'
@@ -11,6 +11,12 @@ import type {
   TranscriptEntry,
 } from '../hooks/use-mux-api'
 import type { MessageKey } from '../i18n/messages/en'
+import {
+  chatSelection,
+  hasChatSelection,
+  resetChatSelections,
+  setChatSelection,
+} from '../utils/chat-selection'
 import { paneSelection, resetPaneSelections } from '../utils/pane-selection'
 import { FILES_VIEW_ID } from '../view-ids'
 import { chatLayout } from './chat-transcript-list'
@@ -25,13 +31,18 @@ const transcript = {
 const promptStore = {
   prompt: null as AgentPrompt | null,
   activity: null as AgentActivity | null,
+  queued: [] as string[],
   pane: undefined as unknown,
   livePane: undefined as unknown,
 }
 vi.mock('../hooks/use-agent-prompt', () => ({
   useAgentActivity: (pane: unknown) => {
     promptStore.livePane = pane
-    return { activity: promptStore.activity, dialog: !!promptStore.prompt }
+    return {
+      activity: promptStore.activity,
+      dialog: !!promptStore.prompt,
+      queued: promptStore.queued,
+    }
   },
   useAgentPrompt: (pane: unknown) => {
     promptStore.pane = pane
@@ -42,6 +53,23 @@ vi.mock('../hooks/use-agent-prompt', () => ({
       show: vi.fn(),
     }
   },
+}))
+// The questions themselves are ChatAsks' own test: here a stand-in that
+// names the pane whose questions it shows
+vi.mock('./chat-asks', () => ({
+  ChatAsks: ({
+    paneId,
+    clockOffset,
+    hiddenGroupIds,
+  }: {
+    paneId: string
+    clockOffset: number
+    hiddenGroupIds?: ReadonlySet<string>
+  }) => (
+    <p data-testid="chat-asks">
+      {`${paneId} ${clockOffset} ${[...(hiddenGroupIds ?? [])].join(',')}`}
+    </p>
+  ),
 }))
 vi.mock('../hooks/use-agent-transcript', async (orig) => ({
   ...(await orig<typeof import('../hooks/use-agent-transcript')>()),
@@ -57,10 +85,28 @@ const subagents = {
   panes: [] as string[],
 }
 vi.mock('../hooks/use-subagents', () => ({
-  useSubagents: (pane: string) => {
-    subagents.panes.push(pane)
+  // The panes whose tree is read (a closed reader reads none)
+  useSubagents: (pane: string, open: boolean) => {
+    if (open) subagents.panes.push(pane)
     return { tree: subagents.tree, error: false }
   },
+}))
+
+// The sheet itself is SubagentTranscriptSheet's own test: here a stand-in
+// that names what it shows and closes.
+vi.mock('./subagent-transcript-sheet', () => ({
+  SubagentTranscriptSheet: (p: {
+    target?: { paneId: string; node: { id: string } }
+    onClose: () => void
+  }) =>
+    p.target ? (
+      <div role="dialog" aria-label="subagent sheet">
+        {p.target.paneId}/{p.target.node.id}
+        <button type="button" onClick={p.onClose}>
+          close sheet
+        </button>
+      </div>
+    ) : null,
 }))
 
 const mockFollowPath = vi.fn()
@@ -131,11 +177,22 @@ beforeEach(() => {
   set({})
   promptStore.prompt = null
   promptStore.activity = null
+  promptStore.queued = []
   subagents.tree = undefined
   subagents.panes = []
 })
 
 describe('ChatView', () => {
+  it("shows the questions its pane's orchestrator asked, on a full client only", () => {
+    set({ entries: [entry(0)] })
+    const { rerender } = render(<ChatView {...props} clockOffset={1500} />)
+    expect(screen.getByTestId('chat-asks')).toHaveTextContent('0 1500')
+    rerender(<ChatView {...props} hiddenGroupIds={new Set(['w2'])} />)
+    expect(screen.getByTestId('chat-asks')).toHaveTextContent('0 0 w2')
+    rerender(<ChatView {...props} readOnly />)
+    expect(screen.queryByTestId('chat-asks')).toBeNull()
+  })
+
   it('fades in only a message that came after the conversation showed', () => {
     const root = (text: string) =>
       screen.getByText(text).closest('[data-role]') as HTMLElement
@@ -219,6 +276,65 @@ describe('ChatView', () => {
     sel.removeAllRanges()
   })
 
+  it('keeps the text selected for a quote until touched again or left', () => {
+    resetChatSelections()
+    set({ entries: entries(2) })
+    const { rerender, unmount } = render(<ChatView {...props} />)
+    const pick = (text: string) => {
+      const range = document.createRange()
+      range.selectNodeContents(screen.getByText(text))
+      const sel = document.getSelection() as Selection
+      sel.removeAllRanges()
+      sel.addRange(range)
+      act(() => {
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+    }
+    pick('message 1')
+    expect(chatSelection('0')).toBe('message 1')
+    // The DOM selection gone, a message in: still kept
+    document.getSelection()?.removeAllRanges()
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    set({ entries: entries(3) })
+    rerender(<ChatView {...props} />)
+    expect(chatSelection('0')).toBe('message 1')
+    // A click that keeps the text selected (on it) keeps it; one that
+    // leaves nothing selected forgets it
+    const region = screen.getByRole('region', { name: 'Conversation' })
+    pick('message 1')
+    fireEvent.click(region)
+    expect(chatSelection('0')).toBe('message 1')
+    document.getSelection()?.removeAllRanges()
+    fireEvent.click(region)
+    expect(hasChatSelection('0')).toBe(false)
+    // Another pane: the one left forgets its selection, the new one keeps its own
+    pick('message 2')
+    rerender(
+      <ChatView {...props} session={{ ...props.session, paneId: '1' }} />,
+    )
+    expect(hasChatSelection('0')).toBe(false)
+    pick('message 2')
+    expect(chatSelection('1')).toBe('message 2')
+    // The view closed
+    unmount()
+    expect(hasChatSelection('1')).toBe(false)
+    document.getSelection()?.removeAllRanges()
+  })
+
+  it('a pane without an id keeps no quote', () => {
+    resetChatSelections()
+    set({ entries: entries(1) })
+    render(
+      <ChatView {...props} session={{ ...props.session, paneId: undefined }} />,
+    )
+    setChatSelection('', 'x')
+    document.getSelection()?.removeAllRanges()
+    fireEvent.click(screen.getByRole('region', { name: 'Conversation' }))
+    expect(chatSelection('')).toBe('x')
+  })
+
   it('names the session on a phone, with its hidden characters', () => {
     set({ entries: entries(1) })
     render(
@@ -281,6 +397,37 @@ describe('ChatView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New messages' }))
     expect(list.scrollTop).toBe(1000)
     expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull()
+  })
+
+  it('offers a round jump to the end while reading above, with nothing new', () => {
+    set({ entries: entries(2) })
+    const { rerender } = render(<ChatView {...props} />)
+    const list = screen.getByRole('region', { name: 'Conversation' })
+    layout(list, { scrollTop: 800 })
+    fireEvent.scroll(list)
+    expect(
+      screen.queryByRole('button', { name: 'Scroll to bottom' }),
+    ).toBeNull()
+    // Scrolled up: the round button, not the new-messages one
+    layout(list, { scrollTop: 100 })
+    fireEvent.scroll(list)
+    expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Scroll to bottom' }))
+    expect(list.scrollTop).toBe(1000)
+    expect(
+      screen.queryByRole('button', { name: 'Scroll to bottom' }),
+    ).toBeNull()
+    // A new entry while above: the new-messages button takes its place
+    layout(list, { scrollTop: 100 })
+    fireEvent.scroll(list)
+    set({ entries: entries(3) })
+    rerender(<ChatView {...props} />)
+    expect(
+      screen.getByRole('button', { name: 'New messages' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Scroll to bottom' }),
+    ).toBeNull()
   })
 
   it('scrolling back to the bottom clears the jump', () => {
@@ -405,6 +552,19 @@ describe('ChatView', () => {
   })
 })
 
+// A call alone is a run, folded once done: its run opened, and each of
+// its lines, the cards show
+function showCards() {
+  for (const run of screen.queryAllByRole('button', { name: /^Worked/ })) {
+    fireEvent.click(run)
+  }
+  for (const line of document.querySelectorAll<HTMLButtonElement>(
+    '[data-run-entry] button[aria-expanded="false"]',
+  )) {
+    fireEvent.click(line)
+  }
+}
+
 describe('ChatView file paths', () => {
   const withFiles: ViewProps = {
     ...props,
@@ -430,11 +590,49 @@ describe('ChatView file paths', () => {
     })
     expect(link).toHaveAttribute('title', 'Open pwa/src/a.ts:12 in Files')
     await act(async () => fireEvent.click(link))
-    expect(mockFollowPath).toHaveBeenCalledWith('0', 'pwa/src/a.ts', 12)
+    expect(mockFollowPath).toHaveBeenCalledWith(
+      '0',
+      'pwa/src/a.ts',
+      12,
+      undefined,
+    )
     expect(showView).toHaveBeenCalledWith('files')
     expect(
       screen.queryByRole('button', { name: 'window.location' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('opens a range of lines in Files, marked from its first line', async () => {
+    mockFollowPath.mockResolvedValue('opened')
+    set({ entries: [say('See `pwa/src/repository.ts:391-398`.')] })
+    render(<ChatView {...withFiles} />)
+    const link = screen.getByRole('button', {
+      name: 'pwa/src/repository.ts:391-398',
+    })
+    expect(link).toHaveAttribute(
+      'title',
+      'Open pwa/src/repository.ts:391-398 in Files',
+    )
+    await act(async () => fireEvent.click(link))
+    expect(mockFollowPath).toHaveBeenCalledWith(
+      '0',
+      'pwa/src/repository.ts',
+      391,
+      [{ from: 391, to: 398 }],
+    )
+  })
+
+  it('opens a list of lines in Files, each marked', async () => {
+    mockFollowPath.mockResolvedValue('opened')
+    set({ entries: [say('See `src/a.dto.ts:176,183`.')] })
+    render(<ChatView {...withFiles} />)
+    const link = screen.getByRole('button', { name: 'src/a.dto.ts:176,183' })
+    expect(link).toHaveAttribute('title', 'Open src/a.dto.ts:176,183 in Files')
+    await act(async () => fireEvent.click(link))
+    expect(mockFollowPath).toHaveBeenCalledWith('0', 'src/a.dto.ts', 176, [
+      { from: 176, to: 176 },
+      { from: 183, to: 183 },
+    ])
   })
 
   it('opens a relative Markdown link; an http one stays a link', async () => {
@@ -448,7 +646,12 @@ describe('ChatView file paths', () => {
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: 'the guide' })),
     )
-    expect(mockFollowPath).toHaveBeenCalledWith('0', 'docs/guide.md', 4)
+    expect(mockFollowPath).toHaveBeenCalledWith(
+      '0',
+      'docs/guide.md',
+      4,
+      undefined,
+    )
     // Inline code inside a link is not a second link
     expect(screen.getByRole('link', { name: 'a/b.ts' })).toBeInTheDocument()
     expect(
@@ -466,16 +669,18 @@ describe('ChatView file paths', () => {
     mockFollowPath.mockResolvedValue('opened')
     set({ entries: [tool(name, input)] })
     render(<ChatView {...withFiles} />)
+    showCards()
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: label })),
     )
-    expect(mockFollowPath).toHaveBeenCalledWith('0', path, undefined)
+    expect(mockFollowPath).toHaveBeenCalledWith('0', path, undefined, undefined)
   })
 
   it('a path the server shortened is not a link', () => {
     const cut = `src/${'a'.repeat(190)}…`
     set({ entries: [tool('Edit', cut)] })
     render(<ChatView {...withFiles} />)
+    showCards()
     const name = screen.getByTitle(cut)
     expect(name.tagName).toBe('SPAN')
     expect(name).toHaveClass('text-accent')
@@ -562,9 +767,11 @@ describe('ChatView file paths', () => {
   it('without a Files view, paths are plain text', () => {
     set({ entries: [say('`src/a.ts` [g](docs/g.md)'), tool('Read', 'a/b.ts')] })
     render(<ChatView {...props} />)
-    expect(screen.queryAllByRole('button', { name: /a\.ts|g|b\.ts/ })).toEqual(
-      [],
-    )
+    showCards()
+    // No path is a link (the step's own line names its file, as its words)
+    for (const name of ['src/a.ts', 'g', 'a/b.ts']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
     expect(screen.getByText('src/a.ts')).toBeInTheDocument()
     expect(screen.getByText('a/b.ts')).toHaveAttribute('title', 'a/b.ts')
   })
@@ -591,18 +798,23 @@ describe('ChatView runs of steps', () => {
       status: 'idle',
     })
     render(<ChatView {...props} />)
-    expect(screen.getByText('3 commands')).toBeInTheDocument()
-    expect(screen.queryByText('c1')).toBeNull()
+    expect(screen.getByText('· 3 commands')).toBeInTheDocument()
+    expect(screen.queryByText('Ran c1')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /3 commands/ }))
-    expect(screen.getByText('c1')).toBeInTheDocument()
+    expect(screen.getByText('Ran c1')).toBeInTheDocument()
   })
 
-  it('a live run keeps what the reader opened as it becomes a run', () => {
+  it('a live run keeps what the reader opened in it as it grows', () => {
     set({
       entries: [entry(0), bash('c1', 'r1'), bash('c2')],
       status: 'working',
     })
     const { rerender } = render(<ChatView {...props} />)
+    // A call alone is a run already, one line a step
+    expect(
+      screen.getByRole('button', { name: /^Working… · 2 commands/ }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ran c1' }))
     fireEvent.click(screen.getByText('Output · 1 line'))
     expect(screen.getByText('r1')).toBeInTheDocument()
     set({
@@ -610,20 +822,158 @@ describe('ChatView runs of steps', () => {
       status: 'working',
     })
     rerender(<ChatView {...props} />)
-    expect(screen.getByRole('button', { name: '3 commands' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
+    const run = screen.getByRole('button', { name: /^Working… · 3 commands/ })
+    expect(run).toHaveAttribute('aria-expanded', 'true')
+    // The card the reader opened stays open; the others are a line each
     expect(screen.getByText('r1')).toBeInTheDocument()
-    // Done, it stays open until folded
+    expect(screen.getByText('Ran c2')).toBeInTheDocument()
+    // Done, the run the reader was in stays open until folded
     set({
       entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3', 'r3')],
       status: 'idle',
     })
     rerender(<ChatView {...props} />)
-    expect(screen.getByText('c3')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '3 commands' }))
-    expect(screen.queryByText('c3')).toBeNull()
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Worked · 3 commands/ }),
+    )
+    expect(screen.queryByText('Ran c3')).toBeNull()
+  })
+
+  it('a live run folds once the agent is done, the reader at the bottom', () => {
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3')],
+      status: 'working',
+    })
+    const { rerender } = render(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+    set({
+      entries: [
+        entry(0),
+        bash('c1', 'r1'),
+        bash('c2', 'r2'),
+        bash('c3', 'r3'),
+        { id: 'a', role: 'assistant', parts: [{ kind: 'text', text: 'Done' }] },
+      ],
+      status: 'idle',
+    })
+    rerender(<ChatView {...props} />)
+    expect(screen.queryByText('Ran c3')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /^Worked · 3 commands/ }),
+    ).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('a run of a turn waiting on the reader, or of no status, stays open', () => {
+    const turn = (status?: 'working' | 'blocked') =>
+      set({
+        entries: [
+          entry(0),
+          bash('c1', 'r1'),
+          bash('c2', 'r2'),
+          bash('c3', 'r3'),
+          {
+            id: 'a',
+            role: 'assistant',
+            parts: [{ kind: 'text', text: 'Now editing' }],
+          },
+          bash('e1'),
+        ],
+        status,
+      })
+    // Seen live first
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3')],
+      status: 'working',
+    })
+    const { rerender } = render(<ChatView {...props} />)
+    turn('working')
+    rerender(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+    turn('blocked')
+    rerender(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+    turn(undefined)
+    rerender(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+  })
+
+  it('a live run waiting on the reader says so', () => {
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3')],
+      status: 'blocked',
+    })
+    render(<ChatView {...props} />)
+    expect(
+      screen.getByRole('button', { name: /^Needs you · 3 commands/ }),
+    ).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it("a run is timed up to the agent's next entry, never the reader's", () => {
+    const timed = (e: TranscriptEntry, ts: string) => ({ ...e, ts })
+    set({
+      entries: [
+        timed(entry(0), '2026-01-01T00:00:00Z'),
+        timed(bash('c1', 'r1'), '2026-01-01T00:00:00Z'),
+        timed(bash('c2', 'r2'), '2026-01-01T00:00:05Z'),
+        timed(bash('c3', 'r3'), '2026-01-01T00:00:09Z'),
+        {
+          id: 'a',
+          role: 'assistant',
+          ts: '2026-01-01T00:00:12Z',
+          parts: [{ kind: 'text', text: 'Done' }],
+        },
+        timed(bash('d1', 'r'), '2026-01-01T00:01:00Z'),
+        timed(bash('d2', 'r'), '2026-01-01T00:01:01Z'),
+        timed(bash('d3', 'r'), '2026-01-01T00:01:02Z'),
+        { ...entry(2), ts: '2026-01-01T05:00:00Z' },
+      ],
+      status: 'idle',
+    })
+    render(<ChatView {...props} />)
+    expect(
+      screen.getByRole('button', { name: /^Worked for 12s · 3 commands/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Worked · 3 commands/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('read above when the agent is done, a run stays open until the bottom', () => {
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3')],
+      status: 'working',
+    })
+    const { rerender } = render(<ChatView {...props} />)
+    const list = screen.getByRole('region', { name: 'Conversation' })
+    layout(list, { scrollTop: 100 })
+    fireEvent.scroll(list)
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3', 'r3')],
+      status: 'idle',
+    })
+    rerender(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
+    layout(list, { scrollTop: 800 })
+    fireEvent.scroll(list)
+    expect(screen.queryByText('Ran c3')).toBeNull()
+  })
+
+  it('a run focused inside stays open once the agent is done', () => {
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3')],
+      status: 'working',
+    })
+    const { rerender } = render(<ChatView {...props} />)
+    fireEvent.focus(screen.getByRole('button', { name: 'Ran c2' }))
+    // Kept once: another click changes nothing
+    fireEvent.click(screen.getByText('Ran c2'))
+    set({
+      entries: [entry(0), bash('c1', 'r1'), bash('c2', 'r2'), bash('c3', 'r3')],
+      status: 'idle',
+    })
+    rerender(<ChatView {...props} />)
+    expect(screen.getByText('Ran c3')).toBeInTheDocument()
   })
 
   it('a call left without a result keeps nothing open once the agent is idle', () => {
@@ -644,8 +994,8 @@ describe('ChatView runs of steps', () => {
     })
     const { rerender } = render(<ChatView {...props} />)
     const last = RENDER_WINDOW + 9
-    expect(screen.getByText(`cmd${last - 5}`)).toBeInTheDocument()
-    expect(screen.queryByText(`cmd${last - 6}`)).toBeNull()
+    expect(screen.getByText(`Ran cmd${last - 5}`)).toBeInTheDocument()
+    expect(screen.queryByText(`Ran cmd${last - 6}`)).toBeNull()
     const list = screen.getByRole('region', { name: 'Conversation' })
     layout(list, { scrollTop: 100 })
     fireEvent.scroll(list)
@@ -655,8 +1005,8 @@ describe('ChatView runs of steps', () => {
       status: 'working',
     })
     rerender(<ChatView {...props} />)
-    expect(screen.getByText(`cmd${last - 5}`)).toBeInTheDocument()
-    expect(screen.getByText(`cmd${last + 2}`)).toBeInTheDocument()
+    expect(screen.getByText(`Ran cmd${last - 5}`)).toBeInTheDocument()
+    expect(screen.getByText(`Ran cmd${last + 2}`)).toBeInTheDocument()
   })
 
   it('a run the window hides whole is not drawn', () => {
@@ -670,13 +1020,13 @@ describe('ChatView runs of steps', () => {
       status: 'idle',
     })
     render(<ChatView {...props} />)
-    expect(screen.queryByText('3 commands')).toBeNull()
+    expect(screen.queryByText('· 3 commands')).toBeNull()
   })
 
   it('without a status, a call waiting for its result keeps the last run open', () => {
     set({ entries: [entry(0), bash('c1', 'r'), bash('c2', 'r'), bash('c3')] })
     render(<ChatView {...props} />)
-    expect(screen.getByText('c1')).toBeInTheDocument()
+    expect(screen.getByText('Ran c1')).toBeInTheDocument()
   })
 
   it('a run cut by the window down to its thinking shows that as it is', () => {
@@ -699,7 +1049,7 @@ describe('ChatView runs of steps', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Show earlier messages' }),
     )
-    expect(screen.getByText('2 commands')).toBeInTheDocument()
+    expect(screen.getByText('· 2 commands')).toBeInTheDocument()
   })
 
   it('a run cut by the window shows its part, and grows as more is shown', () => {
@@ -714,11 +1064,11 @@ describe('ChatView runs of steps', () => {
       status: 'idle',
     })
     render(<ChatView {...props} />)
-    expect(screen.getByText('3 commands')).toBeInTheDocument()
+    expect(screen.getByText('· 3 commands')).toBeInTheDocument()
     fireEvent.click(
       screen.getByRole('button', { name: 'Show earlier messages' }),
     )
-    expect(screen.getByText('4 commands')).toBeInTheDocument()
+    expect(screen.getByText('· 4 commands')).toBeInTheDocument()
   })
 })
 
@@ -819,6 +1169,43 @@ describe('ChatView agent state', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('shows the messages waiting in the queue until the transcript has them', () => {
+    const user = (id: string, text: string): TranscriptEntry => ({
+      id,
+      role: 'user',
+      parts: [{ kind: 'text', text }],
+    })
+    promptStore.queued = ['first', 'second line one line two']
+    set({ entries: [user('u1', 'run it')], status: 'working' })
+    const { rerender } = render(<ChatView {...props} />)
+    const list = screen.getByRole('list', { name: 'Queued' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((li) => li.querySelector('p')?.textContent),
+    ).toEqual(['first', 'second line one line two'])
+    expect(promptStore.livePane).toBe('0')
+    // Taken before the screen was read again: the transcript's copy only,
+    // its lines matched to the screen's rows joined by a space
+    set({
+      entries: [
+        user('u1', 'run it'),
+        user('u2', 'first'),
+        user('u3', 'second line one\nline two'),
+      ],
+      status: 'working',
+    })
+    rerender(<ChatView {...props} />)
+    expect(screen.queryByRole('list', { name: 'Queued' })).toBeNull()
+    // Not for an agent without a screen reader
+    promptStore.queued = ['first']
+    set({ entries: [], status: 'working' })
+    rerender(
+      <ChatView {...props} session={{ ...props.session, agentName: 'pi' }} />,
+    )
+    expect(screen.queryByRole('list', { name: 'Queued' })).toBeNull()
+  })
+
   it('says the agent works when its screen gives no working line', () => {
     set({ entries: entries(1), status: 'working' })
     const { rerender } = render(<ChatView {...props} />)
@@ -876,6 +1263,74 @@ describe('ChatView agent state', () => {
     )
     expect(subagents.panes).toEqual([])
     expect(screen.queryByText('seo-technical')).toBeNull()
+  })
+
+  it("opens a Claude subagent's conversation, kept open when the strip goes", () => {
+    set({ entries: entries(1) })
+    const running = {
+      id: 'r1',
+      type: 'seo-technical',
+      status: 'running' as const,
+      depth: 1,
+      children: [],
+    }
+    subagents.tree = { nodes: [running] }
+    const { rerender } = render(<ChatView {...props} />)
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Open the conversation of seo-technical',
+      }),
+    )
+    expect(
+      screen.getByRole('dialog', { name: 'subagent sheet' }),
+    ).toHaveTextContent('0/r1')
+    // The last running one ends: the strip goes, the sheet stays
+    subagents.tree = { nodes: [{ ...running, status: 'done' }] }
+    rerender(<ChatView {...props} />)
+    expect(
+      screen.queryByRole('button', { name: '1 subagent running' }),
+    ).toBeNull()
+    expect(
+      screen.getByRole('dialog', { name: 'subagent sheet' }),
+    ).toBeInTheDocument()
+    // Another pane's Chat does not show it
+    rerender(
+      <ChatView {...props} session={{ ...props.session, paneId: '1' }} />,
+    )
+    expect(screen.queryByRole('dialog', { name: 'subagent sheet' })).toBeNull()
+    rerender(<ChatView {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'close sheet' }))
+    expect(screen.queryByRole('dialog', { name: 'subagent sheet' })).toBeNull()
+  })
+
+  it('has no subagent row to open for OpenCode or a view-only device', () => {
+    set({ entries: entries(1) })
+    subagents.tree = {
+      nodes: [
+        {
+          id: 'r1',
+          type: 'explore',
+          status: 'running',
+          depth: 1,
+          children: [],
+        },
+      ],
+    }
+    const { rerender } = render(
+      <ChatView
+        {...props}
+        session={{ ...props.session, agentName: 'opencode' }}
+      />,
+    )
+    expect(screen.getByText('explore')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^Open the conversation/ }),
+    ).toBeNull()
+    rerender(<ChatView {...props} readOnly />)
+    expect(screen.getByText('explore')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^Open the conversation/ }),
+    ).toBeNull()
   })
 
   it('view-only does not read the dialog of an agent without input', () => {

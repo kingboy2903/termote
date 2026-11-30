@@ -128,8 +128,13 @@ Manual testing checklist for Termote features before release.
 - [ ] `container up --build` (from a checkout) builds `termote:local` instead of pulling
 - [ ] A native server already on the port makes `container up` refuse with a hint
 - [ ] `container down` / `container logs [-f]` / `container status` work
-- [ ] Setting a new password with `--fresh` on either side updates the other's saved password too
-- [ ] `--no-auth` keeps the previously saved shared password (does not clear it)
+- [ ] `container up` never passes the native password: the container's `TERMOTE_PASS` differs from it, and
+      the container's password does not sign in to the native server
+- [ ] On a config an older version saved (container without its own password), `container up` sets a new
+      container password, says so once, and leaves the native one unchanged
+- [ ] `container up --fresh` changes only the container's password, `start --fresh` only the native one
+- [ ] `--no-auth` on either side keeps that side's saved password (does not clear it)
+- [ ] `termote show-password` shows the username and each saved password, labelled native and container
 
 ### Options (`start` and `container up`)
 
@@ -172,6 +177,10 @@ Manual testing checklist for Termote features before release.
 
 - [ ] `termote uninstall` stops the service, removes the registration, the `termote` command,
       the install root and the uploaded images, but keeps the saved config and logs (prints both paths)
+- [ ] `termote uninstall` removes `~/.cache/termote/start-prompts` and the skill `skills install`
+      wrote (`~/.claude/skills/termote-orchestrator`), and leaves a folder of that name you made
+- [ ] With a worktree from `agents start --worktree`, `termote uninstall` (and `--purge`) keeps
+      `~/.termote/worktrees` and prints its path
 - [ ] `termote uninstall --purge` also removes the config and the logs; the menu's Uninstall asks
 - [ ] Windows: after `termote uninstall` exits, `%LOCALAPPDATA%\termote` holds only `state\`
       (nothing with `--purge`), and no "The system cannot find the path specified." is printed
@@ -264,7 +273,7 @@ Manual testing checklist for Termote features before release.
 - [ ] Light mode theme (GitHub-style light palette)
 - [ ] Dark mode theme (Monokai-style dark palette)
 - [ ] System mode (follows OS preference)
-- [ ] Theme (Light / Dark / System) accessible in the More menu
+- [ ] Theme (Light / Dark / System) in Settings → Appearance and the command palette, not in the More menu
 - [ ] Each theme works with each interface style
 - [ ] With reduced motion enabled in the OS, animations are off
 - [ ] Theme persists after reload
@@ -479,6 +488,44 @@ Open it from the sidebar's grid button (desktop) or the view menu's "Agent overv
       of a closed window does nothing; a column beside the cards on a wide screen, a sheet on a phone
       (360 px, no sideways scroll)
 
+### Orchestrator
+
+Native server (Linux or macOS), two or more panes running Claude Code or Codex, one of them the
+orchestrator.
+
+- [ ] `termote skills install` installs the skill for Claude Code and Codex; `skills status` shows it;
+      `skills uninstall` removes it. From the termote-plugins marketplace instead (Claude Code
+      `/plugin marketplace add lamngockhuong/termote-plugins`, `/plugin install termote@termote`;
+      Codex `codex plugin marketplace add ...`, `codex plugin add termote@termote`) the skill loads too
+- [ ] An empty Plan tab's hint, and its **?** button, show the install lines, each copied by its button
+- [ ] Asked to give a task to an agent in a new worktree, the orchestrator runs `agents start
+      --worktree ... --job`: the job shows in the Plan, its card names the agent, pane and branch
+- [ ] `job add --priority high --after <job>`: the card shows the high mark and **Waits on 1**; `jobs
+      --ready` leaves it out until that job is done; making the first job wait on the second is
+      refused (`job_cycle`)
+- [ ] An agent of a job on a permission dialog: its job moves to **Waiting for you**
+- [ ] **Copy ID** in a job's details copies its id
+- [ ] `ask add --text 'Merge now?' --choice Yes --choice Later --job <id>` prints `Q1`: the overview
+      button shows the count (a dot on the phone's view menu), the Plan's "Waiting on you" and the
+      orchestrator's chat list it
+- [ ] Answering with a choice types `Answer to Q1 (choice 1): ...` into the orchestrator's input
+      box; a draft in that box refuses the answer until it is sent or cleared
+- [ ] **Dismiss** types nothing; the next `agents wait --mine` reports `Q1 dismissed in the PWA`
+      once
+- [ ] A view-only device sees how many questions wait and their ids, never their text
+- [ ] A machine open through Machines shows its Plan tab; its questions are answered and dismissed
+      from there
+- [ ] A job whose branch has a pull request: its card shows the pull request chip; `job ci <id>
+      --refresh` reads it again; a failed check sent from the details arrives in the agent's input
+- [ ] `job finish <id> --close --remove-worktree` is refused while the worktree has uncommitted
+      changes or unpushed commits; once pushed it closes the tab, removes the worktree and the job
+      is done
+- [ ] The worktree's workspace has a second tab, a shell at its prompt: `job finish` is refused naming
+      it and its key; again with `--close-tabs <key>` it closes both tabs and removes the worktree.
+      Instead of `--close-tabs`, **Review tabs** in the job's details confirms the same tabs. With
+      `sleep 600` in that tab it is refused and nothing closes
+- [ ] `jobs prune --dry-run` lists finished jobs only, and removes nothing
+
 ### Host Stats
 
 - [ ] Header shows the Host chip, one value behind an icon on every screen: a gauge with the higher
@@ -566,15 +613,20 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
 ### Sending
 
 - [ ] A multi-line message (with Vietnamese text) reaches Claude Code verbatim, as one turn
-- [ ] While Claude Code works, a message is queued (`Queued: ...` in the Chat view, "Press up to
-      edit queued messages" in the terminal) and Claude Code reads it when it is ready
+- [ ] While Claude Code works, a message is queued (a dashed `Queued` bubble at the end of the
+      Chat view, "Press up to edit queued messages" in the terminal) and Claude Code reads it when
+      it is ready; the bubble goes once the message shows in the conversation. A message queued
+      from the terminal or `termote agents send` shows as a bubble too
 - [ ] A dialog is open or the input box holds a draft: sending is refused with `input not ready`
       and the pane gets no key
 - [ ] A message typed before `/clear` in another client is refused and the composer says the
       conversation changed
 - [ ] `/` at the start of the message lists the commands (`/exit` first, then built-ins, the
       project's and the user's commands and skills with their tags); typing filters; tap, Enter
-      or Tab fills `/name` without sending; arrows move, Escape or a space closes the list
+      or Tab fills `/name` without sending; arrows move, Escape or a space closes the list, and
+      typing more of the name opens it again
+- [ ] `/` at the start of a later word (`ship it /rev`) lists only the custom commands and skills;
+      a pick replaces that word; `see /usr/bin` opens no list
 - [ ] On a phone the list sits above the keyboard and scrolls; each row is easy to tap
 - [ ] `/model` (marked "opens in Terminal") is sent and the terminal shows its picker
 - [ ] `/exit` asks first; Cancel sends nothing, Exit ends Claude Code and the app returns to the
@@ -627,7 +679,7 @@ On psmux, Chat messages work; a long one may take seconds to show (the paste is 
 - [ ] A message with Vietnamese text reaches Codex as one turn; one over 1000 characters too
       (Codex shows `[Pasted Content N chars]` before Enter)
 - [ ] While Codex works, a message is queued with Tab ("Queued follow-up inputs" under the
-      turn, `Queued: ...` in the Chat view) and runs after the turn; while its composer holds a
+      turn, a dashed `Queued` bubble in the Chat view) and runs after the turn; while its composer holds a
       draft, sending is refused (`Not sent: ...`) and the pane gets no key
 - [ ] `/` at the start of the message lists Codex's built-ins (`/exit` first, no skill);
       `/model` is marked `opens in Terminal` and switches to the terminal; `/exit` and `/logout`
@@ -981,6 +1033,7 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr.
 - [ ] The focused handle steps with arrow keys, Home/End go to the limits
 - [ ] The terminal always keeps at least 360px next to the panel
 - [ ] "Maximize panel" covers the terminal; "Restore panel" or Escape brings it back
+- [ ] "Hide sidebar and tabs" also hides the sidebar, the header and the pane strip; pressed again they come back with the panel still maximized; Escape restores everything and the sidebar still resizes
 - [ ] Narrowing the window to phone width moves the open view to the main area
 
 ---

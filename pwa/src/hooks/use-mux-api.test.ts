@@ -42,10 +42,12 @@ import {
   fetchMachines,
   fetchOverview,
   fetchPaneText,
+  fetchPlanLimits,
   fetchSettingsProposal,
   fetchSignins,
   fetchSnapshot,
   fetchSubagents,
+  fetchSubagentTranscript,
   fetchTaskRun,
   fetchTasks,
   fetchTemplates,
@@ -67,10 +69,12 @@ import {
   openInWindows,
   openMentionedFile,
   openWorktree,
+  PlanLimitsError,
   previewTemplateImport,
   REQUEST_TIMEOUT_MS,
   RESUME_REQUEST_TIMEOUT_MS,
   RequestError,
+  refreshPlanLimits,
   removeRecentGroup,
   removeWorktree,
   renameFile,
@@ -92,8 +96,11 @@ import {
   selectTab,
   sendAgentMessage,
   sendKeys,
+  setPlanLimitsConsent,
+  setPlanLimitsStatusline,
   signInUrl,
   splitPane,
+  submitAgentDraft,
   subscribePush,
   swapPane,
   TASK_RUN_TIMEOUT_MS,
@@ -726,11 +733,63 @@ describe('fetchOverview', () => {
     expect(calls[0].url).toBe('/api/mux/overview?pane=%253%20x')
   })
 
+  it('asks for the plan limits only when told to', async () => {
+    const { calls } = mockFetch({ body: { serverNow: 'now', panes: [] } })
+    await fetchOverview(undefined, true)
+    await fetchOverview('p1', true)
+    expect(calls[0].url).toBe('/api/mux/overview?limits=1')
+    expect(calls[1].url).toBe('/api/mux/overview?pane=p1&limits=1')
+  })
+
   it('throws on a refused read', async () => {
     mockFetch({ body: { error: 'cross-site request rejected' }, status: 403 })
     const err = await fetchOverview().catch((e) => e)
     expect(err).toBeInstanceOf(RequestError)
     expect(err.status).toBe(403)
+  })
+})
+
+describe('plan limits', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('reads the state, and throws on a refused read', async () => {
+    const { calls } = mockFetch({ body: { os: 'linux', full: true } })
+    expect(await fetchPlanLimits()).toEqual({ os: 'linux', full: true })
+    expect(calls[0].url).toBe('/api/mux/plan-limits')
+    mockFetch({ body: { error: 'origin not allowed' }, status: 403 })
+    expect(await fetchPlanLimits().catch((e) => e)).toBeInstanceOf(RequestError)
+  })
+
+  it('posts the consent, the status line and a refresh', async () => {
+    const { calls } = mockFetch(
+      { body: { os: 'linux' } },
+      { body: { results: [{ key: 'k', outcome: 'installed' }] } },
+      { body: { ok: true } },
+    )
+    expect(await setPlanLimitsConsent(true)).toEqual({ os: 'linux' })
+    expect(await setPlanLimitsStatusline(false, ['k'])).toEqual([
+      { key: 'k', outcome: 'installed' },
+    ])
+    await refreshPlanLimits()
+    expect(calls.map((c) => [c.url, c.init?.body])).toEqual([
+      ['/api/mux/plan-limits/consent', '{"enabled":true,"dirs":[]}'],
+      ['/api/mux/plan-limits/statusline', '{"enabled":false,"dirs":["k"]}'],
+      ['/api/mux/plan-limits/refresh', '{}'],
+    ])
+  })
+
+  it('throws a refusal by its code, or the generic one', async () => {
+    mockFetch({ body: { code: 'plan_limits_off', error: 'off' }, status: 409 })
+    const err = await refreshPlanLimits().catch((e) => e)
+    expect(err).toBeInstanceOf(PlanLimitsError)
+    expect(err.code).toBe('plan_limits_off')
+    mockFetch({ body: { error: 'invalid JSON body' }, status: 400 })
+    expect((await setPlanLimitsConsent(false).catch((e) => e)).code).toBe(
+      'plan_limits_failed',
+    )
   })
 })
 
@@ -775,6 +834,45 @@ describe('fetchSubagents', () => {
     const err = await fetchSubagents('p').catch((e) => e)
     expect(err).toBeInstanceOf(RequestError)
     expect(err.status).toBe(404)
+  })
+})
+
+describe('fetchSubagentTranscript', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("reads one subagent's conversation, forward or older", async () => {
+    const body = { entries: [], cursor: 'c2', reset: false }
+    const { calls } = mockFetch({ body })
+    expect(await fetchSubagentTranscript('%3', 'a1')).toEqual(body)
+    await fetchSubagentTranscript('%3', 'a1', { cursor: 'c1' })
+    await fetchSubagentTranscript('%3', 'a1', { before: 'b1' })
+    expect(calls.map((c) => c.url)).toEqual([
+      '/api/mux/panes/%253/agent/subagents/a1/transcript',
+      '/api/mux/panes/%253/agent/subagents/a1/transcript?cursor=c1',
+      '/api/mux/panes/%253/agent/subagents/a1/transcript?before=b1',
+    ])
+  })
+
+  it('keeps the code of a refusal, with no toast for view-only', async () => {
+    const seen = vi.fn()
+    const off = onViewOnlyRefusal(seen)
+    mockFetch(
+      {
+        body: { error: 'no such session', code: 'session_not_found' },
+        status: 404,
+      },
+      { body: { error: 'view-only device', code: 'view_only' }, status: 403 },
+    )
+    const gone = await fetchSubagentTranscript('p', 'a1').catch((e) => e)
+    expect(gone).toBeInstanceOf(RequestError)
+    expect([gone.status, gone.code]).toEqual([404, 'session_not_found'])
+    const refused = await fetchSubagentTranscript('p', 'a1').catch((e) => e)
+    expect([refused.status, refused.code]).toEqual([403, 'view_only'])
+    expect(seen).not.toHaveBeenCalled()
+    off()
   })
 })
 
@@ -826,7 +924,7 @@ describe('worktree API client', () => {
     )
     expect(await listWorktrees('w1')).toEqual(list)
     const w = { groupId: 'w1', branch: 'feat/x', base: '', label: '' }
-    expect(await createWorktree(w)).toBe('w2')
+    expect(await createWorktree(w)).toEqual({ id: 'w2' })
     expect(await openWorktree('w1', 'old')).toBe('w3')
     await removeWorktree('w2', {
       force: false,
@@ -849,7 +947,7 @@ describe('worktree API client', () => {
     mockFetch({ body: { ok: true } })
     expect(
       await createWorktree({ groupId: 'w1', branch: 'a', base: '', label: '' }),
-    ).toBe('')
+    ).toEqual({ id: '' })
     mockFetch({ body: { ok: true } })
     expect(await openWorktree('w1', 'a')).toBe('')
   })
@@ -1075,6 +1173,45 @@ describe('agent API client', () => {
     ).rejects.toMatchObject({ code: 'invalid_request', images: ['b2'] })
   })
 
+  it('a draft refusal carries the text the box holds', async () => {
+    mockFetch({
+      body: { error: 'x', code: 'input_has_draft', draft: 'half typed' },
+      status: 409,
+    })
+    await expect(sendAgentMessage('1', 'hi', 'cur')).rejects.toMatchObject({
+      code: 'input_has_draft',
+      draft: 'half typed',
+    })
+    // A draft of another shape is left out
+    mockFetch({
+      body: { error: 'x', code: 'input_has_draft', draft: 3 },
+      status: 409,
+    })
+    const err = await sendAgentMessage('1', 'hi', 'cur').catch((e) => e)
+    expect(err.draft).toBeUndefined()
+  })
+
+  it('submits the terminal draft the refusal showed', async () => {
+    const calls: { url: string; init?: RequestInit }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), init })
+        return new Response(null, { status: 204 })
+      }),
+    )
+    await submitAgentDraft('%1', 'cur', 'half typed')
+    expect(calls[0].url).toContain('/panes/%251/agent/submit-draft')
+    expect(calls[0].init).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ cursor: 'cur', draft: 'half typed' }),
+    })
+    mockFetch({ body: { error: 'x', code: 'draft_changed' }, status: 409 })
+    await expect(
+      submitAgentDraft('%1', 'cur', 'half typed'),
+    ).rejects.toMatchObject({ status: 409, code: 'draft_changed' })
+  })
+
   it('202: the working agent queued the message', async () => {
     vi.stubGlobal(
       'fetch',
@@ -1106,15 +1243,35 @@ describe('agent API client', () => {
     const activity = { label: 'Working', elapsed: 3 }
     const { calls } = mockFetch(
       { body: { prompt, activity: null } },
-      { body: { prompt: null, activity } },
+      {
+        body: {
+          prompt: null,
+          activity,
+          suggestion: 'Run it',
+          queued: ['next', 3, 'last'],
+        },
+      },
       { body: {} },
     )
-    expect(await fetchAgentPrompt('%3')).toEqual({ prompt, activity: null })
-    expect(await fetchAgentPrompt('%3')).toEqual({ prompt: null, activity })
-    // An older server sends neither
+    expect(await fetchAgentPrompt('%3')).toEqual({
+      prompt,
+      activity: null,
+      suggestion: '',
+      queued: [],
+    })
+    // Only strings in the queue
+    expect(await fetchAgentPrompt('%3')).toEqual({
+      prompt: null,
+      activity,
+      suggestion: 'Run it',
+      queued: ['next', 'last'],
+    })
+    // An older server sends none of them
     expect(await fetchAgentPrompt('%3')).toEqual({
       prompt: null,
       activity: null,
+      suggestion: '',
+      queued: [],
     })
     expect(calls[0].url).toBe('/api/mux/panes/%253/agent/prompt')
   })

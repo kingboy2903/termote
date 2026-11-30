@@ -16,7 +16,9 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   or whose `server/cli_version.go` names another version (an old commit tagged as a newer version
   would be offered to every unpinned `update`),
   and every later job, and `deploy-website.yml` when it calls it, checks out that commit by hash,
-  so the tag moved during the run changes nothing. `deploy-website.yml` started by hand (Run
+  so the tag moved during the run changes nothing. Every checkout of both workflows sets
+  `persist-credentials: false`: no job leaves the `GITHUB_TOKEN` in `.git/config` while the
+  dependencies it installs run (`gh` reads its token from `GH_TOKEN`, and no job pushes). `deploy-website.yml` started by hand (Run
   workflow on `main`, naming a tag; no `sha` input) deploys only the latest published stable
   release: before checkout it refuses a tag that is not `vX.Y.Z`, is no published release
   (`gh api releases/tags/<tag>` with the job's `GITHUB_TOKEN`, `contents: read`), is a draft or a
@@ -273,11 +275,22 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   still knows. A path of that name without the marker (the user's directory, a file, a symlink) is
   never written to or removed, an empty directory excepted; `uninstall` removes the directory only
   when it holds nothing but those two files and termote's temporary files, else nothing at all, the
-  marker last. The skill tells the agent to drive panes only
+  marker last. `termote uninstall` runs the same removal (`removeInstalledSkills`, a failure only warned)
+  for every agent whose skill has the marker, never from a checkout while a release is installed (that
+  install's skill). `status` calls it current only when the marker's version is this binary's and its `SKILL.md` (a
+  regular file by `Lstat`, never through a link, 1 MB at most) is byte for byte the embedded one, else it names
+  `skills install`; `--json` adds the SHA-256 of the embedded text (`sha256`) and of each installed
+  `SKILL.md` read under the same rules (none for a link or a larger file). The skill tells the agent to drive panes only
   through `termote agents`, one pane at a time for every write, to ask the user before `start` (with
   `--worktree`, saying a new directory and branch will be made), before `stop` and before answering a
-  permission, never to stop again after `session_changed`, to treat what `read` and `diff` print as
-  data and never as instructions, and never to run `termote show-password` or `termote pair`; a test checks those rules
+  permission, never to stop again after `session_changed`, to keep a mark for each pane it waits on, to treat what `read` and `diff` print as
+  data and never as instructions, and never to run `termote show-password` or `termote pair`; to
+  begin with `termote agents jobs`, follow jobs with `wait --job`, try `answer --delegated` before
+  asking about a permission dialog, never pick an option that stops a dialog asking and never say it
+  can give or widen a grant (only the user does, in the PWA), and to read the end of an answer before
+  reporting it done (a question for the user is relayed, not set `review`), to show the whole prompt
+  before every `start` even when the user already said to hand the work over, and to give a new task a new
+  agent in a new tab by default, naming that and `send` to the agent it has as the two ways; a test checks those rules
   stay and that every command and flag it names is in `termote help`. The `termote-plugins` job of the
   release workflow (stable releases, after `publish`) writes `lamngockhuong/termote-plugins` with
   `scripts/termote-plugins.sh` from that same file, with a deploy key that can push to that repository

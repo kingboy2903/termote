@@ -6,12 +6,15 @@ import {
   waitFor,
 } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '../contexts/theme-context'
 import type { TranscriptEntry } from '../hooks/use-mux-api'
 import { tFor } from '../i18n/i18n-context'
+import { resetThumbnails } from '../utils/image-load-queue'
 import type { MermaidResult } from '../utils/mermaid-render'
+import { ChatImageContext } from './chat-image-viewer'
 import {
+  ChatCommandsContext,
   ChatMarkdownContext,
   ChatMessage,
   chatSide,
@@ -45,7 +48,96 @@ const assistant = (text: string): TranscriptEntry => ({
   parts: [{ kind: 'text', text }],
 })
 
+// The Clipboard API is there only in a secure context (HTTPS, localhost)
+beforeEach(() => {
+  vi.stubGlobal('isSecureContext', true)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('ChatMessage', () => {
+  it("links a user message's URLs and shows its known commands as chips", () => {
+    const text =
+      'look at http://127.0.0.1:7317/?ws=w&pane=p%3A4\n/ak-brainstorm and /tmp'
+    const { container } = render(
+      <ChatCommandsContext.Provider
+        value={[
+          {
+            name: 'ak-brainstorm',
+            description: 'Compare approaches',
+            source: 'user',
+            kind: 'skill',
+            trigger: '/',
+          },
+        ]}
+      >
+        <ChatMessage
+          entry={{
+            id: 'u',
+            role: 'user',
+            // A text part without text shows as an empty line
+            parts: [{ kind: 'text', text }, { kind: 'text' }],
+          }}
+        />
+      </ChatCommandsContext.Provider>,
+    )
+    const link = screen.getByRole('link', {
+      name: 'http://127.0.0.1:7317/?ws=w&pane=p%3A4',
+    })
+    expect(link).toHaveAttribute(
+      'href',
+      'http://127.0.0.1:7317/?ws=w&pane=p%3A4',
+    )
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('title', '127.0.0.1:7317')
+    const chip = container.querySelector('[data-command]')
+    expect(chip).toHaveTextContent('/ak-brainstorm')
+    expect(chip).toHaveAttribute('title', 'Compare approaches')
+    expect(container.querySelectorAll('[data-command]')).toHaveLength(1)
+    // Written as typed: no markdown, line breaks kept
+    expect(container.querySelector('p')?.textContent).toBe(text)
+  })
+
+  it('shows no chip outside the Chat view, and a built-in by its description', () => {
+    const { container, rerender } = render(
+      <ChatMessage
+        entry={{
+          id: 'u',
+          role: 'user',
+          parts: [{ kind: 'text', text: '/model **opus**' }],
+        }}
+      />,
+    )
+    expect(container.querySelector('[data-command]')).toBeNull()
+    expect(screen.getByText('/model **opus**')).toBeInTheDocument()
+    rerender(
+      <ChatCommandsContext.Provider
+        value={[
+          {
+            name: 'model',
+            source: 'builtin',
+            descriptionKey: 'chat.slash.claude.model',
+          },
+        ]}
+      >
+        <ChatMessage
+          entry={{
+            id: 'u',
+            role: 'user',
+            parts: [{ kind: 'text', text: '/model **opus**' }],
+          }}
+        />
+      </ChatCommandsContext.Provider>,
+    )
+    const chip = container.querySelector('[data-command]')
+    expect(chip).toHaveTextContent('/model')
+    expect(chip?.getAttribute('title')).toBe(
+      tFor('en')('chat.slash.claude.model'),
+    )
+  })
+
   it('renders assistant markdown, tables included', () => {
     render(
       <ChatMessage
@@ -223,7 +315,72 @@ describe('ChatMessage', () => {
     )
   })
 
-  it('shows no time without showTime or with a bad timestamp', () => {
+  it('shows the images of a message small, those next to each other side by side', async () => {
+    // The reads fail: each thumbnail turns into its chip, which still opens
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    )
+    const open = vi.fn()
+    const parts = [
+      { kind: 'text' as const, text: '[Image #1] [Image #2] look' },
+      { kind: 'image' as const, image: 'a.sig' },
+      { kind: 'image' as const, image: 'b.sig' },
+      { kind: 'text' as const, text: 'and' },
+      { kind: 'image' as const },
+    ]
+    try {
+      render(
+        <ChatImageContext.Provider
+          value={{ open, url: (src) => `/img?src=${src}` }}
+        >
+          <ChatMessage entry={{ id: 'u', role: 'user', parts }} />
+        </ChatImageContext.Provider>,
+      )
+      const thumbs = screen.getAllByTestId('chat-image-thumb')
+      expect(thumbs).toHaveLength(2)
+      expect(thumbs[0].parentElement).toBe(thumbs[1].parentElement)
+      expect(thumbs[0].parentElement).toHaveClass('flex', 'flex-wrap')
+      // The one without a reference stays a plain chip, in a run of its own
+      // (three images for two tokens: numbered by order)
+      expect(screen.getByText('[image #3]').closest('button')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Image #2' }))
+      expect(open).toHaveBeenCalledWith(['a.sig', 'b.sig'], 1)
+      const chip = await screen.findByRole('button', { name: '[image #1]' })
+      expect(chip).toHaveAttribute('title', 'Show the image')
+      fireEvent.click(chip)
+      expect(open).toHaveBeenLastCalledWith(['a.sig', 'b.sig'], 0)
+    } finally {
+      resetThumbnails()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('names an unnumbered image plainly on its thumbnail', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => {})),
+    )
+    try {
+      render(
+        <ChatImageContext.Provider value={{ open: vi.fn(), url: (s) => s }}>
+          <ChatMessage
+            entry={{
+              id: 'a',
+              role: 'assistant',
+              parts: [{ kind: 'image', image: 'x.sig' }],
+            }}
+          />
+        </ChatImageContext.Provider>,
+      )
+      expect(screen.getByRole('button', { name: 'Image' })).toBeInTheDocument()
+    } finally {
+      resetThumbnails()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows the time on a touch screen only with showTime, none with a bad timestamp', () => {
     const { container, rerender } = render(
       <ChatMessage
         entry={{
@@ -234,7 +391,21 @@ describe('ChatMessage', () => {
         }}
       />,
     )
-    expect(container.querySelector('time')).toBeNull()
+    expect(container.querySelector('time')).toHaveClass('pointer-coarse:hidden')
+    rerender(
+      <ChatMessage
+        showTime
+        entry={{
+          id: 'u',
+          role: 'user',
+          ts: '2026-10-08T09:39:00Z',
+          parts: [{ kind: 'text', text: 'hi' }],
+        }}
+      />,
+    )
+    expect(container.querySelector('time')).not.toHaveClass(
+      'pointer-coarse:hidden',
+    )
     rerender(
       <ChatMessage
         showTime
@@ -436,8 +607,11 @@ describe('ChatMessage', () => {
     )
     const box = screen.getByText(/a b c d/).parentElement as HTMLElement
     expect(box).toHaveClass('max-h-[calc(4.8em+0.75rem)]')
+    // Folded, a quote takes only the 3 lines it shows
+    expect(box).toHaveAttribute('data-quote-clip', '3')
     fireEvent.click(screen.getByText('Show all 4 lines'))
     expect(box).not.toHaveClass('max-h-[calc(4.8em+0.75rem)]')
+    expect(box).not.toHaveAttribute('data-quote-clip')
   })
 
   it('a command that wraps over its cut once the list narrows gets Show all', () => {
@@ -714,12 +888,13 @@ describe('ChatMessage', () => {
     expect(screen.getByText('Result')).toBeInTheDocument()
   })
 
-  it('the end of a turn has a copy button; a step that goes on draws the line', async () => {
+  it('a message has a copy button and its time; a step that goes on draws the line', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })
     const entry: TranscriptEntry = {
       id: 'a',
       role: 'assistant',
+      ts: '2026-10-08T09:39:00Z',
       parts: [
         { kind: 'text', text: 'one' },
         { kind: 'tool', tool: 'Read', toolId: '1', input: 'x', result: 'y' },
@@ -728,6 +903,24 @@ describe('ChatMessage', () => {
     }
     const { container, rerender } = render(<ChatMessage entry={entry} />)
     expect(container.querySelectorAll('span.w-px')).toHaveLength(2)
+    // With a mouse it waits for a hover or focus on the message; a touch
+    // screen always shows it
+    const row = screen.getByRole('button', { name: 'Copy answer' })
+      .parentElement as HTMLElement
+    expect(row).toHaveClass(
+      'opacity-0',
+      'group-hover/msg:opacity-100',
+      'group-focus-within/msg:opacity-100',
+      'pointer-coarse:opacity-100',
+    )
+    expect(row.parentElement).toHaveClass('group/msg')
+    // Its time beside the button: shown on hover, but on a touch screen only
+    // where a run starts
+    const time = row.querySelector('time')
+    expect(time).toHaveClass('pointer-coarse:hidden')
+    // Centred with the button, not dropped to the row's bottom
+    expect(time).not.toHaveClass('self-end')
+    expect(container.querySelectorAll('time')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Copy answer' }))
     expect(writeText).toHaveBeenCalledWith('one\n\ntwo')
     expect(
@@ -741,11 +934,63 @@ describe('ChatMessage', () => {
         { timeout: 3000 },
       ),
     ).toBeInTheDocument()
-    rerender(<ChatMessage entry={entry} joinsNext />)
+    // A message the agent's next entry follows has one too, the line going
+    // on: at its top right, taking no room, and letting clicks through while
+    // unseen; a touch screen has the time over the message instead
+    rerender(<ChatMessage entry={entry} joinsNext showTime />)
     expect(container.querySelectorAll('span.w-px')).toHaveLength(3)
-    expect(
-      screen.queryByRole('button', { name: /Copy answer|Copied/ }),
-    ).toBeNull()
+    const over = screen.getByRole('button', { name: 'Copy answer' })
+      .parentElement as HTMLElement
+    expect(over).toHaveClass(
+      'absolute',
+      'top-0',
+      'right-0',
+      'bg-bg/90',
+      'z-10',
+      'opacity-0',
+      'pointer-events-none',
+      'group-hover/msg:pointer-events-auto',
+      'pointer-coarse:hidden',
+    )
+    expect(over.parentElement).toHaveClass('group/msg', 'relative')
+    const times = container.querySelectorAll('time')
+    expect(times).toHaveLength(2)
+    expect(times[0]).toHaveClass('hidden', 'pointer-coarse:inline')
+    expect(over).toContainElement(times[1] as HTMLElement)
+    writeText.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(writeText).toHaveBeenCalledWith('one\n\ntwo')
+    // Without showTime a touch screen shows no time for it
+    rerender(<ChatMessage entry={entry} joinsNext />)
+    expect(container.querySelectorAll('time')).toHaveLength(1)
+  })
+
+  it("the reader's own message has its time and a copy button beside it", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    const { container } = render(
+      <ChatMessage
+        entry={{
+          id: 'u',
+          role: 'user',
+          ts: '2026-10-08T09:39:00Z',
+          parts: [
+            { kind: 'text', text: 'one' },
+            { kind: 'text', text: 'two' },
+          ],
+        }}
+      />,
+    )
+    const copy = screen.getByRole('button', { name: 'Copy message' })
+    // Not on a touch screen, and both wait for a hover with a mouse
+    expect(copy).toHaveClass('pointer-coarse:hidden')
+    expect(copy.parentElement).toHaveClass(
+      'opacity-0',
+      'pointer-coarse:opacity-100',
+    )
+    expect(container.querySelector('time')).toHaveClass('pointer-coarse:hidden')
+    fireEvent.click(copy)
+    expect(writeText).toHaveBeenCalledWith('one\n\ntwo')
   })
 
   it('copies a code block; a refused clipboard says so', async () => {
@@ -757,6 +1002,27 @@ describe('ChatMessage', () => {
     expect(
       await screen.findByRole('button', { name: 'Could not copy' }),
     ).toBeInTheDocument()
+  })
+
+  it('copies over plain HTTP, where a phone on the LAN has no Clipboard API', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    const writeText = vi.fn()
+    Object.assign(navigator, { clipboard: { writeText } })
+    let copied = ''
+    const execCommand = vi.fn(() => {
+      copied = (document.activeElement as HTMLTextAreaElement).value
+      return true
+    })
+    Object.assign(document, { execCommand })
+    render(<ChatMessage entry={assistant('one\n\ntwo')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy answer' }))
+    expect(writeText).not.toHaveBeenCalled()
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(copied).toBe('one\n\ntwo')
+    expect(
+      await screen.findByRole('button', { name: 'Copied' }),
+    ).toBeInTheDocument()
+    Reflect.deleteProperty(document, 'execCommand')
   })
 
   it('thinking is behind a disclosure', () => {

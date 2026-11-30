@@ -8,7 +8,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   succeeded, a peek of the snapshot, which makes nothing, every 2 s while that agent works, one
   loop for every followed pane, each let go once it stops working, shows no work within a minute,
   or after 2 h); the tracker never reads tmux, Herdr or Zellij itself and never runs a command, so
-  `/activity` costs no mux call. Each read takes a generation number before it starts and a read
+  `/activity` costs no mux call. The one change recorded without a read: after `agent/answer`
+  answered 204 (the screen moved on), `leftDialog` moves that pane, only if the tracker shows it
+  `blocked`, to `working` with a `blocked` → `working` event, and makes every read begun before
+  it stale, so the next read showing it blocked (the next question, another tab, a new dialog)
+  records a new dialog for `agents wait`; a refused answer records nothing. Each read takes a generation number before it starts and a read
   that finishes after a newer one changes nothing (no false change). `observe` copies the
   snapshot and gives every agent a new `AgentInfo` before setting `since`/`sinceFirstSeen`, so
   Herdr's cached view (shared with streams) is never written; the snapshot gains `serverNow`.
@@ -61,8 +65,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   argv is never returned or logged. `accounts` are the
   Codex rate limits (`primary`/`secondary`, `plan_type`) of the `token_count` rows already read,
   keyed by an HMAC of the `CODEX_HOME` with the process-lifetime cursor key (`accountKey`, 12 hex),
-  never the path; `limit_id`, `credits` and the rest are not sent. No file beyond the transcript is
-  read for any of it, and nothing is written. `?pane=<id>` (the header's usage chip) reads
+  never the path; `limit_id`, `credits` and the rest are not sent; merged per request with the plan
+  limits' accounts (Claude and Codex, see Plan limits), whose `email` a view-only client never gets.
+  A Claude pane gets the `accountKey` of its config dir's account (`claudeAccountKey`, prefix
+  `claude-dir`) only when that account is in `accounts`. The panes' summaries read no file beyond
+  the transcript, and nothing is written; the logins plan limits read are read only after the
+  consent, outside this request, and only for a request with `?limits=1`. `?pane=<id>` (the header's usage chip) reads
   that pane alone and queues no changes for it; `sessionUsage` (a session's token total, its
   subagents' share and the estimated cost) comes only from a background worker that reads one
   session at a time as `GET .../agent/usage` does (see Agent usage and cost), every 15 s at most,
@@ -86,7 +94,95 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   agent's name or the pane title, which any program sets with an escape sequence) in the pane
   strip, the Chat view's header and the close-pane confirmation, a pane's name (pane strip, a
   one-pane tab's row, the Chat view's header), the Herdr metadata chips (pane strip, tab rows,
-  group headers), and a branch name in a worktree group's header and the Changes header
+  group headers), and a branch name in a worktree group's header and the Changes header.
+  What a job holds is shown the same way, though the ledger strips those characters on the way in
+  (an older file may still hold them): its title on its Plan card, its row of the Finished table, its
+  details panel and that panel's title (an `aside` or a `Sheet`), and on the card of the agent whose
+  pane works on it; its branch, folder, prompt, note, history text and the commands answered under a
+  grant in its details (a view-only client gets the brief fields only, and its cards open no
+  details). An agent's card names only an active job whose agent is still in that pane
+  (`pwa/src/utils/job-of-pane.ts`: never `gone`, so a `%N` tmux reused after a restart never shows
+  another agent's job; of two, the one changed last).
+  For a pane whose snapshot shows Claude Code `working`, the overview also reads its screen through
+  the prompt route's capture cache (`paneBackground`, inside the same bounded parallel reads) and
+  sends `background`, the work its working line says it only waits for, never any other screen text;
+  the card then shows no Stop. A view-only client gets `cursor` and `background` too: the transcript
+  route gives it the same cursor (paging needs it) and `agent/prompt` the same activity line, the
+  card shows the background work to it, and `agent/interrupt`, the one route that takes the cursor
+  to act, is `requireWriteRole`.
+- **Plan limits** (`server/plan_limits*.go`, `server/statusline.go`, `server/cli_statusline.go`,
+  `GET /api/mux/plan-limits`, `POST /api/mux/plan-limits/{refresh,consent,statusline,report}`): the
+  rate limit windows of the Claude and Codex accounts of the server's machine, sent in the overview's
+  `accounts`. Every route is refused through another termote (`machineForbiddenPath`,
+  `machine_forbidden`). The GET is `requireMethod(GET)`, `crossSiteRejection`, `Cache-Control: no-store`;
+  every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the report 16 KiB), errors as
+  `codedError` codes (`plan_limits_off`, `plan_limits_throttled`, `plan_limits_statusline_*`,
+  `plan_limits_too_large`, `plan_limits_failed`); an OS, HTTP or provider text is logged only.
+  - Consent: off by default; only a full client turns it on, in the PWA after a dialog listing every
+    place below and the risks. It is `<stateDir>/plan-limits/consent.json` (`writeStateFile`):
+    `enabled`, `at`, a random salt and the HMACs of the confirmed pane directories, never a path; who
+    changed it goes to an `audit: plan_limits_consent` line, never into the file. Off forgets every
+    confirm and every reading, but keeps when each account was last asked, refreshed and told to
+    wait: turning it on again asks no provider within 15 minutes of the last request, and an answer
+    that arrives after the consent was taken back is dropped. `start --fresh` and `uninstall` remove the file (`revokePlanLimitsConsent`);
+    `uninstall --purge` removes the state dir.
+  - Directories come from the server only, never a client: the default ones (`CLAUDE_CONFIG_DIR` and
+    `CODEX_HOME` of the shell running `start`, saved in the config; else `~/.claude`, `~/.codex`) and
+    the ones the panes' agents run with (`AgentSession.ClaudeDir`, a Codex process's `CODEX_HOME`),
+    kept in a registry of at most 16 for 24 h. A process in a pane can name any directory, so a pane
+    directory is read only after the user confirmed it on its own (`consent.dirs`); until then the
+    GET lists it as pending, its path to a full client only. A client confirms by account key, never
+    by path. Absolute paths only; UNC and device paths are refused.
+  - Where a login is read, and only there: Claude `<dir>/.credentials.json`
+    (`claudeAiOauth.accessToken`, `expiresAt`, `subscriptionType`); on macOS first the Keychain item
+    `Claude Code-credentials` (suffixed `-<8 hex of sha256(CLAUDE_CONFIG_DIR)>` for a dir other than
+    `~/.claude`, account `$USER`, an overflow item `…-overflow-a|b` decrypted with AES-256-GCM under
+    the key the first item holds) through `/usr/bin/security find-generic-password` by argv with a
+    5 s timeout, a refusal or timeout reading as `unreadable` and never retried until a refresh
+    (an unreadable or refused file: until its mtime changes);
+    the email from `oauthAccount.emailAddress` of `<dir>/.claude.json` (`$HOME/.claude.json` for
+    `~/.claude`); Codex `<CODEX_HOME>/auth.json` (`tokens.access_token`, `tokens.account_id`, the email
+    and plan from the unverified claims of `tokens.id_token`). A login in Codex's OS keyring reads
+    as absent. Files are opened through `os.Root` of the directory with its symlinks resolved first
+    (a symlinked `~/.claude` reads; a symlink inside pointing out is refused), nonblocking, regular
+    files only, at most 64 KiB (`.claude.json` 16 MiB, only the email decoded).
+  - The token is read again for each request and dropped after it: it goes in `Authorization` to
+    `https://api.anthropic.com/api/oauth/usage` or `https://chatgpt.com/backend-api/wham/usage`
+    (fixed in the code), with a client of its own: 10 s timeout, no redirect followed, 64 KiB answer
+    at most, the default TLS; never into a log, an `audit:` line, argv or a response. termote never
+    renews a token and never writes a login file: an expired `expiresAt` sends nothing; a 401/403 reads
+    as `expired` and sends nothing again until the login file's mtime changes or a client refreshes;
+    a 429 waits `Retry-After`, 5 minutes at least. A provider is asked only when a client that shows the
+    limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Plan limits is
+    not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
+    account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
+    kept. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
+    A read scheduled before the consent was taken back reads nothing (`mayRead`). Account keys are
+    HMACs with the process-lifetime key, never a path; no response carries a token or an account id;
+    the email goes to a full client of this server only (not to a view-only one, not through the
+    machine bridge). A model or label a report names is shown through `visibleUnsafe`. `start`
+    keeps the saved default directories when its shell sets neither variable.
+  - Status line: a Claude dir whose status line reported within 30 minutes is not read through the API.
+    The PWA (full client, native server only, an install `installKind` calls release or homebrew)
+    puts `'<stableExe>' statusline` in `statusLine.command` of the default Claude dir's `settings.json`
+    and of pane dirs the user confirmed (an unconfirmed key is ignored); what it replaced is written first to
+    `<stateDir>/plan-limits/statusline.json` (`writeStateFile`), verbatim. Only the `statusLine` key
+    changes, the other keys keep their order; a symlinked `settings.json` has its target written,
+    through a temporary file in the target's directory renamed over it, its mode kept, after checking
+    the file did not change since it was read (3 tries, then `plan_limits_statusline_busy`); a first
+    copy is kept once as `settings.json.termote-bak` beside the target, never used to restore and
+    deleted when the original is put back (it may hold the user's secrets); the manifest keeps the
+    original without HTML escaping, so it comes back as written; an unreadable file or a
+    `statusLine` in an administrator's `managed-settings.json` is refused. Removing it (the PWA,
+    `termote uninstall`) puts the original back only while `statusLine.command` is still the one
+    installed; one the user changed since is left alone. A command that already runs a termote hook
+    is never saved as the original. The hook runs the user's command from the manifest with the same
+    stdin through `/bin/sh -c` (Windows: Git Bash, else `cmd /c`) with `TERMOTE_STATUSLINE=1` (a
+    hook seeing it prints an empty line), keeps its output and exit status, and sends only the
+    normalized windows over the local socket within 150 ms, never loading the config (no password
+    decrypted) and never over TCP. `POST /api/mux/plan-limits/report` answers 404 off the local socket,
+    and keeps a report only for a directory the manifest lists: no account comes from it alone.
+
 - **Agent subagents** (`server/agent_subagents.go`, `GET /api/mux/panes/{id}/agent/subagents`):
   `requireMethod(GET)`, `crossSiteRejection`, `requireAgentRead`; internal errors are logged only.
   Only the pane's own Claude Code or OpenCode session (`AgentSession`, as the transcript): another
@@ -106,7 +202,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   the meta files of subagents with no end (the same checks and cache). A meta file's
   `stoppedByUser: true` (Claude Code's stop of background agents, which writes no end row) ends the
   subagent at the meta file's mtime unless an end row comes later or its file is written more than
-  30 s after it.
+  30 s after it. Its `finished: true` (Claude Code's end of any subagent, a foreground one included,
+  which writes no end row) marks it done at that mtime unless an end row says otherwise or its file
+  is written more than 30 s after it.
   OpenCode (`server/agent_opencode_subagents.go`): only through the service (see OpenCode service
   client), never a file: the children of the pane's own session (`GET /api/session?parentID=<id>`,
   the id checked as the pane's session is, at most 200 in all) and their children, no deeper; a
@@ -118,6 +216,27 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   finished one is not read again; a running one is read on every tree read (shared for 2 s).
   Grandchildren that cannot be read are left out and the tree marked truncated. No service found
   answers `{nodes: []}`; a service that refuses or fails, 404 with nothing of its words.
+  A Claude Code subagent's own conversation (`server/agent_subagent_transcript.go`, `GET
+  /api/mux/panes/{id}/agent/subagents/{agentId}/transcript`): `requireMethod(GET)`,
+  `crossSiteRejection`, `requireAgentRead`, then a view-only client is refused (`view_only`, 403): the
+  task a subagent is given and the report it ends with are plain text in its file, where in the
+  session's transcript they are an Agent tool call's input and result, which `viewTranscript` leaves
+  out. The client sends only `agentId`, which must match `^[a-z0-9]{1,64}$` (else 400
+  `invalid_request`); only the pane's own Claude Code session (another agent, or none left in the pane:
+  404 `session_not_found`; a 404 without a code is a server without the route). The file
+  `agent-<agentId>.jsonl` is never opened by a path: it is `Lstat`ed inside the `os.Root` of
+  `openSubagentsDir` (the same directory checks as the tree), opened in that root nonblocking and kept
+  only when it is a plain file and `os.SameFile` with what was `Lstat`ed, so a link, even to another
+  subagent's file, and a file swapped between the two are refused. Every failure to find it (no
+  transcript, no directory, a link at any level) is 404 `session_not_found`, answered before the read
+  waits for a `transcriptReads` slot, so an id with no file costs no slot. The read is the transcript's
+  own (`readJournal`: tail, `cursor`, `before`, the read cache keyed by the subagent, the file identity
+  and its size, so the read made when the subagent ends is never a page cached before its last lines);
+  its cursors name the session and the subagent, so neither the session's transcript nor another
+  subagent's continues from one. Rows marked `isSidechain` are shown only here; the session's transcript
+  still leaves them out. There is no image route and no file link for a subagent's conversation
+  (`files/mentioned` still compares a path with the pane's own agent transcript only). `Cache-Control:
+  no-store`; internal errors are logged only.
   Memory: per session asked for in the last 10 minutes, the ends, meta and file facts of the subagents
   listed. Limits: 200 nodes (the newest), 4 levels, a parent loop dropped, `truncated` set. It
   returns agent ids, the type, the description (200 runes), status, times, the last tool's name and
@@ -224,7 +343,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   deleted at once when typing never began, else `startPromptKeep` (35 s) after (a failed or cut
   short `TypeLine` included: part of the line may wait in the shell); `serve` at its start and each
   write delete the dir's `prompt-<digits>.txt` regular files older than that, which a stopped
-  server left. Codex's TUI is told from its daemon by `app-server` only before `--`
+  server left; `termote uninstall` removes the dir (`removeStartPrompts`). Codex's TUI is told from its daemon by `app-server` only before `--`
   (`codexProcOf`), so a prompt naming it is still a prompt. The answer carries `prompt: true`, and `termote agents start` reports a server that
   answers without it (older, so it started the agent without the prompt) instead of claiming it
   sent one (it says so only for a 200; a followed `start_unknown` or `starting` claims nothing).
@@ -463,7 +582,19 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   drafts (`sessionStorage` `termote-chat-draft:*`) are cleared on sign-out too. Limits: native and
   container keep separate templates; a name differing only by a look-alike character is another
   name (the import confirmation lists every name); with tmux, a selection in another split of the
-  window is kept for the pane shown
+  window is kept for the pane shown. The Chat's Quote button (`chat-quote.ts`, `chat-selection.ts`)
+  uses the text last selected in the transcript, built from the DOM as shown (a list keeps its
+  numbers and a path drawn as a `data-file-ref` button its text; other button labels, `select-none`
+  and `sr-only` text, the body of a closed `<details>` (thinking) and what a folded
+  `data-quote-clip` block hides below its bottom stay out) and kept per pane in memory only, dropped
+  once quoted, on a click or tap in the transcript that leaves nothing selected, on leaving the
+  pane or the view, on another server and on sign-out. The quote goes
+  through `revealHidden` (a hidden character shows as `⟨U+XXXX⟩`), its `[Image #N]` becomes
+  `[Image N]` so it never names an image of the draft, and it is cut to 60 lines or 4 KB (a longer
+  line on a character boundary). It is only put in the draft, after the caret and replacing nothing,
+  never sent (an `@path` in it is read by Claude Code once the user sends it, as typed text is); the
+  button is off while sending and absent with a dialog open and for a view-only
+  client (no composer)
 - **Tasks** (`/api/mux/panes/{id}/tasks`, `/api/mux/panes/{id}/tasks/run`,
   `/api/mux/tasks/runs/{runId}`, `/api/mux/tasks[/{id}]`; `server/tasks.go`,
   `tasks_discover.go`, `tasks_tools.go`, `tasks_tools_toml.go`, `tasks_shell.go`, `tasks_run.go`, `tasks_run_state.go`, `task_store.go`,
@@ -619,20 +750,52 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
 - **Agents CLI** (`termote agents list|read|send|wait|answer|stop|diff|start`, `server/cli_agents*.go`):
   every command calls a route the PWA uses (`snapshot`, `overview`, `activity`, `agent/transcript`,
   `agent/message`, `agent/prompt`, `agent/answer`, `agent/interrupt`, `tabs`, `agent/start`,
-  `files/changes`, `files/diff`, `files/branch`, `files/branch/diff`, `worktrees`, `worktrees/open`)
+  `files/changes`, `files/diff`, `files/branch`, `files/branch/diff`, `worktrees`, `worktrees/open`,
+  and `asks*` for `ask add|list|close`, which name this command's own pane only: one the environment
+  does not name for sure is refused, see Orchestrator asks)
   over the local socket only (`socketRequestWithin`),
   never TCP: no password is read, sent or printed, and the routes keep every guard and check of their
   own entries (the request carries no `Origin` or `Sec-Fetch-Site`, so it is the CLI the guards
   already let through). In container mode it refuses before sending anything. A pane is named by its
   id or by a name (its own, else its tab's, or `workspace/name`) that exactly one pane has: a name two
   panes share is refused with both ids, there is no pattern, and a command that writes reaches one
-  pane; only `wait` reads several (32 at most, each name resolved before it starts). `wait` follows
-  the activity ring after a mark (`--after`, printed by `send`, `start` and `wait`), reading the
-  snapshot first so the changes are recorded with no page open; a status shown before the mark ends
-  nothing, a reset ring exits 7 rather than guess. It follows each pane by its activity key
+  pane; only `wait` reads several (32 at most, each name resolved before it starts). A turn whose
+  last word is assistant text ending in `?` (`endsWithQuestion`, `server/cli_agents_question.go`) is
+  only marked: `read` from the transcript it already read, `wait` and `wait --job` from one more
+  `agent/transcript` read of each pane reported done (a read the server refuses marks nothing);
+  the exit status, the job's state and its read mark stay as they are. `read`,
+  `send`, `answer`, `stop` and `wait` refuse a pane that runs no agent, before any request to it. `wait` follows
+  the activity ring after a mark of each pane's own (`pane@seq`: `send` and `start` print it for the
+  pane they gave work to, `wait` for each pane it did not report; `--after` is the mark of a pane
+  named without one, the latest seq when neither is given; a pane named twice with marks of its own keeps the older;
+  a mark past the newest seq the server has (one from before a restart) resets as an old one does;
+  the CLI reads a mark only as a non-negative integer after the name's last `@`, anything else stays
+  part of the name, and the server answers a bad `after` `invalid_after`), reading the ring from the
+  oldest mark and counting for each pane only its changes after its own, the snapshot read first so
+  the changes are recorded with no page open; a status shown before a pane's mark ends nothing, a
+  reset ring exits 7 rather than guess. It exits 6 only when, past `agentsWaitGrace` from its start
+  and from the last time one was busy, no pane works nor shows background work its ended turn left
+  running (`busyPanes`: a Claude Code pane not blocked whose `agent/prompt` activity names it). Its `next` line always names each pane left with its own
+  mark, or says none is left; a pane reported on a dialog stays in it with the latest mark, so the
+  wait after an answer reports what follows (the next question, the turn's end). A Claude Code pane that went to working after its mark and is still
+  working, but whose screen (`agent/prompt`'s activity) shows its answer written and only background
+  work left ("Waiting for 1 background agent to finish"), ends the wait once (exit 0) and stays in
+  the `next` line with the latest mark, past that start, so the next wait reports the turn's end
+  rather than the same state again (a turn started before its mark is followed to its end only); `list`
+  shows that state (`background`, read from `agent/prompt` for each Claude Code pane not blocked).
+  `list --json` carries `latest` (read after the snapshot listed; absent when the server cannot say)
+  and `self`, the pane the CLI runs in only when its environment matches the snapshot for sure,
+  never guessed: Herdr's `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID` and `HERDR_PANE_ID` all three the ids
+  of one pane; Zellij's `ZELLIJ_SESSION_NAME` and `ZELLIJ_PANE_ID` a pane of that session; tmux's
+  `TMUX_PANE` (with `TMUX` set) a pane id of the snapshot whose window id and session name, read
+  from the tmux `TMUX` names with `tmux display-message` (argv only, the pane id checked against
+  `tmuxPaneIDRe` first), are its tab's key and workspace's name; nothing for psmux or herdr-core.
+  `send`, and `job add`/`job set` with `--pane`, refuse that pane before any request
+  (`agentsOtherPane`), and let a pane through when `self` is unknown; the server does not refuse
+  it (a PWA's job may name any pane). It follows each pane by its activity key
   (`activityKey`, computed from the snapshot's tab `key`), not its id, so a tmux tab that moves
-  (a pane whose id is its window's) is still the same agent, and prints the id the pane has now. `stop` sends the cursor `read --json` printed and
-  is never retried, a `session_changed` least of all. `diff` never sends `reveal`: a sensitive file
+  (a pane whose id is its window's) is still the same agent, and prints the id the pane has now. `stop` requires `--cursor` (no cursor, no request),
+  sends the cursor `read --json` printed and is never retried, a `session_changed` least of all. `diff` never sends `reveal`: a sensitive file
   is printed by name only; every file's text is printed after a fixed line saying it is data, in a
   fence longer than any run of backticks inside it, through `cleanOut`, 64 KB at most; the `root`
   the change list was read in goes with each later read, so a pane that moved is refused. `start
@@ -640,18 +803,669 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   that makes something, and refuses a prompt on Windows there (every shell is refused one,
   `startShellOK`; the local socket puts the server on the CLI's OS), before a worktree or a tab is
   made; a pane's shell (pwsh) is known only once its pane is open; a branch with a worktree is opened again (`worktrees/open`), one that
-  exists without one is refused; `busy` is retried for 90 s at most, a create that answered
-  `unknown` or not at all is followed in the list for 60 s and never sent again; the agent starts
-  only in the first pane of that workspace, once its directory is the worktree's; nothing it makes
-  is ever removed, and every failure after the worktree exists names it.
+  exists without one is refused, and so are the main worktree's branch and a worktree the server
+  says cannot be opened, all before any request that makes something; `busy` is retried for 90 s at most, a create that answered
+  `unknown` or not at all is followed in the list for 60 s and never sent again; run again while that first
+  pane already runs an agent (the task's own, from a run before), nothing is started: an idle agent
+  of the same kind gets the prompt through `agent/message` as `send` sends it (with its checks:
+  `input_has_draft`, readiness), and the worktree's unfinished job is made active again on that
+  agent; one that works or waits on a dialog, or is another kind, is refused before any request with
+  the pane and its job named, what stays named too; a
+  `pane_busy` answer to a pane a run before opened reads the snapshot again and says the same when an
+  agent runs there; after a start it names a lockfile (`pnpm-lock.yaml`, `package-lock.json`,
+  `yarn.lock`, `bun.lock`, `bun.lockb`, a regular file by `Lstat`, never read) at the root of the
+  worktree directory the server listed when that directory has no `node_modules`, to say its git
+  hooks are skipped until its dependencies are installed; the agent starts
+  only in the first pane of the worktree's own workspace (a workspace of its own, not a tab of the
+  one named by `--workspace`), once its directory is the worktree's (`sameDirPath`, through
+  symlinks); nothing it makes
+  is ever removed, and every failure after the worktree exists names it (`worktreeStays`, then
+  `startTarget.note`): its branch with its directory, or, before the directory is read again, its
+  branch and the PWA's worktrees, whatever failed (an open refused, a 200 it cannot read, the list
+  read after it); a refusal before anything is made says nothing stays. On the Herdr backend
+  `worktree.create` is Herdr's own: Herdr runs git, outside termote's `gitRunner`, so a hook the user
+  installed in the repository (`post-checkout`, say) runs as when the user types `git worktree add`;
+  an accepted risk, since git copies no hook when it clones, so only the user puts one there.
   `send` reads the transcript's cursor and sends once more only on `session_changed`, as the PWA's
-  `sendToAgent`; an answer that may have been applied (`socketMaybeSent`) is never sent again.
+  `sendToAgent`; an answer that may have been applied (`socketMaybeSent`) is never sent again. The
+  server refuses a message from the CLI (the socket, Basic auth, or another termote's CLI over the
+  bridge, `cliRequest`) whose first text, after any blank, starts with `!` (403 `shell_refused`,
+  before anything is typed): Claude Code, Codex and OpenCode run such a line as a shell command,
+  past every permission dialog and grant, so an orchestrator the user lets run `termote agents`
+  unasked would otherwise run any command in any agent's pane; text after an image, or with a `!`
+  further on, is sent, and the PWA's user may still send one (`shellEscape`,
+  `TestMessageFromCLIRefusesShellEscape`). Every message the CLI sends is logged once its text is
+  typed or refused by the agent, as `audit: agent_message` (pane, the text's SHA-256 and length,
+  never the text, images, sent, by, peer_pid).
   `answer` sends the `promptId` the server issued with the choice (a number, `cancel`, `next` or
-  `{"text"}`), so the server's dialog checks decide. `start` opens a tab in the workspace (no
-  directory from the client: `tabs` takes none), refuses and closes it when its pane's directory is
+  `{"text"}`), so the server's dialog checks decide; over the socket the server refuses a permission
+  dialog's option that stops it asking (see Dialog delegation), and `answer --delegated` sends the
+  `promptId` and `delegated: true` only, never an option (exit 9 when no grant covers the dialog).
+  `stop` follows the pane after its 204 (snapshot and `agent/prompt` each second, 8 s at most) and
+  exits 8 when the agent still works; it never sends a second Escape. Every command that reaches a
+  pane notes what it did on the active job of that pane (`POST /api/mux/jobs/{id}/event`, see Job
+  ledger): the first 200 characters of a message, an answer's option and label (never typed text),
+  a stop's result, `diff --stat`'s counts, and for `read` the transcript's last entry time read
+  before the transcript and the cursor read with it, on every unfinished job whose agent runs in
+  that pane (`readJobs`: one in `review` too, which `wait --mine` still waits on, so a turn read
+  there is not reported again); a ledger that cannot be read or written is a
+  warning on stderr, never the command's failure, and `--json` output stays clean. A job a start gives
+  to its new agent is written again every 0.5 s for 10 s while the server answers `job_no_agent`
+  (Herdr reports a new Claude Code session late, Codex has none before its first message), then
+  without the pane and its state, with `job set <id> --pane <pane> --state active` printed; the agent
+  is never recorded from anything but the server's own lookup. `wait --job`
+  reads `GET /api/mux/jobs?all=1` on every poll (no mark), reports a job whose `live.unread` is set,
+  a blocked pane whose dialog signature (`reportedSig`: kind, title, body, option labels, or
+  `no-dialog-read` when the server reads none) with the agent's newest entry differs from the job's
+  `reported` (then sends it as `reported`, so the same command asked twice is reported twice and a
+  dialog kept open once), only background work once, and a job whose agent is gone; when every
+  job's agent is idle with its last turn read and no `live.background` it exits 6 (after
+  `agentsWaitGrace` from its start and from the last time one was busy, or at the timeout), and at the timeout it prints each job's state, never a guess; `jobs
+  --mine` filters by the activity key of `self` and refuses when `self` is unknown rather than list
+  nothing. `wait --mine` adds no route: it is `wait --job` over the unfinished jobs whose
+  `createdBy` is that same activity key of `self` (`selfKey`, the lookup `jobs --mine` uses, made
+  once at its start), taken again from each poll's `GET /api/mux/jobs?all=1`; it refuses, naming
+  `wait --job`, when `self` is unknown, and refuses job ids, panes and `--after` beside it (usage,
+  exit 2), so a pane is never in two of its own waits. It skips a job with no agent, and one whose
+  agent is gone once it sent `reported` with `gone:<pane id>` (a new agent given to the job clears
+  `reported`); with nothing left to wait on it exits 6. `start` without `--worktree` opens a tab in the
+  workspace (no directory from the client: `tabs` takes none), refuses and closes it when its pane's directory is
   not the one every pane of the workspace is in (the directory `list` shows, which the user agreed
   to), and starts the agent in its pane; a definite refusal or a command that ended closes the tab
   too. A prompt goes in `agent/start`'s body for every kind (the server hands it to the agent at its
   start, see Starting an agent), never through `agent/message`; an answer without `prompt: true`
   (an older server) is reported as a start without it. Text from the server
-  is printed without control, hidden or bidi characters (`cleanOut`, `plainText`)
+  is printed without control, hidden or bidi characters (`cleanOut`, `plainText`). `job finish`
+  refuses before any write when `self` is unknown (psmux, herdr-core: the user cleans up in the
+  PWA), when the job is not `self`'s, not in `review` or finished, or has no worktree it made for
+  `--remove-worktree`, then sends `jobs/{id}/finish` once with the `updated` it read and never again
+  (see Finishing a job)
+- **Job ledger** (`/api/mux/jobs*`, `server/job_store.go`, `server/job_routes.go`,
+  `server/job_identity.go`): `<stateDir>/jobs/jobs.json` (dir 0700 checked by `checkPrivateDir`,
+  a symlink refused), written as the tasks file is (`jobs.lock`, read again before each change,
+  `writeStateFile`; a corrupt file is never overwritten, a newer format is read only). Lock order:
+  `jobs.lock`, then the store's mutex; the store calls nothing outside it, and the routes read the
+  tracker and agent sessions before or after a store call, never inside one; `GET` reads its jobs' agents side by side, at most
+  `overviewParallel` (4) at once (`jobLives`). 200 jobs, a finished one
+  not changed for 30 days dropped at the next write (finished ones make room first); title one line,
+  200 runes, never taken from a prompt; prompt 16 KB, note 4 KB, 50 events of 200 runes; control,
+  hidden and bidi characters removed on the way in; 32 KB bodies (413 `too_large`), errors as
+  `codedError` codes (`job_not_found`, `job_conflict` with the job as it is, `too_many_jobs`,
+  `job_invalid`, `job_no_agent`, `job_unfinished`, `job_cycle`, `job_after_missing`,
+  `job_workspace_unknown`, `job_workspace_bound`), anything else a logged 500; the file is read up to
+  32 MB (`maxJobsRead`) and a write that would make it larger is refused with 409 `jobs_full`, so the
+  file stays one every later write can read and a job can still be removed. `GET` is same-site
+  (`crossSiteRejection`) for every role; a view-only client gets `id, title, state, branch, live,
+  updated, priority, after, waitsOn, waitsOnFailed, workspace, setup, teardown` only, ids and enums
+  (never the prompt, note, directory, agent record, grants or history; `TestJobLedgerOverBridge`);
+  `worktree.setup` and `teardown` (`setupRunRef`: run id, state, exit code, warnings, times) are
+  written by the server only, from the worktree setup's runs (`setupRunChanged`, matched by the
+  worktree's folder), never output (Worktree setup in mux.md); a finish ignores `worktree.setup`
+  when it compares the job again (`sameFinishJob`); `live`
+  carries the pane's folder now to a full client only, and the branch the overview's background
+  read found, which a view-only client does not get for a home dir (`viewHidden`), as the
+  overview's changes; the route never runs git itself. A view-only client also gets `ciSummary`
+  (the worst pull request's colour, the count and the numbers, never a check name, link, repo or
+  error), and nothing of it where the branch is hidden; see Job pull requests. Every role also gets
+  `finishedKeepSeconds` and `jobsMax`, the two server constants above and no job's data, except over a
+  newer-format ledger, which is never written and so never pruned (`TestJobListKeepAndMax`). A job's worktree is its branch and folder
+  (a view-only client's `branch`) only while its agent's pane is in it (`dirInTree`, through
+  symlinks, names compared as `underDir` does: without case on macOS and Windows) or the agent has
+  no pane; otherwise `live.outsideWorktree` (full clients only) is set
+  and the pane's are shown, the worktree record kept. Writes:
+  `requireWriteRole` first; a browser's `PATCH` and `DELETE` need `updated` (a stale one is 409
+  `job_conflict`); a `DELETE` over the local socket removes only a finished job (`done`, `failed`,
+  `abandoned`; else 409 `job_unfinished`, checked under the store's lock, so no write slips between
+  reading the state and removing it), while a browser removes any job with `updated`; another
+  termote's bridge is not the local socket (`TestBridgeConnContext`) and is held like a browser
+  (`TestJobDeleteFinishedOnlyOnSocket`). `termote agents job remove` and `jobs prune` refuse an
+  unfinished job before sending anything and send the `updated` they read; `/event` is the local socket's alone (403 `socket_only`), takes a fixed list of
+  kinds, and `read` moves the read mark only forward (`tsAfter`, or another conversation) and only
+  with a cursor that verifies (`decodeCursor`) and a `lastTs` that is empty or an RFC 3339 time of 64
+  bytes at most. `PATCH` takes `addPrs`/`removePrs` (numbers 1 to
+  10^9, 10 attached at most, one change). A browser's job is always `createdBy: "pwa"`, as is one
+  another termote's browser makes through Machines (`X-Termote-Origin-Auth` `password`, `device` or
+  `none`); any other origin over the bridge (that termote's CLI, Basic auth, or an older termote that
+  names none) makes a `createdBy: "machine"` job, so a job the PWA shows as the user's was made, as
+  far as the other termote can tell, by a user (the same limit as Orchestrator asks: a termote
+  without sign-in, or its own OS user, can name a browser origin); the Machine proxy forwards `jobs`, `jobs/{id}` and `jobs/{id}/ci` and nothing else of the
+  ledger (see Machine proxy, Machine bridge); a
+  `worktree` in a request is ignored unless it comes over the socket, and then only names the source
+  workspace and branch: the directory is the one the server's own worktree list
+  (`worktreeMux.ListWorktrees`) gives for that linked branch, never a path from the request, refused
+  at or above the home dir, and whenever the home dir cannot be found (`jobDirTooWide`). The worktree's
+  `made` flag (job finish removes only a worktree with it) is the server's too: set only from a
+  socket request whose `worktree.made` is true (`start --worktree` sends it only for a worktree it
+  made, never one it opened again), kept when a later write names the same folder, dropped when it
+  names another; a job from before the flag has none. A job's agent is recorded by the server from the
+  pane's agent lookup (`jobAgentOf`: activity key, kind, pid and process start time, session id);
+  it is the same agent only while the key, kind, pid and start time all match, or, where the backend
+  finds no process (pid 0), the session id (`jobAgent.matches`): an agent at a reused tmux `%N`
+  after a restart reads `gone`. What the agent does (`live`) is computed per request from the
+  tracker's last snapshot (the CLI reads the snapshot before each ledger read, so it is fresh with
+  no page open), the cached agent lookup, the overview's screen read for background work (for an
+  idle Claude Code too: `background` then names what its ended turn left running, its status stays
+  idle) and the agent's newest transcript entry or subagent write (`summarizePane`'s `agentTS`; a
+  message of the user's is not one), so `unread` (a later one, or another conversation, than the read mark, only
+  while the agent is idle: one that only waits on background work is reported as that, once) survives a restart and needs no hook into the tracker; a `read` from the PWA's Chat
+  view does not move it. Giving the job another agent (`pane`) or finishing it
+  ends every grant it has. Moving a job to `review` queues a Web Push of kind `job_review` with the
+  job id only (never its title or prompt), only while a device can be sent one
+  (`notifyJobReview`), whether the job moved there or was made in it. Zellij renames move the
+  ledger's ids as the tracker's (`renameGroup`), a job's `createdBy` and the asks' keys too. The
+  file also holds the orchestrator's asks (see Orchestrator asks). In container mode the ledger exists but only the
+  PWA writes it (`termote agents` does not run there). Priority and dependencies (`server/job_deps.go`):
+  `priority` is `high`, `normal` (stored empty) or `low`, else `job_invalid`; `after` names at most 20
+  jobs by id (`validTemplateID`), never the job itself (`job_invalid`), and is checked under
+  `jobs.lock` on the re-read file (`checkAfter`, in `create` and `updateWith`): a job not in the file
+  is 409 `job_after_missing`, a list that would make jobs wait on each other however far round is 409
+  `job_cycle`, so no write, whatever order writes race in, leaves a cycle or an unknown id
+  (`TestCheckAfter`, `TestJobStoreAfter`, `TestJobPriorityAndAfterRoutes`). A job removed, pruned,
+  dropped after 30 days or dropped to make room is stripped from every `after` in the same write, with a
+  `deps` event (`pruneAfter`, `TestJobStorePruneAfter`, `TestJobDeleteStripsAfter`). `after` is
+  accepted in any state and feeds only what is shown (`waitsOn`, `waitsOnFailed`: a failed or
+  abandoned one keeps the job waiting; only `done` satisfies), `ready` and `?ready=1`, and the refusal
+  of `termote agents start --job`: no state change and no job finish reads it
+  (`TestJobAfterAnyState`, `TestJobFinishAndDependencies`). `workspace` is clipped to 256 bytes and a
+  non-empty one must name a group of the tracker's last snapshot, else of a new one (409
+  `job_workspace_unknown`). A client sets a job's workspace only while the job has no agent and no
+  worktree, checked on the job re-read under the lock (409 `job_workspace_bound`; the same value is no
+  change); a request giving a pane with a workspace other than the pane's group is refused before
+  anything is written (`PATCH` and `POST` alike), and a job given its first agent takes the agent's
+  group, server-set with a `workspace` event; a later agent leaves it. For a worktree the server
+  found in its own list (socket only), that group is the worktree's `source`, the workspace the start
+  ran from, which job finish falls back to once the worktree's own is gone; a browser's `worktree`
+  being ignored, it is held to the pane's group (`TestJobWorkspaceRoutes`, `TestJobWorkspaceFromPane`,
+  `TestJobWorkspaceOfWorktreeStart`, `TestJobFinishRetryFromSourceWorkspace`). The events `priority`,
+  `after`, `workspace` and `deps` are written by the server only (not in `jobEventKinds`). Listings
+  are by priority (`sortJobs`) and carry `jobFields`, the fields this server reads. A job's `repo`
+  (`server/job_repo.go`) is the main checkout of its workspace's repository as the git nester has it
+  cached for the group's first folder: written by the server only (a `repo` key in a body is
+  ignored), never sent to a view-only client (as `dir`), never used to open a file or run git, and
+  no git runs in a request for it (a view-only read starts no lookup). While a job's workspace is not
+  open, a listing shows it under the first open group of the same repository (`workspaceNow`, a main
+  checkout before a linked worktree; an id, sent to every role) and `?workspace=` matches it; the
+  stored workspace moves there at the job's next write, never at a read, and never over a workspace
+  that write set: that rewrite is the one change of a bound job's workspace besides its first agent,
+  and only ever to a group whose folder resolves to the job's own `repo`. Job finish lists worktrees
+  from that group too and still removes only a folder that list names (`TestJobRepoRecorded`,
+  `TestJobRepoWorkspaceNow`, `TestJobFinishAfterWorkspaceRecreated`).
+  The PWA takes a job only with an id as `newTemplateID` makes it, 16 lowercase hex digits (`isJob`,
+  `pwa/src/hooks/use-mux-api.ts`): a listing leaves any other out, a reply carrying one is refused
+  and a `job_conflict` keeps no job, since another machine's jobs arrive through the machine proxy as
+  that machine wrote them. The Copy ID line marks every unsafe character as `⟨U+XXXX⟩`, tab and line
+  feed included (`markAllUnsafe`), so a line pasted into a shell holds no control character
+  (`use-mux-api-jobs.test.ts`, `job-detail.test.tsx`).
+- **Orchestrator asks** (`/api/mux/asks*`, `POST /api/mux/asks/{id}/dismiss` among them,
+  `server/ask_store.go`, `server/ask_routes.go`, `server/cli_agents_ask.go`): an ask is `open`,
+  `answered` or `dismissed`. The orchestrator's questions for the user live in `jobs.json` (`asks`,
+  `askSeq`), under `jobs.lock` with the jobs, with the Job ledger's file rules (format 1; a corrupt
+  file never overwritten, a newer one read only: every ask write is 409 `newer_format`). An older
+  Termote that writes the file drops `asks` and `askSeq` (its jobs stay); ids restart at Q1 then, so
+  "an id is never given twice" holds only without a downgrade. Ids are `Q<n>` from `askSeq`, past
+  every id the file holds, and a path id is checked against `^Q[1-9][0-9]{0,8}$` before the store is
+  read (`ask_not_found`). Limits: text 500 runes (line breaks and tabs kept), up to 6 choices of 80
+  runes each on one line, no two the same, an answer 2 KB, 20 open asks per orchestrator and 200 in
+  the file (409 `too_many_asks`; answered and dismissed ones make room, oldest first, one the PWA
+  answered or dismissed and `wait --mine` has not reported last), 8 KB bodies (413
+  `too_large`); control, hidden and bidi characters removed on the way in (`cleanJobText`); errors
+  as `codedError` codes (`ask_not_found`, `ask_closed` (answered or dismissed already) and
+  `ask_conflict` with the ask as it is,
+  `too_many_asks`, `ask_invalid`, `ask_busy`, `ask_no_agent`). Pruning at every write: once every
+  job whose `createdBy` is an orchestrator's key is finished, its answered and dismissed asks go
+  (but an answer or a dismissal from the PWA `wait --mine` has not reported) and its open asks of a job; an open ask of no job
+  stays, and an orchestrator with no job is never pruned; any ask not changed for 30 days goes.
+  Add, close and reported are the local socket's alone (`requireWriteRole` first, then 403
+  `socket_only`, as a bridge connection gets too): the body names the orchestrator's pane, whose
+  agent the server looks up (`jobAgentFor`, `job_no_agent`); `createdBy` is that pane's activity
+  key and `agent` its identity, never a value from the request, and every add, close and list that
+  names a pane gives that pane's open asks its agent now (`repinAsks`, only an agent of the
+  same kind), so a `/clear` or resume still gets the answers. The limit: an agent of the same
+  kind that later runs at a reused pane address (tmux restarted) and runs an ask command takes the
+  open asks over, as it would read the questions in that pane's scrollback. Any process of the user's can reach the socket and name the
+  orchestrator's pane, as it can `agents send` there: asks are not refused by `peer_pid`; the audit
+  lines `ask_added` and `ask_closed` carry `ask`, `pane` and `peer_pid`, never the text, and the
+  PWA shows the pane that asked. A close only reaches an ask of the named pane's key; closing one the PWA answered or
+  dismissed marks it reported (409 `ask_closed`, with the ask; `ask close` exits 0 on it), and `ask close` tries again for a few seconds on
+  `ask_busy`. `GET` is
+  same-site (`crossSiteRejection`); a full client gets every ask (only the open ones with `?state=open`,
+  which the PWA sends; any other `state` is 400 `ask_invalid`) with, for an open one, `live`
+  (`running` only while the pane at its key runs the agent that asked, `jobAgent.matches`, from the
+  tracker's last snapshot and the cached lookup) and the job's title; a view-only client gets the
+  open asks' `id, state, job, created` only. Answering (`POST /api/mux/asks/{id}/answer`, a full
+  client: `writeGuard` same-site JSON, `requireWriteRole` first, exactly one of `choice` or `text`)
+  reserves the ask in memory (a second answer or a close meanwhile is 409 `ask_busy`; nothing about
+  the send is written to the file, so a server that stops mid-send leaves no ask stuck), checks the
+  ask is open and `updated` matches, then types a fixed English message into the orchestrator's
+  input box as `sendCI` does: the pane found by the ask's key, its lock, the session read again
+  under it, the snapshot read again and `matches` (else 409 `ask_no_agent`), `sendMessage` with no
+  draft replaced (`input_has_draft` and the other refusals leave the ask open). The message is
+  `Answer to Qn: <text>` or `Answer to Qn (choice k): <label>`, the label taken from the stored
+  ask, never the client. Only then is the answer recorded; a record that fails is logged and
+  answered 200 `recorded: false` (the orchestrator closes the ask on the message). The audit line
+  `ask_answered` carries `ask`, `by` and `via` (`auditWho`, `machine:<origin>` over the bridge), never
+  the answer. The PWA shows the text and
+  choices as plain text (`visibleUnsafe`, `whitespace-pre-wrap`), never Markdown, a link or an
+  action. The machine proxy forwards `GET asks`, `asks/{id}/answer` and `asks/{id}/dismiss` only
+  (`machineRouteRe`; a
+  method other than `GET`/`HEAD` on `asks` is 404 `machine_route_forbidden` at the edge,
+  `machineAsksAdd`, as are `close`, `reported` and anything longer, `TestMachineProxyAsks`), so
+  another termote's PWA lists a machine's questions (the brief for a view role, cut by the machine)
+  and answers them with a full role. Over the bridge an answer is taken only from a browser origin
+  (`X-Termote-Origin-Auth` `password`, `device` or `none`, `browserOrigin`); another termote's CLI
+  (`socket`), Basic auth (`basic`) or an older termote that names none get 403 `ask_browser_only`
+  before the question is reserved, read or typed (`TestAskAnswerOverBridge`): the answer is the
+  user's words, as a permission dialog's choices are held for a non-browser origin (`cliMayChoose`).
+  As there, it is not a wall: the origin is what the other termote says, so on a termote without
+  sign-in every client of its port (a script on that host, or on the LAN with `--lan`) is `none`,
+  and a process of that termote's OS user that can use its SSH key can name any origin (accepted).
+  Otherwise `answer` needs the write role only, not a browser: a process on the local socket (`by`
+  socket) can answer too, as it can already send to the orchestrator's pane; the record says
+  `answeredBy: pwa` then. Dismissing (`POST /api/mux/asks/{id}/dismiss`, body `{updated}`): the
+  user chooses not to answer an open ask, whether its orchestrator still runs or is gone (`live` is
+  not read). The same checks as an answer, in this order: `writeGuard` same-site JSON,
+  `requireWriteRole` first (a view role is refused before its body is read), the bridge's browser
+  origin (403 `ask_browser_only` before the ask is reserved or read, `TestAskDismissOverBridge`), the
+  8 KB body (413 `too_large`), the id's pattern, then the in-memory reservation shared with answer
+  and close (409 `ask_busy`). Only an open ask at the `updated` read is dismissed (409 `ask_closed`
+  or `ask_conflict` with the ask); it becomes `dismissed`, `answeredBy: pwa`, no answer or choice,
+  `reported: false`. Nothing is typed into the orchestrator's pane and its lock is not taken: the
+  orchestrator learns of it from `wait --mine`, which prints the fixed line
+  `Qn dismissed in the PWA: the user chose not to answer it; do not ask it again` once and marks it
+  reported (`reported` takes an answer or a dismissal from the PWA only); a dismissal ends that
+  wait as an answer does. The audit line `ask_dismissed` carries `ask`, `by` and `via` (`by`
+  `socket` on the local socket, which may dismiss as it may answer: it can already close that ask
+  with `ask close`), never the text. A dismissed ask no longer counts as waiting anywhere (a
+  view-only client's list has open asks only) and no longer holds `job finish` (`finish_open_ask`).
+  The PWA shows Dismiss on a full client only, and asks for confirmation on the card first. The
+  machine proxy forwards `asks/{id}/dismiss` as it does `answer`. A downgrade: an older termote
+  reads `dismissed` as neither open nor answered, and its `wait --mine` prints the dismissal once as
+  an empty answer from the PWA (accepted). In
+  container mode the routes exist but nothing adds an ask (`termote agents` does not run there).
+- **Dialog delegation** (`server/job_grants.go`, `server/agent_delegate*.go`, `handleAnswer`):
+  a grant is made and revoked (`POST /api/mux/jobs/{id}/grants`, `DELETE .../grants/{gid}`) only by
+  a browser signed in with the password or as a full paired device (`canGrant`: `authSession` or
+  `authDevice` with role full, not the local socket); the CLI, Basic auth and a server without sign-in get
+  403 `grant_pwa_only`, and the bridge 403 `machine_forbidden` before any handler (`machineForbiddenPath`), and there is no CLI command that
+  makes one; the Machine proxy does not forward `jobs/{id}/grants*` either (404
+  `machine_route_forbidden`), so another termote's PWA shows a machine's grants read only and says they
+  are given on that machine. This is the user's say given where the user reads the job, not a wall against a process
+  of the same OS user (which can read the password). A grant is pinned when made to the job's agent
+  as recorded (`jobAgent`) and, to edit, to the job's worktree directory, refused with 409
+  `grant_outside_worktree` while the agent's pane is outside it (`live.outsideWorktree`, a job
+  moved to a pane elsewhere); it is a bash prefix the
+  command rules accept or "edit", lasts 1 minute to 24 hours, and ends when revoked, expired, the job
+  finishes or gets another agent, or the pane no longer runs that agent; 20 per job, 50 uses kept on
+  each. A grant still unexpired that a change ends without a revoke of its own is logged `audit:
+  grant_revoked` with a `reason` (`agent_changed`, `job_finished`, `job_removed` for an unfinished job
+  a browser removes, `replaced` for a `ci` grant a newer one ends, `rules_changed` for a bash grant whose
+  prefix the table no longer takes, `by=server` with no `via`), `by` and `via` (`auditWho`:
+  `machine:<origin>` for another termote's bridge, whose `PATCH` and `DELETE` of a job end grants; it
+  never reaches the grant routes), once the change is
+  written; a `PATCH` or `DELETE` over the bridge ends grants as a browser's would: it can only take
+  power away; expiry and a pane that no longer runs the agent change nothing stored (checked at each use,
+  `grantInForce`, `jobAgent.matches`) and leave no line. `answer` with `delegated: true` is the socket's alone and names no option (400 otherwise);
+  under the pane's lock it reads the session again (`sessionNow`) and the screen, requires the
+  `promptId` to be the dialog on screen now (`promptIs`), then refuses with 409
+  `delegation_out_of_scope` and a `reason`, sending no key, unless all hold: the agent is Claude
+  Code; the dialog is a permission dialog with its header (a dialog cut above it is `unparsed`) and
+  exactly one option labelled `Yes`; no subagent of the session runs (`subagentTree`); the main
+  transcript's last 4 MB hold exactly one tool call without a result (sidechain rows left out;
+  Claude Code 2.1.330 writes a call 50 to 110 ms before it draws its dialog, and two calls of one
+  message only once both are done, so their dialogs find none and are refused); the header names the
+  call's tool (`Bash command`/`Run command`: `Bash`; `Edit file`: `Edit`, `MultiEdit`; `Write
+  file`, `Create file`, `Overwrite file`: `Write`). Bash: the input has only `command`,
+  `description`, `timeout` (`run_in_background` and anything else: `input_keys`); the command, and a
+  grant's prefix when it is made (`checkGrantPrefix`, the same `parseDelegateCommand`), is
+  printable ASCII with single spaces, none of ``;&|$(){}*?[]~\'"`><!#``, tab or line break
+  (`chars`), and is held to one allowlist, `server/delegate_programs.json` (embedded; the PWA's
+  `grant-prefix.ts` keeps a copy, and `grant-prefix.test.ts` fails when it differs from the file):
+  a prefix never stands for any code at all because only what the table names is accepted, never
+  because a word is known to be dangerous, so no alias, abbreviation, camelCase spelling or command
+  that runs another one has to be guessed at. The first word is the program's bare name exactly as
+  the table spells it, no path, no `.exe` or `.cmd`, no other case, no variable set before it (`X=1
+  bash`); anything else, a shell, an interpreter, `git`, `make`, `tar`, `docker`, `brew`, `gem`,
+  `bun`, `npx`, `pip3`, is `program`. A `tools` entry (`rg`, `grep`, `ls`, `cat`, `head`, `tail`,
+  `wc`, `diff`, `eslint`, `jest`, `pytest`: one purpose and no command; `eslint`, `jest` and
+  `pytest` still run their config and test files, as a test command does; `tsc` is none, as its
+  `tsconfig.json`, which the agent can write, sends output (`outDir`, `declarationDir`, `outFile`,
+  `tsBuildInfoFile`, even under `--noEmit`) to any absolute path) takes words after its name
+  that name no file outside the folder it runs in: no word, nor an option's value (after `=`, a short
+  option's attached `-fx`, or past `@` and `+`), is an absolute path (`/x`, `//host/share`), a Windows
+  drive (`C:x`) or holds a `..` component (`path`, in a prefix as in a command, the PWA checking the
+  prefix the same way; `~` and `\` never pass `chars`). A bash grant holds a folder when it is made
+  (`Dir`: the job's worktree while the agent's pane is in it, else the pane's folder then; a tool's
+  grant with neither is refused, `job_invalid`), and a
+  tool's command is answered only when the folder its call runs in, the `cwd` of its transcript row
+  (which follows the agent's `cd`), is in that folder once both are resolved, and no word leads out of
+  it through a symbolic link: each is opened through `os.Root` at that folder, one naming no file (a
+  pattern) passing, any other error refusing, an absolute link target included (`checkToolPaths`,
+  `outside`; `TestCheckToolPaths`, `TestDelegatedToolPaths`). A tool's grant is never made, nor
+  answers, in the home dir or a folder holding it (`jobDirTooWide`: `job_invalid` when it is made,
+  `outside` when one made before is used), since every key and token of the user is there; no word
+  names a file `isSensitive` counts (a key, a `.env`, what `.ssh` holds: `denied_path`); and `diff`
+  names no folder (`directory`: it would compare every file of that name in both, following a
+  symbolic link a repository can commit pointing anywhere) (`checkToolCommand`, `TestCheckToolCommand`).
+  A folder given to `rg` or `grep` is still searched whole, its ignored files included for `grep`,
+  as the user's prefix chose. A `programs` entry (`npm`, `pnpm`, `yarn`, `cargo`, `go`,
+  `dotnet`, `pip`, `vitest`, `biome`, `ruff`) needs the word that picks its command (`commandWord`:
+  past only the options the program's entry lists, never guessing an option's arity: one of its
+  `switches`, one of its `valueOptions` and the word after it (no option), or `--name=value` of one
+  of its `valueOptions`; any other option before the command, a short one with `=` included, is
+  `command` (`cargo --locked install x`, `npm -w test install x`, `pip -v install show x`, `cargo
+  --config=alias.clippy=install clippy`), the lists being per program as an option's arity differs
+  between them (`-w`); for `cargo`, past one rustup `+toolchain`), spelled exactly as one of its `commands` (any word may
+  follow: `npm test src`, `pip show x`), its `script` commands (`run`, followed by the script's
+  name, so the agent never picks the script, `yarn run` included, which runs any program of
+  `node_modules/.bin` too) or its `bare` commands (`npm ci`, `npm audit`, `pnpm install`, `yarn
+  install`: no word after them but options, so no package is named and `npm audit fix` is refused);
+  else `command`. Since the command alone must pass, an install, an `exec`/`dlx`, a `config set`,
+  a `publish`, `go run`, `cargo install` and every word the table lacks are refused under any grant,
+  and pnpm's and yarn's run of a word that is no command of theirs (`pnpm lint`, `pnpm --filter a
+  node x.js`) and `yarn workspace <name>` never reach the shell. A grant whose prefix the table
+  refuses (one made under older rules, `npm` alone) covers nothing: `checkDelegateCommand` reads it
+  as `no_grant` and `grantInForce` holds it ended (`grantRulesRefuse`, which also holds a tool's
+  grant with no folder, made before grants held one), and the ledger revokes it once when it opens
+  (`revokeRefusedGrants`, a `revoked` event, `audit: grant_revoked reason=rules_changed by=server`;
+  a failed write is logged and changes nothing else, `TestJobStoreRevokesRefusedGrants`). The words
+  between the two dashed rules under the header (a wrapped row's leading `│` dropped) are the
+  command's words, in order (`mismatch`); it equals a grant's prefix or starts with the prefix and a
+  space (`no_grant`), and no word after the prefix is option-like (`optionLike`: starts with `-`,
+  `@` (a response file: `eslint @opts`), `+` or is `/name:` or `/name=` (MSBuild's `/p:X=1`, which
+  `dotnet build` takes)) (`option`: a granted program runs another through its own options, `rg
+  --pre=x`, `go test -exec=x`, so only the options the user typed into the prefix are covered). The
+  shared cases `server/testdata/grant-prefix-cases.json` run through `TestGrantPrefixCases` and the
+  PWA's test alike. A grant for a test, build or script command still runs code the agent can edit
+  (its test files, a script `package.json` names, which no edit grant reaches; for cargo its
+  `build.rs`, and `clippy` and `fmt` are no commands of cargo's own, so an alias of a cargo config
+  the agent writes may redefine them; `dotnet build` and `test` run the project's MSBuild targets
+  and restore its NuGet packages); the grant sheet says so under the prefix (`jobs.grant.runsCode`). Edit: the file path is absolute, already in its clean form (`filepath.Clean`: no `.` or `..`
+  component and no doubled separator, since `filepath.Rel` reads `sub/../x` as `x` while the OS walks
+  `sub` first: `denied_path`), inside the grant's directory,
+  shown on the row under the header as its path relative to that directory (`mismatch`), every
+  component printable ASCII without `~`, `:` or `\` and not ending in a dot or a space (no Windows
+  short name or stream, nothing case folding or Windows maps onto another name), not a
+  denied name or directory whatever the user wrote (`.git` anywhere, `.claude`, `.codex`,
+  `.opencode`, `.agents`, `.gemini`, `.cursor`, `.devcontainer`, `.husky`, `.githooks`, `.lefthook`,
+  `.vscode`, `.idea`, `.cargo`, `.circleci`, `.mise`, `.config/mise`, `.config/mise.toml`, `.yarn` (Yarn Berry runs
+  the release in `.yarn/releases` its config names for every yarn command, and the plugins in `.yarn/plugins`),
+  `.gitlab-ci.yml`, `Jenkinsfile`, `rust-toolchain`, `rust-toolchain.toml`, `mise.local.toml`,
+  `.mise.local.toml`, `.vimrc`, `.nvimrc`, `_exrc`, `justfile`, `.justfile`, `Taskfile.yml`,
+  `Taskfile.yaml`, `Gemfile`, `Rakefile`,
+  `node_modules`, `.github/workflows`, `.github/actions`, `.mcp.json`, `CLAUDE.md`,
+  `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `mise.toml`, `.mise.toml`, `.exrc`,
+  `.nvim.lua`, `Directory.Build.props`, `Directory.Build.targets`, `.envrc`, `.env*`, `package.json`, lockfiles,
+  `.pnpmfile.cjs`, `.pnpmfile.mjs`, `pnpm-workspace.yaml`, `.npmrc`, `.yarnrc*`, `bunfig.toml`,
+  `Makefile`, hook configs, the configs a tool a hook runs loads as code or commands while the hook
+  names only the tool (`npx lint-staged`): every `.lintstagedrc*`, `lint-staged.config.*`,
+  `.commitlintrc*` and `commitlint.config.*` (`delegateDeniedConfigPrefixes`), sensitive
+  names by `isSensitive`: `denied_path`), not a file a git hook of the grant's directory runs
+  (`checkDelegateHook`: a word naming a script, `.sh`, `.js`, `.mjs`, `.py`..., in a lefthook config
+  of any extension, `.pre-commit-config.yaml` or a script of `.husky` at that directory's root, 64
+  KB of each and 64 of `.husky`'s, matched by the end of the path, `../scripts/x.sh` denying every
+  `scripts/x.sh`, since it would run at the user's next commit, past the grant: `denied_path`; what
+  such a script runs in turn is not followed; nor a file in a folder `core.hooksPath` names for the
+  grant's repository, read through `gitRunner` without the value it sets itself (scope `command`), a
+  relative one from the top of the work tree, `checkDelegateHooksPath`, compared without case on
+  macOS and Windows (`dirInTree`), where `Tools/hooks` is the folder `tools/hooks` names, each side
+  resolved through symlinks as deep as it exists, so a hooks folder not made yet still counts; nor
+  a file a hook a git config defines runs (`hook.<name>.command`, git 2.54 and later, which runs
+  whatever `core.hooksPath` says): each command's words naming a script by its extension or holding
+  a `/` (`tools/check`), matched as `checkDelegateHook` matches from the top of the work tree,
+  without the values of scope `command` (`TestDelegatedEditConfigHookCommand`); a
+  config git cannot read denies the edit, one with no hook command denies nothing more), and no component on the way, the last included, is a
+  symlink or a file with more than one link, read through `os.OpenRoot` with `Lstat` (`symlink`);
+  between this check and Claude Code's write a link can still appear, which an agent that can run
+  commands there could make anyway. The option sent is the `Yes` one, through the same `answer` path
+  (the dialog's signature checked again before the key). The use is kept on the grant and as a
+  `delegated` event on the job (the command or path), and logged as `audit: dialog_delegated` with
+  the grant, job, pane, path, the command's SHA-256, never the command, `confirmed`, `by` (`socket`)
+  and `peer_pid`, the pid of the process at the socket's other end as the kernel gave it when the
+  connection was accepted (`connPeerPID`: `SO_PEERCRED`, `LOCAL_PEERPID`, the named pipe's client;
+  0 when unknown, and the process may have exited since): once the key
+  that answers is sent the use is recorded even when the dialog is not seen to close
+  (`answer_not_confirmed`, `keySent`), with `confirmed="false"`, since the answer may still take
+  effect; a refusal before the key records nothing. Over the local socket, with Basic auth (the
+  CLI's sign-in over TCP, a browser has a session by then, as `isCLI` and a forwarded `basic` origin
+  hold) and over the bridge, `answer` refuses (403 `answer_always_refused`, checked when the `promptId` is taken,
+  before any key) every option of a permission dialog of any agent, also when another
+  termote forwards its own CLI's answer over the bridge (an origin other than `password`, `device`
+  or `none`, `browserOrigin`), except cancel, one whose label
+  is `No` or starts with `No` and a comma or a space, and the first option when it reads exactly `Yes`, `Yes, proceed` or
+  `Yes, once` (`cliMayChoose`): what is not known for sure is refused; a browser's answers, here
+  or through another termote's Machines, are unchanged. A grant revoked in the milliseconds between the grant check
+  and the key still lets that one answer through. Every answer to a permission dialog over the socket, Basic auth or the bridge is logged as
+  `audit: dialog_answer` (pane, agent, dialog title, option label, delegated, grant, confirmed, by,
+  peer_pid)
+  once its key is sent, also when the dialog then stays open (`confirmed="false"`,
+  `TestDelegatedAnswerNotConfirmed`, `TestCLIAnswerAuditedOnceSent`).
+  A grant of kind `ci` (Job pull requests) answers no dialog: `grantsFor` takes a grant of the
+  dialog's own kind only.
+- **Job pull requests** (`server/gh_runner.go`, `server/job_ci.go`, `server/job_ci_send.go`,
+  `server/job_pr.go`, `POST /api/mux/jobs/{id}/ci`): termote only reads GitHub, with the `gh` of
+  the OS user the server runs as, and keeps no token (the service passes `GH_CONFIG_DIR`, never
+  `GH_TOKEN`). `ghRunner` is the only place `gh` runs: found on the service's `PATH` or in
+  package managers' dirs (a regular executable file, not world-writable on Unix), argv only, no
+  shell, `cmd.Dir` the jobs' state dir and never a repository, a 20 s timeout, its output pipes
+  closed 1 s after gh exits or the timeout passes (`cmd.WaitDelay`, so a child of gh holding them
+  never holds a call or a slot), 1 MB of output,
+  two calls at once, 1200 an hour for the whole server and none for 15 minutes after GitHub's
+  rate limit, an environment without `GIT_*`, `TERMOTE_*`, `GH_HOST`, `GH_REPO`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, with prompts, pager, colour and the update
+  check off. The repository is one `--repo=host/owner/repo` argument the server works out itself:
+  the job's worktree dir (else the job agent's folder the first time, the result kept on the job,
+  refused at or above home, or with no home dir found, by `jobDirTooWide`), resolved by the files routes' `rootResolver` and
+  read with its `gitRunner` (`checkRoot`, hooks and fsmonitor off): the branch's push remote and
+  an `upstream` remote (a fork's pull requests are asked there, a head matched to the pushed
+  repo), their URLs through `git remote get-url`; owner and repo `[A-Za-z0-9_.-]`; the host of an SSH remote
+  (`ssh://`, `git+ssh://`, scp form; never https) is the one `ssh -G -- <host>` prints as its `hostname`, as gh
+  reads an alias of `~/.ssh/config` (`ssh_host.go`: the host must match `ghHostRe` before ssh runs and the
+  printed one after, argv only, `cmd.Dir` the temp dir, no `GIT_*`/`TERMOTE_*`, 5 s; ssh only prints its
+  configuration and connects to nothing, though a `Match exec` of the user's own config may run, as it does when gh reads the alias),
+  kept with the target (2 minutes); an SSH alias ssh cannot resolve (a host without a dot) is mapped to github.com only when github.com is the one host
+  `gh auth status --json hosts` lists with a working login, else `ci_no_repo` (another login may
+  make the alias a GitHub Enterprise, and a same-named repository on github.com would be read), and only a host `gh auth status` says is signed in (github.com not signed
+  in is `ci_gh_auth`, any other host `ci_no_repo`; a login is kept 10 minutes, no login is asked again on the next read). gh's stderr only classifies the failure
+  (`ci_gh_missing`, `ci_gh_auth`, `ci_no_repo`, `ci_failed`, `ci_busy`); it is logged cut to 200
+  bytes, never stored or returned. What is kept of a pull request is checked: its URL only when it
+  is `https://<host>/<owner>/<repo>/pull/<n>` of that repo, a failed run's id only from a link of
+  that repo, check names (written by whoever wrote the workflow, a fork's author for a fork's pull
+  request: a prompt-injection surface) in `[A-Za-z0-9 ._:/()[]#+-]` (anything else `?`), 100
+  runes, 10 per pull request, quoted in a message sent from the PWA (whose user saw them) or the CLI
+  (`job ci <id> --send`, whose orchestrator `job ci` printed them) and left out of one the server
+  sends under a grant (the agent can read them with `gh pr checks` either way); a pull request whose head is not the
+  job's pushed repo is `foreign`. The poller (`ciPoller`, native only: not in a container, where
+  the list says `ciAvailable: false` and no summary is shown) reads each unfinished job every 20 s
+  to 5 minutes, one read per job at a time, and writes it in one change under `jobs.lock`
+  (`setJobCI`, which never moves `updated`); that change decides whether a set of failures
+  (`<n>@<head>` of each failing pull request) is new against the kept `notified` mark, and only a
+  write that succeeded queues a Web Push (`job_ci_failed`, `job_merged`) with the job id only.
+  The first read of a job only sets the mark; a failed read (an attached number gh says does not exist aside, which is left out) keeps the pull requests read before, and one cut short (the server stopping, a refresh's client gone) writes nothing; a ledger a newer Termote wrote stops the poller.
+  The route: `requireMethod(POST)`, `requireWriteRole`, the global `writeGuard`, a 1 KB body,
+  `action` `refresh` (the read's result, ci codes included; one per job every 10 s, 30 a minute
+  for the server, `ci_busy` beyond) or `send`. A send (the route's, the CLI's over the socket, or
+  the server's own) takes the pane's lock, reads the session and a fresh snapshot, and sends only
+  while the pane still runs the job's agent (`jobAgent.matches`, `job_no_agent` otherwise); it
+  records the set as sent (and a grant's round) in the ledger before the paste and gives both back
+  when the agent refuses it; the message is the fixed English text with the numbers, the check
+  names and the `gh` commands to read them, never a log. The server sends on its own only under a
+  `ci` grant (made in the PWA alone, as every grant), to an agent at rest (idle, no background
+  work), for a set of failures not sent before, with the pull requests' numbers and the `gh` commands but no check name, never a `foreign` pull request, at most 3 times per
+  grant, backing off while the agent refuses (5 tries a set); one `ci` grant per job, a new one
+  ends the last. Every send is logged as `audit: ci_sent` (job, pull requests, by: the user, `cli`
+  or the grant; a send asked for also `via`, `machine:<origin>` when another termote forwards it)
+  and noted on the job (`ci_sent`, `ci_failed_send`). The route reaches a machine through the Machine
+  proxy (`refresh` and `send`, a full role only, refused at the edge for a view role), and the
+  machine's `gh` reads; a pull request link a machine sends is shown as a link by the PWA only when it is
+  `https://<host>/<owner>/<repo>/pull/<n>` of the pull request's own repo and number, compared
+  case-insensitively (`safePRUrl`), since a machine may be hostile.
+- **Finishing a job** (`POST /api/mux/jobs/{id}/finish`, `server/job_finish.go`,
+  `server/job_finish_git.go`, `server/cli_agents_finish.go`): `termote agents job finish <id> [--close]
+  [--remove-worktree] [--close-tabs <key>,...]` closes the tab of a job its own orchestrator started and removes the worktree
+  the job made, after the user said yes. With `removeWorktree`, once the first checks and the CI read
+  passed and before the pane's lock and the worktree slot, the repository's teardown runs in the job's
+  worktree (`finishTeardown`: a setup still running there stops first; at most its timeout, the read
+  deadline grown by it; its failure never stops the finish, its state goes to the job's `teardown`;
+  Worktree setup in mux.md); the CLI waits `agentsFinishTimeout` plus the longest teardown. The CLI sends `closeTabs` only from `--close-tabs`, with
+  `--close --remove-worktree`, checked as the server does (`validCloseTabs`) before anything is sent; a
+  `finish_tabs_open` or `finish_tabs_changed` refusal prints the tabs (name and key through `plainText`) and
+  the command to run with the user's yes, its keys shell-quoted unless they are letters, digits and `@:/_.,-`,
+  and no command when a key is empty, holds a comma or a character `plainText` drops. `requireWriteRole` first, then the local socket only (403
+  `socket_only`: a browser, a paired device and another termote's bridge never reach it, and the
+  bridge is refused before by `machineForbiddenPath` with `machine_forbidden`); an 8 KB body
+  `{updated, by, close, removeWorktree, closeTabs}` (413 `too_large`), at least one of the two and `updated`,
+  `closeTabs` only with `removeWorktree`, at most 32 keys of 128 bytes, each printable (no control or
+  hidden character) and given once (400 `invalid_request`). Before anything closes: `by` given (409 `finish_self_unknown`), the job
+  found and `updated` its own (404 `job_not_found`, 409 `job_conflict` with the job), `createdBy`
+  equal to `by` (403 `finish_not_mine`; a job made in the PWA is `pwa`), the job in `review` or
+  finished (409 `finish_job_active`). A new snapshot, past Herdr's cache (`invalidate`), finds the
+  job's pane by its agent's activity key whatever runs there: an agent that is not the job's
+  (`jobAgent.matches`) is 409 `finish_agent_changed`, one working 409 `finish_agent_working`; a pane
+  with no agent left counts only in the job's own workspace and under its recorded `ref` (tmux reuses
+  `%N` and `$N` once restarted), and every pane of its tab must then be a shell at its prompt. The tab must not hold `by`'s pane (409 `finish_self`),
+  and every other pane of it is an idle shell (`taskMux.IdleShell`; a backend without it, or a tab
+  listing more processes than panes, is 409 `finish_tab_busy`). A remove needs the job's worktree
+  (409 `finish_no_worktree`) made by the start that recorded it (`made`, 409
+  `finish_worktree_not_made`), a backend with worktrees (501 `unsupported`); the groups working in it
+  are the backend's list for it (`ListWorktrees` from the worktree's group or the job's workspace,
+  every `groupIDs`; the job's workspace of a bound job is never one a client chose: only the server
+  sets it once the job has an agent or a worktree, see Job ledger; a finish never reads `after`) and every group with a pane or process whose folder is in it (`dirInTree`, without case on macOS and Windows, `TestJobFinishWorktreeSharedOtherCase`); a
+  backend with worktrees of its own (Herdr) whose list cannot be read is 503 `busy`, one whose list
+  lacks the job's folder 409 `changed`. Any group there but the job tab's, or a
+  group the backend would remove another worktree of (Herdr: its list does not name the group for
+  the job's folder; tmux, Zellij, herdr-core: the group's first pane, which `RemoveWorktree` takes
+  the worktree from, is not in the job's folder, or is in another worktree nested in it: the top of
+  that pane's repository must be the job's folder) is 409 `finish_worktree_shared`; `by`'s pane in one, or
+  in the worktree's folder, is 409 `finish_self`; the job's tab in the worktree without `close` is
+  400 `finish_needs_close`, and `close` alone on the last tab of a workspace in the job's worktree
+  400 `finish_needs_remove` (the workspace would go with it). The other tabs of the job tab's group, when a
+  remove runs on it (`job_finish_tabs.go`), are closed only when the user confirmed them, and every pane of
+  each must be a shell at an empty prompt (a pane gone since the snapshot counts as one): an agent in one,
+  a program (`IdleShell`), a backend without it, a tab listing more processes than panes, or a pane whose
+  last lines (`ReadTaskText`) cannot be read or do not end with an empty prompt is 409 `finish_tab_busy`
+  naming that tab (`tab`, `reason`: `running` or `typed`). The prompt is not known to termote, so "empty" is a guess: the last
+  non-blank line must end with a prompt mark (`$ % # > ❯ ➜ λ » ›`, or `─` on a line that starts with a
+  box corner `╰ └ ├`, the input line of a two-line prompt such as Powerlevel10k's, so a rule a program
+  prints never counts; a right prompt three spaces away allowed), with no mark followed by a space and more text before it and not a continuation prompt (`>`,
+  `dquote>`); a prompt of another shape (oh-my-zsh's robbyrussell, one that starts with a mark) reads as
+  typed on every backend, and the user closes that tab. It can read a typed line as empty in two
+  shapes: a prompt with no space after its mark followed by a typed line that ends with a mark, and, on
+  Zellij and herdr-core, whose text keeps the screen's wrapped rows (tmux and Herdr join them), the last
+  row of a long typed line that ends with a mark; the loss is that unsent line and the scrollback, never
+  a running program. More than 32 such tabs, or more than 64 panes in them, is
+  `finish_worktree_shared`, counted before any pane is read. Once every check on the worktree's git state below passes but the ignored
+  env files, the keys of those tabs (the backend's tab key, its id when it has none: tmux renumbers ids,
+  Zellij reuses them) must be `closeTabs` exactly: none sent is 409 `finish_tabs_open`, others 409
+  `finish_tabs_changed`, both with `tabs` (`{id, key, name}`, the name through `plainText`); none found
+  needs none. Keys from the request are only compared: what closes is the snapshot's tab, by its id and
+  key, through `Mux.CloseTab`, before the remove, and the comparison runs again under the locks, so a
+  tab opened or replaced after the user's yes is never closed; each tab's panes are read again right
+  before its close (the checks before it ran seconds earlier), and one busy then stops the finish
+  there. `closeTabs` comes from the local socket like the rest of the body, not from the PWA alone as
+  the env files' confirm does: closing an idle shell loses its scrollback only, and the orchestrator
+  sends it after the user agreed in the conversation. A refusal over those tabs (`finish_tabs_open`,
+  `finish_tabs_changed`) also waits for the user's confirm in the PWA, as the env files' does below, with
+  the env files the remove would lose named in the same ask, so one confirm answers both; with more
+  files than can be named, nothing waits. git then reads the worktree
+  (`readFinishTree`, argv through `gitRunner` only): the folder from the ledger, not the home dir nor one holding it
+  (`jobDirTooWide`), a linked worktree whose top is that folder, still on the job's branch (409
+  `changed`, `not_linked`, 404 `not_found`); dirty as the worktree routes count it (409 `dirty`; on
+  Windows a CRLF checkout made by git with Git for Windows' `core.autocrlf` is not dirty, see
+  Worktrees in mux.md);
+  safe only when HEAD is on the branch's push ref (`merge-base --is-ancestor`), or on any other ref of
+  that push remote (`for-each-ref --contains` on `refs/remotes/<remote>`, its `HEAD` and default
+  branch included, a ref of another remote whose name starts with `<remote>/` not counted: a branch
+  with no commit of its own, never pushed, sits on the default branch), the refs read locally
+  (termote never fetches, so a stale ref refuses), or is the head of a merged pull request of the
+  job's that is not `foreign` (409 `worktree_not_pushed`); an ignored `.env*` file anywhere in it
+  (`ls-files --others --ignored` on a `**/.env*` pathspec) is 409 `finish_worktree_env` unless the
+  repository's main checkout (`gitRepoInfo.Main`, not the worktree itself) holds a file at the same
+  relative path with the same bytes (`job_finish_env.go`: opened through `os.Root` on both sides, every
+  folder on the way and the file itself `Lstat`ed, a symlink anywhere refused, the opened file checked
+  with `os.SameFile` against that `Lstat`, both at most 8 MiB, the same size, compared in the server
+  only); a missing copy, other bytes, a read error, a symlink or a list cut short counts as a file a
+  remove may lose. The refusal names those files (200 at most; more, or a list cut short, is not
+  confirmable) in its message and `files`, with `confirmable`, never their contents: no log line,
+  answer, error or ledger text holds a byte of them. A confirmable refusal is kept in the server's
+  memory only (`finishEnvAsks`, by job: the CLI's `by`, `close` and `closeTabs`, the names, the tabs
+  `{id, key, name}` of a tabs refusal, when), shown to a full client as the job's `envConfirm` (`files`,
+  `tabs`, `at`); a finish that goes through, or one refused over files it cannot name, drops it.
+  `POST /api/mux/jobs/{id}/finish/env` (the user's yes, `{updated, files, tabs}`, the tabs by key, 64 KiB
+  at most, one of the two lists not empty) and `DELETE` (dismiss) answer only `canGrant` (a browser signed in with the password or a full
+  paired device: never the local socket, the bridge, Basic auth or a server without sign-in, 403
+  `finish_env_pwa_only`), after `requireWriteRole`; the names and tab keys sent must be the ones waiting,
+  in any order (409 `finish_env_changed`; none waiting 409 `finish_env_none`). It then runs the same finish
+  the CLI asked for (`finishJob`, its `updated` the job as the user read it, `by` and `close` from the
+  ask, `--remove-worktree`), every check above again, with those names allowed (`jobFinishInput.envOK`,
+  unexported, so no request body sets it) and the waiting tabs' keys as `closeTabs` (the CLI's own when
+  the ask is over files alone): a file that differs and is not among them still refuses, and a tab opened
+  or replaced since is `finish_tabs_changed`, the ask then naming the tabs found.
+  `audit: job_env_confirmed` (job, the count of files, via), `job_tabs_confirmed` (job, the count of
+  tabs, via), each only when the ask holds files or tabs, and `job_env_dismissed` (job, via). An open ask of the job's is 409 `finish_open_ask`, except for a finish the user confirmed in the PWA (`jobFinishInput.confirmed`, set only by `finish/env`): that confirm answers the question. For a job in `review`
+  with no merged pull request at HEAD known, the job's pull requests are read once
+  (`ciPoller.refresh`) before any lock, waited for 20 s at most (the read goes on in the
+  background); what it says only decides whether the branch goes. Then the agent's pane lock
+  (`muxTimeout` at most, 409 `input_busy`; a pane with no agent takes none) and the worktree slot
+  shared with the worktree routes (`worktreeSlot`, 503 `busy`), always in that order, then the job
+  read again (its state, `createdBy`, agent or worktree changed since the first checks: 409
+  `job_conflict`), and every check again on a new snapshot; for an agent, `sessionNow` past every cache (working 409
+  `finish_agent_working`, blocked or a dialog on a fresh capture 409 `agent_blocked`, Claude Code
+  background work 409 `finish_agent_background`, a turn later than the read mark or another
+  conversation 409 `finish_unread`). Every refusal closes nothing. The close and remove run under a
+  context of their own (`worktreeTimeout` + `muxTimeout`) made once the locks are held: a tab
+  outside the worktree through `Mux.CloseTab` with its key; the worktree through
+  `worktreeMux.RemoveWorktree(group, false)`, which closes the job's tab with its workspace (git
+  still removes with `--force` after termote's dirty check, so ignored files go with it: the skill
+  tells the user before asking); a worktree no group shows any more (a finish whose remove failed
+  after its workspace closed) is removed with git alone (`removeUnopenedWorktree`: git's own list
+  names it linked and unlocked), never opened again. The local branch goes only with a merged pull
+  request at HEAD, from the repository's shared git dir, after the worktree is gone, refused while a
+  worktree has it checked out, and by `update-ref -d refs/heads/<b> <sha>` so a branch that moved
+  stays (`branch_moved`). A worktree safe only because HEAD is on a remote ref (a branch with no
+  commit of its own) keeps its branch too: no merged pull request names it, and the branch is the
+  user's to drop. Herdr's `confirmation_required` for `tab.close` (the last tab of a
+  workspace with `ui.confirm_close` on) is 409 `tab_confirm_required`, never passed through; for one
+  of the other tabs it stops the finish before the remove. A remove
+  that fails once the job's tab closed (with its workspace, or on its own before) answers its code
+  with `closed: true`, logs the tab's close and adds a `finish_partial` event; one that fails after
+  other tabs closed names them in `tabsClosed` (a success lists them there too) and adds that event; a
+  finish again removes the rest. Then the job: `review` becomes
+  `done` (a `state` event, its grants revoked, `audit: grant_revoked reason=job_finished`), a
+  finished job keeps its state, and a `finished` event with a fixed text names what was done; a
+  ledger write that fails after the close answers 200 `jobUpdated: false`. Audit lines:
+  `job_tab_closed` (job, tab, pane, agent kind or `shell`, by, `peer_pid`), `job_idle_tab_closed`
+  (job, tab, by, `peer_pid`), `job_worktree_removed`
+  (job, group, branch, by, `peer_pid`), `job_branch_deleted` (job, branch, 12 hex of the SHA, by,
+  `peer_pid`). git's, tmux's and Herdr's text is logged only; a failure without a code is 500
+  `finish_failed`. The heavy git reads of the worktree (`ls-files --stage` and `status` in
+  `worktreeDirty`, `ls-files --ignored` in `readFinishTree`, and `RemoveWorktree`'s own dirty check on
+  tmux, Zellij and herdr-core) take `gitWriteTimeout` (30 s) each instead of `gitTimeout` (10 s): the finish's
+  context carries `withLongTreeReads`, which only heavy reads under it heed (the Files routes keep 10 s;
+  light reads of refs, `rev-parse`, `merge-base`, `for-each-ref`, `worktree list`, keep 10 s, writes
+  their 30 s already). They still end with the request, and a timeout backs the root off for
+  `gitFailBackoff` (30 s) as any heavy read's does. A git timeout (`errGitTimeout`) is 503
+  `finish_git_timeout`: before anything closed (every check, and a remove's reads before it closes a
+  workspace) its message says nothing was closed or removed; once the job's tab or other tabs closed, a
+  message that the worktree was not removed, with `closed: true` and `tabsClosed` as for any failed
+  remove. A write past its limit (`worktree remove`) stays `worktree_failed`, another git error
+  `finish_failed`. Threat model: `by` and `createdBy` are what the CLI says, so any process of the
+  user on the socket (an agent in another pane told to by a prompt injection too) can name the
+  orchestrator's pane: `finish_not_mine` keeps one orchestrator from finishing another's job by
+  mistake, it is no access control, as for `stop` and `send`; what a finish removes is bounded by
+  the checks above (only a clean worktree whose work is pushed or merged; "made by the job" is what the CLI said
+  when the start recorded it, a claim like `by`, so it keeps a finish from removing a worktree the
+  job only opened again by mistake, not from a process of the user). Accepted
+  gaps: ignored files go with the worktree (`.env*` refused unless the same in the main checkout or
+  confirmed by the user in the PWA; a `.env*` file changed between the comparison and the remove goes
+  with it); the push ref is local and may be stale
+  (it refuses rather than removes); a tab opened through `/api/mux/tabs` between the last check and
+  the close (milliseconds, outside the slot) is closed with the workspace, and a command started in one
+  of the other tabs between its last read and its close (milliseconds) ends with it; a file a process outside the
+  mux writes into the worktree between the last dirty check and `git worktree remove --force` (milliseconds;
+  the force keeps git's own status from running the repository's filters) goes with it. A server's worst case is
+  about 280 s (90 s of worktree reads, 20 s CI, 5 s pane lock, 5 s slot, then the checks again with
+  their 90 s of reads, 60 s remove, 5 s close: the context after the locks is `finishTreeReads` +
+  `worktreeTimeout` + `muxTimeout`), the reads of the other tabs sharing that last 155 s, plus their
+  first reads before the locks, bounded per pane only (`muxTimeout`, one that times out refuses); the
+  CLI waits 5 minutes and never sends again, and its hang-up ends a finish still before the locks, a
+  refusal.

@@ -36,9 +36,17 @@ Cài từ đầu? Làm theo bài [Điều khiển Claude Code từ điện tho�
 
 - Toàn bộ hội thoại của phiên hiện tại, đọc từ transcript mà Claude Code ghi ra đĩa: tin nhắn của
   bạn, câu trả lời hiển thị dạng markdown, và các lần gọi tool. Một lệnh hiện dạng `$ lệnh`, output
-  ẩn sau hàng `Output · N lines` (mở ra thấy 10 dòng cuối; lệnh lỗi thì mở sẵn). Từ ba bước liên
-  tiếp trở lên gập thành một dòng như `3 commands, 2 reads`; các bước agent đang chạy thì mở sẵn ở
-  những bước mới nhất.
+  ẩn sau hàng `Output · N lines` (mở ra thấy 10 dòng cuối; lệnh lỗi thì mở sẵn). Các bước liên
+  tiếp của agent, kể cả chỉ một lệnh, gập thành một dòng như `Đã làm trong 15s · 3 lệnh, 2 lần đọc · 1 lỗi`, số lỗi không
+  bao giờ bị cắt. Các bước agent đang chạy thì mở sẵn ở những bước mới nhất, dưới tiêu đề
+  `Đang làm… · 15s` đếm từng giây (khi agent chờ bạn cấp quyền hoặc trả lời câu hỏi thì tiêu đề là
+  `Cần bạn` và đồng hồ dừng), và tự gập khi lượt kết thúc lúc bạn đang ở cuối hội thoại; nếu bạn
+  đang đọc phía trên, nhóm chờ đến khi bạn quay lại cuối, còn nhóm bạn đã bấm hoặc focus vào thì giữ
+  nguyên trạng thái mở. Chạm vào dòng đó thì nhóm gập ngay; chạm lần nữa thì mở toàn bộ các bước
+  của nhóm. Khi mở, mỗi bước là một dòng, ví dụ `Đã chạy npm test`, chạm vào thì hiện
+  thẻ đầy đủ của bước đó. Skill mà Claude Code chạy không bao giờ bị gập vào nhóm: nó hiện giữa các
+  nhóm thành một chip ghi tên skill và `Đã kích hoạt skill`, để bạn thấy skill nào đang dẫn lượt
+  này và kịp dừng nếu agent chọn sai. Chạm vào chip thì thấy skill được giao làm gì.
 - Lượt mới hiện ra trong khoảng hai giây. Sau `/clear` hoặc khi resume, view chuyển sang phiên mới
   và không trộn hai phiên với nhau.
 - Trong lúc một lượt đang chạy, một dòng dưới cuộc hội thoại hiện đúng những gì dòng trạng thái
@@ -52,7 +60,14 @@ Cài từ đầu? Làm theo bài [Điều khiển Claude Code từ điện tho�
   (`2 subagent đang chạy`) và liệt kê chúng như terminal: loại, mô tả, tool gọi gần nhất, thời gian
   đã chạy và số token của lần gọi model gần nhất. Agent con do agent con khác tạo ra thì thụt vào
   dưới agent đó. Chạm vào dải để thu gọn; dải tự ẩn khi không còn agent con nào chạy. Trang
-  [tổng quan](/vi/usage/overview/) liệt kê cả những agent con đã xong.
+  [tổng quan](/vi/usage/overview/) liệt kê cả những agent con đã xong. Chạm vào một agent con của
+  Claude Code, ở đây hay trong phần lịch sử của thẻ trên trang tổng quan, để đọc hội thoại riêng của
+  nó (chỉ đọc): hội thoại tự cập nhật khi agent con còn chạy và vẫn mở khi nó xong. Agent con của
+  OpenCode và thiết bị chỉ xem không có tính năng này.
+- Giờ của từng tin nhắn và nút Copy: nằm dưới tin của agent (ở mép phải, đè lên các bước tiếp theo,
+  khi agent còn làm tiếp), bên trái tin của bạn. Khi dùng chuột, chúng hiện lúc bạn rê chuột hoặc
+  focus vào tin; trên điện thoại, nút Copy luôn hiện dưới câu trả lời cuối lượt, còn giờ hiện ở đầu
+  mỗi lượt.
 - Khối code có khung ghi tên ngôn ngữ, được tô màu cú pháp và có nút Copy. Khối ` ```mermaid ` được
   vẽ thành sơ đồ, với các nút Show source, xuất ảnh và xem toàn màn hình giống
   [bản xem trước Markdown](/vi/usage/file-previews/#xem-trước-markdown); sơ đồ không vẽ được thì vẫn
@@ -60,7 +75,10 @@ Cài từ đầu? Làm theo bài [Điều khiển Claude Code từ điện tho�
 - Đường dẫn file thành link tới [view Files](/vi/usage/files/) của pane: đường dẫn trên thẻ
   tool, inline code chỉ tới một file (`src/app.ts`, `./run.sh`, `src/app.ts:42`, `src/app.ts#L42`) và
   link Markdown tương đối. Chạm vào một link sẽ mở file đó trong Files, nhảy tới dòng nếu có ghi số
-  dòng. Đường dẫn tương đối được tính từ thư mục của pane, rồi mới tới thư mục gốc. Đường dẫn tuyệt
+  dòng; với một khoảng dòng (`src/app.ts:42-50`, `src/app.ts#L42-L50`), file mở ở dòng đầu và cả
+  khoảng được tô sáng, còn với một danh sách (`src/app.ts:42,57`) thì từng dòng trong đó được tô
+  sáng, giống [mở file từ bảng lệnh](/vi/usage/keyboard-shortcuts/#mở-một-file).
+  Đường dẫn tương đối được tính từ thư mục của pane, rồi mới tới thư mục gốc. Đường dẫn tuyệt
   đối nằm ngoài thư mục gốc, như một ghi chú agent viết trong thư mục nháp dưới `/tmp`, sẽ mở ở chế độ
   chỉ đọc trong một tab riêng của Files, cạnh các file của pane, nếu chính cuộc trò chuyện của agent
   có nhắc tới nó: server kiểm tra đường dẫn có trong transcript của pane đó, rồi chỉ phục vụ đúng file
@@ -74,6 +92,10 @@ Cài từ đầu? Làm theo bài [Điều khiển Claude Code từ điện tho�
   Một tên đơn lẻ ngay sau `/`, như `/clear`, là lệnh slash chứ không phải file.
 - Ảnh trong câu trả lời hiện thành link chữ. Ảnh không bao giờ được tải, nên một câu trả lời không
   thể khiến trình duyệt gửi yêu cầu tới trang khác.
+- Tin nhắn của bạn hiện đúng như khi gõ: giữ nguyên xuống dòng, không đọc thành markdown. Link
+  `http`/`https` trong đó mở ở tab mới, còn lệnh hoặc skill mà agent biết (`/model`, `/my-skill`,
+  `$skill` của Codex) hiện thành một nhãn riêng, rê chuột vào thì thấy mô tả. Một từ không trùng
+  tên lệnh nào, như đường dẫn, vẫn là chữ thường.
 
 ## Gửi tin nhắn
 
@@ -81,10 +103,26 @@ Gõ vào ô ở dưới cùng rồi bấm nút gửi (trên desktop dùng Ctrl+E
 chọn **Enter** ở **Cài đặt → Bàn phím → Gửi tin nhắn và bình luận bằng**; khi đó Shift+Enter để xuống
 dòng. Tin nhiều dòng tới Claude Code thành một lượt, giữ nguyên văn.
 
+Hết một lượt, Claude Code thường gợi ý tin nhắn tiếp theo bằng chữ mờ trong ô nhập của nó. Ô chat
+hiện đúng câu đó thay cho chữ mặc định; khi ô còn trống, bấm Tab để điền câu gợi ý vào, giống bên
+terminal, hoặc chạm nút **Dùng gợi ý** cạnh ô (bàn phím điện thoại không có phím Tab), rồi sửa hoặc
+gửi đi.
+
+Muốn trả lời nhiều câu hỏi trong một tin, hãy chọn một câu hỏi trong hội thoại rồi bấm nút trích dẫn
+cạnh ô nhập (**Trích dẫn đoạn đã chọn**): câu đó vào bản nháp dưới dạng trích dẫn Markdown (`> …`,
+danh sách đánh số giữ nguyên số), con trỏ nằm ở dòng ngay dưới để bạn gõ câu trả lời. Trích tiếp câu
+sau, trả lời, rồi gửi một lần. Trên điện thoại, đoạn đã chọn được giữ đến khi bạn trích nó hoặc chạm
+vào chỗ khác trong hội thoại. Đoạn trích chỉ gồm những gì Chat đang hiện: các dòng bị ẩn của lệnh hay diff đang
+thu gọn và phần suy nghĩ đang gập không được lấy, ký tự không hiển thị hiện thành `⟨U+XXXX⟩`, và đoạn trích bị cắt sau 60 dòng
+hoặc 4 KB. Không có gì được gửi đi cho tới khi bạn bấm gửi.
+
 Termote chỉ gửi khi màn hình cho thấy ô nhập của Claude Code đang trống. Lúc Claude Code đang
-chạy, tin vẫn được gửi: Claude Code xếp nó vào hàng đợi của chính nó và đọc khi sẵn sàng, còn view
-Chat báo `Queued: Claude Code reads it when it is ready.` Trong terminal, tin hiện ở dạng đang
-chờ, và bạn sửa được nó ở đó (phím Up). Các trường hợp khác thì tin bị từ chối và pane không nhận
+chạy, tin vẫn được gửi: Claude Code xếp nó vào hàng đợi của chính nó và đọc khi sẵn sàng. Trong
+terminal, tin hiện ở dạng đang chờ, và bạn sửa được nó ở đó (phím Up). Mọi tin đang chờ trong hàng
+đợi đó, dù ai gửi (thiết bị này, thiết bị khác, một agent điều phối, hay gõ thẳng trong terminal),
+hiện ở cuối hội thoại thành bong bóng viền đứt có nhãn `Đang chờ`, đọc từ màn hình terminal, cho tới
+khi Claude Code nhận nó và tin hiện trong hội thoại. Tin dài có thể bị cắt bớt kèm `…`, đúng như
+terminal hiển thị. Các trường hợp khác thì tin bị từ chối và pane không nhận
 phím nào:
 
 | Thông báo                                                  | Mã                        | Ý nghĩa                                                                              |
@@ -104,7 +142,8 @@ Lần từ chối nào cần bạn kiểm tra lại đều có nút **Open termi
 
 ### Dừng agent
 
-Khi Claude Code, Codex hoặc OpenCode đang làm việc, cạnh nút gửi có thêm nút **Stop**. Nút này dừng
+Khi Claude Code, Codex hoặc OpenCode đang làm việc, cạnh nút gửi có thêm nút **Stop** màu đỏ; nút
+gửi vẫn ở nguyên chỗ và vẫn đưa tin vào hàng đợi. Nút Stop dừng
 lượt agent đang chạy, như khi bấm Esc trong terminal của nó (OpenCode được dừng qua chính dịch vụ
 của nó, không qua phím nào). Nút không hỏi lại, và hiện trạng thái đang dừng cho tới khi trạng thái
 của agent đổi, lâu nhất 10 giây. Termote chỉ dừng cuộc trò chuyện mà Chat view đang hiện, chỉ khi agent
@@ -134,6 +173,13 @@ không, bạn nhận `partial_paste` và ô nhập được giữ nguyên để 
 sau khi tin đã gửi. Nút ảnh bị ẩn khi máy chủ không lưu được ảnh tải lên, và ở chế độ chỉ xem. Nội dung
 sao chép có cả ảnh lẫn chữ thì dán chữ.
 
+Trong tin đã gửi, mỗi ảnh hiện thu nhỏ, có số của ảnh (`#N`) ở góc. Ảnh chỉ tải khi bạn cuộn tới,
+lần lượt từng ảnh; ảnh nào không tải được thì hiện thành chip (`[ảnh #N]`). Bấm vào ảnh (hoặc chip)
+để xem ảnh toàn màn hình:
+phóng to bằng hai ngón tay, con lăn chuột, các nút hoặc phím `+` `-` `0`, mở ảnh trong tab mới hay tải
+về. Khi tin có nhiều ảnh, thanh ở dưới (`Ảnh 2/3`) và các phím `←` `→` chuyển sang ảnh trước hoặc sau
+mà không phải đóng trình xem.
+
 ## Lệnh slash
 
 Gõ `/` ở đầu tin nhắn, một danh sách lệnh mở ra phía trên ô nhập. Gõ tiếp để thu hẹp: lệnh có
@@ -156,7 +202,11 @@ Skill có thêm nhãn `skill`.
 
 Chạm vào một dòng, hoặc bấm Enter hay Tab, ô nhập sẽ thành `/name ` để bạn gõ tham số; tin chỉ
 được gửi khi bạn bấm gửi. Phím mũi tên di chuyển trong danh sách, Escape đóng danh sách, gõ dấu
-cách sau tên lệnh cũng vậy.
+cách sau tên lệnh cũng vậy; gõ thêm vào tên lệnh thì danh sách mở lại.
+
+Claude Code cũng chạy lệnh tuỳ chỉnh hay skill được gọi ở giữa tin nhắn, nên gõ `/` ở đầu một từ
+phía sau sẽ liệt kê các lệnh đó (không có lệnh built-in, vì chúng chỉ chạy ở đầu tin). Chọn một
+dòng sẽ thay cho từ đang gõ; một đường dẫn như `/usr/bin` không mở danh sách.
 
 Vài lệnh mở một màn hình mà Chat view không điều khiển được, như `/model`, `/config`,
 `/permissions`, `/resume` và `/mcp`. Các lệnh này có nhãn `opens in Terminal`: chọn là lệnh
@@ -213,7 +263,8 @@ markdown, lệnh đã chạy kèm kết quả, các thay đổi file dạng diff
 theo cùng quy tắc như với Claude Code: Termote chỉ gửi khi màn hình cho thấy ô nhập của Codex đang
 trống, còn bị từ chối thì pane không nhận phím nào. Lúc Codex đang chạy, tin được gửi bằng Tab để
 Codex xếp nó vào hàng, chạy sau khi xong lượt (Codex liệt kê ở mục `Queued follow-up inputs`),
-thay vì Enter, vì Enter sẽ chen tin vào lượt đang chạy. Lệnh bắt đầu bằng `/` thì không được xếp
+thay vì Enter, vì Enter sẽ chen tin vào lượt đang chạy. Các tin đang chờ này hiện ở cuối hội thoại
+với nhãn `Đang chờ`, giống tin chờ của Claude Code. Lệnh bắt đầu bằng `/` thì không được xếp
 hàng: hãy gửi khi Codex đã xong lượt.
 
 Hộp thoại xin duyệt (chạy lệnh, sửa file) khác nhau tuỳ bộ quản lý phiên:
@@ -333,7 +384,9 @@ thông báo. Lượt nào thất bại (hết hạn mức, nhà cung cấp mô h
 thành một ghi chú kèm thông báo lỗi của OpenCode.
 
 Từ view này bạn gửi được tin nhắn (kèm ảnh dán vào), Tasks và Review cũng gửi được. Tin gửi lúc
-OpenCode đang chạy sẽ nằm trong hàng đợi của nó cho tới hết lượt, giống Claude Code. Trong lúc một
+OpenCode đang chạy sẽ nằm trong hàng đợi của nó cho tới hết lượt, giống Claude Code. Hàng đợi này
+không được đọc, nên ô soạn báo `Đã đưa vào hàng chờ: OpenCode sẽ đọc khi rảnh.` cho tới khi tin của
+bạn hiện trong hội thoại. Trong lúc một
 lượt chạy, dòng "đang làm việc" cho biết lượt đã chạy bao lâu; khi nhà cung cấp mô hình từ chối yêu
 cầu (hết hạn mức), dòng này hiện lần thử lại của OpenCode và thông báo lỗi của nhà cung cấp.
 

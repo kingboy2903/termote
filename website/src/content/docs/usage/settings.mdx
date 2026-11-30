@@ -21,13 +21,22 @@ at once and is saved in this browser.
 
 | Style    | Look                                                   | Default |
 | -------- | ------------------------------------------------------ | ------- |
-| Neutral  | Balanced defaults, indigo accent                       | ✓       |
-| Terminal | Monospace labels, small corner radius, green accent    |         |
-| Native   | Large corner radius, system-app feel, blue accent      |         |
+| Neutral  | Balanced defaults, indigo default accent               | ✓       |
+| Terminal | Monospace labels, small corner radius, green default accent |    |
+| Native   | Large corner radius, system-app feel, blue default accent |      |
 
 The style is independent of the **theme** (Light, Dark, System), which you pick right below it in
-Settings → Appearance → **Theme**, or in the **More** (⋯) menu. Any style works with any theme. If you have turned on reduced motion in your operating
+Settings → Appearance → **Theme**, or with the command palette (Theme: light, dark or follow the system). Any style works with any theme. If you have turned on reduced motion in your operating
 system, Termote skips its animations.
+
+## Accent Color
+
+Settings → Appearance → **Accent color**, right below the style, picks the color of buttons, links,
+the selected item and the terminal cursor. **Follow style** (the default) keeps each style's own
+accent; the other seven (Indigo, Blue, Teal, Green, Orange, Pink, Violet) apply to every style, in
+light and dark alike. With one of them chosen, the terminal's cursor and the background of selected
+text take it too. Each dot shows the color in light (left half) and dark (right half), and the name
+of the chosen one is written below the dots. The change applies at once and is saved in this browser.
 
 ## Text Input Send Behavior
 
@@ -231,7 +240,8 @@ layout.
 ## Estimated Cost
 
 Shows what an agent's tokens would cost at API list prices beside the token counts: on the
-[overview](/usage/overview/#tokens-and-cost)'s cards and strip, and in the session history. A
+[overview](/usage/overview/#tokens-and-cost)'s cards and the strip behind its token button, and in
+the session history (the token button itself never shows a cost). A
 subscription is not billed by the token, so the cost is only an estimate. For OpenCode it is the cost
 OpenCode recorded at your provider's prices. Off, every place shows the tokens alone.
 
@@ -312,6 +322,29 @@ Limits:
 | Off    | No count on the icon                                    |         |
 | On     | Count the agents blocked or with a turn no one has seen | ✓       |
 
+## Tab in the Page Title
+
+Settings → Sessions → **Tab in the page title** names the open tab in the title of the browser tab
+and of the installed app's window (its taskbar entry and the window switcher), for example
+`Tab 5 · Termote`. While an agent waits on you, counted as for the app icon above, the title starts
+with `●`. The Overview shows as `Overview`, and another machine open adds its name:
+`Tab 5 · pi · Termote`.
+
+When the open pane runs an agent, the title names what the agent is doing instead of the tab: the
+title the agent gives its terminal, such as Claude Code's summary of its task
+(`Fix the login bug · Termote`), without the spinner it leads with. A pane without an agent, or an
+agent that sets no title, keeps the tab's name. This works with every backend: tmux, Herdr, Zellij
+and herdr-core.
+
+The title is kept in the browser's history, and in its synced history on other devices. Turn this
+off to keep tab names out of them: the title is then `Termote`, or the machine's name when another
+one is open. A window opened with **Open in new window** is always named for its tab or file.
+
+| Option | Behavior                                         | Default |
+| ------ | ------------------------------------------------ | ------- |
+| Off    | `Termote`, with no tab name and no mark          |         |
+| On     | The open tab, with `●` first while an agent waits | ✓       |
+
 ## Terminal Font
 
 The font the terminal uses, typed by name (e.g. `JetBrainsMono Nerd Font`). It must be installed on the device the browser runs on; if it is not, the terminal falls back to the system monospace font. Several names can be given, separated by commas. The value is saved when the field loses focus or you press Enter.
@@ -371,7 +404,9 @@ delete them, and export or import them as JSON. A view-only device only lists an
 
 Settings → Tasks keeps the commands you run from a pane's Tasks view: make, edit and delete them. It
 also sets **History read for Send to agent**, how many lines of a task's tab are searched for its run's
-output (400 by default); only the run's own output is sent. A view-only device has no Tasks group. See
+output (400 by default); only the run's own output is sent. **Show Tasks**, on by default, turned off
+hides the Tasks view: its button among the pane's views, its command in the palette and its line in the
+welcome; the group stays, to turn it back on. A view-only device has no Tasks group. See
 [Tasks](/usage/tasks/).
 
 ## Updates

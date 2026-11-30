@@ -303,10 +303,12 @@ test.describe('agent overview with an agent', () => {
     })
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '#/overview')
+    // Behind the header's tokens
+    await page.getByRole('button', { name: /^Tokens today/ }).click({ timeout: 20000 })
     const strip = page.getByRole('region', { name: 'Accounts' })
     await expect(strip).toContainText('Codex · plus', { timeout: 20000 })
     await expect(strip).toContainText('updated just now')
-    await expect(strip.getByRole('meter', { name: 'Codex 7d limit' })).toHaveAttribute(
+    await expect(strip.getByRole('meter', { name: 'Codex Weekly limit' })).toHaveAttribute(
       'data-level',
       'danger',
     )
@@ -340,7 +342,9 @@ test.describe('agent overview with an agent', () => {
         name: new RegExp(`^Open chat: Claude Code, .*${windowName}$`),
       })
       await expect(card).toBeVisible({ timeout: 20000 })
-      await overview(page).getByRole('button', { name: 'Send a message to several agents' })
+      // On a phone, in the header's More menu
+      await overview(page).getByRole('button', { name: 'More overview actions' }).click()
+      await page.getByRole('menuitemcheckbox', { name: 'Send a message to several agents' })
         .click()
       const bar = page.getByRole('region', { name: 'Pick the agents to send to' })
       await expect(bar).toBeVisible()
@@ -389,11 +393,14 @@ test.describe('agent overview with an agent', () => {
     const size = queue.getByRole('alertdialog', { name: 'What size do you want?' })
     await expect(size).toBeVisible({ timeout: 20000 })
     await size.getByRole('button', { name: /^1\.\s*Small/ }).click()
+    // Each tab is read by the card's own poll after the fake agent redraws:
+    // as long a wait as the first one on a loaded runner
     const drink = queue.getByRole('alertdialog', { name: 'Which drink do you prefer?' })
-    await expect(drink).toBeVisible()
+    await expect(drink).toBeVisible({ timeout: 20000 })
     await expect(queue.getByText('Answered.')).toHaveCount(0)
     await drink.getByRole('button', { name: /^2\.\s*Coffee/ }).click()
     const review = queue.getByRole('alertdialog', { name: 'Review your answers' })
+    await expect(review).toBeVisible({ timeout: 20000 })
     await review.getByRole('button', { name: /^1\.\s*Submit answers/ }).click()
     await expect(queue.getByText('Answered.')).toBeVisible({ timeout: 20000 })
     await queue.getByRole('button', { name: 'Done' }).click()

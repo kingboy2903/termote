@@ -4,7 +4,14 @@ import source from '../../public/notify-sw.js?raw'
 import { LOCALES } from '../i18n'
 import { tFor } from '../i18n/i18n-context'
 import { cleanName, notificationContent } from '../utils/agent-notify'
+import { OVERVIEW_PLAN_HASH } from '../utils/deep-link'
+import {
+  HIDDEN_URL,
+  hiddenGroupIds,
+  hiddenKey,
+} from '../utils/hidden-workspaces'
 import { LOCALE_CACHE, LOCALE_URL } from '../utils/notify-locale'
+import { NOTIFY_WORKER_VERSION } from '../utils/notify-permission'
 
 type Listener = (event: unknown) => void
 
@@ -118,7 +125,9 @@ describe('notify-sw.js', () => {
       data: { type: 'termote-notify-ping' },
       ports: [port],
     })
-    expect(port.postMessage).toHaveBeenCalledWith({ version: 3 })
+    expect(port.postMessage).toHaveBeenCalledWith({
+      version: NOTIFY_WORKER_VERSION,
+    })
     await dispatch('message', { data: { type: 'SKIP_WAITING' }, ports: [port] })
     await dispatch('message', { data: null, ports: [] })
     await dispatch('message', {
@@ -287,6 +296,141 @@ describe('notify-sw.js', () => {
       expect(page.options.body).toBe('claude · work / build')
       expect(calls[0].init?.credentials).toBe('same-origin')
       expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal)
+    })
+
+    describe('hidden workspaces', () => {
+      // Cache Storage holding the page's list as text (undefined: none)
+      const keepHidden = (text?: string) =>
+        vi.stubGlobal('caches', {
+          match: vi.fn(async (url: string, opts?: { cacheName: string }) =>
+            url === HIDDEN_URL &&
+            opts?.cacheName === LOCALE_CACHE &&
+            text !== undefined
+              ? new Response(text)
+              : undefined,
+          ),
+        })
+      const body = async (event: object = EVENT, snapshot = SNAPSHOT) => {
+        const machine = (event as { machineId?: string }).machineId
+        stubFetch({
+          [machine
+            ? `/api/machines/${machine}/mux/snapshot?peek=1`
+            : '/api/mux/snapshot?peek=1']: { body: snapshot },
+        })
+        const { registration, dispatch } = loadWorker()
+        await dispatch('push', pushData(event))
+        return registration.showNotification.mock.calls[0][1].body
+      }
+
+      it('leaves a hidden workspace out as the page does', async () => {
+        // Names the key is built from as is: spaces around, invisible and
+        // bidi characters, longer than a name is shown
+        for (const name of [' work ', 'wo​rk', 'wo‮rk⁦', `${'w'.repeat(70)} `]) {
+          const snapshot = structuredClone(SNAPSHOT)
+          snapshot.groups[0].name = name
+          keepHidden(JSON.stringify([hiddenKey('', name)]))
+          const shown = await body(EVENT, snapshot)
+          const page = notificationContent(
+            { ...EVENT, kind: 'blocked', agentName: 'claude⁦' },
+            [{ id: '$1:2', name: ' build\u0007 ', icon: '', description: '' }],
+            [{ id: '$1', name }],
+            tFor('en'),
+            new Set(['$1']),
+          )
+          expect(shown, name).toBe(page.options.body)
+          expect(shown, name).toBe('claude · build')
+        }
+      })
+
+      it("leaves out a hidden checkout's linked worktree", async () => {
+        const snapshot = {
+          groups: [
+            { id: '$1', name: 'repo', tabs: [] },
+            {
+              id: '$5',
+              name: 'repo-fix',
+              worktree: { linked: true, parent: '$1' },
+              tabs: [
+                {
+                  id: '$5:1',
+                  name: 'edit',
+                  panes: [{ id: '%9', agent: { name: 'claude' } }],
+                },
+              ],
+            },
+          ],
+        }
+        const event = {
+          groupId: '$5',
+          tabId: '$5:1',
+          paneId: '%9',
+          kind: 'done',
+        }
+        keepHidden(JSON.stringify([hiddenKey('', 'repo')]))
+        const shown = await body(event, snapshot as typeof SNAPSHOT)
+        const page = notificationContent(
+          { ...event, kind: 'done', agentName: 'claude' },
+          [{ id: '$5:1', name: 'edit', icon: '', description: '' }],
+          [
+            { id: '$1', name: 'repo' },
+            {
+              id: '$5',
+              name: 'repo-fix',
+              worktree: { linked: true, parent: '$1' },
+            },
+          ],
+          tFor('en'),
+          hiddenGroupIds(
+            [
+              { id: '$1', name: 'repo' },
+              {
+                id: '$5',
+                name: 'repo-fix',
+                worktree: { linked: true, parent: '$1' },
+              },
+            ],
+            [hiddenKey('', 'repo')],
+            '',
+          ),
+        )
+        expect(shown).toBe(page.options.body)
+        expect(shown).toBe('claude · edit')
+        // Another checkout hidden: the worktree keeps its name
+        keepHidden(JSON.stringify([hiddenKey('', 'other')]))
+        expect(await body(event, snapshot as typeof SNAPSHOT)).toBe(
+          'claude · repo-fix / edit',
+        )
+      })
+
+      it("hides by the push's machine", async () => {
+        const machine = '0123456789abcdef'
+        keepHidden(JSON.stringify([hiddenKey(machine, 'wo‮rk')]))
+        expect(await body({ ...EVENT, machineId: machine })).toBe(
+          'claude · build',
+        )
+        // The same name on this server is not hidden
+        expect(await body()).toBe('claude · work / build')
+      })
+
+      it('shows every name without a list, or when storage is refused', async () => {
+        keepHidden(undefined)
+        expect(await body()).toBe('claude · work / build')
+        keepHidden(JSON.stringify([hiddenKey('', 'other')]))
+        expect(await body()).toBe('claude · work / build')
+        vi.stubGlobal('caches', {
+          match: async () => {
+            throw new Error('denied')
+          },
+        })
+        expect(await body()).toBe('claude · work / build')
+      })
+
+      it('shows no workspace name when the list cannot be read', async () => {
+        keepHidden('{oops')
+        expect(await body()).toBe('claude · build')
+        keepHidden('{"a":1}')
+        expect(await body()).toBe('claude · build')
+      })
     })
 
     it("reads a machine's names through this server", async () => {
@@ -741,5 +885,201 @@ describe('notify-sw.js settings proposals', () => {
     const none = loadWorker([machine])
     await none.dispatch('notificationclick', click({ settings: true }))
     expect(none.clients.openWindow).toHaveBeenCalledWith('/')
+  })
+})
+
+describe('notify-sw.js worktree setup proposals', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each(LOCALES)(
+    'shows a worktree setup push in %s, with no command and no read',
+    async (locale) => {
+      vi.stubGlobal('caches', {
+        match: vi.fn(async () => new Response(locale)),
+      })
+      const calls = stubFetch({})
+      const { registration, dispatch } = loadWorker()
+      await dispatch('push', pushData({ kind: 'worktree-setup' }))
+      expect(registration.showNotification).toHaveBeenCalledWith(
+        tFor(locale)('dialogs.notify.worktreeSetup'),
+        {
+          tag: 'termote-worktree-setup',
+          renotify: true,
+          icon: '/pwa-192x192.png',
+          badge: '/badge-96x96.png',
+          data: { worktreeSetup: true },
+        },
+      )
+      expect(calls).toEqual([])
+    },
+  )
+
+  it("opens this server's page on a click, never a machine's", async () => {
+    const machine = {
+      url: 'https://h/?machine=0123456789abcdef',
+      focus: vi.fn(),
+    }
+    const own = { url: 'https://h/', focus: vi.fn().mockResolvedValue({}) }
+    const w = loadWorker([machine, own])
+    await w.dispatch('notificationclick', click({ worktreeSetup: true }))
+    expect(own.focus).toHaveBeenCalled()
+    expect(machine.focus).not.toHaveBeenCalled()
+  })
+
+  it('tells a push of another kind, or none, as before', async () => {
+    vi.stubGlobal('caches', { match: vi.fn(async () => undefined) })
+    stubFetch({})
+    const { registration, dispatch } = loadWorker()
+    await dispatch('push', pushData({ kind: 7 }))
+    await dispatch('push', {
+      data: {
+        json: () => {
+          throw new Error('x')
+        },
+      },
+    })
+    for (const call of registration.showNotification.mock.calls)
+      expect(call[0]).toBe('Termote')
+  })
+})
+
+describe('notify-sw.js job reviews', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const JOBS_URL = '/api/mux/jobs?all=1'
+  const ID = '0123456789abcdef'
+  const keep = (locale?: string) =>
+    vi.stubGlobal('caches', {
+      match: vi.fn(async () =>
+        locale === undefined ? undefined : new Response(locale),
+      ),
+      open: vi.fn(async () => ({ put: vi.fn() })),
+    })
+  const options = (body: string) => ({
+    body,
+    tag: `termote-job-${ID}`,
+    renotify: true,
+    icon: '/pwa-192x192.png',
+    badge: '/badge-96x96.png',
+    data: { job: ID },
+  })
+
+  it.each(LOCALES)(
+    "shows the job's title in %s, read with the device's credentials",
+    async (locale) => {
+      keep(locale)
+      const calls = stubFetch({
+        [JOBS_URL]: {
+          body: {
+            jobs: [
+              { id: 'ffffffffffffffff', title: 'other' },
+              { id: ID, title: ' Fix\u202e the login\u0007 ' },
+            ],
+          },
+        },
+      })
+      const { registration, dispatch } = loadWorker()
+      await dispatch('push', pushData({ kind: 'job_review', jobId: ID }))
+      expect(registration.showNotification).toHaveBeenCalledWith(
+        tFor(locale)('dialogs.notify.jobReview'),
+        options('Fix the login'),
+      )
+      expect(calls).toHaveLength(1)
+      expect(calls[0].init?.credentials).toBe('same-origin')
+    },
+  )
+
+  it.each(LOCALES)(
+    'says a job waits in %s when its title cannot be read',
+    async (locale) => {
+      keep(locale)
+      const t = tFor(locale)
+      const fallback = options(t('dialogs.notify.jobFallback'))
+      const routes: Record<string, { status?: number; body?: unknown }>[] = [
+        {},
+        { [JOBS_URL]: { status: 403 } },
+        { [JOBS_URL]: { body: { jobs: 'none' } } },
+        { [JOBS_URL]: { body: { jobs: [null, { id: ID }] } } },
+        { [JOBS_URL]: { body: { jobs: [] } } },
+      ]
+      for (const r of routes) {
+        stubFetch(r)
+        const { registration, dispatch } = loadWorker()
+        await dispatch('push', pushData({ kind: 'job_review', jobId: ID }))
+        expect(registration.showNotification).toHaveBeenCalledWith(
+          t('dialogs.notify.jobReview'),
+          fallback,
+        )
+      }
+    },
+  )
+
+  it.each(LOCALES)(
+    "says in %s that a job's checks failed, or that it merged",
+    async (locale) => {
+      keep(locale)
+      const t = tFor(locale)
+      for (const [kind, head] of [
+        ['job_ci_failed', t('dialogs.notify.jobCIFailed')],
+        ['job_merged', t('dialogs.notify.jobMerged')],
+      ]) {
+        stubFetch({
+          [JOBS_URL]: { body: { jobs: [{ id: ID, title: 'Fix' }] } },
+        })
+        let w = loadWorker()
+        await w.dispatch('push', pushData({ kind, jobId: ID }))
+        expect(w.registration.showNotification).toHaveBeenCalledWith(
+          head,
+          options('Fix'),
+        )
+        stubFetch({})
+        w = loadWorker()
+        await w.dispatch('push', pushData({ kind, jobId: ID }))
+        expect(w.registration.showNotification).toHaveBeenCalledWith(
+          head,
+          options(t('dialogs.notify.jobOther')),
+        )
+      }
+    },
+  )
+
+  it("takes no id but the server's, and reads nothing for one", async () => {
+    keep('en')
+    const calls = stubFetch({})
+    for (const jobId of ['../x', 'ABCDEF0123456789', 7, '']) {
+      const { registration, dispatch } = loadWorker()
+      await dispatch('push', pushData({ kind: 'job_review', jobId }))
+      expect(registration.showNotification).toHaveBeenCalledWith('Termote', {
+        body: tFor('en')('dialogs.notify.fallback'),
+        icon: '/pwa-192x192.png',
+        badge: '/badge-96x96.png',
+      })
+    }
+    expect(calls).toEqual([])
+  })
+
+  it("opens the overview's Plan", async () => {
+    keep('en')
+    expect(OVERVIEW_PLAN_HASH).toBe('#/overview?plan=1')
+    const win = windowClient()
+    const open = loadWorker([win])
+    await open.dispatch('notificationclick', click({ job: ID }))
+    expect(win.postMessage).toHaveBeenCalledWith({
+      type: 'termote-open',
+      hash: OVERVIEW_PLAN_HASH,
+      machine: '',
+    })
+
+    const none = loadWorker()
+    await none.dispatch('notificationclick', click({ job: ID }))
+    expect(none.clients.openWindow).toHaveBeenCalledWith(
+      `/${OVERVIEW_PLAN_HASH}`,
+    )
   })
 })

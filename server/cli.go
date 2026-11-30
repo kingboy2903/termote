@@ -268,10 +268,14 @@ func (c *cli) dispatch(cmd string, args []string) error {
 		return c.cmdShowPassword()
 	case "bridge":
 		return c.cmdBridge(args)
+	case "statusline":
+		return c.cmdStatusline(args)
 	case "machine", "machines":
 		return c.cmdMachine(args)
 	case "settings":
 		return c.cmdSettings(args)
+	case "worktree-setup":
+		return c.cmdWorktreeSetup(args)
 	case "agents":
 		return c.cmdAgents(args)
 	case "skills":
@@ -502,24 +506,37 @@ Commands:
                        signins revoke <id> | --all signs them out
   container <cmd>      Run the server in a container: up, down, logs [-f], status
   update               Update to the latest release
-  uninstall [--purge]  Remove the service, the command, the install and uploaded images
+  uninstall [--purge]  Remove the service, the command, the install, caches and the skill,
+                       take back the plan limits consent and put Claude's status line back
                        (config, logs, recent group directories and deleted files stay;
                        --purge removes them too)
   logs [service]       View logs (server, all, follow, clean)
   link / unlink        Create or remove the 'termote' command in ~/.local/bin
-  show-password        Show the saved username and password
+  show-password        Show the saved username and passwords (native, container)
   machine <cmd>        Machines this termote reaches over SSH: add <ssh alias>, list,
                        remove <id|label>, status, import --herdr
   settings <cmd>       PWA settings an agent may propose: schema [--json] lists them,
                        propose <json|-> shows a change the user applies in the PWA
+  worktree-setup <cmd> A repository's worktree setup (native only): show [--workspace <id>]
+                       [--json], propose [--workspace <id>] <json|-> (the user applies it
+                       in the PWA under Worktrees > Setup)
   agents <cmd>         The coding agents in the panes, for an agent that coordinates them
-                       (native only): list, read, send, wait, answer, stop, diff, start
+                       (native only): list, read, send, wait, answer, stop, diff, start,
+                       jobs [--ready], job add|show|set [--pr <n>]|ci [--refresh] [--send],
+                       job add|set [--priority] [--after <job>] [--no-after <job>]
+                       [--workspace] [--no-workspace] (the order and workspace of a job),
+                       job finish <id> [--close] [--remove-worktree] [--close-tabs <key>,...]
+                       (after the user's yes),
+                       ask add --text [--choice]... [--job], ask list [--all],
+                       ask close <Qn> [--answer] (your questions for the user)
   skills <cmd>         The orchestrator skill for Claude Code and Codex, embedded here:
                        install, uninstall [--agent claude|codex|all], status [--json]
   version              Show version
   help agent           A guide for coding agents that install and run termote
   serve                Run the server in the foreground (what the service runs)
   bridge               What another termote's key runs here over SSH (never by hand)
+  statusline           What Claude Code's status line runs once the PWA turned it on
+                       (never by hand; uninstall puts the original back)
   (no command)         Interactive menu
 
 Options of start (saved; a flag not given keeps its saved value):
@@ -549,9 +566,9 @@ Options of start (saved; a flag not given keeps its saved value):
   --allow-herdr-no-auth      Allow herdr without auth
   --allow-hc-no-auth         Allow hc without auth
   --user <name>              Login username (default: admin; shared with the container)
-  --fresh                    Set a new password
+  --fresh                    Set a new password (the native server's only)
 
-Options of container up (saved apart from start's; the username and password are shared):
+Options of container up (saved apart from start's, the password too; the username is shared):
   --port --lan --tailscale --no-tailscale --no-auth --allow-host --remove-host --user --fresh
   --cloudflare --no-cloudflare --proxy-client-header --no-proxy-client-header
                              As for start, with the tunnel on this host; refused with --lan
@@ -584,19 +601,37 @@ on Linux and macOS, to install termote there when it is missing, or update it wh
                              start or update termote there to this release
 
 Options of agents (a <pane> is its id or a name only one pane has):
-  list [--json]              Every agent with its workspace, status and directory
+  list [--json]              Every agent with its workspace, status and directory (--json: the
+                             latest mark, and this command's own pane when certain)
   read <pane> [--all] [--json]  The last turn of its conversation (--all: every entry read)
   send <pane> <text | ->     Send one message; queued when the agent is working
-  wait <pane>... [--after <seq>] [--timeout <duration>]  Until one of the panes ends a turn
-                             (exit 0), shows a dialog (3) or loses its agent (5) after the mark
-                             send, start and wait print (--after; default: now); every pane that
-                             ended is printed, the gravest exit wins. 4: the timeout passed
+  wait <pane>[@<seq>]... [--after <seq>] [--timeout <duration>]  Until one of the panes ends a
+                             turn (exit 0), shows a dialog (3) or loses its agent (5) after its
+                             own mark (pane@seq, as send, start and wait print it; --after for a
+                             pane without one; default: now), or only waits on background work
+                             (0); every pane that ended is printed, the gravest exit wins, and
+                             next: names each pane left with its mark. 4: the timeout passed
                              (default 30m); 6: nothing works, nothing to wait for; 7: the
                              history was reset (read each pane)
-  answer <pane> [<n> | cancel | next | --text <answer>]  Show the dialog, or answer it
+  wait --job <id>... [--timeout <duration>]  Until one of the jobs' agents ended a turn the
+                             orchestrator has not read (0, however long ago), shows a dialog not
+                             reported yet (3), only waits on background work (0) or is gone (5);
+                             next: names the jobs left. 4: the timeout passed (default 20m)
+  wait --mine [--timeout <duration>]  wait --job on every unfinished job made from this pane
+                             (jobs --mine), read again at each poll; a job without an agent, or
+                             whose lost agent was reported before, is skipped; 6 when none is
+                             left to wait for. Needs this pane known (not herdr-core, psmux,
+                             Windows): else name the jobs with --job
+  answer <pane> [<n> | cancel | next | --text <answer>]  Show the dialog, or answer it; an option
+                             of a permission dialog that stops it asking (always, don't ask again,
+                             a mode for the session) is refused: only the user picks one
+    --delegated              Answer Yes, this once, under a grant the user gave in the PWA for the
+                             pane's job (Claude Code only); 9 when no grant covers the dialog:
+                             nothing was answered, ask the user
   stop <pane> --cursor <cursor>  End the turn it runs, as Esc does (the cursor of read --json:
-                             refused for another session, an agent not working or one on a
-                             dialog; never sent twice within 3s)
+                             refused for another session, an agent not working, one on a
+                             dialog or one whose screen shows no turn; never sent twice within 3s),
+                             then follow it up to 8s: 8 when it still works after Esc
   diff <pane> [--stat] [--base <branch>]  What it changed: the branch's commits since it left
                              the base (default: the main worktree's branch), then what is not
                              committed; sensitive files by name only, 64 KB of diff at most
@@ -607,7 +642,31 @@ Options of agents (a <pane> is its id or a name only one pane has):
     --worktree <new branch> [--base <branch>]  Instead, make a git worktree of the workspace's
                              repository on a new branch (from --base, default its HEAD) and start
                              the agent in its new workspace (--name labels it); run again, it goes
-                             on in the worktree it made; a branch with no worktree is refused
+                             on in the worktree it made: an idle agent there gets the prompt and
+                             its job goes on (refused while it works or waits on a dialog); a
+                             branch with no worktree is refused
+    --title <title>          The job's title (default: "<kind> in <branch or workspace>", never
+                             the prompt); every start records a job: termote agents jobs
+    --job <id>               Take up a job the user added in the PWA (todo); its prompt is used
+                             when none is given
+  jobs [--workspace <id|name>] [--mine] [--all] [--json]  The job ledger: each job's pane, what its
+                             agent does, a turn not read yet, branch and directory; unfinished jobs
+                             of every creator by default (--mine: made from this pane, not on
+                             herdr-core, psmux or Windows; --all: finished ones too)
+  job add --title <title> [--pane <pane>] [--note <text | ->] [--json]  Add a job
+  job show <id> [--json]     A job with its prompt, note, grants and history
+  job set <id> [--state active|review|done|failed|abandoned] [--title <title>] [--note <text | ->]
+                             [--pane <pane>]  Change a job; another pane ends every grant it has
+  job remove <id>            Remove a done, failed or abandoned job from the ledger, as read (its
+                             worktree and branch stay); an unfinished one is refused
+  job finish <id> [--close] [--remove-worktree] [--close-tabs <key>[,<key>...]]  After the user's
+                             yes: close the tab of a job you started, remove the worktree it made
+                             (clean, pushed or merged) and its branch once a merged pull request has
+                             its head; review becomes done. --close-tabs (with --close
+                             --remove-worktree): the other tabs of the worktree's workspace, idle
+                             shells, that a refusal named and the user agreed to close
+  jobs prune [--older-than <duration>] [--dry-run] [--json]  Remove every finished job, or those
+                             not changed for --older-than (12h, 7d, 2w); --dry-run lists them
 
 Options of update:
   --version <X.Y.Z>          Update to a specific version

@@ -395,6 +395,9 @@ export default {
   'files.viewer.image': 'Image',
   'files.viewer.showSource': 'Show the source',
   'files.viewer.showPreview': 'Show the preview',
+  'files.viewer.outline': 'Outline',
+  'files.viewer.showOutline': 'Show the outline',
+  'files.viewer.hideOutline': 'Hide the outline',
   'files.viewer.showImage': 'Show as an image',
   'files.viewer.comment': 'Comment on lines',
   'files.viewer.commentTitle': 'Comment on the lines selected',
@@ -418,6 +421,13 @@ export default {
   'files.viewer.reapply': 'Reload and reapply',
   'files.viewer.unpreviewable':
     'Not previewable (binary, special file or larger than 4 MiB)',
+  'files.drawing.unreadable': 'This file holds no drawing Excalidraw can read',
+  'files.drawing.libraryOnly':
+    'Only the library is saved: what you draw on the canvas is not',
+  'files.drawing.writeFailed':
+    'This change to the drawing could not be written: keep drawing to try again',
+  'files.drawing.pngReadOnly':
+    'A PNG drawing is shown only: open an .excalidraw or .excalidraw.svg file to change it',
   'files.viewer.closeTab': 'Close tab',
   'files.viewer.sensitive': 'This file may contain secrets',
   'files.viewer.sensitiveViewOnly': 'A view-only device cannot show it',
@@ -502,6 +512,7 @@ export default {
   'files.markdown.unavailable': 'unavailable',
   'files.markdown.frontMatter': 'front matter',
   'files.markdown.headingMissing': 'Heading not found',
+  'files.markdown.outline': 'Outline',
   // A table of a Markdown preview (components/markdown-table.tsx); {name}
   // is a column's header text, or the file's name in .title
   'files.markdown.table.tools': 'Table tools',
@@ -568,6 +579,10 @@ export default {
   'files.zoom.inKey': 'Zoom in (+)',
   'files.zoom.fit': 'Fit',
   'files.zoom.fitKey': 'Fit (0)',
+  'files.viewer.previousImage': 'Previous image',
+  'files.viewer.previousImageKey': 'Previous image (←)',
+  'files.viewer.nextImage': 'Next image',
+  'files.viewer.nextImageKey': 'Next image (→)',
   // A changed image, before and after (components/image-compare.tsx); HEAD
   // is git's own name
   'files.compare.conflict': 'Unresolved conflict: the file as it is now',

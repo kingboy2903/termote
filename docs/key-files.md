@@ -26,6 +26,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/tab-group-row.tsx`            | Tab groups in a row above the tab bar (tabGroupsLayout)        |
 | `pwa/src/hooks/use-tab-move-steps.ts`             | Several tabs moved in turn (a tab group moved as one)          |
 | `pwa/src/utils/pick-group-tab.ts`                 | Tab a picked workspace opens: last shown here, then server's   |
+| `pwa/src/hooks/use-hidden-workspaces.ts`          | Workspaces hidden on this browser: hide, show, follow renames  |
+| `pwa/src/utils/hidden-workspaces.ts`              | Their keys; whatever names a workspace filters with `shownIds` |
 | `pwa/src/components/sidebar-agents.tsx`           | Compact sidebar's Agents: by status, opens a pane, resizable   |
 | `pwa/src/hooks/use-sidebar-agents-collapsed.ts`   | Agents section folded or not, kept on the device               |
 | `pwa/src/components/sidebar-row-classes.ts`       | Row classes of the sidebar's tabs, workspaces and agents       |
@@ -68,7 +70,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/app-views.ts`                            | Views of a pane (terminal, chat, files, changes)               |
 | `pwa/src/utils/lazy-retry.tsx`                    | `lazy()` whose failed import can be retried (`retry()`)        |
 | `pwa/src/components/lazy-boundary.tsx`            | Error boundary for lazy chunks: fallback and Try again         |
-| `pwa/src/ui-style.ts`                             | Interface styles (neutral, terminal, native)                   |
+| `pwa/src/ui-style.ts`                             | Interface styles (neutral, terminal, native) and accent colors |
 | `pwa/src/components/toast.tsx`                    | Toast notification component                                   |
 | `pwa/src/hooks/use-settings.ts`                   | Settings state with localStorage persistence                   |
 | `pwa/src/hooks/use-command-history.ts`            | Command history storage and management                         |
@@ -90,10 +92,13 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/chat-composer.tsx`            | Chat view message box                                          |
 | `pwa/src/components/chat-activity-row.tsx`        | Chat view: working line; what a done turn left running         |
 | `pwa/src/components/chat-tool-card.tsx`           | Chat view tool call: `$` command, output, diff, Artifact link  |
-| `pwa/src/components/chat-tool-run.tsx`            | Chat view: steps in a row folded into one summary line         |
+| `pwa/src/components/chat-tool-run.tsx`            | Chat view: steps in a row as one run, timed, folded when done  |
 | `pwa/src/components/chat-file-link.tsx`           | A file path in the Chat view, opened in Files on a click       |
-| `pwa/src/components/chat-image-viewer.tsx`        | A transcript image, shown from its chip in the Chat view       |
+| `pwa/src/components/chat-image-viewer.tsx`        | A transcript image, full screen from its thumbnail in the Chat |
+| `pwa/src/components/chat-image-thumb.tsx`         | A transcript image shown small in its message, read when near  |
+| `pwa/src/utils/image-load-queue.ts`               | Thumbnail reads one at a time, retried on 429, held for viewer |
 | `pwa/src/utils/chat-file-links.ts`                | Which inline code is a path, its line, the path under the root |
+| `pwa/src/utils/file-position.ts`                  | `:line[:col]`, `:start-end` or `:a,b` after a name; find query |
 | `pwa/src/utils/line-diff.ts`                      | Line diff of an edit's old and new text, its summary           |
 | `pwa/src/components/chat-attachments.tsx`         | Images attached to the next Chat message, above the box        |
 | `pwa/src/utils/chat-image-tokens.ts`              | `[Image #n]` tokens that place a message's images in its text  |
@@ -113,15 +118,36 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/read-only-bar.tsx`            | Bottom bar without input (View only, a read-only chat)         |
 | `pwa/src/components/prompt-card.tsx`              | Agent dialog as a card (answer buttons or read-only)           |
 | `pwa/src/components/prompt-form.tsx`              | OpenCode form on that card: its fields, checked, sent at once  |
-| `pwa/src/components/overview-screen.tsx`          | Agent overview: every agent's card, own filter, by status      |
-| `pwa/src/components/agent-card.tsx`               | One agent: status age, last text, branch, changes, tokens      |
+| `pwa/src/components/overview-screen.tsx`          | Agent overview: Agents and Plan tabs, sections by status       |
+| `pwa/src/components/overview-tabs.tsx`            | Overview tabs with counts; the last tab kept on the device     |
+| `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening totals and limits     |
+| `pwa/src/components/overview-jobs.tsx`            | Plan tab: job columns, Finished table, details aside or sheet  |
+| `pwa/src/components/job-workspace-filter.tsx`     | Plan tab: the workspace filter and grouping, kept per browser  |
+| `pwa/src/components/job-card.tsx`                 | One job's compact card; a full client's opens its details      |
+| `pwa/src/components/job-detail.tsx`               | A job's details: pane, Grants, Edit, every field it has        |
+| `pwa/src/components/job-edit-sheet.tsx`           | Add or change a job: title, prompt, priority, after, workspace |
+| `pwa/src/components/job-grant-sheet.tsx`          | A job's grants: those in force, end one, give one more         |
+| `pwa/src/utils/grant-prefix.ts`                   | A grant's prefix checked as the server does, a table copy      |
+| `pwa/src/utils/job-ci.ts`                         | A job's pull requests: names and colours of the server's worst |
+| `pwa/src/hooks/use-jobs.ts`                       | Job ledger and open questions, read after each overview read   |
+| `pwa/src/components/overview-asks.tsx`            | Plan: the orchestrators' questions, answered or dismissed      |
+| `pwa/src/components/chat-asks.tsx`                | Chat: this pane's orchestrator's open questions, answered here |
+| `pwa/src/components/overview-button.tsx`          | Overview button or menu dot with the count of open questions   |
+| `pwa/src/utils/orchestrator-setup.ts`             | Plan's install sheet lines (`orchestrator-setup-sheet.tsx`)    |
+| `pwa/src/demo/routes-jobs.ts`                     | Demo: the Plan's `/api/mux/jobs*` routes in the browser        |
+| `pwa/src/utils/job-of-pane.ts`                    | The active job each pane works on, for the agent cards         |
+| `pwa/src/components/agent-card.tsx`               | One agent: status age, job, last text, Branch/Context/Session  |
 | `pwa/src/components/needs-me-queue.tsx`           | Overview: dialogs waiting on the user, answered one at a time  |
 | `pwa/src/components/overview-dispatch.tsx`        | Overview: one message to the agents picked, with each outcome  |
 | `pwa/src/utils/needs-me-queue.ts`                 | The queue's rules: card on top pinned, answers never move on   |
 | `pwa/src/utils/agent-stuck.ts`                    | A working agent quiet past the setting (stuck hint)            |
 | `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview` while the overview shows             |
 | `pwa/src/hooks/use-pane-overview.ts`              | Header chip: polls `/api/mux/overview?pane=` for one pane      |
-| `pwa/src/components/account-usage-strip.tsx`      | Overview: each Codex account's rate limit windows              |
+| `pwa/src/components/account-usage-strip.tsx`      | Each Claude and Codex account's limits, used or remaining      |
+| `pwa/src/components/plan-limits-chip.tsx`         | Sidebar footer/rail/header chip and its plan limits popover    |
+| `pwa/src/components/plan-limits-section.tsx`      | Settings: consent to read sign-ins, the status line source     |
+| `pwa/src/components/sidebar-footer.tsx`           | The desktop sidebar's footer (expanded and rail)               |
+| `pwa/src/utils/plan-limits.ts`                    | Plan limits modes, window names, reset countdown, docs link    |
 | `pwa/src/components/usage-totals-strip.tsx`       | Overview, history: tokens and cost today and in 7 days         |
 | `pwa/src/components/session-usage-line.tsx`       | A session's tokens, cost and subagents' share                  |
 | `pwa/src/hooks/use-usage-summary.ts`              | Polls the machine's or a folder's usage by 15 minutes          |
@@ -137,7 +163,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-host-stats.ts`                 | Polls `/api/mux/system` (10 s) while visible and on            |
 | `pwa/src/utils/host-format.ts`                    | Host levels (80/95, battery 20/10), bytes, minutes             |
 | `pwa/src/utils/usage-format.ts`                   | Usage labels: level, `~72%`, `5h`/`7d`, "resets 14:30"         |
-| `pwa/src/utils/overview-order.ts`                 | Overview order: blocked, working, done, idle; oldest first     |
+| `pwa/src/utils/overview-order.ts`                 | Overview order by status; blocked oldest first, others newest  |
 | `pwa/src/utils/agent-cards.ts`                    | Panes running an agent with their tab; grouped by status       |
 | `pwa/src/hooks/use-now.ts`                        | Server time now, read every 30 s (overview, sidebar Agents)    |
 | `pwa/src/components/status-timeline.tsx`          | A card's last hour by status, from the activity log            |
@@ -145,10 +171,12 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/subagent-tree.tsx`            | Claude subagents: status, type, last tool, time, tokens        |
 | `pwa/src/components/chat-subagents.tsx`           | Chat's strip of a Claude session's running subagents           |
 | `pwa/src/hooks/use-subagents.ts`                  | Polls a pane's subagents while its card or Chat is open        |
+| `pwa/src/hooks/use-subagent-transcript.ts`        | A subagent's chat, drawn by `subagent-transcript-sheet.tsx`    |
 | `pwa/src/components/activity-log.tsx`             | Overview: every status change, newest first, opens its pane    |
 | `pwa/src/hooks/use-activity-log.ts`               | Polls `/api/mux/activity` for new events while shown           |
 | `pwa/src/hooks/use-agent-transcript.ts`           | Polls a pane's transcript, one store per pane                  |
 | `pwa/src/hooks/use-agent-prompt.ts`               | Polls a pane's dialog and working line, one store per pane     |
+| `pwa/src/hooks/use-agent-stop.ts`                 | A Stop of a pane's agent, held until its status changes        |
 | `pwa/src/components/files-view.tsx`               | Files view: the pane's directory as a tree, opens a file       |
 | `pwa/src/components/places-menu.tsx`              | Files next to its root: the pane's folder or an allowed Place  |
 | `pwa/src/utils/file-tabs.ts`                      | Open files as tabs: preview tab, pin, close, cap of 10 (LRU)   |
@@ -179,6 +207,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/file-name.ts`                      | Name checks of New file and Rename, the base name selected     |
 | `pwa/src/utils/download-file.ts`                  | Download: preflight, refusal messages, iOS share sheet         |
 | `pwa/src/components/markdown-preview.tsx`         | Markdown file rendered in Files/Changes (links, code blocks)   |
+| `pwa/src/components/markdown-outline.tsx`         | Outline of a Markdown preview: beside or over it               |
 | `pwa/src/components/markdown-table.tsx`           | Markdown table tools: expand, full screen, columns, tall cells |
 | `pwa/src/utils/table-prefs.ts`                    | Each Markdown table's set-up, kept per file and header row     |
 | `pwa/src/components/markdown-edit-layout.tsx`     | Markdown being edited: source, side by side, or preview alone  |
@@ -234,6 +263,11 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/sheet-tsv.ts`                      | A sheet as TSV of at most 1 MiB and 200 columns                |
 | `pwa/src/components/docx-preview.tsx`             | A Word document from the worker's tree as React elements       |
 | `pwa/src/utils/docx-worker.ts`                    | mammoth and xmldom in a worker, the result sanitized           |
+| `pwa/src/components/drawing-preview.tsx`          | An Excalidraw file in Excalidraw; each change as its text      |
+| `pwa/src/utils/drawing-path.ts`                   | Names shown as a drawing (.excalidraw, lib, .svg, .png, .md)   |
+| `pwa/src/utils/drawing-scene.ts`                  | Reads a drawing of each kind, writes it as the file's text     |
+| `pwa/src/utils/obsidian-drawing.ts`               | The scene in an Obsidian file: read, written with its texts    |
+| `pwa/src/utils/drawing-assets.ts`                 | Excalidraw's fonts from this origin; FontFace keeps only those |
 | `pwa/src/utils/docx-sanitize.ts`                  | Allowlist of tags and attributes, limits, as a JSON tree       |
 | `pwa/src/components/panel-toggles.tsx`            | Side panel toggles (Files, Changes), header or right bar       |
 | `pwa/src/components/toolbar-rail.tsx`             | Desktop right bar: views, panels, Pane, fullscreen, palette    |
@@ -282,6 +316,16 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/git_worktree_acl_unlock_windows.go`       | Windows: worktree folder ACL, wait for a held folder on remove |
 | `server/git_worktree_mux.go`                      | tmux, Zellij, hc: worktree routes' backend over git and groups |
 | `server/git_worktree_nest.go`                     | tmux, Zellij, hc: nesting linked worktrees, cached, background |
+| `server/worktree_setup_store.go`                  | Worktree setup per repository: store, checks, limits           |
+| `server/worktree_setup_routes.go`                 | `/api/mux/worktree-setup*`: read, change, suggest, rerun, log  |
+| `server/worktree_setup_proposal.go`               | An agent's proposal of a worktree setup, applied in the PWA    |
+| `server/worktree_setup_copy.go`                   | Setup copies and symlinks through `os.Root`, never overwrite   |
+| `server/worktree_setup_run.go`                    | Setup and teardown commands: shell, env, timeout, stop         |
+| `server/worktree_setup_registry.go`               | Setup runs by worktree: state, meta files, wait, stop          |
+| `server/worktree_setup_log.go`                    | A run's log: 1 MiB head and tail, 50 runs or 7 days kept       |
+| `server/worktree_setup_hooks.go`                  | Setup after a create, teardown before a remove or finish       |
+| `server/worktree_setup_herdr.go`                  | Herdr: is the herdr-worktree-setup plugin on (a warning)       |
+| `server/cli_worktree_setup.go`                    | `termote worktree-setup show\|propose`; agents start waits     |
 | `server/stream.go`                                | Terminal WebSocket (`/api/mux/stream`)                         |
 | `server/mux_pane_text.go`                         | `GET panes/{id}/text`: pane history as plain text, capped      |
 | `server/agent.go`                                 | `/api/mux/panes/{id}/agent/*` routes, transcript reads         |
@@ -293,8 +337,16 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/system_sampler.go`                        | One sampler (5 s, 15 min history), `GET /api/mux/system`       |
 | `server/agent_overview.go`                        | `/overview`: each agent's last text, context, git changes      |
 | `server/agent_context_window.go`                  | Window of a model id, context share, Codex account key         |
+| `server/plan_limits.go`                           | Plan limits: dir registry, refresh, source rule, `accounts`    |
+| `server/plan_limits_claude.go`                    | Claude login (file, Keychain), usage API, `limits[]` parser    |
+| `server/plan_limits_codex.go`                     | Codex `auth.json`, usage API, window parser                    |
+| `server/plan_limits_consent.go`                   | `<stateDir>/plan-limits/consent.json`, revoked by uninstall    |
+| `server/plan_limits_routes.go`                    | `/api/mux/plan-limits` routes                                  |
+| `server/statusline.go`                            | Status line wrapper: manifest, install, restore, settings.json |
+| `server/cli_statusline.go`                        | `termote statusline`: runs the user's line, reports the limits |
 | `server/agent_claude_model.go`                    | Last model a Claude Code transcript names                      |
 | `server/agent_subagents.go`                       | `agent/subagents`: a Claude session's subagent tree            |
+| `server/agent_subagent_transcript.go`             | `agent/subagents/{agentId}/transcript`: its own file           |
 | `server/agent_image.go`                           | `agent/image`: a pasted image of a Claude/Codex chat, by ref   |
 | `server/agent_claude.go`                          | Claude Code transcript (JSONL) and session file                |
 | `server/agent_opencode.go`                        | OpenCode TUI in a pane, status, messages as Chat view rows     |
@@ -309,7 +361,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_claude_prompt.go`                   | Reads a Claude Code screen: input box, dialogs                 |
 | `server/agent_activity_line.go`                   | Claude Code/Codex working line on screen (`agent/prompt`)      |
 | `server/agent_input.go`                           | Sends a message, answers a dialog (checks before each write)   |
-| `server/agent_interrupt.go`                       | `agent/interrupt`: one Escape (OpenCode: its service)          |
+| `server/agent_interrupt.go`                       | `agent/interrupt`: Escape on a working line (OpenCode: API)    |
+| `server/agent_submit_draft.go`                    | `agent/submit-draft`: Enter on the user's terminal draft       |
 | `server/agent_commands*.go`                       | `agent/commands`: custom commands, skills (Codex: `$` skills)  |
 | `server/agent_start.go`                           | `agent/start`: starts an agent in an idle Herdr pane           |
 | `server/agent_start_shell.go`                     | `agent/start` on tmux, Zellij, hc: types the agent's line      |
@@ -417,6 +470,12 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/cli_agents.go`                            | `agents list/read/send/wait/answer/stop/start` (local socket)  |
 | `server/cli_agents_diff.go`                       | `agents diff`: branch commits and uncommitted changes as data  |
 | `server/cli_agents_worktree.go`                   | `agents start --worktree`: make or reuse a worktree            |
+| `server/cli_agents_self.go`                       | `agents list`: which pane the CLI runs in (tmux/Herdr/Zellij)  |
+| `server/cli_agents_jobs.go`                       | `agents jobs`, `job add/show/set`, `wait --job`, start's job   |
+| `server/cli_agents_wait_mine.go`                  | `agents wait --mine`: every unfinished job made from this pane |
+| `server/cli_agents_question.go`                   | A turn that ends with a question: `read` and `wait` say so     |
+| `server/cli_agents_ask.go`                        | `agents ask add/list/close`: the questions for the user        |
+| `server/cli_agents_finish.go`                     | `agents job finish`: checks it can make, the one request       |
 | `server/cli_skills.go`                            | `skills install/uninstall/status`: the embedded skill          |
 | `server/skills/orchestrator/SKILL.md`             | Orchestrator skill, copied to the termote-plugins marketplace  |
 | `scripts/termote-plugins.sh`                      | Writes the termote-plugins marketplace at each stable release  |
@@ -435,7 +494,9 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/pane-selection.ts`                 | Latest selection per pane (memory), for `{{selection}}`        |
 | `pwa/src/utils/resolve-template-vars.ts`          | `{{file}}`, `{{selection}}`, `{{branch}}` for a pane           |
 | `pwa/src/utils/template-fill-request.ts`          | The template picked, waiting for the fill dialog               |
-| `pwa/src/hooks/use-dom-selection.ts`              | Text selected in a file shown or the Chat, for `{{selection}}` |
+| `pwa/src/hooks/use-dom-selection.ts`              | Text selected in a file or the Chat: `{{selection}}`, Quote    |
+| `pwa/src/utils/chat-quote.ts`                     | A Chat selection as shown, made a Markdown quote               |
+| `pwa/src/utils/chat-selection.ts`                 | The Chat selection kept per pane (memory) for Quote            |
 | `pwa/src/components/template-fill-dialog.tsx`     | Fills a template's variables, then into the Chat draft         |
 | `pwa/src/components/template-picker.tsx`          | Chat composer's Templates button: search and pick              |
 | `pwa/src/components/prompt-templates-section.tsx` | Settings > Prompt templates: list, delete, import, export      |
@@ -449,6 +510,28 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/tasks_shell.go`                           | `taskMux`, shells, quoting, the run's markers                  |
 | `server/mux_{tmux,herdr,zellij}_tasks.go`         | Each backend's task tab, idle shell, typing, text              |
 | `server/task_store.go`                            | User tasks (`<stateDir>/tasks`), limits, lock                  |
+| `server/job_store.go`                             | Job ledger (`<stateDir>/jobs`), limits, lock, review hook      |
+| `server/job_routes.go`                            | `/api/mux/jobs*`: roles, live status, unread from transcript   |
+| `server/ask_store.go`                             | Orchestrator questions (Q1, Q2...) in the job file, limits     |
+| `server/ask_routes.go`                            | `/api/mux/asks*`: add, close (socket); answer, dismiss (PWA)   |
+| `server/job_deps.go`                              | A job's priority and the jobs it waits on: checks, order       |
+| `server/job_repo.go`                              | A job's repository: kept with its workspace, `workspaceNow`    |
+| `server/job_identity.go`                          | A job's agent: activity key + pid and start time, or session   |
+| `server/job_finish.go`                            | `/api/mux/jobs/{id}/finish`: checks, locks, close, remove      |
+| `server/job_finish_git.go`                        | A job's worktree: clean, pushed or merged; branch delete       |
+| `server/job_finish_tabs.go`                       | Idle shell tabs a confirmed finish closes with the worktree    |
+| `server/job_grants.go`                            | Grants to answer dialogs: made only from a signed-in browser   |
+| `server/job_pr.go`                                | A job's pull requests: summary, failing set, pins              |
+| `server/gh_runner.go`                             | The only `gh` call: env, `--repo`, budget, error codes         |
+| `server/ssh_host.go`                              | An SSH remote's real host via `ssh -G`, for a job's `--repo`   |
+| `server/job_ci.go`                                | Poller of the jobs' pull requests, where they are asked, push  |
+| `server/job_ci_send.go`                           | Failed checks to the agent: message, ci grant, `/ci` route     |
+| `server/cli_agents_ci.go`                         | `termote agents job ci`, `job set --pr`                        |
+| `pwa/src/components/job-ci-section.tsx`           | A job's pull requests in its details: send, attach, done       |
+| `pwa/src/components/job-pr-chip.tsx`              | The pull request chip on a job's card                          |
+| `server/agent_delegate.go`                        | `answer --delegated`: dialog vs waiting tool call, grant check |
+| `server/agent_delegate_rules.go`                  | Command chars, the allowlist check, denied paths, links        |
+| `server/delegate_programs.json`                   | The programs and commands a bash grant may name                |
 | `server/task_routes.go`                           | `/api/mux/tasks*`: list, save, delete                          |
 | `pwa/src/components/tasks-view.tsx`               | Tasks view: list, Run, Send to agent                           |
 | `pwa/src/components/task-row.tsx`                 | One task: command, hooks, last run, buttons                    |

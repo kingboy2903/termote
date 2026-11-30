@@ -37,8 +37,14 @@ func machineRest(p string) string {
 	return p
 }
 
-// machineRouteRe is the allowlist of routes forwarded to a machine.
+// machineRouteRe is the allowlist of routes forwarded to a machine. Of the
+// job ledger only the list, one job and its ci route: never a job's history
+// (event, the orchestrator's on the machine's local socket) or its grants,
+// which the user gives on the machine's own PWA. Of the orchestrator's
+// questions the list, an answer and a dismissal: adding, closing and reporting one are
+// the machine's local socket's (and asks takes a GET only, machineAsksAdd).
 var machineRouteRe = regexp.MustCompile(`^(?:snapshot|overview|activity|system|stream-token|stream|health|uploads|files/places|` +
+	`jobs(?:/[^/]+(?:/ci)?)?|asks(?:/[^/]+/(?:answer|dismiss))?|` +
 	`(?:tabs|panes|groups|worktrees|tasks|templates|recent-groups)(?:/.*)?)$`)
 
 // machineResponseIdleWait and machineResponseBodyMost bound reading a
@@ -192,7 +198,8 @@ func registerMachineProxy(mux *http.ServeMux, agent *agentAPI, fwd *streamHub, a
 			return
 		}
 		id, rest, restEsc := m[1], m[2], esc[2]
-		if strings.Contains("/"+rest+"/", "/../") || strings.Contains("/"+rest+"/", "/./") || strings.Contains(rest, "//") || !machineRouteRe.MatchString(rest) {
+		if strings.Contains("/"+rest+"/", "/../") || strings.Contains("/"+rest+"/", "/./") || strings.Contains(rest, "//") || !machineRouteRe.MatchString(rest) ||
+			machineAsksAdd(r.Method, rest) {
 			writeCoded(w, errMachineRouteForbidden)
 			return
 		}
@@ -214,7 +221,7 @@ func registerMachineProxy(mux *http.ServeMux, agent *agentAPI, fwd *streamHub, a
 		if isWriteMethod(r.Method) && !requireWriteRole(w, r) {
 			return
 		}
-		a, _ := authFrom(r.Context())
+		a, signedIn := authFrom(r.Context())
 		if rest == "stream-token" {
 			max := machineTokenMax
 			if isViewOnly(r) {
@@ -254,7 +261,7 @@ func registerMachineProxy(mux *http.ServeMux, agent *agentAPI, fwd *streamHub, a
 				pr.Out.Host = localSocketHost
 				stripMachineHeaders(pr.Out.Header, proxyHeader)
 				pr.Out.Header.Set(bridgeRoleHeader, string(requestRole(r.Context())))
-				if origin := originAuth(a); origin != "" {
+				if origin := originAuth(a, signedIn, isLocalSocket(r.Context())); origin != "" {
 					pr.Out.Header.Set(bridgeOriginAuthHeader, origin)
 				}
 			},
@@ -452,15 +459,35 @@ func (b *machineTrailerDrop) Close() error {
 	return err
 }
 
-// originAuth names how a request signed in here, for the machine's audit.
-func originAuth(a authInfo) string {
+// originAuth names how a request signed in here, for the machine's audit
+// and for what it lets a browser do there (a permission dialog's options,
+// cliMayChoose): a browser signed in with the password or a paired device,
+// or any client of a server without sign-in ("none"), apart from the CLI
+// (the local socket, or Basic auth).
+func originAuth(a authInfo, signedIn, socket bool) string {
+	switch {
+	case socket:
+		return "socket"
+	case !signedIn:
+		return "none"
+	}
 	switch a.Kind {
 	case authDevice:
 		return "device"
-	case authSession, authBasic:
+	case authSession:
 		return "password"
+	case authBasic:
+		return "basic"
+	case authLocal:
+		return "socket"
 	}
 	return ""
+}
+
+// machineAsksAdd: a request to add a question, which asks shares with the
+// list; only the machine's orchestrator adds one, over its local socket.
+func machineAsksAdd(method, rest string) bool {
+	return rest == "asks" && method != http.MethodGet && method != http.MethodHead
 }
 
 // machinePathClass is the first segment of rest, for logs: never an id or

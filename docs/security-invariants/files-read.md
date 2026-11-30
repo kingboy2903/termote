@@ -148,10 +148,13 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   which a view-only client never takes the last free one (`takeSlot`); a UTF-8 read none. It reads at most 4 MiB (`maxViewSize`, past it `previewable: false`,
   `too-large`); a save, a discard, content search and a whole-file diff stay at 1 MiB
   (`maxPreviewSize`), so a file shown past that is `editable: false`, `notEditable: too-large`.
-  A read past 1 MiB (by its size before the read, or the bytes read) takes one of 2 server-wide
-  `largeReadSlots` (429 `busy`; a view-only client never takes the last free one, `takeSlot`), held until the answer is written under a 2-minute write deadline
-  (its JSON escapes `<`, `>`, `&` and control bytes to six bytes each); a sensitive name not
-  revealed takes none.
+  Every read, of any size, takes one of 16 server-wide `readSlots`, and a read past 1 MiB (by its
+  size before the read, or the bytes read) one of 2 server-wide `largeReadSlots` too (429 `busy`; a
+  view-only client never takes the last free one of either, `takeSlot`), held until the answer is
+  written under a 2-minute write deadline (its JSON escapes `<`, `>`, `&` and control bytes to six
+  bytes each, so a 1 MiB file of control bytes answers about 6 MiB): many clients that never read
+  their answers hold at most 16 of them in memory, each for 2 minutes at most
+  (`TestFilesContentReadViewLeavesLastSlot`); a sensitive name not revealed takes none.
   The answer is gzipped when `Accept-Encoding` takes gzip (`jsonOKGzip`, `Vary: Accept-Encoding`):
   it holds a file's text and hash but no session token; a browser request from another site carries
   no session (`SameSite=Strict` cookies) or is refused by `Sec-Fetch-Site`/`Origin`, and the PWA
@@ -263,14 +266,18 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   `server/files_git_branch.go`): read only, through `f.begin` (`requireMethod(GET)`,
   `crossSiteRejection`, the pane's root, the view-only rules) and `gitRunner` only. `base` is a
   branch name checked as a worktree branch is (`validBranchName`: no `-` start, no `..`, no `@{`,
-  never `HEAD`) and resolved with `rev-parse --verify --end-of-options`; every later git call gets
+  never `HEAD`) and resolved with `rev-parse --verify --end-of-options` as `refs/heads/<base>`, else
+  `refs/remotes/<base>` (`origin/main`), never as a commit hash or a tag, which would show a file as
+  it was at any commit of HEAD's history, to a view-only client too (`base_not_found`); every later git call gets
   only full hashes (the merge base and HEAD). Without `base`, the branch the repo's main worktree has
   checked out; detached, or the pane's own branch, answers `base_required`. A path must be one of
   the range's `--name-status` list (with its `orig` for a rename), then passes the deny lists, and a
   sensitive name answers `sensitive` without its text unless `reveal`; a view-only client sees only
   the files it could open, never a deleted file's or a rename source's text, and never reveals.
   Errors are codes (`invalid_base`, `base_not_found`, `base_required`, `no_merge_base`); git's text
-  is logged only.
+  is logged only. `merge-base` and `rev-list --count`, whose cost grows with the history, run as
+  heavy commands (the git semaphore, one per root), so a client's requests, a view-only one's
+  included, never start more of them at once than it allows.
 - **Places** (`--allow-path`, `server/cli_allow_path.go`, `server/files_places.go`): folders the
   operator names on the host with `termote start --allow-path <dir>` / `--remove-path <dir>`
   (saved like `--allow-host`, `TERMOTE_ALLOWED_PATHS` `:`-separated on Unix, refused by the Unix
@@ -701,3 +708,28 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   `data:image/(png|jpeg|gif|webp)`, spans 1–1000; limits of 5 Mi UTF-16 units of text, 50 000 nodes, depth
   64, 20 MiB of images); the page gets a JSON tree, checks each tag and attribute again and builds
   React elements. No `innerHTML` or `dangerouslySetInnerHTML` in `pwa/src` outside tests
+- **Excalidraw drawings** (`pwa/src/components/drawing-preview.tsx`, `pwa/src/utils/drawing-*.ts`,
+  `pwa/src/utils/obsidian-drawing.ts`): no route of their own. `.excalidraw`, `.excalidrawlib`,
+  `.excalidraw.svg` and `.excalidraw.md` are read through `files/content` and written only through
+  the same save as the text editor (a draft marked `drawing`, the base hash, the write role); a
+  client that may not save gets Excalidraw's view mode and no change is taken. `.excalidraw.png` is
+  read through `files/raw` and never written. The page's CSP is not loosened: Excalidraw's fonts,
+  every one of them, are served from `/assets/drawing/excalidraw-<version>/fonts/`;
+  `drawing-assets.ts` sets `window.EXCALIDRAW_ASSET_PATH` before the editor's chunk loads (its
+  modules read it as they start) and wraps `window.FontFace` so a face made from a `src` string
+  keeps only this origin's and `data:` sources (Excalidraw names its CDN, `esm.sh`, after each of
+  its fonts, and Chrome reports a violation for every such source of a face made). Excalidraw's
+  own open, save to a file, export, save as image, browsing and publishing libraries and its
+  links to its own sites are off (`drawing-preview.css`, its main menu given without them) (export subsets fonts with
+  WebAssembly, which the policy does not run), `aiEnabled` is off, and `validateEmbeddable`
+  refuses every link (an embedded page would be a frame of any site); an `.excalidraw.svg` is
+  written by `exportToSvg` with `exportEmbedScene` and `skipInliningFonts`. A file saved never
+  names the page's origin (a host of the user's): `EXCALIDRAW_EXPORT_SOURCE` is set to
+  `https://excalidraw.com` with the asset path, and a file's own `source` is written back. Only a
+  library file's library is ever written: Excalidraw reports the library of any file. A file is parsed by
+  Excalidraw's own `loadFromBlob`/`loadLibraryFromBlob`; an Obsidian file's scene is the fenced
+  block under its Drawing heading (LZ-string or plain JSON), and a save rewrites only that block
+  and the Text Elements section. The editor, the packages only it imports and its fonts are built
+  under `assets/drawing/` (`drawingModules` in `pwa/vite.config.ts`), never precached by the
+  service worker. `pwa/e2e/files-drawing.spec.ts` fails on any violation and on any request that
+  leaves this origin

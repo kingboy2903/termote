@@ -26,8 +26,9 @@ import (
 const bridgeGreeting = "TERMOTE-BRIDGE 1 "
 
 // bridgeRoleHeader carries the role of the request the other termote
-// forwards; bridgeOriginAuthHeader how that request signed in there (only
-// written to the audit log here).
+// forwards; bridgeOriginAuthHeader how that request signed in there (the
+// audit log, and browserOrigin). The other termote is trusted with its role
+// already: one it calls a browser gains nothing it could not type itself.
 const (
 	bridgeRoleHeader       = "X-Termote-Role"
 	bridgeOriginAuthHeader = "X-Termote-Origin-Auth"
@@ -80,15 +81,29 @@ var errMachineForbidden = &codedError{code: "machine_forbidden", msg: "not avail
 
 // machineForbiddenPath reports whether p (cleaned) is a route a bridge
 // request never reaches: signing in or out, pairing a device, sign-in links,
-// the devices and sign-ins lists with their revokes, Web Push, and settings
-// proposals (a machine's are for its own browsers).
+// the devices and sign-ins lists with their revokes, Web Push, settings
+// proposals (a machine's are for its own browsers), plan limits (the consent
+// to read this machine's logins, its status line; the overview leaves out
+// its accounts' emails for a bridge request), and
+// the grants and the finish of the job ledger.
 func machineForbiddenPath(p string) bool {
 	switch p {
 	case loginPath, pairPath, loginLinkPath, logoutPath, loginLinksRoute:
 		return true
 	}
-	for _, prefix := range []string{"/api/mux/devices", "/api/mux/signins", "/api/mux/push", "/api/mux/settings"} {
+	// An agent's proposal, of PWA settings or of a worktree setup, is for
+	// this machine's own browsers (the snapshot names neither to another
+	// termote).
+	for _, prefix := range []string{"/api/mux/devices", "/api/mux/signins", "/api/mux/push", "/api/mux/settings", "/api/mux/plan-limits", worktreeSetupProposalRoute} {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	// A grant to answer dialogs is the user's own, given from this server's
+	// PWA (job_grants.go); a finish closes this machine's tabs and removes
+	// its worktrees, for its own orchestrator only (job_finish.go).
+	if rest, ok := strings.CutPrefix(p, "/api/mux/jobs/"); ok {
+		if _, tail, ok := strings.Cut(rest, "/"); ok && (tail == "grants" || strings.HasPrefix(tail, "grants/") || tail == "finish") {
 			return true
 		}
 	}
@@ -120,7 +135,7 @@ func bridgeAuth(inner, next http.Handler) http.Handler {
 			return
 		}
 		switch v := r.Header.Get(bridgeOriginAuthHeader); v {
-		case "password", "device":
+		case "password", "device", "none", "basic", "socket":
 			a.OriginAuth = v
 		}
 		serveAs(inner, w, r, a)

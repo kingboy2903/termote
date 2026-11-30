@@ -56,6 +56,9 @@ type Worktree struct {
 	// detached, which Open worktree can open by its branch.
 	Openable bool   `json:"openable"`
 	GroupID  string `json:"groupId,omitempty"` // the workspace showing it
+	// Setup: the newest setup run in a linked worktree (its state only),
+	// filled by the list route.
+	Setup *setupRunRef `json:"setup,omitempty"`
 	// groups: every group working in it, NUL-separated (gitWorktreeMux;
 	// GroupID is the first), any of which a remove may name. A string keeps
 	// Worktree comparable. Never sent.
@@ -106,6 +109,9 @@ var (
 	errWorktreeNotLinked    = &codedError{"not_linked", "this workspace is not a linked worktree", http.StatusConflict}
 	errWorktreeChanged      = &codedError{"changed", "the worktree changed", http.StatusConflict}
 	errWorktreeBranchExists = &codedError{"branch_exists", "the branch exists, so it is checked out without a base", http.StatusConflict}
+	// errWorktreeBranchClash: git keeps a branch's name from being a folder
+	// of another's (a branch test and test/x cannot both exist).
+	errWorktreeBranchClash  = &codedError{"branch_clash", "another branch's name is a folder of this one, or this one of it (test and test/x cannot both exist): pick another name", http.StatusConflict}
 	errWorktreeAmbiguous    = &codedError{"ambiguous", "more than one worktree uses this branch", http.StatusConflict}
 	errWorktreeCreateFailed = &codedError{"create_failed", "git could not create the worktree", http.StatusConflict}
 	errWorktreeOpenFailed   = &codedError{"open_failed", "the worktree exists but its workspace did not open", http.StatusConflict}
@@ -145,22 +151,46 @@ func validBase(s string) bool {
 	return s == "" || s == "HEAD" || validBranchName(s)
 }
 
+// worktreeSlot is the one slot every worktree create, open and remove
+// takes, the worktree routes' and job finish's (job_finish.go) alike, so
+// two never run at once.
+type worktreeSlot chan struct{}
+
+func newWorktreeSlot() worktreeSlot { return make(worktreeSlot, 1) }
+
+// take waits at most worktreeLockWait, and only while ctx lives, for the
+// slot; release gives it back. ok is false when it stayed taken.
+func (s worktreeSlot) take(ctx context.Context) (release func(), ok bool) {
+	timer := time.NewTimer(worktreeLockWait)
+	defer timer.Stop()
+	select {
+	case s <- struct{}{}:
+		return func() { <-s }, true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return nil, false
+}
+
 // worktreeAPI serves /api/mux/worktrees*. Creates, opens and removes run one
-// at a time (sem has one slot), apart from the group routes' mutex.
+// at a time (sem, shared with job finish), apart from the group routes'
+// mutex.
 type worktreeAPI struct {
 	m       Mux
 	wm      worktreeMux // nil when the backend has none
 	git     *gitRunner
 	allowed hostAllowlist
-	sem     chan struct{}
+	sem     worktreeSlot
+	setup   *worktreeSetup // nil without the worktree setup
 }
 
 // registerWorktreeRoutes mounts the worktree routes. wm is the backend's
 // worktree implementation (worktreeMuxFor), nil for none. git is the files
-// routes' runner (the branch list and the existing-branch check). Patterns
-// carry no method so a wrong one gets a JSON 405.
-func registerWorktreeRoutes(mux *http.ServeMux, m Mux, wm worktreeMux, git *gitRunner, allowed hostAllowlist) {
-	a := &worktreeAPI{m: m, wm: wm, git: git, allowed: allowed, sem: make(chan struct{}, 1)}
+// routes' runner (the branch list and the existing-branch check); slot the
+// one worktree change slot. Patterns carry no method so a wrong one gets a
+// JSON 405.
+func registerWorktreeRoutes(mux *http.ServeMux, m Mux, wm worktreeMux, git *gitRunner, allowed hostAllowlist, slot worktreeSlot, setup *worktreeSetup) {
+	a := &worktreeAPI{m: m, wm: wm, git: git, allowed: allowed, sem: slot, setup: setup}
 	mux.HandleFunc("/api/mux/worktrees", a.handleWorktrees)
 	mux.HandleFunc("/api/mux/worktrees/open", a.handleOpen)
 	mux.HandleFunc("/api/mux/worktrees/{id}", a.handleRemove)
@@ -210,6 +240,11 @@ func (a *worktreeAPI) handleList(w http.ResponseWriter, r *http.Request) {
 	list.Branches = a.branches(r.Context(), list.RepoRoot, list.SafeDir)
 	if list.Worktrees == nil {
 		list.Worktrees = []Worktree{}
+	}
+	for i, wt := range list.Worktrees {
+		if wt.Linked {
+			list.Worktrees[i].Setup = a.setup.latestRef(wt.Path, "setup")
+		}
 	}
 	jsonOK(w, list)
 }
@@ -270,40 +305,105 @@ func (a *worktreeAPI) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if body.Base != "" {
-		// Herdr ignores the base of a branch that exists: say so rather
-		// than check out something other than what was asked.
-		exists, err := a.branchExists(ctx, body.GroupID, body.Branch)
-		if err != nil {
-			worktreeFailure(w, "create worktree", err)
-			return
-		}
-		if exists {
-			worktreeFailure(w, "create worktree", errWorktreeBranchExists)
-			return
-		}
+	if err := a.createChecks(ctx, body.GroupID, body.Branch, body.Base); err != nil {
+		worktreeFailure(w, "create worktree", err)
+		return
 	}
 	id, err := a.wm.CreateWorktree(ctx, body.GroupID, body.Branch, body.Base, body.Label)
 	if err != nil {
 		worktreeFailure(w, "create worktree", err)
 		return
 	}
-	jsonOK(w, map[string]any{"ok": true, "id": id})
+	ans := map[string]any{"ok": true, "id": id}
+	if m := a.startSetup(ctx, body.GroupID, body.Branch); m != nil {
+		ans["setup"] = runAnswer(m)
+	}
+	jsonOK(w, ans)
 }
 
-// branchExists reports whether branch is a local branch of the source's
-// repository (git show-ref --verify, exit 1: it is not).
-func (a *worktreeAPI) branchExists(ctx context.Context, sourceID, branch string) (bool, error) {
+// startSetup sets the worktree of branch just made up, still in the slot:
+// the copies and links before the create answers, the commands after. A
+// failure here never fails the create: the worktree is made, and the run's
+// log says what went wrong.
+func (a *worktreeAPI) startSetup(ctx context.Context, sourceID, branch string) *setupRunMeta {
+	if a.setup == nil {
+		return nil
+	}
+	repo, err := repoFor(ctx, a.wm, sourceID)
+	if err != nil {
+		log.Printf("worktree setup: list after create: %v", err)
+		return nil
+	}
+	wt, ok := linkedWorktree(repo.List, branch)
+	if !ok {
+		return nil
+	}
+	m, err := a.setup.startSetup(ctx, repo, wt.Path, wt.Branch)
+	if err != nil {
+		log.Printf("worktree setup: start in %s: %v", repo.Name, err)
+		return nil
+	}
+	return m
+}
+
+// createChecks refuses, before anything is made, a new branch git would
+// refuse to make: one whose name clashes with another branch's as a folder
+// (git's own refusal only says it could not create the worktree), and, with
+// a base, one that exists: Herdr ignores the base of a branch that exists,
+// so say so rather than check out something other than what was asked.
+func (a *worktreeAPI) createChecks(ctx context.Context, sourceID, branch, base string) error {
 	lctx, cancel := context.WithTimeout(ctx, worktreeCallTimeout)
 	defer cancel()
 	list, err := a.wm.ListWorktrees(lctx, sourceID)
 	if err != nil {
-		return false, listFailure(err)
+		if base == "" {
+			return nil // the create says what is wrong
+		}
+		return listFailure(err)
 	}
 	if list.RepoRoot == "" {
-		return false, errors.New("worktree.list named no repository root")
+		if base == "" {
+			return nil
+		}
+		return errors.New("worktree.list named no repository root")
 	}
-	return branchExistsIn(ctx, a.git, gitCall{root: list.RepoRoot, safeDir: list.SafeDir}, branch)
+	c := gitCall{root: list.RepoRoot, safeDir: list.SafeDir}
+	if base != "" {
+		exists, err := branchExistsIn(ctx, a.git, c, branch)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return errWorktreeBranchExists
+		}
+	}
+	clash, err := branchClash(ctx, a.git, c, branch)
+	if err != nil {
+		log.Printf("worktrees: branch check in %s: %v", list.RepoRoot, err)
+		return nil // the create says what is wrong
+	}
+	if clash {
+		return errWorktreeBranchClash
+	}
+	return nil
+}
+
+// branchClash reports whether a local branch keeps git from making branch:
+// one whose name is a folder of branch's (test for test/x), or one inside
+// branch as a folder (test/x for test). branch passed validBranchName, so
+// it holds no pattern character.
+func branchClash(ctx context.Context, git *gitRunner, c gitCall, branch string) (bool, error) {
+	for i := range len(branch) {
+		if branch[i] != '/' {
+			continue
+		}
+		ok, err := branchExistsIn(ctx, git, c, branch[:i])
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	out, _, err := git.output(ctx, c, "for-each-ref", "--count=1", "--format=%(refname)", "refs/heads/"+branch+"/")
+	return strings.TrimSpace(string(out)) != "", err
 }
 
 func (a *worktreeAPI) handleOpen(w http.ResponseWriter, r *http.Request) {
@@ -369,6 +469,28 @@ func (a *worktreeAPI) handleRemove(w http.ResponseWriter, r *http.Request) {
 		worktreeFailure(w, "remove worktree", errWorktreeRequest)
 		return
 	}
+	// The teardown runs first, out of the slot, in the worktree the client
+	// confirmed; the remove checks it again in the slot.
+	var teardown *setupRunMeta
+	if a.setup != nil {
+		repo, err := repoFor(r.Context(), a.wm, id)
+		if err == nil {
+			err = a.confirmed(repo.List, id, *body.Path, *body.Branch)
+		}
+		switch {
+		case errors.Is(err, errWorktreeNotGit):
+			// No main checkout to key a setup by: nothing to tear down.
+		case err != nil:
+			worktreeFailure(w, "remove worktree", err)
+			return
+		default:
+			if t := a.setup.teardownTimeout(repo); t > 0 {
+				// Fails only on a writer without a connection (tests).
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(t + worktreeLockWait + worktreeTimeout + 2*muxTimeout))
+			}
+			teardown = a.setup.teardown(r.Context(), repo, *body.Path, *body.Branch)
+		}
+	}
 	ctx, release, ok := a.acquire(w, r, worktreeTimeout)
 	if !ok {
 		return
@@ -379,22 +501,32 @@ func (a *worktreeAPI) handleRemove(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	err = listFailure(err)
 	if err == nil {
-		err = errWorktreeChanged
-		for _, wt := range list.Worktrees {
-			if wt.shownBy(id) {
-				err = confirmedWorktree(wt, *body.Path, *body.Branch)
-				break
-			}
-		}
+		err = a.confirmed(list, id, *body.Path, *body.Branch)
 	}
 	if err == nil {
+		a.setup.stopSetup(*body.Path)
 		err = a.wm.RemoveWorktree(ctx, id, *body.Force)
 	}
 	if err != nil {
 		worktreeFailure(w, "remove worktree", err)
 		return
 	}
-	jsonOK(w, map[string]any{"ok": true})
+	ans := map[string]any{"ok": true}
+	if teardown != nil {
+		ans["teardown"] = teardown.ref()
+	}
+	jsonOK(w, ans)
+}
+
+// confirmed checks that group id still shows the linked checkout at path
+// on branch in list.
+func (a *worktreeAPI) confirmed(list WorktreeList, id, path, branch string) error {
+	for _, wt := range list.Worktrees {
+		if wt.shownBy(id) {
+			return confirmedWorktree(wt, path, branch)
+		}
+	}
+	return errWorktreeChanged
 }
 
 // confirmedWorktree checks that the worktree a workspace shows is still the
@@ -414,21 +546,15 @@ func confirmedWorktree(wt Worktree, path, branch string) error {
 // runs under: it outlives the client (the change finishes, and the client
 // reads the list again) and is bounded by limit.
 func (a *worktreeAPI) acquire(w http.ResponseWriter, r *http.Request, limit time.Duration) (context.Context, func(), bool) {
-	timer := time.NewTimer(worktreeLockWait)
-	defer timer.Stop()
-	select {
-	case a.sem <- struct{}{}:
-	case <-timer.C:
-		worktreeFailure(w, "worktree", errWorktreeBusy)
-		return nil, nil, false
-	case <-r.Context().Done():
+	release, ok := a.sem.take(r.Context())
+	if !ok {
 		worktreeFailure(w, "worktree", errWorktreeBusy)
 		return nil, nil, false
 	}
 	// Fails only on a writer without a connection (tests).
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(limit + muxTimeout))
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), limit)
-	return ctx, func() { cancel(); <-a.sem }, true
+	return ctx, func() { cancel(); release() }, true
 }
 
 // listFailure is a worktree.list error: one that ran out of time changed

@@ -4,37 +4,114 @@ import type { Translation } from '../types'
 export default {
   'errors.unknown': 'Server không hoàn tất được yêu cầu. Hãy thử lại',
   'errors.agent_blocked': 'Agent đang chờ trả lời một hộp thoại',
-  'errors.agent_not_working': 'Agent không làm gì nên không có gì để dừng',
+  'errors.agent_no_turn':
+    'Màn hình của agent không có dòng báo đang làm: có thể agent chỉ đang chờ việc chạy nền, hoặc bản Claude Code này hiển thị dòng đó khác. Hãy xem pane',
+  'errors.agent_not_working': 'Agent đang không làm gì nên không có gì để dừng',
   'errors.agent_unavailable': 'Dịch vụ của agent không trả lời. Hãy thử lại',
   'errors.ambiguous': 'Có hơn một worktree dùng nhánh này',
+  'errors.answer_always_refused':
+    'Câu trả lời luôn cho phép chỉ bạn mới chọn được, ngay trong hộp thoại',
   'errors.answer_not_confirmed': 'Đã gửi câu trả lời nhưng hộp thoại vẫn mở',
+  'errors.ask_browser_only':
+    'Trên một Termote khác, câu hỏi chỉ được trả lời hay bỏ qua từ trình duyệt, không bao giờ từ dòng lệnh của nó',
+  'errors.ask_busy': 'Đang gửi một câu trả lời cho câu hỏi này. Hãy thử lại',
+  'errors.ask_closed': 'Câu hỏi này đã được trả lời hoặc bị bỏ qua',
+  'errors.ask_conflict': 'Câu hỏi này vừa được thay đổi ở nơi khác',
+  'errors.ask_invalid': 'Câu hỏi này không nhận câu trả lời đó',
+  'errors.ask_no_agent':
+    'Orchestrator đặt câu hỏi này không còn chạy nữa. Hãy trả lời trong terminal của nó',
+  'errors.ask_not_found': 'Câu hỏi này không còn tồn tại',
   'errors.base_not_found': 'Nhánh gốc không trỏ tới commit nào',
   'errors.base_required': 'Hãy chọn nhánh gốc: đây là worktree chính',
   'errors.branch_exists':
     'Nhánh đã tồn tại nên được checkout, bỏ qua nhánh gốc',
+  'errors.branch_clash':
+    'Tên một nhánh khác trùng với một thư mục trong tên nhánh này, hoặc ngược lại (không thể có cùng lúc test và test/x). Hãy chọn tên khác',
   'errors.busy': 'Một thay đổi khác vẫn đang chạy. Hãy thử lại',
   'errors.changed': 'Đã thay đổi từ lúc đọc. Hãy xem lại',
+  'errors.ci_busy':
+    'Đang gửi quá nhiều yêu cầu tới GitHub. Hãy thử lại sau một phút',
+  'errors.ci_failed': 'gh trên server không đọc được các pull request',
+  'errors.ci_gh_auth':
+    'gh trên server chưa đăng nhập: hãy chạy gh auth login ở đó',
+  'errors.ci_gh_missing': 'Server chưa cài gh (GitHub CLI)',
+  'errors.ci_no_repo':
+    'Nhánh của việc không nằm trên repo GitHub nào mà gh đã đăng nhập',
+  'errors.ci_nothing_failed': 'Không pull request nào có check không đạt',
+  'errors.ci_unavailable': 'Server này không theo dõi pull request',
   'errors.cli_only': 'Chỉ CLI termote trên máy đó làm được việc này',
   'errors.conflict': 'Đã bị sửa ở nơi khác',
   'errors.create_failed': 'Git không tạo được worktree',
   'errors.creator_gone': 'Mã này không còn dùng được',
   'errors.cross_device': 'Chỗ mới nằm trên một hệ thống file khác',
   'errors.default_session': 'Không đổi tên được phiên mặc định',
+  'errors.delegation_out_of_scope':
+    'Không có ủy quyền nào áp dụng cho hộp thoại này. Hãy tự trả lời',
   'errors.delivered_not_submitted':
     'Chữ đã nằm trong ô nhập nhưng chưa được gửi',
   'errors.devices_not_revoked':
     'Đã đăng xuất, nhưng các thiết bị nó đã ghép vẫn còn',
   'errors.dirty': 'Worktree còn thay đổi chưa commit hoặc chưa theo dõi',
+  'errors.draft_changed':
+    'Ô nhập trong terminal đã thay đổi từ lúc đó; chưa gửi gì cả',
+  'errors.draft_cli_refused': 'CLI không bao giờ gửi bản nháp của người dùng',
+  'errors.draft_not_submitted':
+    'Đã nhấn Enter nhưng bản nháp vẫn nằm trong ô nhập. Hãy xem terminal',
   'errors.duplicate_name': 'Có hai mục trùng tên',
   'errors.empty_match': 'Mẫu tìm khớp cả chuỗi rỗng',
   'errors.encrypted': 'File được bảo vệ bằng mật khẩu',
   'errors.exists': 'Tên này đã được dùng',
   'errors.file_changed': 'File đã đổi từ lúc đọc',
   'errors.filtered': 'File được git xử lý qua filter. Hãy dùng terminal',
+  'errors.finish_agent_background':
+    'Agent vẫn còn việc chạy nền. Hãy chờ nó xong',
+  'errors.finish_agent_changed': 'Pane của việc này giờ chạy một agent khác',
+  'errors.finish_agent_working': 'Agent đang làm. Hãy chờ nó dừng',
+  'errors.finish_env_changed':
+    'Các tab hoặc file .env cần xác nhận đã thay đổi. Hãy xem lại',
+  'errors.finish_env_none':
+    'Không còn lần dọn nào chờ xác nhận này. Hãy nhờ orchestrator chạy lại',
+  'errors.finish_env_pwa_only':
+    'Chỉ bạn xác nhận được việc này, trong ứng dụng đã đăng nhập bằng mật khẩu hoặc thiết bị đã ghép',
+  'errors.finish_failed': 'Không dọn được việc này',
+  'errors.finish_git_timeout':
+    'git đọc worktree quá lâu. Hãy chờ nửa phút rồi thử lại',
+  'errors.finish_job_active':
+    'Chỉ dọn được việc đang chờ xem lại hoặc đã kết thúc',
+  'errors.finish_needs_close':
+    'Tab của việc này nằm trong worktree. Hãy đóng cả tab',
+  'errors.finish_needs_remove':
+    'Đây là tab cuối của workspace chứa worktree. Hãy xóa cả worktree',
+  'errors.finish_no_worktree': 'Việc này không có worktree',
+  'errors.finish_not_mine': 'Chỉ agent đã giao việc này mới dọn được nó ở đây',
+  'errors.finish_open_ask': 'Vẫn còn một câu hỏi về việc này đang chờ trả lời',
+  'errors.finish_self':
+    'Tab hoặc worktree của việc này chứa chính agent đang dọn nó',
+  'errors.finish_self_unknown':
+    'termote không biết lệnh này chạy trong pane nào. Hãy dọn trong ứng dụng',
+  'errors.finish_tab_busy':
+    'Một tab cần đóng đang chạy chương trình, hoặc có thể có lệnh gõ dở ở dấu nhắc',
+  'errors.finish_tabs_changed':
+    'Workspace của worktree có các tab khác với những tab bạn đã đồng ý đóng',
+  'errors.finish_tabs_open':
+    'Workspace của worktree còn tab khác. Hãy xác nhận đóng chúng',
+  'errors.finish_unread': 'Câu trả lời cuối của agent chưa được đọc',
+  'errors.finish_worktree_env':
+    'Worktree có file .env mà git bỏ qua; xóa worktree sẽ mất các file đó',
+  'errors.finish_worktree_not_made':
+    'Worktree đã có từ trước khi giao việc. Hãy xóa nó trong danh sách worktree',
+  'errors.finish_worktree_shared':
+    'Một workspace hoặc tab khác đang dùng worktree này',
   'errors.folder_reaches':
     'Thư mục chứa, hoặc nằm cạnh, liên kết có thể dẫn Windows sang máy khác. Hãy mở trực tiếp từ Windows',
   'errors.full_needs_password':
     'Chỉ làm được khi đăng nhập bằng mật khẩu hoặc dùng CLI',
+  'errors.grant_invalid': 'Không thể ủy quyền cho tiền tố lệnh này',
+  'errors.grant_not_found': 'Ủy quyền này không còn tồn tại',
+  'errors.grant_outside_worktree':
+    'Agent của việc này đang làm ở ngoài worktree của việc, nên không cấp được ủy quyền sửa file',
+  'errors.grant_pwa_only':
+    'Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị ghép nối toàn quyền mới cấp được ủy quyền',
   'errors.hardlink': 'File có nhiều liên kết cứng',
   'errors.has_worktrees': 'Workspace này có worktree liên kết',
   'errors.head_moved': 'HEAD đã đổi từ lúc đọc',
@@ -77,6 +154,20 @@ export default {
   'errors.invalid_template': 'Mẫu không hợp lệ',
   'errors.invalid_text': 'Chữ đang trống hoặc có ký tự điều khiển',
   'errors.invalid_validity': 'Thời hạn không hợp lệ',
+  'errors.invalid_worktree_setup':
+    'Có mục trong thiết lập worktree không lưu được',
+  'errors.job_after_missing': 'Một việc mà việc này chờ không còn tồn tại',
+  'errors.job_conflict': 'Việc này vừa được thay đổi ở nơi khác',
+  'errors.job_cycle': 'Các việc này sẽ chờ lẫn nhau',
+  'errors.job_invalid': 'Việc này không nhận thay đổi đó',
+  'errors.job_no_agent': 'Không có agent nào chạy trong pane đó',
+  'errors.job_not_found': 'Việc này không còn tồn tại',
+  'errors.job_unfinished': 'Chỉ xóa được việc đã xong, thất bại hoặc bị bỏ',
+  'errors.job_workspace_bound':
+    'Việc này đã có agent hoặc worktree nên không đổi được workspace',
+  'errors.job_workspace_unknown': 'Không có workspace nào như vậy đang mở',
+  'errors.jobs_full': 'Kế hoạch đã đầy. Hãy xóa bớt các việc đã xong trước',
+  'errors.jobs_unavailable': 'Server này không hỗ trợ kế hoạch',
   'errors.last_pane': 'Muốn đóng pane cuối cùng của tab thì hãy đóng tab',
   'errors.layout_busy': 'herdr-app vừa thay đổi bố cục. Hãy thử lại',
   'errors.lfs_pointer': 'File là một con trỏ Git LFS',
@@ -131,7 +222,8 @@ export default {
   'errors.prompt_changed': 'Màn hình đã đổi. Hãy xem lại hộp thoại',
   'errors.prompt_expired': 'Hộp thoại này đã được trả lời hoặc đã hết hạn',
   'errors.prompt_unsupported_shell':
-    'Shell này không nhận được prompt lúc khởi chạy (bash, zsh, sh, fish; không dùng được trên Windows)',
+    'Shell này không nhận prompt lúc khởi chạy (chỉ bash, zsh, sh, fish; không có trên Windows)',
+  'errors.proposal_gone': 'Đề xuất đã bị thay thế hoặc đã hết hạn',
   'errors.psmux_port_taken':
     'Chương trình của user khác đang giữ port của một phiên psmux. Xem log của server',
   'errors.psmux_ports_unverified':
@@ -147,8 +239,12 @@ export default {
   'errors.session_changed': 'Pane hiện đang chạy một phiên khác',
   'errors.session_live': 'Phiên này đang chạy ở một tab khác',
   'errors.session_not_found': 'Phiên này không còn trong thư mục này',
+  'errors.setup_running': 'Thiết lập vẫn đang chạy trong worktree này',
   'errors.shell_busy': 'Shell của tab đang bận',
+  'errors.shell_refused':
+    'Tin nhắn gửi từ dòng lệnh không được bắt đầu bằng "!": agent sẽ chạy nó như một lệnh shell',
   'errors.signed_out': 'Phiên đăng nhập này đã kết thúc. Hãy đăng nhập lại',
+  'errors.socket_only': 'Chỉ termote agents trên máy này mới làm được việc này',
   'errors.stale_hunk': 'Thay đổi không còn khớp với file',
   'errors.start_failed': 'Không khởi động được agent',
   'errors.start_pending':
@@ -158,6 +254,8 @@ export default {
   'errors.step_not_confirmed': 'Tab không chuyển được',
   'errors.storage_full': 'Bộ nhớ trên máy host đã đầy',
   'errors.symlink': 'Đường dẫn này, hoặc một thư mục cha của nó, là symlink',
+  'errors.tab_confirm_required':
+    'Herdr cần xác nhận trước khi đóng tab này. Hãy đóng nó trong Herdr',
   'errors.tab_gone': 'Tab đã đóng',
   'errors.target_changed': 'Agent không còn ở pane này',
   'errors.task_not_found': 'Tác vụ này không còn nữa',
@@ -170,10 +268,14 @@ export default {
   'errors.timeout': 'Quá thời gian chờ. Hãy thử lại',
   'errors.too_large': 'File quá lớn',
   'errors.too_many': 'Đã tới giới hạn. Hãy xóa bớt một mục trước',
+  'errors.too_many_asks':
+    'Có quá nhiều câu hỏi đang chờ trả lời. Hãy trả lời hoặc đóng bớt một câu trước',
   'errors.too_many_codes':
     'Có quá nhiều mã ghép đang chờ. Hãy dùng một mã hoặc chờ 5 phút',
   'errors.too_many_devices':
     'Có quá nhiều thiết bị đã ghép. Hãy thu hồi một thiết bị trước',
+  'errors.too_many_jobs':
+    'Kế hoạch đã có quá nhiều việc. Hãy xóa bớt một việc trước',
   'errors.too_many_pixels': 'Ảnh lớn hơn 40 triệu điểm ảnh',
   'errors.trash_unavailable': 'Server này không có thùng rác',
   'errors.unavailable': 'herdr-core không chạy. Hãy thử lại sau giây lát',
@@ -200,8 +302,32 @@ export default {
   'errors.windows_name':
     'Windows hiểu đường dẫn này theo cách khác (do có \\, dấu phẩy hoặc ký tự tương tự)',
   'errors.worktree_failed': 'Không thay đổi được worktree',
+  'errors.worktree_not_pushed': 'Worktree có commit chưa push và chưa merge',
+  'errors.worktree_setup_conflict':
+    'Thiết lập worktree vừa được sửa ở nơi khác. Hãy xem lại',
+  'errors.worktree_setup_none':
+    'Repository này chưa có thiết lập worktree để chạy',
+  'errors.worktree_setup_pwa_only':
+    'Hãy sửa thiết lập worktree trong trình duyệt đăng nhập bằng mật khẩu, hoặc trên thiết bị ghép nối toàn quyền',
+  'errors.worktree_setup_unavailable':
+    'Máy chủ này không lưu thiết lập worktree',
   'errors.zellij_socket_dir':
     'Thư mục socket của Zellij không phải của riêng người dùng này',
   'errors.zellij_version_mismatch':
     'Zellij được nâng cấp trong lúc các phiên vẫn đang chạy. Hãy khởi động lại chúng hoặc Termote',
+  'errors.plan_limits_off': 'Việc đọc đăng nhập để lấy giới hạn gói đang tắt',
+  'errors.plan_limits_throttled':
+    'Giới hạn gói vừa được làm mới chưa tới một phút trước',
+  'errors.plan_limits_statusline_native_only':
+    'Chỉ server chạy native mới nhận được status line',
+  'errors.plan_limits_statusline_settings_unreadable':
+    'Không đọc được settings.json của Claude Code; hãy sửa rồi thử lại',
+  'errors.plan_limits_statusline_managed':
+    'Status line đang do chính sách của quản trị viên đặt',
+  'errors.plan_limits_statusline_busy':
+    'settings.json liên tục thay đổi trong lúc termote ghi; hãy thử lại',
+  'errors.plan_limits_statusline_unstable_install':
+    'Chỉ termote cài bằng trình cài đặt hoặc Homebrew mới làm status line được',
+  'errors.plan_limits_too_large': 'Yêu cầu quá lớn',
+  'errors.plan_limits_failed': 'Không đổi được giới hạn gói',
 } satisfies Translation<typeof en>

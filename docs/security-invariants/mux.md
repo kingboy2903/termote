@@ -90,7 +90,9 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   of another `contract_version_*` running → 503 `zellij_version_mismatch` before creating.
   Closing a session runs `delete-session --force` (no resurrection entry). Children lose
   `ZELLIJ`, `ZELLIJ_SESSION_NAME`, `ZELLIJ_PANE_ID` (`terminalEnv`); `ZELLIJ_SOCKET_DIR` stays,
-  and `serviceEnv` passes it with `XDG_RUNTIME_DIR` (and `TMPDIR` on macOS). A `TERMOTE_*`
+  and `serviceEnv` passes it with `XDG_RUNTIME_DIR` (and `TMPDIR` on macOS). `serviceEnv` also
+  passes `XDG_CACHE_HOME`, so the service keeps the Files trash and the uploads where
+  `uninstall --purge`, reading its own shell's, removes them (`TestServiceEnvKeepsCacheHome`). A `TERMOTE_*`
   variable in a Zellij server's environment is logged at start (it cannot be unset). The Chat
   view finds a pane's shell only among the children of the one same-uid `zellij --server`
   holding the session socket (Linux: `sock_diag` `UNIX_DIAG_VFS` matches the socket file's
@@ -312,10 +314,12 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   `set-option` stores the value verbatim, so the name does not go through `tmuxLiteral` (which
   would double its `#`): an exception to the rule for names in tmux formats, as nothing expands
   it. `select-pane -T` is not used: what runs in the pane overwrites its title. `no such pane` is
-  404. The names are read back with one `tmux -u list-panes -a -F
-  '#{pane_id}:#{n:@termote-name}:#{@termote-name}'` per snapshot (only where names are offered),
-  by the byte length `#{n:}` gives, never split into lines: any process on the server can set
-  the option to a value holding `:` or a newline, and a forged entry stays inside the name;
+  404. The names are read back, with each pane's title, with one `tmux -u list-panes -a -F
+  '#{pane_id}:#{n:@termote-name}:#{@termote-name}#{n:pane_title}:#{pane_title}'` per snapshot
+  (only where names are offered), by the byte lengths `#{n:}` gives, never split into lines: any
+  process on the server can set the option, and the program in a pane its title, to a value
+  holding `:` or a newline, and a forged entry stays inside the name or title (a title equal to
+  the host's name, tmux's own, is dropped);
   `-u` keeps the lengths right without a UTF-8 locale. A reply that cannot be read keeps the
   names before it; a failing one shows no names, never fails the snapshot. Zellij:
   `rename-pane --pane-id terminal_N -- <name>` or `undo-rename-pane --pane-id terminal_N`
@@ -324,7 +328,9 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   title read more than 2 s after the rename, a session rename or a restart of the server forgets
   it). Every name a backend reports (another process
   can set Herdr's label over its socket, or the tmux option) is `stripUnsafeRunes` and capped
-  at 64 bytes (`cleanPaneName`). So is every tab and group name (tmux window and session, Herdr tab
+  at 64 bytes (`cleanPaneName`), as is every pane title a backend reports (Herdr, hc, tmux and Zellij,
+  whose `list-panes` title is the one a program in the pane set, `TestZellijPaneTitleCapped`). The
+  PWA shows an agent pane's title only as text: the pane's label and the page's `document.title`. So is every tab and group name (tmux window and session, Herdr tab
   and workspace label, Zellij tab), which a pane's output can set through a terminal title, but
   not trimmed (`cleanLabel`). Metadata is read only, never written by termote: Herdr's
   `panes[].tokens` and `workspaces[].tokens`, which any process that reaches Herdr's socket
@@ -409,15 +415,21 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   dialog follow the key), and the push watcher
   keys statuses by the pane's `%N`. `DELETE /tabs/{id}?key=` and `PATCH /tabs/{id}` `{name,
   key}` act on `@N` only while it sits at the id's index, else 409 `changed` (Herdr and hc: key ≠
-  id → 409); without a key, as before. hc renames a tab by writing its `name` into herdr-app's
+  id → 409); without a key, as before. `CloseTab` has a second caller, job finish, which passes the
+  key its snapshot read. Herdr's `confirmation_required` for `tab.close` (the last tab of a workspace
+  with `ui.confirm_close` on; its API takes no confirmation) is 409 `tab_confirm_required`, the user
+  closing it in Herdr; the other replies map as before (`herdrInputError`: `pane_not_found` →
+  `unknown_pane`, any other `*_not_found` → 400 with a text of termote's own from a fixed table,
+  "not found" for a code it does not know, never Herdr's code or text). hc renames a tab by writing its `name` into herdr-app's
   document (`doc.set`, above; `caps.renameTab` only once a document is read; a tab placed by its
   labels alone → 404 `unknown_tab`). Accepted gaps: deep links and saved selections to a shifted
   index open another tab; `send-keys` and the stream carry no key, so keys typed on another
   device within one poll of a move can reach the window that took the id
-- **Worktrees** (`GET /api/mux/worktrees?groupId=` → `{repoName, worktrees, branches}`,
-  `POST /api/mux/worktrees` `{groupId, branch, base, label}` → `{ok, id}`, `POST
+- **Worktrees** (`GET /api/mux/worktrees?groupId=` → `{repoName, worktrees, branches}`, each linked
+  worktree with its newest setup run's state (`setup: {runId, state, ...}`, no output, Worktree
+  setup below), `POST /api/mux/worktrees` `{groupId, branch, base, label}` → `{ok, id, setup?}`, `POST
   /api/mux/worktrees/open` `{groupId, branch}` → `{ok, id, alreadyOpen}`, `DELETE
-  /api/mux/worktrees/{id}` `{force, path, branch}`; `server/mux_worktrees.go`, two
+  /api/mux/worktrees/{id}` `{force, path, branch}` → `{ok, teardown?}`; `server/mux_worktrees.go`, two
   implementations behind `worktreeMux`, picked by `worktreeMuxFor`). `caps.worktrees`: Herdr ≥
   0.9.2 from the `ping` version, on every OS; tmux and psmux, Zellij and hc through termote's own
   git (`gitWorktreeBackend`), on every OS they run on; any other backend 501 `unsupported`.
@@ -429,15 +441,23 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   let a name pose as another in the Remove confirmation), `base` empty (HEAD), `HEAD` or the same
   check (Herdr passes it to git positionally without `--`), a non-empty `label` by
   `validateTmuxTarget`. No path comes from the client. Creates, opens and removes take one slot (a
-  one-slot channel, waited for at most `muxTimeout`, then 503 `busy`); once held, the read deadline
+  one-slot channel, `worktreeSlot`, waited for at most `muxTimeout`, then 503 `busy`; `termote agents
+  job finish` takes the same slot for its remove, see Finishing a job in agents.md); once held, the read deadline
   grows and the change runs under `WithoutCancel` for 60 s (open: `muxTimeout`), so a client
   leaving never cuts git short; past that 504 `unknown` (the change may still finish; the PWA
   treats its own 75 s abort the same). Create with a non-empty `base` first runs `git show-ref
   --verify refs/heads/<branch>` on the repository root the list names: an existing branch is
-  checked out as it is, so that is 409 `branch_exists`. The DELETE needs all three fields (400
+  checked out as it is, so that is 409 `branch_exists`. Every create (`createChecks`) then refuses
+  with 409 `branch_clash` a name git would refuse as a folder of another local branch's or the other
+  way round (`test` and `test/x`): `show-ref --verify` of each prefix and `for-each-ref --count=1
+  refs/heads/<branch>/` (the name passed `validBranchName`, so it holds no pattern character), and
+  Herdr's `worktree_create_failed` with git's `cannot lock ref ... exists; cannot create` maps to it
+  too; a list or git failure there leaves the create to say what is wrong. The DELETE needs all three fields (400
   `invalid_request`; only a JSON `true` forces) and lists again under the slot: unless the entry
   whose group is the id is linked with that path and branch → 409 `changed` (`not_linked` for the
-  repo's own). Codes: `unknown_group`, `not_found`, `not_git`, `linked_source`, `not_linked`,
+  repo's own). With the worktree setup on, the same check runs once before the slot too, and only a
+  worktree that passes it gets its teardown (out of the slot, Worktree setup below); the check under
+  the slot still decides the remove. Codes: `unknown_group`, `not_found`, `not_git`, `linked_source`, `not_linked`,
   `ambiguous`, `create_failed`, `open_failed`, `dirty` (the PWA asks again, then sends `force`),
   `in_use` (409, git backend on Windows, below), `busy`, `unsupported`, else 500 `worktree_failed`; the backend's or git's message (git's stderr,
   with paths) is logged, never returned. The GET's `branches` come from the files routes'
@@ -463,7 +483,8 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     (409 `not_git`), as the psmux paragraph below says. A new checkout's path is built by the server only:
     `<base>/<main checkout's base name>/<branchSlug(branch)>`, base fixed per backend
     (`worktreeBase`: hc `~/.herdr/worktrees`, tmux and Zellij `~/.termote/worktrees`, in the
-    container under `/workspace`); refused (`create_failed`) when the repository name is not one
+    container under `/workspace`; `termote uninstall`, `--purge` included, never removes the base,
+    the user's code, and only prints `~/.termote/worktrees`); refused (`create_failed`) when the repository name is not one
     clean path element, the target exists, or it (as given, or resolved for the part that exists)
     is under a files deny dir (on Windows a junction on the way is resolved too, `resolveLinkedDir`
     through an open handle: `filepath.EvalSymlinks` leaves one as it is), when a folder between the
@@ -496,7 +517,10 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     a gitlink or a list cut at 16 MiB is `dirty`, as is an initialized submodule, `gitDir/modules`),
     then `status --porcelain -z --untracked-files=normal --ignore-submodules=all` (filters off, and
     never entering a submodule, whose own config can define filters `gitRunner` does not know of;
-    any output or a cut one is `dirty`), `show-ref
+    any output or a cut one is `dirty`; on Windows, unless the user's or the repository's config
+    sets `core.autocrlf`, status runs with `-c core.autocrlf=true`, as Git for Windows' system config,
+    which `gitRunner` never reads, checked the worktree out (Herdr's or the user's own `git worktree
+    add`): only a change of line endings reads as none, `windowsCheckoutEOL`), `show-ref
     --verify`, `symbolic-ref -q --short HEAD`, and `rev-parse --show-toplevel --absolute-git-dir`
     (the resolver). Remove re-derives the path from git's own list for the group's work tree,
     never from the body; the main checkout is `not_linked`; without `force` a dirty one is 409
@@ -516,13 +540,123 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     `dirty` check still runs before anything closes. Accepted gap: a program (a scanner, an
     editor) opening a file between the probe and git's delete still makes git stop halfway. The route's branch list and
     existing-branch check pass the resolver's `safe.directory` too. On tmux and Zellij a group name taken already is
-    `open_failed` with the checkout kept. Nesting (`server/git_worktree_nest.go`): the snapshot
+    `open_failed` with the checkout kept. `RemoveWorktree` has a second caller, job finish, always
+    without `force`; once a finish's remove failed after its workspace closed, a finish again removes
+    the checkout with git alone (`removeUnopenedWorktree`: only a worktree git lists as linked and
+    unlocked at the ledger's folder, made by the job, clean and pushed or merged), opening nothing.
+    Nesting (`server/git_worktree_nest.go`): the snapshot
     route nests by a cache only; lookups run in the background (at most 4 at once, `muxTimeout`
     each, 10 s fresh, 30 s after a failure, 512 folders, cleared after every worktree change),
     started only by a full client's non-peek read; a view-only or peek read uses what is cached.
     A repository's key (its shared git dir) ignores case on Windows and macOS, as `underDir` does.
     hc's `MoveGroup` reads the same nested view: a linked worktree alone is 409
     `linked_worktree`. Closing a repository's group with linked worktrees open is not refused.
+- **Worktree setup** (`server/worktree_setup_*.go`, `server/cli_worktree_setup.go`; `GET|PUT|DELETE
+  /api/mux/worktree-setup`, `GET /api/mux/worktree-setup/suggest`, `POST
+  /api/mux/worktree-setup/rerun`, `GET /api/mux/worktree-setup/runs/{runId}[/log]`, `GET|POST|DELETE
+  /api/mux/worktree-setup/proposal`, `POST /api/mux/worktree-setup/proposal/apply`; `caps.worktreeSetup`
+  for a full client on a backend with worktrees). Files copied from the main checkout into a
+  worktree termote makes, symlinks made there, setup commands run after the create and teardown
+  commands run before termote removes it.
+  - _No path from a client_: every route names a repository by `groupId` only, the run by its 16-hex
+    `runId`; the key is the real path (`EvalSymlinks`, `worktreeSetupKey`, compared without case on
+    Windows and macOS) of the entry `Linked == false` in `ListWorktrees(groupId)`, else the list's
+    `RepoRoot` (`repoFor`; none, or gone, is 409 `not_git`), so a group of the main checkout and of
+    any of its worktrees name the same setup on both implementations. The rerun's `path` and `branch`
+    are only compared with a linked entry the server lists for that group. `termote worktree-setup
+    show|propose` finds the workspace on the CLI side (`--workspace`, `selfPaneID`, then the folder it
+    runs in compared with the folders of the snapshot's first panes, `worktreeSetupGroup`) and never
+    sends a folder.
+  - _Store_ (`worktree_setup_store.go`): `<stateDir>/worktree-setup/worktree-setup.json` (0600, folder
+    0700, `v`, `worktree-setup.lock`, `updated` compared on every write, a newer version's file read
+    only, 409 `newer_format`), never a file in the repository. At most 200 repositories, 100 copies, 20
+    symlinks, 20 commands per block, 4096 bytes per command, 1024 per path; timeouts in minutes, setup
+    1–60 (default 10), teardown 1–30 (default 5). `validateWorktreeSetup`: a path is relative with `/`,
+    no empty, `.` or `..` part, no `.git` part in any case, no `\` or `:`, no control or hidden
+    character, listed once, a symlink not inside or around another item; a command is valid UTF-8, one
+    line, without a control or hidden character (`hiddenRune`), any space but the plain one, or more
+    than 8 spaces in a row (`maxSetupSpaces`; a long run would push the rest of a command past the
+    edge of the PWA's one-line view), so the PWA shows what runs. Every read
+    checks a saved entry again: one that fails (the file edited by hand) counts as none, logged by
+    repository name only.
+  - _Who changes it_: `PUT`/`DELETE` (64 KiB body), the proposal's `apply` and dismiss, and the rerun
+    go through `writeGuard`, `requireWriteRole`, then `canGrant` (403 `worktree_setup_pwa_only`: never
+    the local socket, the machine bridge, Basic auth or a server without sign-in). A stale `updated`
+    is 409 `worktree_setup_conflict` with the entry as it is now. The GET, the suggestions, a run's
+    state and its log need a full client (view-only 403 `view_only`), same-site (`crossSiteRejection`),
+    `Cache-Control: no-store`; the local socket reads them (show, and agents start waiting). The GET
+    answers the server's `PATH` (what commands run with) and `canGrant`. Audit lines
+    (`worktree_setup_changed`, `worktree_setup_rerun`, `worktree_setup_proposed`,
+    `worktree_setup_proposal_dismissed`) name the repository, the fields changed and who, never a
+    command or a copied path.
+  - _Suggestions_: `ls-files -z --others --ignored --exclude-standard --directory` through the files
+    routes' `gitRunner` in the main checkout (`safe.directory` from the list, 256 KiB, a cut last name
+    dropped), names only: no folder entry, none that fails the path check, at most 200, nothing read.
+  - _Proposal_ (`worktree_setup_proposal.go`, shaped on Settings proposals in pwa.md but applied by
+    the server): the POST is the local socket's only (`isLocalSocket` first, 403 `cli_only` for TCP
+    and the bridge whoever signed in), checked by `validateWorktreeSetup`; one proposal for the whole
+    server in memory, a new one replaces the old (any repository), 15 minutes on the wall clock; the
+    push is `{"kind":"worktree-setup"}` (no id, no content, at most once in 5 minutes); the snapshot
+    carries `{id, expiresAt}` to a full client, never through the bridge. Every proposal route (GET,
+    POST, DELETE, apply) answers the bridge 403 `machine_forbidden` (`machineForbiddenPath`, and
+    `refuseBridge` in the handler): a proposal is for this machine's own browsers. The setup, its
+    suggestions and its logs answer a full client over the bridge too, which can open a terminal. The GET answers the proposal
+    beside the current entry (`stale` when it changed since); `apply` saves it only while the entry's
+    `updated` is still the one the proposal was made against (409 `worktree_setup_conflict`), and a
+    replaced or expired id is 409 `proposal_gone`.
+  - _Copies and symlinks_ (`worktree_setup_copy.go`): both checkouts open as `os.Root`; the path check
+    runs again; every part on the way is `Lstat`ed in the source (no symlink, folders only) and the
+    file is regular and at most 8 MiB (`maxEnvCompare`, so job finish still sees it as the main
+    checkout's, job_finish_env.go); in the worktree no part on the way may be a symlink or a file,
+    folders are made 0700 through the root, the file is created with `O_EXCL` and the source's mode,
+    and a source that changes size while read is removed again. Nothing is overwritten (`exists` is no
+    warning: the Herdr plugin may have copied first); a refused item counts as a warning of the run and
+    the commands still run. The log names each item and what happened, never a content. A symlink's
+    target is `<main>/<item>` resolved and inside the main checkout (`underDir`); on Windows a folder
+    gets a junction (`setJunction`, which opens the folder by path, so every folder above it must
+    resolve to the worktree's own first; checked with `isJunction`), a file symlink Windows refuses
+    is reported, never copied instead.
+  - _Commands_ (`worktree_setup_run.go`, `worktree_setup_proc_*.go`): `/bin/sh -c` or Windows
+    PowerShell by its absolute path in the system dir (`GetSystemDirectory`, never PATH or the
+    worktree) with `-NoProfile -NonInteractive -Command`; the folder is the worktree, stdin
+    `os.DevNull`; the environment is `terminalEnv()` without any `TERMOTE_*` or `GIT_*` (any case)
+    and with `WORKTREE_BRANCH`, `WORKTREE_PATH`, `WORKTREE_NAME`, `WORKTREE_SLUG`, `REPO_PATH`,
+    `REPO_NAME`, `WORKTREE_PORT` (10000 + FNV-1a of the branch mod 10000); termote puts nothing into a
+    command's text. One after another, the first failure ends the block; one timeout for the block,
+    past which, or on a stop, the command's process group gets SIGTERM, then SIGKILL after 5 s
+    (Windows: a kill-on-close Job Object, terminated); what a command leaves running is ended the same
+    way when it exits. No variable turns any of this off.
+  - _Runs_ (`worktree_setup_registry.go`): one run at a time per worktree (409 `setup_running`), kept
+    as `<runId>.json` beside its log so a restart shows it (`interrupted` when it was running);
+    `serve` stops every run as it ends (`stopAll`). Only the copies and symlinks run in
+    `worktreeSlot` (the create's, or the rerun's own take); the commands run after it is released.
+  - _Output_: only in `<stateDir>/worktree-setup/logs/<runId>.log` (0600, `O_EXCL`, the first and last
+    512 KiB of at most 1 MiB kept, 50 runs or 7 days kept), headed by the branch, the worktree, the
+    server's `PATH` and the Herdr plugin note; never the server log, an audit line, the job ledger or
+    an error answer. The log route opens it through an `os.Root` on the logs folder and answers
+    `text/plain; charset=utf-8`, `nosniff`, `no-store`. The job ledger keeps a run's state only
+    (`jobTree.setup`, `job.teardown`, `setupRunRef`), which every role reads.
+  - _Rerun_: `canGrant` only; the group's list must hold a linked worktree with that path (404
+    `not_found`) and branch (409 `changed`); 409 `setup_running` while a run goes on, 409
+    `worktree_setup_none` without copies or setup commands. Copies only add what is missing. No route
+    reruns a teardown, and none runs a setup over the CLI or the socket.
+  - _Teardown_: in the remove route (after the check before the slot) and in job finish (after its
+    first checks, before the pane's lock and the slot, `finishTeardown`): a setup still running in the
+    worktree stops first (10 s), another remove's teardown going on there is waited for rather than
+    cut short, then the teardown runs there and is waited for, at most its timeout
+    (the read deadline grows by it; `agents job finish` waits longer). Its failure or timeout never
+    keeps the worktree; its state is the remove's `teardown` and the job's `teardown`. Holding the
+    slot, both stop again a setup a rerun started since (`stopSetup`), so none runs on in a removed
+    folder. A remove refused
+    after it (`dirty`) runs it again next time.
+  - _Herdr plugin_ (`worktree_setup_herdr.go`, Herdr only): `herdr plugin list --json --plugin
+    lamngockhuong.worktree-setup` through `herdrResolveBin`, argv only, the server's socket
+    (`herdrServerEnv`), `muxTimeout`, 64 KiB, remembered 60 s; an answer it cannot read counts as off,
+    logged once. `.herdr-worktree.toml` at the main checkout is only `Lstat`ed through a root, never
+    read. termote warns (form, log head) and never changes the plugin.
+  - _Accepted_: the commands run the branch's code with the user's rights (no sandbox); an agent of the
+    same OS user can edit `worktree-setup.json` directly (the routes and the CLI add no way to); a
+    secret file copied in is readable by every agent working in that worktree.
 - **tmux sessions**: every session on the tmux server is a group, the user's own ones made
   outside Termote included, so anyone signed in sees, switches to and types into them (as Herdr
   exposes every workspace; accepted). `TMUX_SESSION` (default `main`; no `:`, `.`, leading `=`

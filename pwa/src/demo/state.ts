@@ -1,5 +1,6 @@
 import type {
   ActivityEvent,
+  Ask,
   MuxGroup,
   MuxPane,
   MuxTab,
@@ -12,6 +13,7 @@ import type {
 import { ACME_TRANSCRIPT, WEB_TRANSCRIPT } from './fixtures/agent'
 import { HEAD_FILES } from './fixtures/changes'
 import { FILES } from './fixtures/files'
+import { type DemoJob, demoJobs } from './fixtures/jobs'
 import { ACME_ROOT, DEMO_HOME, demoGroups } from './fixtures/workspace'
 
 // Everything the demo's server holds, in memory: a reload starts again from
@@ -63,6 +65,11 @@ export interface DemoState {
   screens: Map<string, string>
   templates: PromptTemplate[]
   userTasks: UserTask[]
+  // The plan's jobs (routes-jobs.ts)
+  jobs: DemoJob[]
+  // The orchestrators' questions (routes-jobs.ts); none in the demo, where
+  // no orchestrator runs to ask one
+  asks: Ask[]
   runs: Map<string, DemoRun>
   recentGroups: RecentGroup[]
   activity: ActivityEvent[]
@@ -112,6 +119,8 @@ export function createState(now: () => number = Date.now): DemoState {
         updated: new Date(t).toISOString(),
       },
     ],
+    jobs: demoJobs(t),
+    asks: [],
     runs: new Map(),
     recentGroups: [],
     activity: [],

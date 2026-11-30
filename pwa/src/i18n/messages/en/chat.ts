@@ -10,6 +10,10 @@ export default {
   // The turn is over but what it started still runs; {what} is the agent's
   // own words ("2 shells")
   'chat.activity.background': 'Turn done · {what} still running',
+  // A message waiting in the agent's queue, under the conversation until
+  // the agent takes it
+  'chat.queued.label': 'Queued',
+  'chat.queued.title': '{agent} reads it when it is ready',
 
   // A block folded to a few lines, opened on request (tool cards, a dialog's body)
   'chat.showAll': 'Show all',
@@ -31,6 +35,7 @@ export default {
   'chat.view.showEarlier': 'Show earlier messages',
   'chat.view.empty': 'No messages yet.',
   'chat.view.newMessages': 'New messages',
+  'chat.view.scrollToBottom': 'Scroll to bottom',
   // A pane with only its shell (components/start-agent-panel.tsx)
   'chat.start.title': 'Start an agent in this pane',
   'chat.start.starting': 'Starting {agent}…',
@@ -45,12 +50,15 @@ export default {
   'chat.message.imageChipNumbered': '[image #{n}]',
   'chat.message.imageOpen': 'Show the image',
   'chat.image.title': 'Image',
+  'chat.image.numbered': 'Image #{n}',
+  'chat.image.ofCount': 'Image {index} of {count}',
   'chat.image.openTab': 'Open in new tab',
   'chat.image.download': 'Download',
   'chat.image.failed':
     'The image could not be loaded: it may be gone from the transcript, or the agent session changed.',
   'chat.message.copyCode': 'Copy code',
   'chat.message.copyAnswer': 'Copy answer',
+  'chat.message.copyMessage': 'Copy message',
   'chat.message.shortened': '(shortened)',
   'chat.message.thinking': 'Thinking',
   'chat.message.compacted': 'Conversation compacted',
@@ -70,6 +78,7 @@ export default {
   'chat.tool.artifactCreated': 'Created',
   'chat.tool.artifactUpdated': 'Updated',
   'chat.tool.artifactVersion': 'Version {version}',
+  'chat.tool.skillInvoked': 'Skill invoked',
   'chat.diff.none': 'No changes',
   'chat.diff.added_one': 'Added {count} line',
   'chat.diff.added_other': 'Added {count} lines',
@@ -92,6 +101,12 @@ export default {
   'chat.run.earlier_other': '{count} earlier steps · {summary}',
   'chat.run.earlierSteps': 'Earlier steps · {summary}',
   'chat.run.failed': '{count} failed',
+  'chat.run.working': 'Working…',
+  'chat.run.workedFor': 'Worked for {duration}',
+  'chat.run.needsYou': 'Needs you',
+  'chat.run.worked': 'Worked',
+  'chat.step.ran': 'Ran {command}',
+  'chat.step.failed': 'failed',
 
   // A Claude session's subagents (components/subagent-tree.tsx)
   'chat.subagent.running': 'running',
@@ -113,6 +128,15 @@ export default {
   'chat.subagent.list': 'Subagents',
   'chat.subagent.more': 'and {count} more',
   'chat.subagent.truncated': 'Older or deeper subagents not shown',
+  'chat.subagent.open': 'Open the conversation of {type}: {description}',
+  'chat.subagent.openNoDesc': 'Open the conversation of {type}',
+  'chat.subagent.close': "Close the subagent's conversation",
+  'chat.subagent.conversation': 'Subagent conversation',
+  'chat.subagent.empty': 'Nothing written yet.',
+  'chat.subagent.gone':
+    "This subagent's conversation is no longer there. What was read stays.",
+  'chat.subagent.unsupported':
+    "This server cannot show a subagent's conversation yet. Update termote on it.",
 
   // The list shown while a command or a skill is typed
   // (components/slash-command-list.tsx)
@@ -285,6 +309,11 @@ export default {
     'The conversation changed; it has been reloaded. Send again if you still want to.',
   'chat.composer.tooLong': 'Too long: the limit is {size} KB.',
   'chat.composer.shellConfirm': 'Run this as a shell command in {agent}?',
+  'chat.composer.hasDraft':
+    'Not sent: the input box in the terminal already holds “{draft}”. Send or clear it there.',
+  'chat.composer.sendDraft': 'Send it',
+  'chat.composer.draftSent':
+    'Sent what the terminal held. Your message is still here; send it when you want.',
   'chat.composer.replaceDraft': 'Clear it and send',
   'chat.composer.queued': 'Queued: {agent} reads it when it is ready.',
   'chat.composer.asks': '{agent} asks: {title}',
@@ -292,6 +321,7 @@ export default {
   'chat.composer.dialogClosed': 'The dialog closed before the answer was sent.',
   'chat.composer.attach': 'Attach image',
   'chat.composer.templates': 'Templates',
+  'chat.composer.quote': 'Quote selected text',
   'chat.composer.messageTo': 'Message to {agent}',
   'chat.composer.placeholder': 'Message',
   'chat.composer.send': 'Send',
@@ -310,6 +340,8 @@ export default {
   'chat.composer.size':
     '{used} KB of {max} KB: shorten the message to send it.',
   'chat.composer.hint': 'Ctrl+Enter to send',
+  'chat.composer.useSuggestion': 'Use the suggestion',
+  'chat.composer.hintSuggestion': 'Tab to use the suggestion',
   'chat.composer.hintEnter': 'Enter to send, Shift+Enter for a new line',
   'chat.attach.list': 'Attached images',
   'chat.attach.item': 'Attachment {n}, {state}',
@@ -374,6 +406,8 @@ export default {
   'chat.queue.skipped_other': '{count} skipped dialogs are still waiting.',
   'chat.queue.showAgain': 'Show again',
   'chat.queue.title': 'Needs you: {agent}, {where}',
+  // How long the agent on top has waited, as its card says it: "2 min ago"
+  'chat.queue.waited': '· {ago}',
   'chat.queue.more': '{count} more waiting',
   'chat.queue.last': 'last one',
   'chat.queue.answered': 'Answered.',

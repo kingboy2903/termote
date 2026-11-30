@@ -106,6 +106,19 @@ describe('MarkdownPreview: table tools', () => {
     expect(cell.closest('tr')).not.toHaveAttribute('data-open')
   })
 
+  it('puts the bar of the full screen view in the title bar when that is folded into the page', () => {
+    show()
+    fireEvent.click(tool('Open table full screen'))
+    const bar = screen
+      .getByRole('button', { name: 'Close' })
+      .closest('[data-titlebar]')
+    expect(bar).toHaveClass(
+      'wco:min-h-(--titlebar-height)',
+      'wco:pl-[max(0.75rem,var(--titlebar-left))]',
+      'wco:pr-(--titlebar-right)',
+    )
+  })
+
   it('expands a table, and keeps it expanded for the next time', () => {
     const { unmount } = show()
     const table = screen.getByRole('table')
@@ -366,6 +379,16 @@ describe('MarkdownPreview: table tools', () => {
       </ThemeProvider>,
     )
     expect(screen.getByRole('table')).toHaveClass('md-expanded')
+  })
+
+  it('gives its full screen focus to the dialog, not its first button', async () => {
+    show()
+    fireEvent.click(tool('Open table full screen'))
+    const dialog = screen.getByRole('dialog')
+    expect(document.activeElement).toBe(dialog)
+    const pop = popped()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await pop
   })
 
   it('fades its full screen out once closed, giving focus back at once', async () => {

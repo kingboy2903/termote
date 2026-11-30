@@ -7,39 +7,116 @@ export default {
   // not answer in time) is told by the worktree dialog, which owns it.
   'errors.unknown': 'The server could not finish this. Try again',
   'errors.agent_blocked': 'The agent waits for an answer to a dialog',
+  'errors.agent_no_turn':
+    'No working line on its screen: the agent may only wait for background work, or this Claude Code version draws it differently. Look at the pane',
   'errors.agent_not_working':
     'The agent is not working, so there is nothing to stop',
   'errors.agent_unavailable': "The agent's service did not answer. Try again",
   'errors.ambiguous': 'More than one worktree uses this branch',
+  'errors.answer_always_refused':
+    'Only you choose an answer that always allows something, in the dialog itself',
   'errors.answer_not_confirmed':
     'The answer was sent, but the dialog is still open',
+  'errors.ask_browser_only':
+    'Another Termote answers or dismisses a question only from a browser, never from its command line',
+  'errors.ask_busy': 'An answer to this question is being sent. Try again',
+  'errors.ask_closed': 'This question was answered or dismissed already',
+  'errors.ask_conflict': 'The question was changed elsewhere meanwhile',
+  'errors.ask_invalid': 'The question cannot take this answer',
+  'errors.ask_no_agent':
+    'The orchestrator that asked no longer runs. Answer it in its terminal',
+  'errors.ask_not_found': 'This question no longer exists',
   'errors.base_not_found': 'The base names no commit',
   'errors.base_required': 'Name a base branch: this is the main worktree',
   'errors.branch_exists':
     'The branch exists, so it is checked out without a base',
+  'errors.branch_clash':
+    'Another branch is named like a folder of this one, or this one of it (test and test/x cannot both exist). Pick another name',
   'errors.busy': 'Another change is still running. Try again',
   'errors.changed': 'It changed since it was read. Look again',
+  'errors.ci_busy': 'Too many GitHub reads right now. Try again in a minute',
+  'errors.ci_failed': 'gh on the server could not read the pull requests',
+  'errors.ci_gh_auth':
+    'gh is not signed in on the server: run gh auth login there',
+  'errors.ci_gh_missing': 'gh, the GitHub CLI, is not installed on the server',
+  'errors.ci_no_repo':
+    "The job's branch is not on a GitHub repository gh is signed in to",
+  'errors.ci_nothing_failed': "No check of the job's pull requests failed",
+  'errors.ci_unavailable': 'This server does not follow pull requests',
   'errors.cli_only': 'Only the termote CLI on that machine can do this',
   'errors.conflict': 'It was changed somewhere else',
   'errors.create_failed': 'Git could not create the worktree',
   'errors.creator_gone': 'This code is no longer valid',
   'errors.cross_device': 'The new place is on another file system',
   'errors.default_session': 'The default session cannot be renamed',
+  'errors.delegation_out_of_scope':
+    'No grant covers this dialog. Answer it yourself',
   'errors.delivered_not_submitted':
     'The text is in the input box but was not submitted',
   'errors.devices_not_revoked':
     'Signed out, but the devices it paired are still paired',
   'errors.dirty': 'The worktree has uncommitted or untracked changes',
+  'errors.draft_changed':
+    'The input box in the terminal changed since; nothing was sent',
+  'errors.draft_cli_refused': "The CLI never sends the user's draft",
+  'errors.draft_not_submitted':
+    'Enter was sent but the draft did not leave the input box. Check the terminal',
   'errors.duplicate_name': 'Two items have the same name',
   'errors.empty_match': 'The pattern matches empty text',
   'errors.encrypted': 'The file is protected by a password',
   'errors.exists': 'Something with this name already exists',
   'errors.file_changed': 'The file changed since it was read',
   'errors.filtered': 'The file goes through a git filter. Use a terminal',
+  'errors.finish_agent_background':
+    'The agent still runs work in the background. Wait for it',
+  'errors.finish_agent_changed': "The job's pane runs another agent now",
+  'errors.finish_agent_working': 'The agent is working. Wait until it stops',
+  'errors.finish_env_changed':
+    'The tabs or .env files to confirm changed. Read them again',
+  'errors.finish_env_none':
+    'No cleanup waits for this any more. Ask the orchestrator to run it again',
+  'errors.finish_env_pwa_only':
+    'Only you confirm this, in the app signed in with the password or a paired device',
+  'errors.finish_failed': 'Could not clean up the job',
+  'errors.finish_git_timeout':
+    'git took too long to read the worktree. Wait half a minute and try again',
+  'errors.finish_job_active':
+    'Only a job in review, or finished, can be cleaned up',
+  'errors.finish_needs_close': "The job's tab is in the worktree. Close it too",
+  'errors.finish_needs_remove':
+    "This is the last tab of the worktree's workspace. Remove the worktree too",
+  'errors.finish_no_worktree': 'The job has no worktree',
+  'errors.finish_not_mine':
+    'Only the agent that started this job can clean it up here',
+  'errors.finish_open_ask':
+    'A question about this job still waits for an answer',
+  'errors.finish_self':
+    "The job's tab or worktree holds the agent cleaning it up",
+  'errors.finish_self_unknown':
+    'termote cannot tell which pane this runs in. Clean up in the app',
+  'errors.finish_tab_busy':
+    'A tab to close runs a program, or may have a command typed at its prompt',
+  'errors.finish_tabs_changed':
+    "The worktree's workspace has other tabs than the ones you agreed to close",
+  'errors.finish_tabs_open':
+    "The worktree's workspace has other tabs. Confirm closing them",
+  'errors.finish_unread': "The agent's last answer has not been read yet",
+  'errors.finish_worktree_env':
+    'The worktree holds .env files git ignores, which removing it would delete',
+  'errors.finish_worktree_not_made':
+    'The worktree was there before the job. Remove it from the worktree list',
+  'errors.finish_worktree_shared':
+    'Another workspace or tab works in the worktree',
   'errors.folder_reaches':
     'The folder holds or sits beside entries Windows may follow to another computer. Open it from Windows',
   'errors.full_needs_password':
     'Only a password sign-in or the CLI can do this',
+  'errors.grant_invalid': 'This command prefix cannot be granted',
+  'errors.grant_not_found': 'This grant no longer exists',
+  'errors.grant_outside_worktree':
+    "The job's agent works outside the job's worktree, so no grant to edit files can be given",
+  'errors.grant_pwa_only':
+    'Only a browser signed in with the password, or a fully paired device, gives grants',
   'errors.hardlink': 'The file has several hard links',
   'errors.has_worktrees': 'This workspace has linked worktrees',
   'errors.head_moved': 'HEAD moved since it was read',
@@ -82,6 +159,21 @@ export default {
   'errors.invalid_template': 'The template is not valid',
   'errors.invalid_text': 'The text is empty or holds a control character',
   'errors.invalid_validity': 'The time limit is not valid',
+  'errors.invalid_worktree_setup':
+    'Some items of the worktree setup cannot be saved',
+  'errors.job_after_missing': 'A job it waits on no longer exists',
+  'errors.job_conflict': 'The job was changed elsewhere meanwhile',
+  'errors.job_cycle': 'These jobs would wait on each other',
+  'errors.job_invalid': 'The job cannot take this change',
+  'errors.job_no_agent': 'No agent runs in that pane',
+  'errors.job_not_found': 'This job no longer exists',
+  'errors.job_unfinished':
+    'Only a done, failed or abandoned job can be removed',
+  'errors.job_workspace_bound':
+    'This job has an agent or a worktree: its workspace stays',
+  'errors.job_workspace_unknown': 'No such workspace is open',
+  'errors.jobs_full': 'The plan is full. Remove finished jobs first',
+  'errors.jobs_unavailable': 'The plan is not available on this server',
   'errors.last_pane': "A tab's last pane is closed by closing the tab",
   'errors.layout_busy': 'herdr-app changed the layout meanwhile. Try again',
   'errors.lfs_pointer': 'The file is a Git LFS pointer',
@@ -137,6 +229,7 @@ export default {
   'errors.prompt_expired': 'This dialog was already answered or has expired',
   'errors.prompt_unsupported_shell':
     'This shell cannot take a prompt at start (bash, zsh, sh, fish; not on Windows)',
+  'errors.proposal_gone': 'The proposal was replaced or expired',
   'errors.psmux_port_taken':
     "Another user's program holds a psmux session's port. See the server log",
   'errors.psmux_ports_unverified':
@@ -152,8 +245,12 @@ export default {
   'errors.session_changed': 'The pane runs another session now',
   'errors.session_live': 'This session is running in another tab',
   'errors.session_not_found': 'This session is no longer in this folder',
+  'errors.setup_running': 'The setup is still running in this worktree',
   'errors.shell_busy': "The tab's shell is busy",
+  'errors.shell_refused':
+    'A message sent from the command line never starts with "!": the agent would run it as a shell command',
   'errors.signed_out': 'This sign-in has ended. Sign in again',
+  'errors.socket_only': 'Only termote agents on this machine can do this',
   'errors.stale_hunk': 'The change no longer matches the file',
   'errors.start_failed': 'Could not start the agent',
   'errors.start_pending': 'Herdr still holds the last start in this pane',
@@ -162,6 +259,8 @@ export default {
   'errors.step_not_confirmed': 'The tab did not change',
   'errors.storage_full': 'The storage on the host is full',
   'errors.symlink': 'That path, or a folder on it, is a symbolic link',
+  'errors.tab_confirm_required':
+    'Herdr asks to confirm closing this tab. Close it in Herdr',
   'errors.tab_gone': 'The tab was closed',
   'errors.target_changed': 'The agent is no longer in this pane',
   'errors.task_not_found': 'This task no longer exists',
@@ -175,9 +274,12 @@ export default {
   'errors.timeout': 'It took too long. Try again',
   'errors.too_large': 'The file is too large',
   'errors.too_many': 'The limit is reached. Delete one first',
+  'errors.too_many_asks':
+    'Too many questions wait for an answer. Answer or close one first',
   'errors.too_many_codes':
     'Too many pairing codes are waiting. Use one or wait 5 minutes',
   'errors.too_many_devices': 'Too many paired devices. Revoke one first',
+  'errors.too_many_jobs': 'The plan holds too many jobs. Remove one first',
   'errors.too_many_pixels': 'The image has more than 40 megapixels',
   'errors.trash_unavailable': 'The trash is not available on this server',
   'errors.unavailable': 'herdr-core is not running. Try again in a moment',
@@ -204,8 +306,32 @@ export default {
   'errors.windows_name':
     'Windows reads this path differently (a \\, comma or similar character)',
   'errors.worktree_failed': 'Could not change the worktree',
+  'errors.worktree_not_pushed':
+    'The worktree has commits that are neither pushed nor merged',
+  'errors.worktree_setup_conflict':
+    'The worktree setup was changed elsewhere. Look again',
+  'errors.worktree_setup_none': 'This repository has no worktree setup to run',
+  'errors.worktree_setup_pwa_only':
+    'Change the worktree setup in a browser signed in with the password, or on a full paired device',
+  'errors.worktree_setup_unavailable':
+    'This server does not keep worktree setups',
   'errors.zellij_socket_dir':
     'The Zellij socket directory is not private to this user',
   'errors.zellij_version_mismatch':
     'Zellij was upgraded while sessions were running. Restart them or Termote',
+  'errors.plan_limits_off': 'Reading the sign-ins for plan limits is off',
+  'errors.plan_limits_throttled':
+    'Plan limits were refreshed less than a minute ago',
+  'errors.plan_limits_statusline_native_only':
+    'Only a native server can take the status line',
+  'errors.plan_limits_statusline_settings_unreadable':
+    "Claude Code's settings.json could not be read; fix it and try again",
+  'errors.plan_limits_statusline_managed':
+    "An administrator's policy sets the status line",
+  'errors.plan_limits_statusline_busy':
+    'settings.json kept changing while termote wrote it; try again',
+  'errors.plan_limits_statusline_unstable_install':
+    'Only termote installed with the installer or Homebrew can be the status line',
+  'errors.plan_limits_too_large': 'The request is too large',
+  'errors.plan_limits_failed': 'Plan limits could not be changed',
 } as const

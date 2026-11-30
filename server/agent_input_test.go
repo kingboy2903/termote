@@ -22,6 +22,23 @@ func boxScreen(draft string) string {
 	return "● Earlier answer.\n\n" + rule + "\n❯ " + draft + "\n" + rule + "\n  sonnet · main\n  ⏸ manual mode on\n"
 }
 
+// shellScreen is Claude Code's screen once its turn ended while a shell it
+// started still runs in the background.
+func shellScreen() string {
+	rule := strings.Repeat("─", 40)
+	return "● Started the tests in the background.\n\n✻ Cogitated for 5m 36s · done 12:26 AM · 1 shell still running\n\n" +
+		rule + "\n❯ \n" + rule + "\n  sonnet · main\n"
+}
+
+// footerShellScreen is the same once the line that ends the turn is off the
+// screen (Claude Code 2.1.330, its transcript scrolled up): only the mode row
+// under the input box still names the shell.
+func footerShellScreen() string {
+	rule := strings.Repeat("─", 40)
+	return "● Started the tests in the background.\n\n" +
+		rule + "\n❯ \n" + rule + "\n  sonnet · main\n  ⏵⏵ auto mode on · 1 shell\n"
+}
+
 func fixtureScreen(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/claude/screens/" + name + ".txt")
@@ -250,6 +267,10 @@ func TestWritesRefusedWhilePaneBusy(t *testing.T) {
 	code, body = postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": "p", "choice": 1})
 	if code != http.StatusConflict || body["code"] != "input_busy" || len(f.keys) != 0 {
 		t.Errorf("answer = %d %v, keys %v", code, body, f.keys)
+	}
+	code, body = postJSON(t, mux, "/api/mux/panes/0/agent/submit-draft", map[string]string{"cursor": cursorFor(testSessionID), "draft": "x"})
+	if code != http.StatusConflict || body["code"] != "input_busy" || len(f.keys) != 0 {
+		t.Errorf("submit-draft = %d %v, keys %v", code, body, f.keys)
 	}
 }
 
@@ -501,7 +522,7 @@ func TestMessageBadRequests(t *testing.T) {
 
 func TestAgentWriteRoutesNeedAWriter(t *testing.T) {
 	mux := agentMux(&fakeLocator{s: labSession, found: true})
-	for _, path := range []string{"message", "answer"} {
+	for _, path := range []string{"message", "answer", "submit-draft"} {
 		if code, _ := postJSON(t, mux, "/api/mux/panes/0/agent/"+path, map[string]string{}); code != http.StatusNotFound {
 			t.Errorf("%s = %d", path, code)
 		}
@@ -1699,5 +1720,113 @@ func TestClearDraftRefusals(t *testing.T) {
 				t.Errorf("keys = %v", f.keys)
 			}
 		})
+	}
+}
+
+// A permission dialog that opens after the screen was read and before the
+// paste gets nothing: the screen is read again right before each paste, so
+// text such as "2" never lands in the dialog as its answer.
+func TestMessageRechecksDialogBeforePaste(t *testing.T) {
+	shortConfirm(t)
+	dialog := fixtureScreen(t, "2.1.286-permission-bash")
+	t.Run("text", func(t *testing.T) {
+		f := newFakeWriter()
+		f.screens = []string{boxScreen("")}
+		f.screen = dialog
+		code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "2", "cursor": cursorFor(testSessionID)})
+		if code != http.StatusConflict || body["code"] != "input_not_ready" {
+			t.Errorf("POST = %d %v", code, body)
+		}
+		if len(f.pasted) != 0 || len(f.keys) != 0 {
+			t.Errorf("pasted %q keys %v", f.pasted, f.keys)
+		}
+	})
+	t.Run("text after an image", func(t *testing.T) {
+		shortImageWait(t)
+		f := newFakeWriter()
+		imageAgent(f, 0)
+		mux, ids, paths := imageMux(t, f, 1)
+		hook := f.onPaste
+		f.onPaste = func(f *fakeWriter, text string) {
+			hook(f, text)
+			// The image shows, then a dialog opens.
+			f.screens = []string{f.screen}
+			f.screen = dialog
+		}
+		code, body := postMessage(t, mux, "2", ids)
+		if code != http.StatusConflict || body["code"] != "partial_paste" {
+			t.Errorf("POST = %d %v", code, body)
+		}
+		if len(f.pasted) != 1 || f.pasted[0] != paths[0] || len(f.keys) != 0 {
+			t.Errorf("pasted %q keys %v", f.pasted, f.keys)
+		}
+	})
+}
+
+// postFromSocket is postJSON as the CLI sends it, over the local socket.
+func postFromSocket(t *testing.T, h http.Handler, path string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req := onLocalSocket(httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(b))))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+// A message from the CLI that the agent would run as a shell command ("!"
+// first, after any blank) is refused before anything is typed; text with a
+// "!" elsewhere, or after an image (then it is text, never a command), is
+// sent. The PWA's user may still send one.
+func TestMessageFromCLIRefusesShellEscape(t *testing.T) {
+	shortConfirm(t)
+	cur := cursorFor(testSessionID)
+	for _, text := range []string{"!touch /tmp/x", "  \n!id", "\t!ls"} {
+		f := newFakeWriter()
+		code, body := postFromSocket(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": text, "cursor": cur})
+		if code != http.StatusForbidden || body["code"] != "shell_refused" {
+			t.Errorf("%q from the CLI = %d %v, want 403 shell_refused", text, code, body)
+		}
+		if len(f.pasted) != 0 || len(f.keys) != 0 {
+			t.Errorf("%q from the CLI typed %v %v", text, f.pasted, f.keys)
+		}
+	}
+	f := newFakeWriter()
+	if code, body := postFromSocket(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "fix it!", "cursor": cur}); code != http.StatusNoContent {
+		t.Errorf("text with a later ! from the CLI = %d %v", code, body)
+	}
+	f = newFakeWriter()
+	if code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "!ls", "cursor": cur}); code != http.StatusNoContent || len(f.pasted) != 1 {
+		t.Errorf("! from the PWA = %d %v, pasted %v", code, body, f.pasted)
+	}
+	if !shellEscape([]string{" !x"}) || shellEscape([]string{"", "!x"}) || shellEscape([]string{"x !y"}) || shellEscape(nil) {
+		t.Error("shellEscape: wrong part or position")
+	}
+}
+
+// An input_has_draft refusal shows the draft the box holds, so the user can
+// tell what is in the terminal without switching to it.
+func TestMessageDraftRefusalShowsDraft(t *testing.T) {
+	f := newFakeWriter()
+	f.screen = boxScreen("half typed")
+	code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "hello", "cursor": cursorFor(testSessionID)})
+	if code != http.StatusConflict || body["code"] != "input_has_draft" || body["draft"] != "half typed" || len(f.pasted) != 0 {
+		t.Errorf("POST = %d %v pasted %q", code, body, f.pasted)
+	}
+}
+
+func TestDraftPreview(t *testing.T) {
+	long := strings.Repeat("ạ", draftPreviewMax+5)
+	for _, tt := range []struct{ in, want string }{
+		{"  half typed  ", "half typed"},
+		{strings.Repeat("ạ", draftPreviewMax), strings.Repeat("ạ", draftPreviewMax)},
+		{long, strings.Repeat("ạ", draftPreviewMax) + "…"},
+		{strings.Repeat("a", draftPreviewMax-1) + " b", strings.Repeat("a", draftPreviewMax-1) + "…"},
+	} {
+		if got := draftPreview(tt.in); got != tt.want {
+			t.Errorf("draftPreview(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }

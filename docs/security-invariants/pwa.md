@@ -20,8 +20,12 @@ Part of the [security invariants](README.md): notifications, settings proposals 
   HMAC of pane and kind under a random key and `Urgency` is `high` for both kinds, so the push
   service learns neither. The service worker reads the names from the snapshot (3 s) and strips
   the characters `visibleUnsafe` marks (64 characters max); the pane's name (`Pane.Name`), when
-  it has one, goes before the agent's; `Pane.Title` is never used; every push shows a
-  notification (Safari revokes silent ones). State: `<stateDir>/push` (0700; `vapid.json` and
+  it has one, goes before the agent's; `Pane.Title` is never used; a workspace hidden on this
+  browser (`/__hidden` in the `termote-prefs` cache, written by `hooks/use-hidden-workspaces.ts`,
+  keyed on the push's `machineId` and the group's name trimmed, as `hiddenKey` builds it) loses
+  its name, and every one does when that entry is there but cannot be read (none is hidden
+  without it); the page's own notifications do the same, shown for a while or not; every push
+  shows a notification (Safari revokes silent ones). State: `<stateDir>/push` (0700; `vapid.json` and
   `subscriptions.json` 0600, owner-only ACL on Windows, `%LOCALAPPDATA%` so it does not roam, no
   DPAPI), already on the Files deny list; at most 20 subscriptions, the least recently subscribed
   evicted; each bound to `gen` = HMAC(bindKey, user + password), so `start --fresh` or a new
@@ -67,7 +71,9 @@ Part of the [security invariants](README.md): notifications, settings proposals 
   `caps.settingsProposals`; PWA `pwa/src/utils/settings-registry.ts`,
   `hooks/use-settings-proposal.ts`, `settings-proposal-bar.tsx`, `settings-diff-dialog.tsx`,
   `settings-transfer-section.tsx`): an agent proposes PWA settings and each browser decides for
-  itself; the server never learns a device's settings and never applies anything.
+  itself; the server never learns a device's settings and never applies anything. A proposal of a
+  repository's worktree setup is another mechanism (`termote worktree-setup propose`): the server
+  applies it, only for a browser that may give a grant; see Worktree setup in mux.md.
   `POST /api/mux/settings/proposal` checks `isLocalSocket` first: TCP and the machine bridge get 403
   `cli_only` with or without sign-in, `--no-auth` included. `writeGuard` lets it by (the CLI sends
   JSON from `termote.local-socket`) and `requireWriteRole` adds nothing: only processes of the

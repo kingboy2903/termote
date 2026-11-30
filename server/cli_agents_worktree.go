@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -73,7 +75,9 @@ func (c *cli) worktreeTarget(port int, s Snapshot, g Group, kind, branch, base, 
 	}
 	b := plainText(branch)
 	var groupID string
-	fresh := true // the workspace is opened by this command
+	var setup *createdSetup // the setup run the create started
+	fresh := true           // the workspace is opened by this command
+	madeIt := false         // the worktree is made by this command
 	switch wt, found := list.find(branch); {
 	case found && !wt.Linked:
 		return startTarget{}, fmt.Errorf("branch %s is the main worktree's; pick a new branch name", b)
@@ -83,30 +87,123 @@ func (c *cli) worktreeTarget(port int, s Snapshot, g Group, kind, branch, base, 
 		// A run before this one made it: go on there.
 		var already bool
 		groupID, already, err = c.openWorktree(port, g.ID, branch)
+		if err != nil {
+			return startTarget{}, worktreeStays(err, b, wt.Path)
+		}
 		fresh = !already
 	case slices.Contains(list.Branches, branch):
 		return startTarget{}, fmt.Errorf("branch %s already exists; pick a new name or open it from the PWA", b)
+	case clashingBranch(list.Branches, branch) != "":
+		return startTarget{}, fmt.Errorf("branch %s exists, so git cannot make %s (a branch name cannot also be a folder of branch names); pick another name",
+			plainText(clashingBranch(list.Branches, branch)), b)
 	default:
-		groupID, err = c.createWorktree(port, g.ID, branch, base, label)
+		var made bool
+		groupID, made, err = c.createWorktree(port, g.ID, branch, base, label, &setup)
+		if err != nil && made {
+			return startTarget{}, worktreeStays(err, b, "")
+		}
+		if err != nil {
+			return startTarget{}, err
+		}
+		madeIt = true
 	}
-	if err != nil {
-		return startTarget{}, err
-	}
+	// From here the worktree exists: every failure names what stays.
 	if list, err = c.worktreeList(port, g.ID); err != nil {
-		return startTarget{}, err
+		return startTarget{}, worktreeStays(err, b, "")
 	}
 	wt, found := list.find(branch)
 	if !found {
-		return startTarget{}, fmt.Errorf("the worktree of branch %s is not in the list after it was made; see the PWA's worktrees", b)
+		return startTarget{}, worktreeStays(errors.New("the worktree is not in the list after it was made"), b, "")
 	}
-	t := startTarget{dir: wt.Path, used: !fresh, keep: fmt.Sprintf("workspace %s, branch %s, in %s stays", plainText(groupID), b, plainText(wt.Path))}
+	t := startTarget{dir: wt.Path, used: !fresh, worktree: true, made: madeIt, keep: fmt.Sprintf("workspace %s, branch %s, in %s stays", plainText(groupID), b, plainText(wt.Path))}
 	p, err := c.worktreePane(port, groupID, wt.Path)
 	if err != nil {
 		return startTarget{}, t.note(err)
 	}
 	t.paneID = p.pane.ID
 	t.where = fmt.Sprintf("workspace %s, branch %s", plainText(p.group.Name), b)
+	// The agent starts once the setup ended: the one the create started, or,
+	// run again, one still running there. The dependencies hint is left out
+	// when the repository's setup has commands.
+	fromCreate := setup != nil
+	if setup == nil && wt.Setup != nil && wt.Setup.State == setupRunning {
+		setup = &createdSetup{RunID: wt.Setup.RunID, State: setupRunning, HasCommands: true}
+	}
+	if setup != nil && setup.HasCommands {
+		c.waitWorktreeSetup(port, *setup)
+	}
+	if fromCreate {
+		t.setupCommands = setup.HasCommands
+	} else {
+		t.setupCommands = c.worktreeSetupHasCommands(port, g.ID)
+	}
+	// Run again while the agent a run before started there still runs:
+	// the task goes to that agent, not to a second one.
+	if !fresh && p.pane.Agent != nil {
+		t.running = &p
+	}
 	return t, nil
+}
+
+// clashingBranch is a branch of list git keeps branch from being made
+// beside: one whose name is a folder of branch's (test for test/x), or one
+// inside branch as a folder (test/x for test); "" when none is listed (the
+// server checks again).
+func clashingBranch(list []string, branch string) string {
+	for _, b := range list {
+		if strings.HasPrefix(branch, b+"/") || strings.HasPrefix(b, branch+"/") {
+			return b
+		}
+	}
+	return ""
+}
+
+// agentStillRuns says that the worktree's first pane p already runs this
+// task's agent, and how to give it the task.
+func agentStillRuns(p snapPane) error {
+	id := plainText(p.pane.ID)
+	return fmt.Errorf("the agent of this task still runs in pane %s (%s, %s); nothing was started: give it the task there: termote agents send %s -",
+		id, plainText(p.ref()), plainText(p.pane.Agent.Name), id)
+}
+
+// worktreeLockfiles are the lockfiles whose dependencies a new worktree
+// does not have yet (no node_modules), with the command that installs them.
+var worktreeLockfiles = []struct{ file, install string }{
+	{"pnpm-lock.yaml", "pnpm install"},
+	{"package-lock.json", "npm install"},
+	{"yarn.lock", "yarn install"},
+	{"bun.lock", "bun install"},
+	{"bun.lockb", "bun install"},
+}
+
+// worktreeDepsHint is the line that reminds the caller to install the
+// dependencies of the worktree at dir: its git hooks (lefthook, husky) and
+// scripts are skipped until then. Empty when dir has no lockfile, or has
+// node_modules already.
+func worktreeDepsHint(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "node_modules")); err == nil {
+		return ""
+	}
+	for _, l := range worktreeLockfiles {
+		if st, err := os.Lstat(filepath.Join(dir, l.file)); err == nil && st.Mode().IsRegular() {
+			return fmt.Sprintf("The worktree has no node_modules yet, so its git hooks and scripts are skipped: install its dependencies there first (%s in %s)",
+				l.install, plainText(dir))
+		}
+	}
+	return ""
+}
+
+// worktreeStays is err of a start that failed once branch's worktree exists,
+// with what stays named: its directory when known, else where to find it.
+// branch is already printable.
+func worktreeStays(err error, branch, dir string) error {
+	if dir != "" {
+		return fmt.Errorf("%w (branch %s, in %s stays)", err, branch, plainText(dir))
+	}
+	return fmt.Errorf("%w (branch %s and its worktree stay; see the PWA's worktrees)", err, branch)
 }
 
 // openWorktree opens branch's existing worktree, or names the workspace
@@ -138,7 +235,9 @@ func worktreeGroupID(r agentsReply) (string, bool, error) {
 // createWorktree makes branch's worktree and its workspace. Another change
 // running (busy) is waited for; a create that did not answer in time is
 // followed in the list, never made again.
-func (c *cli) createWorktree(port int, sourceID, branch, base, label string) (string, error) {
+// made: the worktree exists, even when err is set.
+// setup, when not nil, gets the setup run the create started.
+func (c *cli) createWorktree(port int, sourceID, branch, base, label string, setup **createdSetup) (id string, made bool, err error) {
 	body := map[string]string{"groupId": sourceID, "branch": branch, "base": base, "label": label}
 	until := time.Now().Add(agentsWorktreeBusyMost)
 	pause := agentsWorktreeEvery
@@ -148,15 +247,23 @@ func (c *cli) createWorktree(port int, sourceID, branch, base, label string) (st
 		case errors.Is(err, errAgentsMaybeSent):
 			return c.settleWorktree(port, sourceID, branch)
 		case err != nil:
-			return "", err
+			return "", false, err
 		case r.status == http.StatusOK:
 			id, _, err := worktreeGroupID(r)
-			return id, err
+			if setup != nil {
+				var ans struct {
+					Setup *createdSetup `json:"setup"`
+				}
+				if json.Unmarshal(r.body, &ans) == nil && ans.Setup != nil && ans.Setup.RunID != "" {
+					*setup = ans.Setup
+				}
+			}
+			return id, true, err
 		}
 		switch r.failure().Code {
 		case "busy":
 			if time.Now().Add(pause).After(until) {
-				return "", agentsRefusal(r)
+				return "", false, agentsRefusal(r)
 			}
 			time.Sleep(pause)
 			pause = min(2*pause, 10*time.Second)
@@ -164,27 +271,28 @@ func (c *cli) createWorktree(port int, sourceID, branch, base, label string) (st
 		case "unknown":
 			return c.settleWorktree(port, sourceID, branch)
 		}
-		return "", agentsRefusal(r)
+		return "", false, agentsRefusal(r)
 	}
 }
 
 // settleWorktree reads the list until branch's worktree shows, for a create
 // whose end the server could not wait for.
-func (c *cli) settleWorktree(port int, sourceID, branch string) (string, error) {
+// made: the worktree showed, even when err is set.
+func (c *cli) settleWorktree(port int, sourceID, branch string) (string, bool, error) {
 	until := time.Now().Add(agentsWorktreeSettle)
 	for {
 		if list, err := c.worktreeList(port, sourceID); err == nil {
 			if wt, ok := list.find(branch); ok && wt.Linked {
 				// Opened by the create this command sent.
 				if wt.GroupID != "" {
-					return wt.GroupID, nil
+					return wt.GroupID, true, nil
 				}
 				id, _, err := c.openWorktree(port, sourceID, branch)
-				return id, err
+				return id, true, err
 			}
 		}
 		if time.Now().After(until) {
-			return "", fmt.Errorf("the worktree of branch %s did not show up; nothing was started (check the PWA's worktrees before trying again)", plainText(branch))
+			return "", false, fmt.Errorf("the worktree of branch %s did not show up; nothing was started (check the PWA's worktrees before trying again)", plainText(branch))
 		}
 		time.Sleep(agentsWorktreeEvery)
 	}

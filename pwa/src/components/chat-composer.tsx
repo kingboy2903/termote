@@ -1,4 +1,11 @@
-import { FileText, ImagePlus, SendHorizontal, Square } from 'lucide-react'
+import {
+  ArrowRightToLine,
+  FileText,
+  ImagePlus,
+  SendHorizontal,
+  Square,
+  TextQuote,
+} from 'lucide-react'
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -11,11 +18,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import type { ViewProps } from '../app-views'
-import { agentLabel } from '../chat-agents'
+import { agentLabel, queueShownAgent } from '../chat-agents'
 import { useAgentCommands } from '../hooks/use-agent-commands'
-import { useAgentPrompt } from '../hooks/use-agent-prompt'
+import { useAgentActivity, useAgentPrompt } from '../hooks/use-agent-prompt'
 import { useAgentStop } from '../hooks/use-agent-stop'
 import { useAgentTranscript } from '../hooks/use-agent-transcript'
 import { useChatAttachments } from '../hooks/use-chat-attachments'
@@ -23,6 +31,8 @@ import {
   AgentRequestError,
   type PromptTemplate,
   sendAgentMessage,
+  submitAgentDraft,
+  type TranscriptEntry,
 } from '../hooks/use-mux-api'
 import { usePromptTemplates } from '../hooks/use-prompt-templates'
 import { useSettings } from '../hooks/use-settings'
@@ -43,11 +53,19 @@ import {
   messageWithImages,
   removeImageToken,
 } from '../utils/chat-image-tokens'
+import { quoteBlock } from '../utils/chat-quote'
+import {
+  chatSelection,
+  hasChatSelection,
+  onChatSelection,
+  setChatSelection,
+} from '../utils/chat-selection'
 import { matchTemplates } from '../utils/prompt-templates'
 import { isSendKey } from '../utils/send-key'
 import { serverErrorText } from '../utils/server-error'
 import {
   applyPick,
+  atMessageStart,
   BUILTIN_COMMANDS,
   COMMAND_ALIASES,
   CUSTOM_TRIGGER,
@@ -57,6 +75,7 @@ import {
   filterSlashCommands,
   mergeSlashCommands,
   SKILL_TRIGGER,
+  SLASH_WORDS,
   type SlashCommand,
   withTriggers,
 } from '../utils/slash-commands'
@@ -89,6 +108,24 @@ interface Notice {
   terminal?: boolean
   // Offer to clear the terminal's draft and send this message instead
   replace?: boolean
+  // The terminal's draft, as the server read it: offer to send it as it is
+  draft?: string
+  // A queued message: the id of the user's last message when it was sent
+  // ('' for none). A newer one is the agent taking it, and the notice goes.
+  queuedAfter?: string
+}
+
+// The id of the last message the user said ('' for none): a queued message
+// becomes one once the agent takes it from its queue. A user row of tool
+// results only is the agent's (chatSide).
+function lastUserId(entries: TranscriptEntry[]) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]
+    if (e.role === 'user' && e.parts.some((p) => p.kind !== 'tool')) {
+      return e.id
+    }
+  }
+  return ''
 }
 
 // What to tell the user when the server refuses a message: by its code, or
@@ -106,9 +143,14 @@ function noticeFor(err: unknown, t: Translate<MessageKey>): Notice {
     case 'input_has_draft':
       return {
         variant: 'warning',
-        text: notSent,
+        // The draft itself, when the server read it, so the user knows what
+        // the box holds without opening the terminal
+        text: err.draft
+          ? t('chat.composer.hasDraft', { draft: err.draft })
+          : notSent,
         terminal: true,
         replace: true,
+        draft: err.draft,
       }
     case 'partial_paste':
       return {
@@ -185,12 +227,31 @@ export function ChatComposer({
   // when it began, changes
   const since = session.panes?.find((p) => p.id === paneId)?.agentSince
   const halt = useAgentStop(paneId, t.status, since)
+  // Only background work left (the turn is done): Esc would stop nothing
+  const { activity } = useAgentActivity(session.paneId, status)
+  const background = status === 'working' && !!activity?.background
   // Blocked with no dialog the server can read. Only once a dialog read came
   // back: before it, or as an answer settles, this would flash.
   const waiting = status === 'blocked' && p.loaded && !p.prompt
   const [text, setText] = useState(() => loadDraft(paneId))
   const [sending, setSending] = useState(false)
+  // The agent's proposed next message: nothing to take while sending or for
+  // a view-only device
+  const suggestion = readOnly || sending ? '' : p.suggestion
+  // Text selected in the conversation, kept for the Quote button
+  const quotable = useSyncExternalStore(onChatSelection, () =>
+    hasChatSelection(paneId),
+  )
   const [notice, setNotice] = useState<Notice | null>(null)
+  const userId = lastUserId(t.entries)
+  const userIdRef = useRef(userId)
+  userIdRef.current = userId
+  // "Queued" holds only until the agent has taken the message
+  useEffect(() => {
+    setNotice((n) =>
+      n?.queuedAfter !== undefined && n.queuedAfter !== userId ? null : n,
+    )
+  }, [userId])
   // A message waiting for the user to confirm it (/exit)
   const [confirming, setConfirming] = useState<string | null>(null)
   const limitId = useId()
@@ -210,8 +271,9 @@ export function ChatComposer({
   latest.current = { paneId, images }
 
   // Command suggestions: open while the message is only "/name" or, for an
-  // agent whose skills follow "$" or "@", while the caret ends such a word;
-  // until Escape. The highlighted row resets as the list changes.
+  // agent whose skills follow "$" or "@" (or that runs a "/" skill anywhere),
+  // while the caret ends such a word; until Escape, and again as that word
+  // changes. The highlighted row resets as the list changes.
   const agentName = session.agentName ?? ''
   // The server's list is read for the agent's own triggers
   const trigger = CUSTOM_TRIGGER[agentName] ?? '/'
@@ -220,10 +282,13 @@ export function ChatComposer({
   // The caret, null while text is selected: followed for every agent, so it
   // is current when the pane's agent changes to one using "$"
   const [caret, setCaret] = useState<number | null>(() => text.length)
-  const q = commandQuery(text, caret, word)
+  const q = commandQuery(text, caret, word, !!SLASH_WORDS[agentName])
+  // Built-ins and templates only where the agent runs them
+  const atStart = q !== null && atMessageStart(q)
   const query = q?.query ?? null
-  // The word being typed: another one opens the list again after Escape
-  const typing = q ? `${q.trigger}${q.start}` : null
+  // The word being typed, as typed: another one, or more of it, opens the
+  // list again after Escape
+  const typing = q ? `${q.trigger}${q.start}\n${q.query}` : null
   const [dismissed, setDismissed] = useState(false)
   const listOpen = q !== null && !dismissed
   const custom = useAgentCommands(
@@ -231,9 +296,15 @@ export function ChatComposer({
     listOpen && (q?.trigger === trigger || q?.trigger === word),
   )
   const builtins = BUILTIN_COMMANDS[agentName] ?? NO_COMMANDS
+  // A "/" word further on runs a custom command or skill only: no built-in
+  const midSlash = q?.trigger === '/' && !atStart
   const commands = useMemo(
-    () => mergeSlashCommands(builtins, withTriggers(agentName, custom)),
-    [builtins, custom, agentName],
+    () =>
+      mergeSlashCommands(
+        midSlash ? NO_COMMANDS : builtins,
+        withTriggers(agentName, custom),
+      ),
+    [midSlash, builtins, custom, agentName],
   )
   const listTrigger = q?.trigger ?? '/'
   // Prompt templates, after the commands in the "/" list (never highlighted
@@ -252,7 +323,7 @@ export function ChatComposer({
     picked.current = null
     requestTemplateFill({ paneId, templateId: id, agent: session.agentName })
   }, [pickerOpen])
-  const slashTemplates = listOpen && listTrigger === '/' && templatesOn
+  const slashTemplates = listOpen && atStart && templatesOn
   const { refresh: refreshPrompts } = prompts
   useEffect(() => {
     if (slashTemplates) void refreshPrompts()
@@ -277,9 +348,9 @@ export function ChatComposer({
   )
   // Every row of the list: the commands, then the templates
   const listRows = matches.length + templateMatches.length
-  // "@" also names files and agents in OpenCode: no list (and Escape left
-  // alone) for a word no skill matches
-  const listShown = listOpen && (listTrigger !== '@' || listRows > 0)
+  // "@" also names files and agents in OpenCode, and a "/" word further on
+  // a path: no list (and Escape left alone) for a word nothing matches
+  const listShown = listOpen && (listTrigger === '$' || atStart || listRows > 0)
   // The highlighted row (-1: none): the one the arrows or the pointer chose
   // in this very list, else the first command. With no command nothing is,
   // so Enter does what it did; a new query or list starts again.
@@ -373,6 +444,8 @@ export function ChatComposer({
     }
     setSending(true)
     setNotice(null)
+    // Before the send: the agent can take the message before it answers
+    const queuedAfter = userIdRef.current
     try {
       const { queued } = await sendAgentMessage(
         paneId,
@@ -382,10 +455,17 @@ export function ChatComposer({
         imageAt,
         replaceDraft,
       )
-      if (queued) {
+      // Taken already while the send came back: nothing left to say. An
+      // agent whose queue the Chat view shows needs no word of it here.
+      if (
+        queued &&
+        !queueShownAgent(session.agentName) &&
+        userIdRef.current === queuedAfter
+      ) {
         setNotice({
           variant: 'info',
           text: translate('chat.composer.queued', { agent }),
+          queuedAfter,
         })
       }
       setText('')
@@ -404,6 +484,28 @@ export function ChatComposer({
       }
       if (err instanceof AgentRequestError && err.images?.length) {
         images.markGone(err.images)
+      }
+    } finally {
+      setSending(false)
+    }
+  }
+
+  // "Send it": the terminal's draft goes as it is; this message stays in
+  // the box, to send once the user wants (the agent queues it meanwhile).
+  // Its button shows only with a cursor, and is disabled while sending.
+  const terminalDraft = notice?.draft
+  const draftCursor = t.cursor
+  const sendTerminalDraft = async (draft: string, cursor: string) => {
+    setSending(true)
+    setNotice(null)
+    try {
+      await submitAgentDraft(paneId, cursor, draft)
+      setNotice({ variant: 'info', text: translate('chat.composer.draftSent') })
+      t.refresh()
+    } catch (err) {
+      setNotice(noticeFor(err, translate))
+      if (err instanceof AgentRequestError && err.code === 'session_changed') {
+        t.refresh()
       }
     } finally {
       setSending(false)
@@ -481,6 +583,57 @@ export function ChatComposer({
   const agentRef = useRef(session.agentName)
   agentRef.current = session.agentName
 
+  // Puts text in the draft where the caret was (in place of what is
+  // selected in the box), or in place of at's text when it is still there,
+  // or at the end before the box was ever focused; the caret after it.
+  // block: a paragraph of its own after the caret, nothing in the box
+  // replaced (an "[Image #n]" there would lose its image), a blank line
+  // after it for the answer and the caret there.
+  const insertText = (
+    text: string,
+    at?: { start: number; end: number; was: string },
+    block = false,
+  ) => {
+    const draft = textRef.current
+    const box = boxRef.current
+    let [start, end] =
+      at && draft.slice(at.start, at.end) === at.was
+        ? [at.start, at.end]
+        : box && focusedOnce.current
+          ? [box.selectionStart, box.selectionEnd]
+          : [draft.length, draft.length]
+    let before = draft.slice(0, start)
+    let after = draft.slice(end)
+    let add = text
+    if (block) {
+      start = end
+      before = draft.slice(0, end)
+      // A blank line before it, and one between the answer and the text after
+      if (before && !before.endsWith('\n\n')) {
+        add = (before.endsWith('\n') ? '\n' : '\n\n') + add
+      }
+      add += '\n\n'
+      const rest = after.replace(/^\n+/, '')
+      after = rest ? `\n\n${rest}` : ''
+    }
+    const next = { text: before + add + after, caret: start + add.length }
+    caretAfterPick.current = next
+    textRef.current = next.text
+    update(next.text)
+    setCaret(next.caret)
+  }
+
+  // The text selected in the conversation, quoted as a paragraph of its own
+  // with a line under it for the answer; nothing sent.
+  // (The store keeps no selection of only whitespace: never an empty quote.)
+  const quote = () => {
+    const block = quoteBlock(chatSelection(paneId))
+    document.getSelection()?.removeAllRanges()
+    setChatSelection(paneId, null)
+    insertText(block, undefined, true)
+    boxRef.current?.focus()
+  }
+
   // A command picked in the command palette goes in front of the draft, the
   // caret after it, nothing sent; the palette's Show Chat only focuses. A
   // filled template goes where the caret was (or in place of the "/name" it
@@ -491,22 +644,7 @@ export function ChatComposer({
       const c = takeDraftInsert(paneId, agentRef.current)
       if (c === undefined) return
       if (isTextInsert(c)) {
-        const draft = textRef.current
-        const box = boxRef.current
-        const [start, end] =
-          c.at && draft.slice(c.at.start, c.at.end) === c.at.was
-            ? [c.at.start, c.at.end]
-            : box && focusedOnce.current
-              ? [box.selectionStart, box.selectionEnd]
-              : [draft.length, draft.length]
-        const next = {
-          text: draft.slice(0, start) + c.text + draft.slice(end),
-          caret: start + c.text.length,
-        }
-        caretAfterPick.current = next
-        textRef.current = next.text
-        update(next.text)
-        setCaret(next.caret)
+        insertText(c.text, c.at)
       } else if (c) {
         const at = { trigger: c.trigger ?? '/', query: '', start: 0, end: 0 }
         const next = applyPick(textRef.current, at, c)
@@ -525,11 +663,11 @@ export function ChatComposer({
   // of the word being typed; a command that opens an interactive screen or
   // ends the agent is sent right away (after asking).
   const pick = (c: SlashCommand) => {
-    if (c.terminal || c.confirm) {
+    // Only called from the open list, which has a query
+    if ((c.terminal || c.confirm) && q?.end === text.length && atStart) {
       submit(`/${c.name}`)
       return
     }
-    // Only called from the open list, which has a query
     const next = applyPick(text, q as NonNullable<typeof q>, c)
     caretAfterPick.current = next
     update(next.text)
@@ -554,6 +692,15 @@ export function ChatComposer({
     })
   }
 
+  // The suggestion is offered while the box is empty
+  const suggestionShown = !!suggestion && text === ''
+  const takeSuggestion = () => {
+    textRef.current = suggestion
+    update(suggestion)
+    setCaret(suggestion.length)
+    boxRef.current?.focus()
+  }
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (listOpen && listRows > 0 && !e.ctrlKey && !e.metaKey) {
       const n = listRows
@@ -574,6 +721,19 @@ export function ChatComposer({
           else pickTemplate(templateMatches[at - matches.length])
           return
       }
+    }
+    // Tab in an empty box takes the agent's suggestion, as in the terminal
+    if (
+      e.key === 'Tab' &&
+      suggestionShown &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      e.preventDefault()
+      takeSuggestion()
+      return
     }
     if (listShown && e.key === 'Escape') {
       e.preventDefault()
@@ -649,6 +809,7 @@ export function ChatComposer({
       {uploadsOn && (
         <IconButton
           aria-label={translate('chat.composer.attach')}
+          title={translate('chat.composer.attach')}
           disabled={sending || images.full}
           onClick={attach}
         >
@@ -658,11 +819,38 @@ export function ChatComposer({
       {templatesOn && (
         <IconButton
           aria-label={translate('chat.composer.templates')}
+          title={translate('chat.composer.templates')}
           aria-haspopup="dialog"
           disabled={sending}
           onClick={() => setPickerOpen(true)}
         >
           <FileText size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {/* The Tab key's twin, for a phone keyboard that has none */}
+      {suggestionShown && (
+        <IconButton
+          aria-label={translate('chat.composer.useSuggestion')}
+          title={translate('chat.composer.useSuggestion')}
+          // The keyboard stays open: the box keeps its focus
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={takeSuggestion}
+        >
+          <ArrowRightToLine size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {quotable && (
+        <IconButton
+          aria-label={translate('chat.composer.quote')}
+          title={translate('chat.composer.quote')}
+          disabled={sending}
+          // The box keeps its caret: the quote goes where it is
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={quote}
+        >
+          <TextQuote size={18} aria-hidden="true" />
         </IconButton>
       )}
     </>
@@ -691,7 +879,7 @@ export function ChatComposer({
       }}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
-      placeholder={translate('chat.composer.placeholder')}
+      placeholder={suggestion || translate('chat.composer.placeholder')}
       className="block w-full min-w-0 resize-none border-0 bg-transparent px-3 pt-2.5 pb-1 text-[15px] text-fg placeholder:text-fg-subtle focus:outline-hidden"
     />
   )
@@ -699,7 +887,9 @@ export function ChatComposer({
   // asked, as Esc in the terminal asks none. A conversation that changed is
   // reloaded, never stopped again by itself.
   const stopShown =
-    !readOnly && !!t.cursor && (status === 'working' || halt.stopping)
+    !readOnly &&
+    !!t.cursor &&
+    ((status === 'working' && !background) || halt.stopping)
   const stop = async () => {
     setNotice(null)
     // Shown only with a cursor, and disabled while stopping
@@ -710,12 +900,17 @@ export function ChatComposer({
       t.refresh()
     }
   }
+  // Filled red beside Send, so it reads as the button to press while the
+  // agent works; Send keeps its place and still queues a message.
+  const stopLabel = translate(
+    halt.stopping ? 'chat.composer.stopping' : 'chat.composer.stop',
+    { agent },
+  )
   const stopButton = stopShown && (
     <IconButton
-      aria-label={translate(
-        halt.stopping ? 'chat.composer.stopping' : 'chat.composer.stop',
-        { agent },
-      )}
+      variant="dangerSolid"
+      aria-label={stopLabel}
+      title={stopLabel}
       aria-busy={halt.stopping}
       disabled={halt.stopping}
       onClick={() => void stop()}
@@ -726,6 +921,7 @@ export function ChatComposer({
   const sendButton = (
     <IconButton
       aria-label={translate('chat.composer.send')}
+      title={translate('chat.composer.send')}
       variant="primary"
       disabled={!canSend}
       onClick={() => send()}
@@ -741,6 +937,18 @@ export function ChatComposer({
           variant={notice.variant}
           action={
             <>
+              {/* Enter, as C-c, goes only to an idle agent */}
+              {terminalDraft && draftCursor && status !== 'working' && (
+                <Button
+                  size="sm"
+                  disabled={sending}
+                  onClick={() =>
+                    void sendTerminalDraft(terminalDraft, draftCursor)
+                  }
+                >
+                  {translate('chat.composer.sendDraft')}
+                </Button>
+              )}
               {/* C-c would interrupt a working agent: the server refuses */}
               {notice.replace && status !== 'working' && (
                 <Button
@@ -837,7 +1045,11 @@ export function ChatComposer({
                 className="whitespace-nowrap text-[12px] text-fg-subtle"
               >
                 {translate(
-                  enterSends ? 'chat.composer.hintEnter' : 'chat.composer.hint',
+                  suggestionShown
+                    ? 'chat.composer.hintSuggestion'
+                    : enterSends
+                      ? 'chat.composer.hintEnter'
+                      : 'chat.composer.hint',
                 )}
               </span>
             )}

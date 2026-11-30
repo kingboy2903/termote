@@ -49,6 +49,7 @@ Covers tmux, psmux, Herdr, Zellij and herdr-core, panes, groups and worktrees. C
 - Groups
 - Reordering
 - Worktrees
+- Worktree setup
 - tmux sessions
 - tmux panes
 - Recent groups
@@ -59,16 +60,18 @@ Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.g
 
 - Agent chat
 - Agent interrupt
+- Agent draft submit
 - Codex chat
 - OpenCode service client
 - OpenCode chat
 
 ## [Agents](agents.md)
 
-Covers agent status, overview, subagents, starting and resuming agents, usage, prompt templates, tasks and review comments. Code: `server/agent_*.go` outside Chat, `server/template*.go`, `server/task*.go`, `server/tasks*.go`.
+Covers agent status, overview, subagents, starting and resuming agents, usage, prompt templates, tasks and review comments. Code: `server/agent_*.go` outside Chat, `server/cli_agents*.go`, `server/template*.go`, `server/task*.go`, `server/tasks*.go`.
 
 - Agent activity
 - Agent overview
+- Plan limits
 - Agent subagents
 - Starting an agent
 - Agent session history and resume
@@ -78,6 +81,11 @@ Covers agent status, overview, subagents, starting and resuming agents, usage, p
 - Tasks
 - Review comments
 - Agents CLI
+- Job ledger
+- Orchestrator asks
+- Dialog delegation
+- Job pull requests
+- Finishing a job
 
 ## [Files: reading and previews](files-read.md)
 
@@ -99,6 +107,7 @@ Covers Files/Changes, Places, previews, the editor, state kept on the device, do
 - Opening a file in Windows
 - Reading a document to preview
 - Office and PDF previews
+- Excalidraw drawings
 
 ## [Files: changes](files-write.md)
 

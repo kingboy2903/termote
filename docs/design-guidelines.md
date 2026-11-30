@@ -24,6 +24,32 @@ a new style or theme is a new token block, not a component change.
 - The terminal background (`bg-term`), `<body>`, the `theme-color` meta tag and the manifest
   follow the tokens (`syncThemeColor` in `ui-style.ts`).
 
+### Accent color
+
+The accent color (Settings → Appearance → Accent color, setting `uiAccent`) is a second axis,
+independent of the style the way the theme is. "Follow style" (`auto`, the default) sets nothing
+and keeps each style's own accent; each of the seven colors has one light and one dark pair shared
+by every style.
+
+- `data-accent` on `<html>` selects a `:root[data-accent="<id>"]` block (and its `.dark` one) that
+  overrides only `--tm-accent`, `--tm-accent-fg`, `--tm-accent-text` and `--tm-accent-soft`. These blocks come after
+  every style block: at equal specificity only that order makes them win.
+- The tint is `rgb(<accent> / var(--tm-accent-soft-alpha))`; each style sets
+  `--tm-accent-soft-alpha` so the tint keeps that style's weight.
+- Text of a selected item on the tint uses `text-accent-text` (`--tm-accent-text`), never
+  `text-accent`: the accent itself misses 4.5:1 on the tint in several styles, so this token is a
+  darker accent in light and a lighter one in dark where needed. Every style and every color sets
+  it.
+- `UI_ACCENTS` in `pwa/src/ui-style.ts` holds the values; the inline script in `pwa/index.html`
+  applies the attribute before paint, like the style.
+- With a color chosen, the terminal cursor and selection take it (`terminalTheme` in
+  `terminal-view.tsx`); with `auto` the terminal is unchanged.
+- Settings draws each style's own accent (`UI_STYLES[].accent`) for "Follow style" and the style
+  previews, never `bg-accent`, which is the chosen color.
+- A new color must pass `theme-tokens.test.ts` and `terminal-view.test.tsx` on every style and
+  mode: 4.5:1 for buttons, accent text, selected terminal text and `--tm-accent-text` on the tint.
+  The same test fails a component class that pairs `bg-accent-soft` with `text-accent`.
+
 ### Token groups
 
 | Group    | Tokens                                                               |
@@ -31,7 +57,7 @@ a new style or theme is a new token block, not a component change.
 | Surfaces | `bg`, `surface`, `surface-raised`, `overlay`, `term-bg`              |
 | Text     | `fg`, `fg-muted`, `fg-subtle`                                        |
 | Lines    | `border`, `border-strong`                                            |
-| Accent   | `accent`, `accent-fg`, `accent-soft`                                 |
+| Accent   | `accent`, `accent-fg`, `accent-text`, `accent-soft`                  |
 | Status   | `success`, `warning`, `danger`, `info`                               |
 | Shape    | `radius-control`, `radius-panel`, `radius-sheet` (differ per style)  |
 | Type     | `font-ui`, `font-label` (Terminal labels are monospace)              |
@@ -127,7 +153,8 @@ There is no bottom navigation: the terminal takes that height.
   side panel toggles and the Pane menu (top), fullscreen and the palette (foot) to a 40px bar
   (`ToolbarRail`, `<nav>` "Toolbar") down the right edge; the header keeps the tabs, the chips, font
   size, the connection and More. The bar sits beside the views' isolated row, not in it: a maximized
-  side panel leaves it in reach, the overview covers the views only, and the Pane menu opens to its
+  side panel leaves it in reach (its "Hide sidebar and tabs" button also sets `hidden` on the sidebar
+  and the header and drops the pane strip, kept mounted so they come back as they were), the overview covers the views only, and the Pane menu opens to its
   left (`Menu side="left"`). Its views move with Up and Down (`aria-orientation="vertical"`).
 - The input area (key toolbar, Chat composer, view-only bar) sits under the view's column only, so
   the sidebar and the side panel run the full height; a maximized side panel covers it too.
@@ -136,9 +163,12 @@ There is no bottom navigation: the terminal takes that height.
 - Where the system's scrollbars take room beside the content (Windows, Linux, macOS set to always
   show them) they become 8px with a clear track and no arrows; overlay scrollbars (macOS by
   default, phones) stay as the system draws them (`utils/classic-scrollbars.ts` measures which and
-  sets `data-classic-scrollbars` on `<html>`). The sidebar's lists show the thumb only on
-  hover or with focus inside (`.scrollbar-hover`); tab rows hide theirs (`.scrollbar-hide`) and a
-  vertical wheel scrolls them sideways.
+  sets `data-classic-scrollbars` on `<html>`). The sidebar's lists and the Overview's columns show
+  their scrollbar only while the pointer is over them or keyboard focus (`:focus-visible`) is in
+  them, not after a mouse click (`.scrollbar-hover`); with a mouse and no touchscreen the area has
+  no scrollbar until then, in a gutter kept for it, since Chrome on Windows does not repaint a
+  thumb restyled on hover. Tab rows hide theirs (`.scrollbar-hide`) and a vertical wheel scrolls
+  them sideways.
 - An open menu sits in the top layer (Popover API), so a scrolling list such as the sidebar never
   cuts it; near the bottom of the screen it opens upward, and scrolling the list under it closes it.
 - A tab is a `role="tab"` button with a sibling close button; Delete closes the focused tab.
