@@ -780,7 +780,9 @@ export function useLocalSessions(pollInterval = 5) {
   )
 
   const removeSession = useCallback(
-    async (sessionId: string) => {
+    // next: the tab to show when the one on screen closes, as the caller's
+    // tab bar orders them (null: none); without it, closeNeighbour's pick
+    async (sessionId: string, next?: Session | null) => {
       if (sessions.length <= 1) return
 
       const session = sessions.find((s) => s.id === sessionId)
@@ -789,7 +791,9 @@ export function useLocalSessions(pollInterval = 5) {
       // Closing the tab on screen shows its neighbour, once it is closed
       const neighbour =
         session.id === activeSession?.id
-          ? closeNeighbour(sessions, session)
+          ? next === undefined
+            ? closeNeighbour(sessions, session)
+            : (next ?? undefined)
           : undefined
 
       // Close mux tab, only while the id still names it: a tab whose id a

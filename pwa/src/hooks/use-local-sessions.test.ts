@@ -2939,6 +2939,23 @@ describe('closing the tab on screen shows its neighbour', () => {
     expect(result.current.activeSession.id).toBe('w1:t2')
   })
 
+  it("shows the caller's pick instead, or none", async () => {
+    const { result } = await open('w1:t2')
+    const before = result.current.sessions.find((s) => s.id === 'w1:t1')!
+    await act(async () => {
+      await result.current.removeSession('w1:t2', before)
+    })
+    expect(result.current.activeSession.id).toBe('w1:t1')
+    const again = await open('w1:t2')
+    const shown = again.result.current.activeSession
+    await act(async () => {
+      await again.result.current.removeSession('w1:t2', null)
+    })
+    // No pick: nothing is selected for it, the tab after it is not shown
+    expect(again.result.current.activeSession.id).not.toBe('w1:t3')
+    expect(shown.id).toBe('w1:t2')
+  })
+
   it('keeps the tab on screen when another one is closed', async () => {
     const { result } = await open('w1:t3')
     await close(result, 'w1:t1')
