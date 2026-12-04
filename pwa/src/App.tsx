@@ -211,7 +211,11 @@ import {
 } from './utils/settings-registry'
 import { formatChord } from './utils/shortcuts'
 import { spareAllowed } from './utils/spare-stream-token'
-import { tabAfterClose, tabGroupNewName } from './utils/tab-group'
+import {
+  splitTabGroup,
+  tabAfterClose,
+  tabGroupNewName,
+} from './utils/tab-group'
 import {
   attachImageToTerminal,
   blurTerminal,
@@ -602,31 +606,31 @@ export default function App({
   const confirmRemove = useCallback(() => {
     // Only reachable from the open dialog, which needs a pending tab
     const closing = pendingRemove!
-    const remove = () =>
-      removeSession(closing.id).catch(() =>
-        showToast(t('shell.tabChanged'), 'warning'),
-      )
     setPendingRemoveKey(null)
-    // The tab on screen gives way to its neighbour as the tab bar shows it
-    // (utils/tab-group.ts tabAfterClose), picked before the close: else the
-    // backend's pick, or the workspace's first tab, would show
+    // The tab on screen of a tab group (each one in the row layout, its
+    // tabs in none too) gives way to its neighbour as the tab bar shows it
+    // (utils/tab-group.ts tabAfterClose: the tab before it in its group,
+    // else after it), which removeSession shows once the tab is closed; any
+    // other to removeSession's own pick, the tab after it
+    const groups = settings.tabGroups && !isMobile
     const next =
-      closing.id === activeSession?.id
-        ? tabAfterClose(
+      closing.id === activeSession?.id &&
+      groups &&
+      (settings.tabGroupsLayout === 'row' ||
+        splitTabGroup(closing.name).group !== undefined)
+        ? (tabAfterClose(
             sessions.filter((s) => s.groupId === closing.groupId),
             closing.id,
             {
-              groups: settings.tabGroups && !isMobile,
+              groups,
               row: settings.tabGroupsLayout === 'row',
               sorted: settings.tabGroupsSort,
             },
-          )
+          ) ?? null)
         : undefined
-    if (!next) {
-      void remove()
-      return
-    }
-    void Promise.resolve(switchSession(next.id)).then(remove, remove)
+    removeSession(closing.id, next).catch(() =>
+      showToast(t('shell.tabChanged'), 'warning'),
+    )
   }, [
     pendingRemove,
     activeSession?.id,
@@ -635,7 +639,6 @@ export default function App({
     settings.tabGroupsLayout,
     settings.tabGroupsSort,
     isMobile,
-    switchSession,
     removeSession,
     showToast,
     t,
