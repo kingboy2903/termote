@@ -99,8 +99,8 @@ func (c *cli) agentsJobFinish(args []string) error {
 	switch {
 	case self == "":
 		return fmt.Errorf("termote cannot tell which pane this command runs in (herdr-core, psmux); finish the job in the PWA: close its tab, then remove its worktree under Worktrees")
-	case j.CreatedBy != self:
-		return fmt.Errorf("job %s was not made from this pane; only a job you started is finished here", id)
+	case !j.ownedBy(self):
+		return fmt.Errorf("job %s was not made or started from this pane; only a job you made or started is finished here", id)
 	case j.State != "review" && !jobFinished(j.State):
 		return fmt.Errorf("job %s is %s; after the user's yes: termote agents job set %s --state review", id, plainText(j.State), id)
 	case removeTree && j.Worktree == nil:
@@ -138,9 +138,13 @@ func (c *cli) agentsJobFinish(args []string) error {
 		fmt.Fprintf(c.errOut, "%s the job ledger was not updated: termote agents job set %s --state done\n", c.paint(ansiYellow, "[WARN]"), id)
 	}
 	if asJSON {
+		out.Job = out.Job.withoutLogins()
 		return writeJSON(c.out, out)
 	}
 	c.infof("Finished job %s: %s", id, finishedLine(out, j))
+	if line := issueLinkText(out.Job.job); line != "" {
+		c.infof("%s", line)
+	}
 	return nil
 }
 

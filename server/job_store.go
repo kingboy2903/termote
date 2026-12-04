@@ -104,6 +104,13 @@ type job struct {
 	Note      string `json:"note,omitempty"`
 	State     string `json:"state"`
 	CreatedBy string `json:"createdBy"`
+	// StartedBy: the activity key of the pane whose termote agents start
+	// started the job last (a job the PWA made, taken up with --job, too);
+	// the CLI on this machine writes it only, at each start, with or without
+	// the agent the server sees by then. Empty when the
+	// last start could not tell its pane, and in a file written before it
+	// was kept.
+	StartedBy string `json:"startedBy,omitempty"`
 	// Priority: high, low, or empty for normal (job_deps.go).
 	Priority string `json:"priority,omitempty"`
 	// After: the jobs this one waits on, in the order added.
@@ -113,7 +120,12 @@ type job struct {
 	Workspace string `json:"workspace,omitempty"`
 	// Repo: the main checkout of the workspace's repository, written by
 	// the server only (job_repo.go).
-	Repo     string    `json:"repo,omitempty"`
+	Repo string `json:"repo,omitempty"`
+	// Issue: the GitHub issue the job was made from, read by the server
+	// from the workspace's repository, never taken from a request
+	// (job_issue.go). A client sets or clears it only while the job has no
+	// agent and no worktree.
+	Issue    *jobIssue `json:"issue,omitempty"`
 	Agent    *jobAgent `json:"agent,omitempty"`
 	Worktree *jobTree  `json:"worktree,omitempty"`
 	// Teardown: the teardown run before termote removed the job's
@@ -394,12 +406,17 @@ func (j job) clone() job {
 		d := *j.Diff
 		j.Diff = &d
 	}
+	if j.Issue != nil {
+		i := *j.Issue
+		j.Issue = &i
+	}
 	j.CI = j.CI.clone()
 	j.After = slices.Clone(j.After)
 	j.Events = slices.Clone(j.Events)
 	j.Grants = slices.Clone(j.Grants)
 	for i := range j.Grants {
 		j.Grants[i].Uses = slices.Clone(j.Grants[i].Uses)
+		j.Grants[i].Bots = slices.Clone(j.Grants[i].Bots)
 	}
 	return j
 }
@@ -590,9 +607,16 @@ func (s *jobStore) remove(id, updated string, finishedOnly bool) (job, error) {
 	return gone, err
 }
 
+// ownedBy: the pane with the activity key key made the job or started it
+// last, so it may finish it, wait on it with --mine and ask about it.
+func (j job) ownedBy(key string) bool {
+	return key != "" && (j.CreatedBy == key || j.StartedBy == key)
+}
+
 // renameGroup follows a Zellij group renamed from from to to, as the
 // activity tracker does: every id the jobs and the asks keep that starts
-// with the group's moves with it, the orchestrator's key too (CreatedBy),
+// with the group's moves with it, the orchestrator's key too (CreatedBy,
+// StartedBy),
 // so jobs --mine and the asks still find their pane.
 func (s *jobStore) renameGroup(from, to string) {
 	err := s.changeFile(func(f *jobFile) error {
@@ -607,6 +631,7 @@ func (s *jobStore) renameGroup(from, to string) {
 		for i := range list {
 			j := &list[i]
 			j.CreatedBy = renamedGroupID(j.CreatedBy, from, to)
+			j.StartedBy = renamedGroupID(j.StartedBy, from, to)
 			j.Workspace = renamedGroupID(j.Workspace, from, to)
 			if j.Agent != nil {
 				j.Agent.Key = renamedGroupID(j.Agent.Key, from, to)

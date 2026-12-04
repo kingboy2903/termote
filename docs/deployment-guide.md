@@ -245,6 +245,7 @@ setup wizard, tips or release notes) and starts the session `main`.
 | Flag                              | Description                                                                                 | `start` | `container up` |
 | --------------------------------- | ------------------------------------------------------------------------------------------- | ------- | -------------- |
 | `--lan[=false]`                   | Listen on `0.0.0.0` instead of `127.0.0.1`                                                  | ✓       | ✓              |
+| `--web[=false]`                   | `=false`: no TCP port, only the local sockets (see Web off below)                           | ✓       | -              |
 | `--tailscale <host[:port]>`       | Publish over Tailscale HTTPS (default port 443)                                             | ✓       | ✓              |
 | `--no-tailscale`                  | Stop publishing over Tailscale                                                              | ✓       | ✓              |
 | `--cloudflare <host>`             | Hostname of a Cloudflare Tunnel you run (see Cloudflare Tunnel below; not with `--no-auth`) | ✓       | ✓ (no `--lan`) |
@@ -518,6 +519,53 @@ password, which goes only to a listener of the same user or root/SYSTEM; on Wind
 never gets it that way, and `termote status` says the pipe did not answer instead; a read sent on the socket that got no
 answer is retried that way, a write never. `termote status` prints `Via: socket (no
 password sent)` or `Via: TCP`, and `status --json` has `"via": "socket"|"tcp"` (both only when the server answered).
+
+### Web off (no TCP port)
+
+`termote start --web=false` runs the native server without its port: it listens on no TCP address at
+all and serves only its local sockets, the CLI's, the machine bridge's and the desktop app's. Browsers
+cannot reach it; the CLI (`status`, `agents`, `pair`, `devices`, `restart`, `update`) and the desktop
+app can. `termote start --web` turns the port on again; a plain `termote start` keeps the saved mode,
+and a config saved before 2.38.0 keeps the port on.
+
+- It is refused while `--lan`, `--tailscale`, `--cloudflare` or `--proxy-client-header` is set, given
+  or saved: add `--lan=false`, `--no-tailscale`, `--no-cloudflare` or `--no-proxy-client-header` in the
+  same command. A tunnel or reverse proxy you run that points at the port must be stopped by you.
+- If the CLI's or the desktop app's socket cannot be opened (a socket path longer than 103 bytes,
+  another server on the same port), the server exits instead of running unreachable; `termote logs`
+  says why.
+- With web off nothing holds the port. On a machine with several users, another user can listen on it
+  and serve a page that looks like termote's sign-in to an old bookmark or an installed PWA: while web
+  is off, that address is not termote. When you turn web on again on a shared machine, make a new
+  password with it: `termote start --web --fresh`.
+- `termote status` prints `Web: off`, and `status --json` has `"web": false` with `urls.local` as `""`.
+  `termote url` (and `--open`, `--copy`, `--qr`), the Herdr plugin's open action and sign-in links exit
+  with a "web port is off" message; `termote pair` prints the code without a link, for the desktop app.
+- `termote update` refuses a version older than 2.38.0 while web is off (it would open the port
+  again): turn the port on first.
+- Native only: `termote container up` refuses `--web`.
+
+### The desktop app
+
+The desktop app (Windows, macOS, Linux) shows termote in a window of its own and reaches the server
+through `termote desktop-link` over the desktop socket, so it works with the port on or off; with
+`--web=false` it is the only way in besides the CLI. It is a separate download from the release page
+(`termote-desktop-<version>-<os>-<arch>`: a Linux AppImage, a macOS zip of `Termote.app`, a Windows zip),
+listed in the signed `checksums.txt`; the installers and `termote update` do not install or update it.
+
+```bash
+termote start --web=false                                  # optional: no TCP port
+termote pair --role full --name Desktop --expires never    # type the code into the app
+```
+
+- It runs the `termote` on `PATH` (then where the installer or Homebrew puts it); `TERMOTE_DESKTOP_TERMOTE`
+  names another. On Windows its target picker also lists WSL distros (`wsl.exe -d <distro>`, in a login shell), each paired on its own.
+- Its "Web access" menu item runs the target's `termote start --web` or `--web=false`.
+- The builds are not code signed: macOS Gatekeeper and Windows SmartScreen warn at first launch. Linux needs
+  GTK 4 and WebKitGTK 6.0 from the system (Ubuntu 24.04+, Debian 13+, Fedora 40+).
+
+Install steps and the first-launch warnings: [Desktop app](https://termote.ohnice.app/installation/desktop/).
+Building it from a checkout: [`desktop/README.md`](../desktop/README.md).
 
 ### Signed-in browsers
 

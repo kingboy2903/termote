@@ -506,6 +506,20 @@ orchestrator.
 - [ ] `job add --priority high --after <job>`: the card shows the high mark and **Waits on 1**; `jobs
       --ready` leaves it out until that job is done; making the first job wait on the second is
       refused (`job_cycle`)
+- [ ] Hovering the waiting job's **Waits on 1** chip names the first job; the first job's card shows
+      **Unlocks 1 job** naming the waiting one
+- [ ] **Graph** above the Plan draws the two jobs as a chain, left to right, with an edge between;
+      a job with no dependency is only counted below, with a **Columns** link back. Tapping a node opens
+      its details; after a reload the Plan is still on **Graph**
+- [ ] At 390px wide the graph is an indented outline; a job waiting on two jobs shows once, then
+      _see above_; the page scrolls normally over it
+- [ ] A job of a hidden workspace in a chain shows as **Hidden**, never its title
+- [ ] In a repository with `gh` signed in, **New job**, pick its workspace, **From issue**: the open
+      issues list; picking one an outsider wrote fills the title with `Issue owner/repo#n`, one a
+      member wrote with its title; the job's details link the issue
+- [ ] `job add --issue <n> --workspace <id>`, then `agents start --workspace <id> --kind claude --job
+      <id>`: the agent's first message is the sentence about the issue (`gh issue view`, `Closes
+      owner/repo#n`); once its pull request says `Closes`, the details say it closes the issue
 - [ ] An agent of a job on a permission dialog: its job moves to **Waiting for you**
 - [ ] **Copy ID** in a job's details copies its id
 - [ ] `ask add --text 'Merge now?' --choice Yes --choice Later --job <id>` prints `Q1`: the overview
@@ -520,6 +534,9 @@ orchestrator.
       from there
 - [ ] A job whose branch has a pull request: its card shows the pull request chip; `job ci <id>
       --refresh` reads it again; a failed check sent from the details arrives in the agent's input
+- [ ] A review asking for changes on that pull request's latest commit shows in the job's details with
+      its author, sends a push, and **Send the new reviews to the agent** pastes the number and the `gh`
+      commands, never the review's text or author
 - [ ] `job finish <id> --close --remove-worktree` is refused while the worktree has uncommitted
       changes or unpushed commits; once pushed it closes the tab, removes the worktree and the job
       is done
@@ -713,17 +730,18 @@ On psmux, Chat messages work; a long one may take seconds to show (the paste is 
 
 Linux, Herdr 0.8.2 or later, `termote-dev serve --mux herdr` (or `termote start --mux herdr`).
 
-- [ ] An idle pane offers the Chat view with "Claude Code" and "Codex"; a pane running `vim`
-      does not; psmux offers neither and `POST …/agent/start` answers 501
+- [ ] An idle pane offers the Chat view with the start composer, its agent chip listing "Claude Code",
+      "Codex" and "OpenCode" (the menu opens over the chip, the agent picked has a check); a pane
+      running `vim` does not; psmux offers none and `POST …/agent/start` answers 501
 - [ ] Claude Code: `claude` runs, the state goes `starting` → `ready`, the conversation shows; a
-      first message sent from the Chat view arrives (note how long until Herdr reports the
-      session, meanwhile the view says "Claude Code is starting…")
-- [ ] Codex: the process runs as `codex --no-daemon`; the Chat view asks for the first message in
-      the terminal; after one typed there, the Chat view shows the conversation
+      first message typed in the start composer shows at once with a working row until Herdr
+      reports the session (note how long), then in the conversation
+- [ ] Codex: the process runs as `codex --no-daemon` with the first message as its prompt; the
+      Chat view shows the conversation
 - [ ] `echo hi` half-typed, then a start: only the agent runs. Same at a `PS2` prompt (`echo \`
       Enter) and inside `cat <<EOF`
-- [ ] A new directory where Claude Code asks to trust the folder: the PWA opens the Terminal with
-      "Claude Code is asking something in the terminal."
+- [ ] A new directory where Claude Code asks to trust the folder: the Chat view stays, the trust
+      card answers it, then the first message goes to Claude Code
 - [ ] `PATH` without `codex`: `exited` within a few seconds, a warning toast with Open terminal;
       starting again at once says Herdr still holds the last start (409 `start_pending`, nothing
       typed), and works once 30 seconds have passed
@@ -733,12 +751,13 @@ Linux, Herdr 0.8.2 or later, `termote-dev serve --mux herdr` (or `termote start 
       → the agent starts without them, `herdr agent list` shows the alias `termote-claude-…`
 - [ ] Kill a working Claude Code (`C-c C-c`), start a new one: no "Agent finished" notification
 - [ ] `/exit` in an agent while its Chat view is open: the view stays on Chat and offers the start
-      buttons again (it no longer falls back to the Terminal)
+      composer again (it no longer falls back to the Terminal)
 
 Windows, Herdr 0.8.2 or later, pwsh as the pane shell, `termote start --mux herdr`.
 
-- [ ] An idle pwsh pane offers the Chat view with "Claude Code" and "Codex"; the start
-      reaches `ready`, or `blocked` on the folder-trust dialog (the PWA opens the Terminal)
+- [ ] An idle pwsh pane offers the Chat view with the start composer; a first message starts Claude
+      Code without it as prompt (409 `prompt_unsupported_shell`, sent again without), then the Chat
+      sends it once Claude Code is ready; the start reaches `ready`, or `blocked` on the folder-trust dialog (answered in the Chat view)
 - [ ] `ping -t 127.0.0.1`, `nvim` and a nested `cmd` running, then a
       `curl` POST → 409 `pane_busy` and the program keeps running (no Ctrl+C reached it)
 - [ ] `Read-Host` waiting, or half-typed text, then a start: the prompt is cleared and only the
@@ -752,14 +771,19 @@ Windows, Herdr 0.8.2 or later, pwsh as the pane shell, `termote start --mux herd
 Linux/macOS with tmux and with Zellij (`termote start --mux tmux|zellij`); Windows with hc
 (`termote start --mux hc`, pwsh as the pane shell).
 
-- [ ] An idle pane offers the Chat view with "Claude Code", "Codex" (where Codex has a Chat
-      view) and "OpenCode"; a pane running `vim` does not
-- [ ] Claude Code: the pane shows `claude` typed at its prompt, the state goes `starting` →
-      `ready`, the conversation shows; a first message from the Chat view arrives
-- [ ] Codex: `codex '--no-daemon'` is typed; the Chat view asks for the first message in the
-      terminal. OpenCode: `opencode '--session' 'ses_…'` is typed and its Chat view shows
+- [ ] An idle pane offers the Chat view with the start composer, its agent chip listing
+      "Claude Code", "Codex" (where Codex has a Chat view) and "OpenCode"; a pane running `vim`
+      does not
+- [ ] Claude Code: a first message typed in the composer shows at once with a working row; the
+      pane shows `claude` typed at its prompt reading the message from its prompt file (never the
+      text itself), the state goes `starting` → `ready`, and the conversation shows the message
+- [ ] Codex: `codex '--no-daemon'` is typed with the message as prompt and its conversation shows.
+      OpenCode: `opencode '--session' 'ses_…'` is typed and its Chat view shows. On hc with pwsh
+      the prompt is refused: Codex and OpenCode start without it and the Chat view shows the
+      message with Copy to send in the terminal
 - [ ] `echo hi` half-typed, then a start: only the agent runs (also at a `PS2` prompt)
-- [ ] A folder where Claude Code asks to trust it: `blocked`, the PWA opens the Terminal
+- [ ] A folder where Claude Code asks to trust it: `blocked`, the Chat view shows the trust card;
+      declining it puts the first message back in the composer's draft
 - [ ] `PATH` without `claude`: `exited` about 4 s after the start, a warning toast; a new start
       goes ahead at once (no `start_pending` outside Herdr)
 - [ ] `curl` POST to a pane running `vim` → 409 `pane_busy`, nothing typed, `vim` keeps running

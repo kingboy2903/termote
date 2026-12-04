@@ -23,6 +23,7 @@ termote/
 │   │   ├── contexts/           # Theme provider
 │   │   ├── types/              # Group/Tab/Pane/AgentStatus types
 │   │   ├── demo/               # The interactive demo (--mode demo only): /api/mux and the stream answered in the browser
+│   │   ├── desktop-init.ts     # The desktop app's build (--mode desktop, build:desktop → dist-desktop): runs first
 │   │   └── utils/              # Pure helpers: terminal bridge, highlighting, Markdown, uploads, deep links
 │   ├── scripts/                # check-i18n.mjs: interface text outside t() (none allowed)
 │   └── e2e/                    # Playwright specs; every spec imports `test` from fixtures.ts (CSP check);
@@ -49,9 +50,16 @@ termote/
 │   ├── install_layout.go, release_tags.go, tailscale.go # Install layout, release tags, tailscale serve
 │   ├── testdata/               # Recorded agent screens and transcript fixtures
 │   └── webui/                  # Embeds the built PWA into the binary
+├── desktop/                    # Desktop app (Wails v3, its own Go module): the PWA's desktop build in a webview,
+│   │                           #   reaching the server through `termote desktop-link` (desktop/README.md)
+│   ├── main.go                 # Wails wiring: window, menu, dialogs, notifications
+│   ├── internal/core/          # Proxy, transport, Streams relay, pairing, targets, web toggle, notifications
+│   ├── build/                  # App icon, macOS Info.plist and icons.icns, Linux .desktop entry
+│   └── winres/                 # Windows manifest and version info (built into rsrc_windows_*.syso)
 ├── herdr-plugin/               # Herdr plugin manifest (every command runs `termote ...`)
 ├── scripts/                    # Release installers (install.sh/.ps1), checkout-only dev shims (termote.sh/.ps1),
-│                               #   termote-plugins.sh (the plugin marketplace at each stable release)
+│                               #   termote-plugins.sh (the plugin marketplace at each stable release),
+│                               #   package-desktop.sh (the desktop app's release packages)
 ├── tests/                      # Shell/PowerShell tests (dev shim, installers, entrypoints, Herdr plugin)
 │   └── fixtures/               # Stand-in Claude Code and Codex for the Chat view E2E (Linux)
 ├── website/                    # Documentation site (Astro Starlight, EN + VI)
@@ -92,7 +100,7 @@ described in [`system-architecture.md`](system-architecture.md), conventions in
 | Agent history (PWA)                          | `components/status-timeline.tsx`, `subagent-tree.tsx`, `activity-log.tsx`, `hooks/use-activity-log.ts`                                                                                                                      |
 | Files a session changed                      | `server/agent_touched*.go`; PWA `components/touched-files-list.tsx`, `hooks/use-touched-files.ts`                                                                                                                           |
 | Session history and resume                   | `server/agent_history*.go`, `agent_resume.go`; PWA `components/agent-history-sheet.tsx`, `recent-sessions.tsx`, `hooks/use-agent-history.ts`, `use-resume-session.ts`                                                       |
-| Starting an agent in a Herdr pane            | `server/agent_start.go`, `pwa/src/hooks/use-start-agent.ts`, `components/start-agent-panel.tsx`                                                                                                                             |
+| Starting an agent in an idle pane            | `server/agent_start.go`, `pwa/src/hooks/use-start-agent.ts`, `components/start-composer.tsx`                                                                                                                                |
 | Files and Changes (server)                   | `server/files.go`, `files_root.go`, `files_git.go`, `files_git_commit.go`, `files_raw.go`, `files_write.go`, `files_create.go`, `files_image.go`                                                                            |
 | Orchestrator CLI (`termote agents`)          | `server/cli_agents.go`, then `cli_agents_jobs.go`, `cli_agents_ask.go`, `cli_agents_finish.go`, `cli_agents_ci.go`; skill `server/skills/orchestrator/SKILL.md`                                                             |
 | Job ledger and questions (server)            | `server/job_store.go`, `job_routes.go`, `job_deps.go`, `job_ci.go`, `job_finish.go`, `job_grants.go`, `ask_store.go`, `ask_routes.go`                                                                                       |
@@ -175,12 +183,13 @@ enforce HTTP methods; invalid requests return 400/404/405/413 JSON errors.
 
 ## CI/CD Workflows
 
-| Workflow             | Trigger                            | Purpose                                                                                                                                                                                                             |
-| -------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`             | Push/PR                            | Build, lint, type check, PWA test, `go test` (Ubuntu/macOS/Windows), Playwright E2E, website build                                                                                                                  |
-| `release-please.yml` | Push to `main` / Manual            | Create/update the release PR (draft release), then start `release.yml` on `main` for the new tag's version (`workflow_dispatch`)                                                                                    |
-| `release.yml`        | Release Please / Manual, on `main` | Build assets, push the image by digest, sign `checksums.txt` (after approval in the `release` environment), upload to the draft, move the Docker tags, publish, then call `deploy-website.yml` for a stable release |
-| `deploy-website.yml` | Called by `release.yml` / Manual   | Build + deploy the docs site to GitHub Pages (only after a stable release, not on every push to `main`)                                                                                                             |
+| Workflow             | Trigger                              | Purpose                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`             | Push/PR                              | Build, lint, type check, PWA test, `go test` (Ubuntu/macOS/Windows), the desktop app's vet and test (three OS), Playwright E2E, website build                                                                       |
+| `release-please.yml` | Push to `main` / Manual              | Create/update the release PR (draft release), then start `release.yml` on `main` for the new tag's version (`workflow_dispatch`)                                                                                    |
+| `release.yml`        | Release Please / Manual, on `main`   | Build assets, push the image by digest, sign `checksums.txt` (after approval in the `release` environment), upload to the draft, move the Docker tags, publish, then call `deploy-website.yml` for a stable release |
+| `desktop.yml`        | Called by `ci.yml` and `release.yml` | Package the desktop app (Linux AppImage, macOS zip, Windows zip) with no secret; CI tries the packages on pull requests, the release signs them                                                                     |
+| `deploy-website.yml` | Called by `release.yml` / Manual     | Build + deploy the docs site to GitHub Pages (only after a stable release, not on every push to `main`)                                                                                                             |
 
 ### Release Flow
 

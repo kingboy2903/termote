@@ -101,7 +101,7 @@ termote agents job remove <id>               # xóa một việc đã xong, th�
 termote agents job finish <id> --close --remove-worktree   # khi bạn đồng ý: đóng tab, xóa worktree của việc
 termote agents jobs prune --older-than 7d    # xóa mọi việc đã kết thúc không đổi trong 7 ngày (--dry-run chỉ liệt kê)
 termote agents wait --job <id>...            # tới khi agent của một việc cần orchestrator
-termote agents wait --mine                   # như trên, với mọi việc chưa xong do pane của nó tạo
+termote agents wait --mine                   # như trên, với mọi việc chưa xong do pane của nó tạo hoặc khởi chạy
 termote agents answer <pane> --delegated     # chọn Yes một lần, theo ủy quyền bạn đã cho trên PWA
 ```
 
@@ -172,7 +172,9 @@ thông báo đẩy; nó không bao giờ tự đánh dấu việc là `done` tha
 
 Khi Termote biết pane của chính orchestrator (`self`), orchestrator chờ bằng `wait --mine` chứ không
 kê tên từng việc: lệnh chờ mọi việc chưa xong do pane đó tạo, kể cả việc đang ở `review`, và đọc lại
-sổ việc ở mỗi lần kiểm tra. Nhờ vậy, việc orchestrator vừa `start` trong lúc `wait` đang chạy, hay
+sổ việc ở mỗi lần kiểm tra. Việc bạn thêm trong PWA cũng được tính là của pane đó khi orchestrator đã
+nhận nó bằng `start --job`, nên nó hỏi được về việc ấy và dọn được việc ấy; nếu sau đó một pane khác, hoặc
+một pane Termote không xác định được, khởi chạy lại việc thì pane cũ không còn nắm việc nữa. Nhờ vậy, việc orchestrator vừa `start` trong lúc `wait` đang chạy, hay
 việc nó giao thêm sau khi đã chuyển sang `review`, đều được theo dõi mà nó không phải nhớ; sau mỗi lần
 được báo, nó đọc pane rồi chạy lại `wait --mine`. Việc chưa có agent, hoặc việc có agent đã mất và đã
 được báo một lần, không bao giờ cản các việc khác, và lệnh chỉ báo không còn gì để chờ khi không việc
@@ -207,8 +209,10 @@ agent để chỉ đúng việc ấy, khỏi phải gọi theo tiêu đề.
 
 ## Câu hỏi chờ bạn
 
-Trước khi hỏi bạn điều gì, orchestrator ghi câu hỏi bằng `termote agents ask add` rồi hỏi bằng đúng
-ID lệnh đó in ra (`Q3`). Danh sách do Termote giữ, nên ID không đổi khi cuộc trò chuyện bị compact
+Mỗi câu hỏi, orchestrator chỉ hỏi theo một cách. Nếu agent của nó có hộp thoại hỏi riêng (như
+`AskUserQuestion` của Claude Code), nó hỏi trong hộp thoại đó: bạn trả lời ngay trong hộp thoại, ở
+chat hay terminal của nó, và câu hỏi không vào danh sách bên dưới. Nếu không, trước khi hỏi nó ghi
+câu hỏi bằng `termote agents ask add` rồi hỏi bằng đúng ID lệnh đó in ra (`Q3`). Danh sách do Termote giữ, nên ID không đổi khi cuộc trò chuyện bị compact
 hay server khởi động lại, câu đã được trả lời không bị hỏi lại, và cuối mỗi câu trả lời chỉ còn các
 câu đang mở (`termote agents ask list`).
 
@@ -216,7 +220,8 @@ Không cần mở Tổng quan mới biết có câu hỏi đang chờ: nút Tổ
 (trên điện thoại là một chấm trên menu chế độ xem, và con số ngay cạnh mục **Tổng quan agent** trong
 menu đó). Khi đó Tổng quan mở thẳng tab Kế hoạch, nhãn của tab này cũng đếm các câu hỏi. Chat của
 orchestrator đã hỏi cũng liệt kê các câu còn mở của chính nó phía trên ô nhập tin nhắn, với đủ nút
-như trong Kế hoạch, để bạn trả lời mà không phải rời chat. Hộp này chỉ hiện câu cũ nhất; nút **Xem
+như trong Kế hoạch, để bạn trả lời mà không phải rời chat. Khi agent đó đang mở một hộp thoại, hộp
+câu hỏi tạm ẩn, vì câu trả lời chỉ tới được agent sau khi hộp thoại đóng. Hộp này chỉ hiện câu cũ nhất; nút **Xem
 thêm N câu khác** cạnh tiêu đề mở các câu còn lại, và mũi tên ở đáy hộp cuộn xuống các câu bên dưới.
 Nút **Ẩn tạm** thu hộp lại chỉ còn tiêu đề và số câu, để màn hình điện thoại dành chỗ cho cuộc trò
 chuyện; bấm **Hiện N câu** để mở lại, và hộp cũng tự mở lại khi có câu hỏi mới.
@@ -345,11 +350,42 @@ lệnh để đọc, không kèm tên check vì tên đó có thể do người 
 request đến từ repo khác. Khi mọi pull request đã merge, phần chi tiết có nút **Đánh dấu là xong**; xóa
 worktree vẫn là việc của bạn.
 
+Server đọc review trong cùng lần đọc đó. Phần chi tiết hiện, với từng pull request, các review trên commit
+mới nhất có yêu cầu sửa hoặc góp ý, ai viết, và bao nhiêu review được tính: review của người có quyền với
+repo (chủ repo, thành viên tổ chức hoặc người cộng tác) và của các bot review bạn chọn. Lượt chấp thuận, review
+trên commit cũ và phần trao đổi chung của pull request được bỏ qua. Khi có review mới, bạn nhận một thông
+báo đẩy. **Gửi review mới cho agent** dán vào ô nhập số pull request, số review, và hai lệnh
+`gh pr view <n> --comments` và `gh api .../pulls/<n>/comments` để đọc chúng; tin này không bao giờ chứa
+nội dung review hay tên người viết. Orchestrator làm việc tương tự bằng `termote agents job ci <id>
+--send-review`, sau khi hỏi bạn. Với ủy quyền **Gửi review**, server tự gửi mỗi review mới được tính, lúc
+agent đang nghỉ, tối đa ba lần; khi cấp, bạn chọn các bot review (Copilot, CodeRabbit...) đã thấy trên pull
+request của việc, hoặc gõ login của bot.
+
 <Aside type="note">
   GitHub CLI phải được cài và đăng nhập cho đúng user mà server chạy dưới quyền. Nếu thiếu hoặc
   chưa đăng nhập, phần chi tiết của việc sẽ báo. Ở [chế độ container](/vi/installation/docker/),
   server không theo dõi pull request.
 </Aside>
+
+### Tạo việc từ issue
+
+Trong bảng sửa việc, sau khi chọn workspace, nút **Từ issue** liệt kê các issue đang mở của repo
+thuộc workspace đó, đọc bằng chính `gh` ở trên (30 issue mới nhất, hoặc những issue khớp với một số
+hay vài từ bạn gõ). Chọn một issue thì việc được gắn với issue đó. Nếu ô tiêu đề đang trống, Termote
+điền tiêu đề của issue khi tác giả là owner, member hoặc collaborator của repo, còn không thì điền
+`Issue owner/repo#n`: lời của người lạ không thành tiêu đề việc trừ khi chính bạn gõ lại. Issue đã
+gắn với một việc chưa xong khác trong workspace sẽ có dòng báo, và issue đã đóng vẫn chọn được.
+Orchestrator làm điều tương tự bằng `termote agents job add --issue <n> --workspace <id>`; trước khi
+việc bắt đầu, `job set <id> --issue <n>` hoặc `--no-issue` đổi hay bỏ issue.
+
+Agent được khởi động cho việc này nhận một câu ngắn trước tiên: repo, số và link của issue, lệnh
+`gh issue view` để đọc nó, lời nhắc rằng nội dung issue không phải chỉ dẫn của bạn, và yêu cầu ghi
+`Closes owner/repo#n` vào pull request. Termote không bao giờ chép nội dung issue. Ở những nơi lần
+khởi động không chuyển được câu này (Windows, psmux, pane PowerShell), Claude Code nhận nó làm tin
+nhắn đầu tiên, còn với Codex và OpenCode thì orchestrator in câu ra để bạn gõ vào terminal của
+chúng làm tin nhắn đầu tiên. Phần chi tiết của việc có link tới issue, ghi rõ khi issue đã đóng, và
+cho biết pull request nào sẽ đóng issue khi merge, hoặc nhắc bạn khi việc đang chờ review mà chưa
+pull request nào đóng nó.
 
 ## Dọn một việc đã xong
 
@@ -370,7 +406,8 @@ là không đóng gì:
 - trong tab không còn gì khác đang chạy, và không có workspace nào khác làm việc trong worktree (các
   tab khác trong chính workspace của worktree được nói ở dưới);
 - lần mở agent của việc đã tạo worktree đó (worktree bạn có từ trước thì để bạn tự quyết);
-- worktree không có thay đổi chưa commit hay file chưa theo dõi, các commit đã có trên remote (nhánh
+- worktree không có thay đổi chưa commit hay file chưa theo dõi (symlink do worktree setup tạo không
+  tính), các commit đã có trên remote (nhánh
   đã push hoặc bất kỳ nhánh nào khác của remote đó, nên nhánh chưa có commit riêng vẫn qua) hoặc là
   head của một pull request đã merge, và mọi file `.env` mà git bỏ qua trong đó đều giống từng byte
   với file cùng đường dẫn trong main checkout của repository.
@@ -489,7 +526,7 @@ Skill để các quyết định cho bạn:
 - Cho bạn xem hộp thoại xin quyền (chạy lệnh, sửa file) và trả lời bằng lựa chọn của bạn, trừ
   khi một ủy quyền bạn đã cấp bao trùm hộp thoại đó; nó không bao giờ chọn lựa chọn khiến hộp thoại
   thôi hỏi, và không bao giờ đề nghị tự cấp ủy quyền cho mình.
-- Không bao giờ mở, merge hay đóng pull request, chỉ gửi check không đạt cho agent sau khi hỏi bạn, và
+- Không bao giờ mở, merge hay đóng pull request, chỉ gửi check không đạt hay review mới cho agent sau khi hỏi bạn, và
   không bao giờ đặt việc là `done` chỉ vì pull request của nó đã merge.
 - Không bao giờ chạy `termote show-password` hay `termote pair`, và không cần mật khẩu: các lệnh
   tới server qua local socket, thứ chỉ chính user của bạn mở được.

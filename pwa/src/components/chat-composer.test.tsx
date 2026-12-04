@@ -8,6 +8,7 @@ import {
   AgentRequestError,
   type TranscriptEntry,
 } from '../hooks/use-mux-api'
+import type { FirstMessage } from '../hooks/use-start-agent'
 import { requestDraftInsert } from '../utils/chat-draft'
 import {
   chatSelection,
@@ -37,6 +38,7 @@ const promptStore = {
   status: undefined as unknown,
   background: undefined as string | undefined,
   suggestion: '',
+  suggestionCut: false,
 }
 vi.mock('../hooks/use-agent-prompt', () => ({
   useAgentActivity: () => ({
@@ -52,6 +54,7 @@ vi.mock('../hooks/use-agent-prompt', () => ({
       prompt: promptStore.prompt,
       loaded: promptStore.loaded,
       suggestion: promptStore.suggestion,
+      suggestionCut: promptStore.suggestionCut,
       refresh: promptStore.refresh,
       show: promptStore.show,
     }
@@ -165,6 +168,7 @@ beforeEach(() => {
   promptStore.loaded = true
   promptStore.background = undefined
   promptStore.suggestion = ''
+  promptStore.suggestionCut = false
   mockAnswerPrompt.mockResolvedValue(undefined)
   mockSend.mockResolvedValue({ queued: false })
   mockInterrupt.mockResolvedValue(undefined)
@@ -2402,6 +2406,20 @@ describe('ChatComposer suggestion', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('shows a suggestion the agent cut but never takes it', () => {
+    promptStore.suggestion = 'Check the server l…'
+    promptStore.suggestionCut = true
+    render(<ChatComposer {...props()} />)
+    expect(box()).toHaveAttribute('placeholder', 'Check the server l…')
+    expect(screen.queryByText('Tab to use the suggestion')).toBeNull()
+    expect(screen.getByText('Ctrl+Enter to send')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Use the suggestion' }),
+    ).not.toBeInTheDocument()
+    expect(fireEvent.keyDown(box(), { key: 'Tab' })).toBe(true)
+    expect(box()).toHaveValue('')
+  })
+
   it('keeps the usual placeholder without one or for a view-only device', () => {
     const { unmount } = render(<ChatComposer {...props()} />)
     expect(box()).toHaveAttribute('placeholder', 'Message')
@@ -2414,5 +2432,148 @@ describe('ChatComposer suggestion', () => {
     ).not.toBeInTheDocument()
     expect(fireEvent.keyDown(box(), { key: 'Tab' })).toBe(true)
     expect(box()).toHaveValue('')
+  })
+})
+
+describe('ChatComposer: a queued first message', () => {
+  const first: FirstMessage = {
+    text: 'look',
+    ids: ['u1'],
+    at: [0],
+    draft: '[Image #1] look',
+    items: [{ key: 99, n: 1, thumb: null, status: 'ready' as const, id: 'u1' }],
+  }
+  const started = (over: Record<string, unknown> = {}) => {
+    // Taken once, as the real one: the record then has nothing queued
+    const takeQueued = vi.fn<() => typeof first | undefined>()
+    takeQueued.mockReturnValueOnce(first)
+    return {
+      takeQueued,
+      agentStart: {
+        starts: {
+          '%3': {
+            kind: 'claude' as const,
+            phase: 'ready' as const,
+            since: 0,
+            first: first.draft,
+            pending: first,
+            queued: true,
+            ...over,
+          },
+        },
+        start: vi.fn(),
+        takeQueued,
+        clearFirst: vi.fn(),
+      },
+    }
+  }
+
+  it('sends it once the agent takes messages, taken first so it goes once', async () => {
+    const s = started()
+    await act(async () => {
+      render(<ChatComposer {...props({ agentStart: s.agentStart })} />)
+    })
+    expect(s.takeQueued).toHaveBeenCalledWith('%3')
+    expect(mockSend).toHaveBeenCalledWith('%3', 'look', 'cur1', ['u1'], [0])
+    expect(transcript.refresh).toHaveBeenCalled()
+  })
+
+  it('waits for the conversation, a dialog to close, and the same agent', async () => {
+    for (const over of [
+      () => {
+        transcript.cursor = undefined
+      },
+      () => {
+        promptStore.prompt = {
+          promptId: 'p',
+          kind: 'trust',
+          title: 'Trust?',
+          options: [],
+        }
+      },
+      () => {
+        promptStore.loaded = false
+      },
+      () => {
+        transcript.status = 'blocked'
+      },
+    ]) {
+      over()
+      const s = started()
+      const { unmount } = render(
+        <ChatComposer {...props({ agentStart: s.agentStart })} />,
+      )
+      expect(s.takeQueued).not.toHaveBeenCalled()
+      unmount()
+      transcript.cursor = 'cur1'
+      transcript.status = 'idle'
+      promptStore.prompt = null
+      promptStore.loaded = true
+    }
+    transcript.entries = [
+      { id: 'u', role: 'user', parts: [{ kind: 'text', text: 'hi' }] },
+    ]
+    const talking = started()
+    const t1 = render(
+      <ChatComposer {...props({ agentStart: talking.agentStart })} />,
+    )
+    expect(talking.takeQueued).not.toHaveBeenCalled()
+    t1.unmount()
+    transcript.entries = []
+    const codex = started({ kind: 'codex' })
+    const { unmount } = render(
+      <ChatComposer {...props({ agentStart: codex.agentStart })} />,
+    )
+    expect(codex.takeQueued).not.toHaveBeenCalled()
+    unmount()
+    const ro = started()
+    render(
+      <ChatComposer
+        {...props({ agentStart: ro.agentStart, readOnly: true })}
+      />,
+    )
+    expect(ro.takeQueued).not.toHaveBeenCalled()
+  })
+
+  it('puts it back in the box, with its images, when it fails', async () => {
+    mockSend.mockRejectedValue(
+      new AgentRequestError(409, 'session_changed', 'x', { images: ['u1'] }),
+    )
+    sessionStorage.setItem('termote-chat-draft:%3', 'typed')
+    const s = started()
+    await act(async () => {
+      render(<ChatComposer {...uploadsProps({ agentStart: s.agentStart })} />)
+    })
+    expect((box() as HTMLTextAreaElement).value).toBe(
+      '[Image #1] look\n\ntyped',
+    )
+    // No bubble nor working row above the box any more
+    expect(s.agentStart.clearFirst).toHaveBeenCalledWith('%3')
+    expect(transcript.refresh).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Remove image 1/ })).toBeTruthy()
+  })
+
+  it('puts it back alone in an empty box, with the reason', async () => {
+    mockSend.mockRejectedValue(
+      new AgentRequestError(409, 'input_not_ready', 'a dialog is open'),
+    )
+    const s = started({ pending: { ...first, items: undefined } })
+    s.takeQueued.mockReset()
+    s.takeQueued.mockReturnValueOnce({ ...first, items: undefined })
+    await act(async () => {
+      render(<ChatComposer {...props({ agentStart: s.agentStart })} />)
+    })
+    expect((box() as HTMLTextAreaElement).value).toBe('[Image #1] look')
+    expect(transcript.refresh).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the queue was taken meanwhile', async () => {
+    const s = started()
+    s.takeQueued.mockReset()
+    await act(async () => {
+      render(<ChatComposer {...props({ agentStart: s.agentStart })} />)
+    })
+    expect(s.takeQueued).toHaveBeenCalled()
+    expect(mockSend).not.toHaveBeenCalled()
   })
 })

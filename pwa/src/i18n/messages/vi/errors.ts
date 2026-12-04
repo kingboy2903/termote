@@ -49,12 +49,15 @@ export default {
     'Không có ủy quyền nào áp dụng cho hộp thoại này. Hãy tự trả lời',
   'errors.delivered_not_submitted':
     'Chữ đã nằm trong ô nhập nhưng chưa được gửi',
+  'errors.desktop_feed_busy':
+    'Có quá nhiều ứng dụng desktop đang theo dõi server này',
   'errors.devices_not_revoked':
     'Đã đăng xuất, nhưng các thiết bị nó đã ghép vẫn còn',
   'errors.dirty': 'Worktree còn thay đổi chưa commit hoặc chưa theo dõi',
   'errors.draft_changed':
     'Ô nhập trong terminal đã thay đổi từ lúc đó; chưa gửi gì cả',
-  'errors.draft_cli_refused': 'CLI không bao giờ gửi bản nháp của người dùng',
+  'errors.draft_cli_refused':
+    'CLI không bao giờ gửi nội dung người dùng đang gõ dở',
   'errors.draft_not_submitted':
     'Đã nhấn Enter nhưng bản nháp vẫn nằm trong ô nhập. Hãy xem terminal',
   'errors.duplicate_name': 'Có hai mục trùng tên',
@@ -70,9 +73,9 @@ export default {
   'errors.finish_env_changed':
     'Các tab hoặc file .env cần xác nhận đã thay đổi. Hãy xem lại',
   'errors.finish_env_none':
-    'Không còn lần dọn nào chờ xác nhận này. Hãy nhờ orchestrator chạy lại',
+    'Không còn lượt dọn dẹp nào chờ xác nhận này. Hãy nhờ orchestrator chạy lại',
   'errors.finish_env_pwa_only':
-    'Chỉ bạn xác nhận được việc này, trong ứng dụng đã đăng nhập bằng mật khẩu hoặc thiết bị đã ghép',
+    'Chỉ bạn mới xác nhận được việc này, trong app đã đăng nhập bằng mật khẩu hoặc trên thiết bị đã ghép',
   'errors.finish_failed': 'Không dọn được việc này',
   'errors.finish_git_timeout':
     'git đọc worktree quá lâu. Hãy chờ nửa phút rồi thử lại',
@@ -107,6 +110,8 @@ export default {
   'errors.full_needs_password':
     'Chỉ làm được khi đăng nhập bằng mật khẩu hoặc dùng CLI',
   'errors.grant_invalid': 'Không thể ủy quyền cho tiền tố lệnh này',
+  'errors.review_nothing_new':
+    'Pull request của việc chưa có review nào để gửi',
   'errors.grant_not_found': 'Ủy quyền này không còn tồn tại',
   'errors.grant_outside_worktree':
     'Agent của việc này đang làm ở ngoài worktree của việc, nên không cấp được ủy quyền sửa file',
@@ -133,7 +138,8 @@ export default {
   'errors.invalid_cwd':
     'Thư mục phải là đường dẫn tuyệt đối hoặc ~/… trên máy host',
   'errors.invalid_direction': 'Hướng không hợp lệ',
-  'errors.invalid_done_mode': 'Lựa chọn báo khi xong lượt không hợp lệ',
+  'errors.invalid_done_mode':
+    'Lựa chọn thông báo khi agent xong lượt không hợp lệ',
   'errors.invalid_endpoint': 'Địa chỉ nhận thông báo không hợp lệ',
   'errors.invalid_exclude': 'Có một tên loại trừ không hợp lệ',
   'errors.invalid_glob': 'Mẫu tên file không hợp lệ',
@@ -157,12 +163,20 @@ export default {
   'errors.invalid_validity': 'Thời hạn không hợp lệ',
   'errors.invalid_worktree_setup':
     'Có mục trong thiết lập worktree không lưu được',
+  'errors.issue_bad_query':
+    'Chỉ tìm bằng chữ cái, chữ số, dấu cách, dấu chấm, gạch ngang hoặc gạch dưới',
+  'errors.issue_is_pr': 'Số này là một pull request, không phải issue',
+  'errors.issue_not_found':
+    'Repo của workspace không có issue này, hoặc gh không thấy nó',
   'errors.job_after_missing': 'Một việc mà việc này chờ không còn tồn tại',
   'errors.job_conflict': 'Việc này vừa được thay đổi ở nơi khác',
   'errors.job_cycle': 'Các việc này sẽ chờ lẫn nhau',
   'errors.job_invalid': 'Việc này không nhận thay đổi đó',
+  'errors.job_issue_bound':
+    'Việc này đã có agent hoặc worktree nên giữ nguyên issue',
   'errors.job_no_agent': 'Không có agent nào chạy trong pane đó',
   'errors.job_not_found': 'Việc này không còn tồn tại',
+  'errors.job_not_todo': 'Việc này đã được bắt đầu rồi',
   'errors.job_unfinished': 'Chỉ xóa được việc đã xong, thất bại hoặc bị bỏ',
   'errors.job_workspace_bound':
     'Việc này đã có agent hoặc worktree nên không đổi được workspace',
@@ -240,12 +254,17 @@ export default {
   'errors.sensitive':
     'File này có thể chứa thông tin nhạy cảm. Hãy bấm hiện nội dung trước',
   'errors.session_changed': 'Pane hiện đang chạy một phiên khác',
+  'errors.resume_agent_kind':
+    'Agent trong tab này không mở được phiên này, hãy tiếp tục nó trong tab mới',
+  'errors.resume_agent_dir':
+    'Phiên này chạy ở thư mục khác với agent trong tab này, hãy tiếp tục nó trong tab mới',
   'errors.session_live': 'Phiên này đang chạy ở một tab khác',
   'errors.session_not_found': 'Phiên này không còn trong thư mục này',
   'errors.setup_running': 'Thiết lập vẫn đang chạy trong worktree này',
   'errors.shell_busy': 'Shell của tab đang bận',
   'errors.shell_refused':
-    'Tin nhắn gửi từ dòng lệnh không được bắt đầu bằng "!": agent sẽ chạy nó như một lệnh shell',
+    'Tin nhắn gửi từ CLI không được bắt đầu bằng "!": agent sẽ coi đó là lệnh shell và chạy luôn',
+  'errors.shutting_down': 'Server đang tắt',
   'errors.signed_out': 'Phiên đăng nhập này đã kết thúc. Hãy đăng nhập lại',
   'errors.socket_only': 'Chỉ termote agents trên máy này mới làm được việc này',
   'errors.stale_hunk': 'Thay đổi không còn khớp với file',
@@ -308,19 +327,19 @@ export default {
   'errors.worktree_not_pushed': 'Worktree có commit chưa push và chưa merge',
   'errors.worktree_setup_conflict':
     'Thiết lập worktree vừa được sửa ở nơi khác. Hãy xem lại',
-  'errors.worktree_setup_none':
-    'Repository này chưa có thiết lập worktree để chạy',
+  'errors.worktree_setup_none': 'Repo này chưa có thiết lập worktree để chạy',
   'errors.worktree_setup_pwa_only':
-    'Hãy sửa thiết lập worktree trong trình duyệt đăng nhập bằng mật khẩu, hoặc trên thiết bị ghép nối toàn quyền',
+    'Hãy sửa thiết lập worktree trong trình duyệt đăng nhập bằng mật khẩu, hoặc trên thiết bị đã ghép có toàn quyền',
   'errors.worktree_setup_unavailable':
-    'Máy chủ này không lưu thiết lập worktree',
+    'Server này không lưu thiết lập worktree',
   'errors.zellij_socket_dir':
     'Thư mục socket của Zellij không phải của riêng người dùng này',
   'errors.zellij_version_mismatch':
     'Zellij được nâng cấp trong lúc các phiên vẫn đang chạy. Hãy khởi động lại chúng hoặc Termote',
-  'errors.plan_limits_off': 'Việc đọc đăng nhập để lấy giới hạn gói đang tắt',
+  'errors.plan_limits_off':
+    'Tùy chọn đọc thông tin đăng nhập để lấy giới hạn gói đang tắt',
   'errors.plan_limits_throttled':
-    'Giới hạn gói vừa được làm mới chưa tới một phút trước',
+    'Giới hạn gói vừa được làm mới cách đây chưa tới một phút',
   'errors.plan_limits_statusline_native_only':
     'Chỉ server chạy native mới nhận được status line',
   'errors.plan_limits_statusline_settings_unreadable':
@@ -330,7 +349,9 @@ export default {
   'errors.plan_limits_statusline_busy':
     'settings.json liên tục thay đổi trong lúc termote ghi; hãy thử lại',
   'errors.plan_limits_statusline_unstable_install':
-    'Chỉ termote cài bằng trình cài đặt hoặc Homebrew mới làm status line được',
+    'Chỉ termote cài bằng trình cài đặt hoặc Homebrew mới dùng làm status line được',
   'errors.plan_limits_too_large': 'Yêu cầu quá lớn',
   'errors.plan_limits_failed': 'Không đổi được giới hạn gói',
+  'errors.plan_limits_browser_only':
+    'Giới hạn gói chỉ bật được từ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép nối',
 } satisfies Translation<typeof en>

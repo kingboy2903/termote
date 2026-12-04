@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -93,6 +94,11 @@ type zellijPaneInfo struct {
 	Cwd          string `json:"pane_cwd"`
 	ContentRows  int    `json:"pane_content_rows"`
 	ContentCols  int    `json:"pane_content_columns"`
+	// Where the pane sits in its tab, frame included.
+	X       int `json:"pane_x"`
+	Y       int `json:"pane_y"`
+	Rows    int `json:"pane_rows"`
+	Columns int `json:"pane_columns"`
 }
 
 type zellijRead struct {
@@ -300,6 +306,9 @@ func zellijPanes(ctx context.Context, session string) ([]zellijPaneInfo, error) 
 	return panes, nil
 }
 
+// zellijDefaultTabNameRe is the name Zellij gives a tab nobody named.
+var zellijDefaultTabNameRe = regexp.MustCompile(`^Tab #[0-9]+$`)
+
 // buildGroup turns a session's read into a group: tabs in position order,
 // each with its terminal panes in id order.
 func (m *zellijMux) buildGroup(session string, r zellijRead) Group {
@@ -316,7 +325,7 @@ func (m *zellijMux) buildGroup(session string, r zellijRead) Group {
 		panes := byTab[t.TabID]
 		sort.Slice(panes, func(i, j int) bool { return panes[i].ID < panes[j].ID })
 		tab := Tab{ID: zellijTabID(session, t.TabID), Key: m.tabKey(session, t.TabID, panes),
-			Name: cleanLabel(t.Name), Active: t.Active, Panes: []Pane{}}
+			Name: cleanLabel(t.Name), AutoNamed: zellijDefaultTabNameRe.MatchString(t.Name), Active: t.Active, Panes: []Pane{}}
 		for _, p := range panes {
 			pane := Pane{ID: zellijPaneID(session, p.ID), Active: p.IsFocused,
 				Title: cleanPaneName(p.Title), key: zellijPaneKey(session, p.ID)}
@@ -553,19 +562,25 @@ func (m *zellijMux) requirePane(ctx context.Context, paneID string) (string, int
 
 // zellijFindPane returns terminal_n of session as listed now.
 func zellijFindPane(ctx context.Context, session string, n int) (zellijPaneInfo, error) {
+	_, p, err := zellijListPane(ctx, session, n)
+	return p, err
+}
+
+// zellijListPane is zellijFindPane with the listing it was found in.
+func zellijListPane(ctx context.Context, session string, n int) ([]zellijPaneInfo, zellijPaneInfo, error) {
 	panes, err := zellijPanes(ctx, session)
 	if errors.Is(err, errZellijNoSession) {
-		return zellijPaneInfo{}, errUnknownPane
+		return nil, zellijPaneInfo{}, errUnknownPane
 	}
 	if err != nil {
-		return zellijPaneInfo{}, err
+		return nil, zellijPaneInfo{}, err
 	}
 	for _, p := range panes {
 		if !p.IsPlugin && p.ID == n {
-			return p, nil
+			return panes, p, nil
 		}
 	}
-	return zellijPaneInfo{}, errUnknownPane
+	return nil, zellijPaneInfo{}, errUnknownPane
 }
 
 // zellijPaneSize is a pane's content size.

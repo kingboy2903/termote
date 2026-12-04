@@ -155,6 +155,46 @@ test.describe('the Plan, on the server', () => {
     await expect(plan(page).getByRole('article', { name: other })).toHaveCount(0)
   })
 
+  test('draws the jobs waiting on each other as a graph', async ({ page, request }) => {
+    test.skip((await listJobs(request)) === null, 'the server keeps no job ledger')
+    const add = async (title: string, after: string[] = []) => {
+      const res = await request.post('/api/mux/jobs', { data: { title, after } })
+      expect(res.status()).toBe(201)
+      return ((await res.json()) as { job: ListedJob }).job
+    }
+    const a = await add(`e2e graph first ${tag}`)
+    const b = await add(`e2e graph second ${tag}`, [a.id])
+    const c = await add(`e2e graph third ${tag}`, [b.id])
+    await open(page)
+    const layout = plan(page).getByRole('group', { name: 'Plan layout' })
+    await layout.getByRole('button', { name: 'Graph' }).click()
+    const graph = plan(page).getByRole('region', { name: 'Jobs that wait on other jobs' })
+    await expect(graph).toBeVisible()
+    // One column per layer, left to right; only this test's jobs
+    const layers = () =>
+      graph.getByTestId('job-graph-layer').evaluateAll((els, t) =>
+        els
+          .map((l) => [...l.querySelectorAll('[data-node]')].map((n) => n.getAttribute('aria-label') ?? ''))
+          .map((l) => l.filter((x) => x.endsWith(t)))
+          .filter((l) => l.length > 0), tag)
+    await expect.poll(layers).toEqual([[a.title], [b.title], [c.title]])
+    // The edges are drawn between them, once measured
+    await expect(graph.getByTestId('job-graph-edges').locator('path').first()).toBeAttached()
+    await expect(graph.getByRole('button', { name: b.title })).toHaveAccessibleDescription(
+      new RegExp(`Waits on: ${a.title}.*Unlocks: ${c.title}`),
+    )
+    // A node opens the job's details
+    await graph.getByRole('button', { name: b.title }).click()
+    await expect(page.getByRole('complementary', { name: b.title }).or(page.getByRole('dialog', { name: b.title })))
+      .toBeVisible()
+    // Remembered by this browser
+    await page.reload()
+    await page.getByRole('tab', { name: /^Plan/ }).click()
+    await expect(plan(page).getByRole('group', { name: 'Plan layout' }).getByRole('button', { name: 'Graph' }))
+      .toHaveAttribute('aria-pressed', 'true')
+    await expect(plan(page).getByRole('region', { name: 'Jobs that wait on other jobs' })).toBeVisible()
+  })
+
   test('tells how long a finished job is kept', async ({ page, request }) => {
     test.skip((await listJobs(request)) === null, 'the server keeps no job ledger')
     const res = await request.get('/api/mux/jobs?all=1')
@@ -179,8 +219,8 @@ test.describe('the Plan, on the server', () => {
 })
 
 // A ledger of one job whose agent runs, as a full client signed in with the
-// password reads it
-function fakeLedger(page: Page) {
+// password reads it; ci: what the server read of its pull requests
+function fakeLedger(page: Page, ci?: Record<string, unknown>) {
   const now = Date.now()
   const agent = { key: 'k', paneId: '%e2e', kind: 'claude', ref: 'e2e:claude' }
   const job = {
@@ -191,6 +231,7 @@ function fakeLedger(page: Page) {
     agent,
     live: { status: 'working', paneId: '%e2e', ref: 'e2e:claude' },
     grants: [] as Record<string, unknown>[],
+    ci,
     created: new Date(now).toISOString(),
     updated: new Date(now).toISOString(),
   }
@@ -222,6 +263,7 @@ function fakeLedger(page: Page) {
             agent,
             kind: body.kind,
             prefix: body.prefix,
+            bots: body.bots,
             created: new Date().toISOString(),
             expires: new Date(Date.now() + body.minutes * 60_000).toISOString(),
           })
@@ -301,6 +343,51 @@ test.describe('the Plan, answered here', () => {
     })
     await expect(sheet.getByText('Send failed checks to the agent')).toBeVisible()
     await expect(sheet.getByText(/sent 0 of 3 times/)).toBeVisible()
+  })
+
+  test('gives a grant to send new reviews, with a review bot seen on the pull request, and ends it', async ({ page }) => {
+    const ledger = fakeLedger(page, {
+      repo: 'github.com/o/r',
+      prs: [
+        {
+          number: 12,
+          repo: 'github.com/o/r',
+          state: 'open',
+          checks: 'pass',
+          reviews: [
+            { id: 'R2', state: 'commented', trusted: false, author: 'coderabbitai' },
+            { id: 'R1', state: 'changes_requested', trusted: true, author: 'alice' },
+          ],
+        },
+      ],
+    })
+    await ledger.install()
+    await open(page)
+    const title = `e2e grant ${tag}`
+    const card = await details(page, title)
+    await expect(card.getByTestId('job-pr-reviews')).toContainText('2 reviews · 1 not counted')
+    await card.getByRole('button', { name: `Grants of ${title}` }).click()
+    const sheet = page.getByRole('dialog', { name: `Grants of ${title}` })
+    await sheet.getByRole('radio', { name: 'Send reviews' }).click()
+    await expect(sheet.getByText(/never sends a review’s text/)).toBeVisible()
+    // The review app is offered, never a person
+    await expect(sheet.getByRole('checkbox', { name: 'alice' })).toHaveCount(0)
+    await sheet.getByRole('checkbox', { name: 'coderabbitai' }).check()
+    await sheet.getByRole('button', { name: 'Give the grant' }).click()
+    await expect(sheet.getByText('The grant is in force')).toBeVisible()
+    expect(ledger.sent.find((s) => s.method === 'POST')).toEqual({
+      method: 'POST',
+      path: '/api/mux/jobs/0123456789abcdef/grants',
+      body: { kind: 'review', minutes: 1440, bots: ['coderabbitai'] },
+    })
+    await expect(sheet.getByText('Send new reviews to the agent')).toBeVisible()
+    await expect(sheet.getByText('Bots: coderabbitai')).toBeVisible()
+    await expect(sheet.getByText(/sent 0 of 3 times/)).toBeVisible()
+
+    await sheet.getByRole('button', { name: 'End the grant Send new reviews to the agent' }).click()
+    await page.getByRole('dialog', { name: 'End this grant?' }).getByRole('button', { name: 'End' }).click()
+    await expect(sheet.getByText('No grant is in force')).toBeVisible()
+    expect(ledger.sent.some((s) => s.method === 'DELETE')).toBe(true)
   })
 
   test('a view-only device reads the jobs and changes nothing', async ({ page }) => {

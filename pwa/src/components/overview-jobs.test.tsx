@@ -141,6 +141,27 @@ describe('OverviewJobs', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
+  it('pins each column heading, and keeps the cards clear of it', () => {
+    show({
+      jobs: [...JOBS, job('s', { state: 'review', workspace: 'w1' })],
+      jobFields: ['workspace'],
+    })
+    const heading = screen.getByRole('heading', { name: 'Running · 1' })
+    // Opaque, above the cards, at the scroller's edge past its padding
+    expect(heading).toHaveClass('sticky', '-top-3', 'z-10', 'h-7', 'bg-bg')
+    expect(
+      within(column('Running · 1')).getByRole('article').closest('li'),
+    ).toHaveClass('scroll-mt-7', '**:scroll-mt-7')
+    // The toolbar and the workspace subheadings scroll away
+    expect(
+      screen.getByRole('button', { name: 'New job' }).parentElement,
+    ).not.toHaveClass('sticky')
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by workspace' }))
+    const subheadings = screen.getAllByRole('heading', { level: 5 })
+    expect(subheadings.length).toBeGreaterThan(0)
+    for (const h of subheadings) expect(h).not.toHaveClass('sticky')
+  })
+
   it('always shows Waiting for you, and names the empty groups in one line', () => {
     show({ jobs: [job('t'), job('v', { state: 'review' })] })
     expect(column('Waiting for you · 0')).toHaveTextContent(
@@ -846,6 +867,7 @@ describe('OverviewJobs', () => {
       expect(JSON.parse(localStorage.getItem('termote-plan-view:')!)).toEqual({
         filter: 'all',
         grouped: true,
+        layout: 'columns',
       })
     })
 
@@ -868,6 +890,89 @@ describe('OverviewJobs', () => {
       expect(screen.queryByRole('heading', { level: 5 })).toBeNull()
     })
 
+    const search = () => screen.getByRole('searchbox', { name: 'Find a job' })
+    const type = (q: string) =>
+      fireEvent.change(search(), { target: { value: q } })
+
+    it('finds jobs by title or id within the workspace shown', () => {
+      planned()
+      type('JOB B')
+      expect(titles('To do · 1')).toEqual(['job b'])
+      expect(screen.getByText('1 open job')).toBeVisible()
+      // By id, with the workspace filter on top of it
+      type(' e ')
+      expect(titles('To review · 1')).toEqual(['job e'])
+      fireEvent.change(filter(), { target: { value: 'ws:w1' } })
+      expect(
+        screen.getByText('No open job matches “e”', { exact: false }),
+      ).toBeVisible()
+      expect(
+        screen.getByText(
+          'The search looks at the titles and ids of the jobs shown',
+        ),
+      ).toBeVisible()
+      // Never saved: only the workspace is
+      expect(JSON.parse(localStorage.getItem('termote-plan-view:')!)).toEqual({
+        filter: 'ws:w1',
+        grouped: false,
+        layout: 'columns',
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Clear the search' }))
+      expect(titles('To do · 1')).toEqual(['job a'])
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
+    it('shows the finished jobs a search matches, and says no open one does', () => {
+      planned()
+      expect(screen.queryByRole('table')).toBeNull()
+      type('g')
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'No open job matches “g”',
+      )
+      expect(
+        screen.getByText('One finished job matches, in the list below'),
+      ).toBeVisible()
+      // Unfolded while searching, the fold held as it was
+      expect(finished()).toHaveAttribute('aria-expanded', 'true')
+      expect(finished()).toBeDisabled()
+      const table = screen.getByRole('table', { name: 'Finished jobs' })
+      expect(
+        within(table)
+          .getAllByRole('rowheader')
+          .map((h) => h.textContent),
+      ).toEqual(['job g'])
+      expect(screen.queryByText('Every job is finished')).toBeNull()
+      fireEvent.keyDown(search(), { key: 'Escape' })
+      expect(search()).toHaveValue('')
+      expect(screen.queryByRole('table')).toBeNull()
+      expect(finished()).toBeEnabled()
+    })
+
+    it('counts the finished matches when several are', () => {
+      planned({
+        jobs: [...PLANNED, job('h', { state: 'failed', title: 'job gh' })],
+      })
+      type('g')
+      expect(
+        screen.getByText('2 finished jobs match, in the list below'),
+      ).toBeVisible()
+    })
+
+    it('searches on a view-only device, and on a server without workspaces', () => {
+      const { unmount } = planned({}, true)
+      type('job c')
+      expect(titles('To do · 1')).toEqual(['job c'])
+      unmount()
+      planned({ jobFields: ['priority'] })
+      type('job a')
+      expect(titles('To do · 1')).toEqual(['job a'])
+    })
+
+    it('offers no search without a job', () => {
+      planned({ jobs: [] })
+      expect(screen.queryByRole('searchbox')).toBeNull()
+    })
+
     it('opens a job it waits on from the details, and offers the editor its fields', () => {
       planned()
       pick('job c')
@@ -883,6 +988,135 @@ describe('OverviewJobs', () => {
       expect(
         within(editor).getByRole('combobox', { name: 'Workspace' }),
       ).toHaveValue('w1')
+    })
+  })
+
+  describe('graph layout', () => {
+    const GROUPS = [
+      { id: 'w1', name: 'acme-api' },
+      { id: 'w2', name: 'web' },
+    ]
+    const CHAINED = [
+      job('a', { state: 'active', workspace: 'w1' }),
+      job('b', { after: ['a'], waitsOn: ['a'], workspace: 'w1' }),
+      job('c', { after: ['b'], waitsOn: ['b'], workspace: 'w2' }),
+      job('s', { title: 'Secret', after: ['a'], workspace: 'h' }),
+      job('lone', { workspace: 'w1' }),
+      job('d', { state: 'done' }),
+    ]
+    const chained = (readOnly = false, over: Partial<JobsState> = {}) =>
+      show(
+        { jobs: CHAINED, jobFields: ['after', 'workspace'], ...over },
+        readOnly,
+        undefined,
+        { groups: GROUPS, hiddenGroupIds: new Set(['h']) },
+      )
+    const layoutButton = (name: string) =>
+      within(screen.getByRole('group', { name: 'Plan layout' })).getByRole(
+        'button',
+        { name },
+      )
+    const stored = () =>
+      JSON.parse(localStorage.getItem('termote-plan-view:') ?? 'null')
+
+    it('switches the open jobs to the graph and back, remembered', () => {
+      chained()
+      expect(layoutButton('Columns')).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.queryByTestId('job-graph')).toBeNull()
+      fireEvent.click(layoutButton('Graph'))
+      expect(layoutButton('Graph')).toHaveAttribute('aria-pressed', 'true')
+      expect(stored()).toEqual({
+        filter: 'all',
+        grouped: false,
+        layout: 'graph',
+      })
+      // The columns give way; the finished table stays
+      expect(screen.queryByRole('heading', { name: /^To do/ })).toBeNull()
+      expect(finished()).toBeVisible()
+      const graph = screen.getByRole('region', {
+        name: 'Jobs that wait on other jobs',
+      })
+      expect(
+        within(graph)
+          .getAllByRole('button')
+          .map((b) => b.getAttribute('aria-label') ?? b.textContent),
+      ).toEqual(['job a', 'job b', 'job c', 'Columns'])
+      // The hidden workspace's job is drawn, never named
+      expect(within(graph).getByText('Hidden')).toBeVisible()
+      expect(screen.queryByText(/Secret/)).toBeNull()
+      expect(within(graph).getByText(/1 other job/)).toBeVisible()
+      // A node opens the job's details as its card would
+      fireEvent.click(within(graph).getByRole('button', { name: 'job b' }))
+      expect(screen.getByRole('dialog', { name: 'job b' })).toBeVisible()
+      expect(
+        within(graph).getByRole('button', { name: 'job b' }),
+      ).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(within(graph).getByRole('button', { name: 'Columns' }))
+      expect(layoutButton('Columns')).toHaveAttribute('aria-pressed', 'true')
+      expect(stored().layout).toBe('columns')
+      expect(screen.getByRole('heading', { name: 'To do · 3' })).toBeVisible()
+    })
+
+    it('opens on the graph saved, filtered by workspace', () => {
+      localStorage.setItem(
+        'termote-plan-view:',
+        JSON.stringify({ filter: 'ws:w2', grouped: true, layout: 'graph' }),
+      )
+      chained()
+      const graph = screen.getByTestId('job-graph')
+      // c is shown, b is outside the filter, dimmed
+      expect(within(graph).getByRole('button', { name: 'job b' })).toHaveClass(
+        'opacity-60',
+      )
+      expect(within(graph).queryByRole('button', { name: 'job a' })).toBeNull()
+      // Choosing another workspace keeps the graph
+      fireEvent.change(
+        screen.getByRole('combobox', { name: 'Workspace shown' }),
+        { target: { value: 'all' } },
+      )
+      expect(stored()).toEqual({
+        filter: 'all',
+        grouped: true,
+        layout: 'graph',
+      })
+      expect(screen.getByTestId('job-graph')).toBeVisible()
+      // The search narrows the graph as it does the columns
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Find a job' }), {
+        target: { value: 'job c' },
+      })
+      const found = screen.getByTestId('job-graph')
+      expect(within(found).getByRole('button', { name: 'job b' })).toHaveClass(
+        'opacity-60',
+      )
+      expect(
+        within(found).getByRole('button', { name: 'job c' }),
+      ).not.toHaveClass('opacity-60')
+      expect(within(found).queryByRole('button', { name: 'job a' })).toBeNull()
+    })
+
+    it('offers the layouts on a server without workspaces, and to a view-only device', () => {
+      chained(true, { jobFields: [] })
+      expect(
+        screen.queryByRole('combobox', { name: 'Workspace shown' }),
+      ).toBeNull()
+      fireEvent.click(layoutButton('Graph'))
+      const graph = screen.getByTestId('job-graph')
+      expect(
+        within(graph).getByRole('article', { name: 'job a' }),
+      ).toBeVisible()
+      expect(within(graph).queryByRole('button', { name: /^job/ })).toBeNull()
+    })
+
+    it('offers no layout without a job, and draws no graph without an open one', () => {
+      show({ jobs: [] })
+      expect(screen.queryByRole('group', { name: 'Plan layout' })).toBeNull()
+      localStorage.setItem(
+        'termote-plan-view:',
+        JSON.stringify({ filter: 'all', grouped: false, layout: 'graph' }),
+      )
+      show({ jobs: [job('d', { state: 'done' })] })
+      expect(screen.queryByTestId('job-graph')).toBeNull()
+      expect(screen.getByText('Every job is finished')).toBeVisible()
     })
   })
 })

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -40,10 +41,10 @@ var (
 // printed with a refusal of that command instead of every agents command.
 const (
 	jobsUsage      = "usage: termote agents jobs [--workspace <id | name>] [--mine] [--ready] [--all] [--json]"
-	jobAddUsage    = "usage: termote agents job add --title <title> [--pane <pane>] [--note <text | ->] [--priority high|normal|low] [--after <job>]... [--workspace <id | name>] [--json]"
+	jobAddUsage    = "usage: termote agents job add [--title <title>] [--issue <number>] [--pane <pane>] [--note <text | ->] [--priority high|normal|low] [--after <job>]... [--workspace <id | name>] [--json]"
 	jobShowUsage   = "usage: termote agents job show <id> [--json]"
-	jobSetUsage    = "usage: termote agents job set <id> [--state active|review|done|failed|abandoned] [--title <title>] [--note <text | ->] [--pane <pane>] [--pr <number>]... [--no-pr <number>]... [--priority high|normal|low] [--after <job>]... [--no-after <job>]... [--workspace <id | name> | --no-workspace]"
-	jobCIUsage     = "usage: termote agents job ci <id> [--refresh] [--send] [--json]"
+	jobSetUsage    = "usage: termote agents job set <id> [--state active|review|done|failed|abandoned] [--title <title>] [--note <text | ->] [--pane <pane>] [--pr <number>]... [--no-pr <number>]... [--priority high|normal|low] [--after <job>]... [--no-after <job>]... [--workspace <id | name> | --no-workspace] [--issue <number> | --no-issue]"
+	jobCIUsage     = "usage: termote agents job ci <id> [--refresh] [--send | --send-review] [--json]"
 	jobRemoveUsage = "usage: termote agents job remove <id>"
 	jobsPruneUsage = "usage: termote agents jobs prune [--older-than <duration>] [--dry-run] [--json]"
 	waitJobUsage   = "usage: termote agents wait --job <id>... [--timeout <duration>]"
@@ -236,7 +237,12 @@ func (c *cli) jobEvent(port int, id string, ev jobEventInput) error {
 
 // jobWrite sends method path with body and reads the job of the answer.
 func (c *cli) jobWrite(port int, method, path string, body any, want int) (jobView, error) {
-	r, err := c.agentsCall(port, method, path, body, agentsReadTimeout)
+	return c.jobWriteWithin(port, method, path, body, want, agentsReadTimeout)
+}
+
+// jobWriteWithin is jobWrite waiting up to timeout for the answer.
+func (c *cli) jobWriteWithin(port int, method, path string, body any, want int, timeout time.Duration) (jobView, error) {
+	r, err := c.agentsCall(port, method, path, body, timeout)
 	if err != nil {
 		return jobView{}, err
 	}
@@ -354,11 +360,14 @@ func (c *cli) agentsJobs(args []string) error {
 		return err
 	}
 	list := slices.DeleteFunc(l.Jobs, func(j jobView) bool {
-		return (mine && j.CreatedBy != self) || (ws != "" && j.Workspace != group.ID && j.WorkspaceNow != group.ID)
+		return (mine && !j.ownedBy(self)) || (ws != "" && j.Workspace != group.ID && j.WorkspaceNow != group.ID)
 	})
 	if asJSON {
 		if list == nil {
 			list = []jobView{}
+		}
+		for i := range list {
+			list[i] = list[i].withoutLogins()
 		}
 		return writeJSON(c.out, map[string]any{"jobs": list})
 	}
@@ -370,7 +379,7 @@ func (c *cli) agentsJobs(args []string) error {
 		filter = "jobs ready to start"
 	}
 	if mine {
-		filter += ", made from this pane"
+		filter += ", made or started from this pane"
 	} else {
 		filter += ", of every creator"
 	}
@@ -410,8 +419,16 @@ func (c *cli) agentsJobs(args []string) error {
 				wsName = clipLine(plainText(s.Groups[i].Name), 20)
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", plainText(j.ID), clipLine(plainText(j.Title), 40), plainText(j.State),
-			pri, afterShort(j), wsName, pane, dash(c.liveText(j.Live)), dash(unread), branch, dash(ciShort(j.CISummary)), dir, sinceText(j.Updated.Format(time.RFC3339)))
+		title := clipLine(plainText(j.Title), 40)
+		if j.Issue != nil {
+			title += " #" + strconv.Itoa(j.Issue.Number)
+		}
+		pr := ciShort(j.CISummary)
+		if closing, _ := issueLink(j.job); len(closing) > 0 {
+			pr = strings.TrimPrefix(pr+", closes #"+strconv.Itoa(j.Issue.Number), ", ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", plainText(j.ID), title, plainText(j.State),
+			pri, afterShort(j), wsName, pane, dash(c.liveText(j.Live)), dash(unread), branch, dash(pr), dir, sinceText(j.Updated.Format(time.RFC3339)))
 	}
 	return tw.Flush()
 }
@@ -478,9 +495,11 @@ func (c *cli) agentsJob(args []string) error {
 func (c *cli) agentsJobAdd(args []string) error {
 	var title, pane, note, priority, ws string
 	var after []string
+	issue := 0
 	asJSON, hasNote := false, false
 	fs := c.newFlagSet("agents job add")
 	fs.StringVar(&title, "title", "", "")
+	fs.Func("issue", "", issueNumberFlag(&issue))
 	fs.StringVar(&pane, "pane", "", "")
 	fs.Func("note", "", func(s string) error { note, hasNote = s, true; return nil })
 	fs.Func("priority", "", priorityFlag(&priority))
@@ -494,8 +513,12 @@ func (c *cli) agentsJobAdd(args []string) error {
 	switch {
 	case len(pos) != 0:
 		return usageError("job add takes no arguments; the title goes in --title\n%s", jobAddUsage)
-	case strings.TrimSpace(title) == "":
-		return usageError("job add needs --title <title>")
+	case strings.TrimSpace(title) == "" && issue == 0:
+		return usageError("job add needs --title <title> or --issue <number>")
+	case issue != 0 && pane != "":
+		return usageError("--issue is for a job without an agent yet; leave --pane out and start its agent with termote agents start --job <id>\n%s", jobAddUsage)
+	case issue != 0 && ws == "":
+		return usageError("--issue needs --workspace <id | name>, the workspace whose repository the issue is of\n%s", jobAddUsage)
 	}
 	port, err := c.agentsPort()
 	if err != nil {
@@ -505,7 +528,10 @@ func (c *cli) agentsJobAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"title": title}
+	body := map[string]any{}
+	if strings.TrimSpace(title) != "" {
+		body["title"] = title
+	}
 	if by := c.selfKey(s); by != "" {
 		body["createdBy"] = by
 	}
@@ -539,15 +565,88 @@ func (c *cli) agentsJobAdd(args []string) error {
 		body["pane"] = p.pane.ID
 		body["workspace"] = p.group.ID
 	}
-	j, err := c.jobWrite(port, http.MethodPost, "/api/mux/jobs", body, http.StatusCreated)
+	var others []jobView
+	timeout := agentsReadTimeout
+	if issue != 0 {
+		if others, err = c.issueJobs(port); err != nil {
+			return err
+		}
+		body["issue"] = issue
+		// gh runs in the request: the server's own limit is shorter than this.
+		timeout = agentsWriteTimeout
+	}
+	j, err := c.jobWriteWithin(port, http.MethodPost, "/api/mux/jobs", body, http.StatusCreated, timeout)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return writeJSON(c.out, j)
+		c.issueWarnings(j, others)
+		return writeJSON(c.out, j.withoutLogins())
 	}
 	c.infof("Added job %s: %s (%s)", plainText(j.ID), plainText(j.Title), jobOrderText(j))
+	if j.Issue != nil {
+		c.infof("Issue: %s", issueText(*j.Issue))
+	}
+	c.issueWarnings(j, others)
 	return nil
+}
+
+// issueNumberFlag reads an issue number (#42 or 42).
+func issueNumberFlag(dst *int) func(string) error {
+	return func(s string) error {
+		n, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
+		if err != nil || n < 1 || n > issueNumberMax {
+			return fmt.Errorf("%q is not an issue number", s)
+		}
+		*dst = n
+		return nil
+	}
+}
+
+// issueJobs reads the unfinished jobs before a write that gives a job an
+// issue, refusing a server that does not read the field (it would make the
+// job without its issue).
+func (c *cli) issueJobs(port int) ([]jobView, error) {
+	l, err := c.jobsListingGet(port, false)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(l.JobFields, "issue") {
+		return nil, fmt.Errorf("the server does not make jobs from issues yet: update termote (termote update) and restart it")
+	}
+	return l.Jobs, nil
+}
+
+// issueText is "owner/repo#n (closed) <url>".
+func issueText(i jobIssue) string {
+	out := plainText(i.short())
+	if i.State == "closed" {
+		out += " (closed)"
+	}
+	if i.URL != "" {
+		out += " " + plainText(i.URL)
+	}
+	return out
+}
+
+// issueWarnings warns that j's issue is closed, or that another unfinished
+// job of its workspace (of others, read before the write) has it too.
+func (c *cli) issueWarnings(j jobView, others []jobView) {
+	if j.Issue == nil {
+		return
+	}
+	w := func(format string, a ...any) {
+		fmt.Fprintf(c.errOut, "%s %s\n", c.paint(ansiYellow, "warning:"), fmt.Sprintf(format, a...))
+	}
+	if j.Issue.State == "closed" {
+		w("issue %s is closed", plainText(j.Issue.short()))
+	}
+	for _, o := range others {
+		if o.ID != j.ID && !jobFinished(o.State) && o.Issue != nil && o.Issue.Repo == j.Issue.Repo &&
+			o.Issue.Number == j.Issue.Number && o.Workspace == j.Workspace {
+			w("job %s (%s) of the same workspace has issue %s too", plainText(o.ID), plainText(o.Title), plainText(j.Issue.short()))
+		}
+	}
 }
 
 // jobOrderText is a job's state, with its priority when not normal and the
@@ -591,10 +690,13 @@ func (c *cli) agentsJobShow(args []string) error {
 		return fmt.Errorf("no job %s; see: termote agents jobs --all", plainText(pos[0]))
 	}
 	if asJSON {
-		return writeJSON(c.out, j)
+		return writeJSON(c.out, j.withoutLogins())
 	}
 	fmt.Fprintf(c.out, "Job %s: %s\n", plainText(j.ID), plainText(j.Title))
 	fmt.Fprintf(c.out, "State: %s; made by %s %s\n", plainText(j.State), plainText(j.CreatedBy), sinceText(j.Created.Format(time.RFC3339)))
+	if j.StartedBy != "" && j.StartedBy != j.CreatedBy {
+		fmt.Fprintf(c.out, "Started by: %s\n", plainText(j.StartedBy))
+	}
 	fmt.Fprintf(c.out, "Priority: %s\n", priorityText(j.Priority))
 	if len(j.WaitsOn) > 0 {
 		fmt.Fprintf(c.out, "Waits on: %s\n", waitsText(list, j.WaitsOn, j.WaitsOnFailed))
@@ -612,6 +714,15 @@ func (c *cli) agentsJobShow(args []string) error {
 	}
 	if j.Repo != "" {
 		fmt.Fprintf(c.out, "Repository: %s\n", plainText(c.tildeDir(j.Repo)))
+	}
+	if j.Issue != nil {
+		fmt.Fprintf(c.out, "Issue: %s\n", issueText(*j.Issue))
+		if line := issueLinkText(j.job); line != "" {
+			fmt.Fprintf(c.out, "  %s\n", line)
+		}
+		if j.IssueLine != "" {
+			fmt.Fprintf(c.out, "  Its agent gets first: %s\n", plainText(j.IssueLine))
+		}
 	}
 	if j.Agent != nil {
 		unread := ""
@@ -662,7 +773,8 @@ func (c *cli) agentsJobSet(args []string) error {
 	var state, pane, title, note, priority, ws string
 	var addPRs, removePRs []int
 	var addAfter, removeAfter []string
-	hasNote, noWS := false, false
+	issue := 0
+	hasNote, noWS, noIssue := false, false, false
 	fs := c.newFlagSet("agents job set")
 	fs.StringVar(&state, "state", "", "")
 	fs.StringVar(&pane, "pane", "", "")
@@ -675,6 +787,8 @@ func (c *cli) agentsJobSet(args []string) error {
 	fs.Func("no-after", "", jobIDFlag(&removeAfter))
 	fs.StringVar(&ws, "workspace", "", "")
 	fs.BoolVar(&noWS, "no-workspace", false, "")
+	fs.Func("issue", "", issueNumberFlag(&issue))
+	fs.BoolVar(&noIssue, "no-issue", false, "")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return flagErr(err)
@@ -683,12 +797,18 @@ func (c *cli) agentsJobSet(args []string) error {
 	case len(pos) != 1:
 		return usageError("job set takes one job id\n%s", jobSetUsage)
 	case state == "" && pane == "" && title == "" && !hasNote && len(addPRs) == 0 && len(removePRs) == 0 &&
-		priority == "" && len(addAfter) == 0 && len(removeAfter) == 0 && ws == "" && !noWS:
-		return usageError("job set needs --state, --title, --note, --pane, --pr, --no-pr, --priority, --after, --no-after, --workspace or --no-workspace\n%s", jobSetUsage)
+		priority == "" && len(addAfter) == 0 && len(removeAfter) == 0 && ws == "" && !noWS && issue == 0 && !noIssue:
+		return usageError("job set needs --state, --title, --note, --pane, --pr, --no-pr, --priority, --after, --no-after, --workspace, --no-workspace, --issue or --no-issue\n%s", jobSetUsage)
 	case ws != "" && noWS:
 		return usageError("--workspace and --no-workspace go one at a time\n%s", jobSetUsage)
 	case noWS && pane != "":
 		return usageError("--pane gives the job the pane's workspace; leave --no-workspace out\n%s", jobSetUsage)
+	case issue != 0 && noIssue:
+		return usageError("--issue and --no-issue go one at a time\n%s", jobSetUsage)
+	case (issue != 0 || noIssue) && pane != "":
+		return usageError("the issue of a job changes only before it has an agent; leave --pane out\n%s", jobSetUsage)
+	case issue != 0 && noWS:
+		return usageError("--issue needs the job's workspace; leave --no-workspace out\n%s", jobSetUsage)
 	}
 	if state != "" && (!slices.Contains(jobStates, state) || state == "todo") {
 		return usageError("--state is active, review, done, failed or abandoned")
@@ -761,11 +881,30 @@ func (c *cli) agentsJobSet(args []string) error {
 		}
 		body["pane"] = p.pane.ID
 	}
-	j, err := c.jobWrite(port, http.MethodPatch, "/api/mux/jobs/"+url.PathEscape(before.ID), body, http.StatusOK)
+	timeout := agentsReadTimeout
+	var others []jobView
+	switch {
+	case issue != 0:
+		if others, err = c.issueJobs(port); err != nil {
+			return err
+		}
+		body["issue"] = issue
+		timeout = agentsWriteTimeout
+	case noIssue:
+		body["issue"] = nil
+	}
+	j, err := c.jobWriteWithin(port, http.MethodPatch, "/api/mux/jobs/"+url.PathEscape(before.ID), body, http.StatusOK, timeout)
 	if err != nil {
 		return err
 	}
 	c.infof("Job %s: %s (%s)", plainText(j.ID), plainText(j.Title), jobOrderText(j))
+	switch {
+	case j.Issue != nil && (issue != 0 || ws != ""):
+		c.infof("Issue: %s", issueText(*j.Issue))
+	case j.Issue == nil && before.Issue != nil:
+		c.infof("The job has no issue any more (it was %s)", plainText(before.Issue.short()))
+	}
+	c.issueWarnings(j, others)
 	if ended := grantsEnded(before.job, j.job); ended > 0 {
 		c.infof("%d grant(s) of the job ended with this change; only the user can give new ones, from the PWA", ended)
 	}
@@ -1015,8 +1154,8 @@ func (c *cli) agentsWaitJobs(args []string) error {
 }
 
 // jobWait is what a wait on jobs waits for: the jobs named by --job, or
-// with self (wait --mine) every unfinished job whose creator is the pane
-// with that activity key, read from each poll's ledger, so a job started
+// with self (wait --mine) every unfinished job the pane with that activity
+// key made or started last, read from each poll's ledger, so a job started
 // while it waits is waited for too.
 type jobWait struct {
 	ids  []string
@@ -1035,7 +1174,7 @@ func (w jobWait) jobs(list []jobView) []string {
 	}
 	var ids []string
 	for _, j := range list {
-		if j.CreatedBy == w.self && !jobFinished(j.State) {
+		if j.ownedBy(w.self) && !jobFinished(j.State) {
 			ids = append(ids, j.ID)
 		}
 	}
@@ -1146,13 +1285,13 @@ func (c *cli) jobsNothing(list []jobView, ids, skipped []string) error {
 	return &exitError{code: agentsExitIdle}
 }
 
-// jobsNone: wait --mine found no job made from this pane whose agent can
-// end a turn, as wait exits when nothing works.
+// jobsNone: wait --mine found no job made or started from this pane whose
+// agent can end a turn, as wait exits when nothing works.
 func (c *cli) jobsNone(list []jobView, skipped []string) error {
 	if len(skipped) == 0 {
-		fmt.Fprintln(c.out, "Nothing to wait for: no unfinished job was made from this pane; start one: termote agents start --workspace <id | name> --kind <kind> ...")
+		fmt.Fprintln(c.out, "Nothing to wait for: no unfinished job was made or started from this pane; start one: termote agents start --workspace <id | name> --kind <kind> ...")
 	} else {
-		fmt.Fprintln(c.out, "Nothing to wait for: no job made from this pane has an agent that can end a turn.")
+		fmt.Fprintln(c.out, "Nothing to wait for: no job made or started from this pane has an agent that can end a turn.")
 		c.jobsSkipped(list, skipped)
 	}
 	return &exitError{code: agentsExitIdle}
@@ -1361,7 +1500,10 @@ func (c *cli) recordStart(port int, t startTarget, r startRecord) {
 		bound bool
 		err   error
 	)
-	body := map[string]any{"pane": t.paneID, "state": "active"}
+	// startedBy goes even when empty: a start from a pane termote cannot
+	// tell takes the job from the pane that started it before.
+	by := c.selfKey(r.snap)
+	body := map[string]any{"pane": t.paneID, "state": "active", "startedBy": by}
 	if wt := r.worktree(); wt != nil {
 		body["worktree"] = wt
 	}
@@ -1388,7 +1530,7 @@ func (c *cli) recordStart(port int, t startTarget, r startRecord) {
 		}
 		body["prompt"] = r.prompt
 		body["workspace"] = r.group.ID
-		if by := c.selfKey(r.snap); by != "" {
+		if by != "" {
 			body["createdBy"] = by
 		}
 		j, bound, err = c.jobWriteAgent(port, http.MethodPost, "/api/mux/jobs", body, http.StatusCreated)
@@ -1426,11 +1568,17 @@ func (c *cli) continueInWorktree(port int, t startTarget, r startRecord) error {
 		return t.note(fmt.Errorf("the agent of this worktree waits on a dialog in pane %s%s; nothing was sent: termote agents answer %s", id, jobHint, id))
 	case p.status() == "working":
 		return t.note(fmt.Errorf("%w%s", agentStillRuns(p), jobHint))
-	case r.prompt == "":
+	}
+	// The job's issue goes first, as a start puts it (issueLine), once.
+	text := r.prompt
+	if r.todo != nil {
+		text = withIssueLine(r.todo.IssueLine, text)
+	}
+	if text == "" {
 		return t.note(fmt.Errorf("the agent of this worktree runs idle in pane %s%s; give the prompt to send it, or send one: termote agents send %s -", id, jobHint, id))
 	}
 	hint := c.afterHint(port, p.pane.ID)
-	queued, err := c.sendToAgent(port, p.pane.ID, r.prompt)
+	queued, err := c.sendToAgent(port, p.pane.ID, text)
 	if err != nil {
 		return t.note(err)
 	}
@@ -1439,7 +1587,8 @@ func (c *cli) continueInWorktree(port int, t startTarget, r startRecord) error {
 		how = "queued the prompt"
 	}
 	if found && !jobFinished(j.State) {
-		nj, bound, err := c.jobWriteAgent(port, http.MethodPatch, "/api/mux/jobs/"+url.PathEscape(j.ID), map[string]any{"pane": p.pane.ID, "state": "active"}, http.StatusOK)
+		body := map[string]any{"pane": p.pane.ID, "state": "active", "startedBy": c.selfKey(r.snap)}
+		nj, bound, err := c.jobWriteAgent(port, http.MethodPatch, "/api/mux/jobs/"+url.PathEscape(j.ID), body, http.StatusOK)
 		if err == nil {
 			c.jobEvent(port, nj.ID, jobEventInput{Kind: "continued", Text: r.prompt})
 			if !bound {

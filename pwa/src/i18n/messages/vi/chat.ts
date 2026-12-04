@@ -16,8 +16,8 @@ export default {
   'chat.showAllLines': 'Hiện cả {count} dòng',
 
   'chat.view.noAgent': 'Không có agent nào đang chạy trong pane này.',
-  'chat.view.codexStarted':
-    'Codex đang chạy. Hãy gõ tin nhắn đầu tiên trong terminal; các tin nhắn sau sẽ hiện trong Chat.',
+  'chat.view.inTerminal':
+    '{agent} đang chạy, nhưng shell của pane này không chuyển được tin nhắn của bạn cho nó. Hãy gửi tin nhắn trong terminal; các tin nhắn sau sẽ hiện trong Chat.',
   'chat.view.starting': 'Đang khởi động {agent}…',
   'chat.view.switching': 'Chờ một chút…',
   'chat.view.outside': 'File này nằm ngoài thư mục của pane',
@@ -31,8 +31,12 @@ export default {
   'chat.view.empty': 'Chưa có tin nhắn nào.',
   'chat.view.newMessages': 'Có tin nhắn mới',
   'chat.view.scrollToBottom': 'Cuộn xuống cuối',
-  'chat.start.title': 'Khởi động một agent trong pane này',
-  'chat.start.starting': 'Đang khởi động {agent}…',
+  'chat.start.lead':
+    'Tin nhắn đầu tiên của bạn sẽ khởi động {agent} trong pane này.',
+  'chat.start.agent': 'Agent',
+  'chat.start.agentChoice': 'Agent: {agent}',
+  'chat.start.placeholder': 'Tin nhắn gửi {agent}',
+  'chat.start.noImages': '{agent} chỉ nhận ảnh từ tin nhắn thứ hai trở đi',
   'chat.input.readOnly': 'Chỉ đọc',
 
   'chat.message.image': 'ảnh: {where}',
@@ -50,6 +54,7 @@ export default {
   'chat.message.copyCode': 'Sao chép code',
   'chat.message.copyAnswer': 'Sao chép câu trả lời',
   'chat.message.copyMessage': 'Sao chép tin nhắn',
+  'chat.message.showMore': 'Xem thêm',
   'chat.message.shortened': '(đã rút gọn)',
   'chat.message.thinking': 'Suy nghĩ',
   'chat.message.compacted': 'Đã tóm tắt cuộc trò chuyện',
@@ -68,7 +73,7 @@ export default {
   'chat.tool.artifactCreated': 'Đã tạo',
   'chat.tool.artifactUpdated': 'Đã cập nhật',
   'chat.tool.artifactVersion': 'Phiên bản {version}',
-  'chat.tool.skillInvoked': 'Đã kích hoạt skill',
+  'chat.tool.skillInvoked': 'Đã gọi skill',
   'chat.diff.none': 'Không thay đổi',
   'chat.diff.added_one': 'Thêm {count} dòng',
   'chat.diff.added_other': 'Thêm {count} dòng',
@@ -90,10 +95,10 @@ export default {
   'chat.run.earlier_other': '{count} bước trước · {summary}',
   'chat.run.earlierSteps': 'Các bước trước · {summary}',
   'chat.run.failed': '{count} lỗi',
-  'chat.run.working': 'Đang làm…',
-  'chat.run.workedFor': 'Đã làm trong {duration}',
+  'chat.run.working': 'Đang làm việc…',
+  'chat.run.workedFor': 'Đã làm việc {duration}',
   'chat.run.needsYou': 'Cần bạn',
-  'chat.run.worked': 'Đã làm',
+  'chat.run.worked': 'Đã làm việc',
   'chat.step.ran': 'Đã chạy {command}',
   'chat.step.failed': 'lỗi',
 
@@ -296,9 +301,9 @@ export default {
     'Chạy nội dung này như lệnh shell trong {agent}?',
   'chat.composer.hasDraft':
     'Chưa gửi: ô nhập trong terminal đang có “{draft}”. Hãy gửi hoặc xóa nó trong terminal.',
-  'chat.composer.sendDraft': 'Gửi nó',
+  'chat.composer.sendDraft': 'Gửi luôn',
   'chat.composer.draftSent':
-    'Đã gửi nội dung trong terminal. Tin nhắn của bạn vẫn còn đây, gửi khi bạn muốn.',
+    'Đã gửi nội dung có sẵn trong terminal. Tin nhắn của bạn vẫn giữ ở đây, gửi lúc nào cũng được.',
   'chat.composer.replaceDraft': 'Xóa bản nháp rồi gửi',
   'chat.composer.queued': 'Đã đưa vào hàng chờ: {agent} sẽ đọc khi rảnh.',
   'chat.composer.asks': '{agent} hỏi: {title}',
@@ -355,6 +360,10 @@ export default {
   'chat.prompt.autoBlock':
     'Nếu không trả lời sớm, Claude Code sẽ tự chặn yêu cầu này.',
   'chat.prompt.cancelEsc': 'Hủy (Esc)',
+  'chat.prompt.trustConfirm':
+    '“{option}”: khi đã tin cậy, {agent} sẽ chạy những gì được thiết lập ở đây (cấu hình của thư mục, các hook) mà không hỏi lại, kể cả ngoài sandbox. Bạn có tin cậy thư mục này không?',
+  'chat.prompt.trustYes': 'Có, tin cậy',
+  'chat.prompt.trustBack': 'Quay lại',
   'chat.prompt.sent': 'Đã gửi câu trả lời…',
   'chat.prompt.waitingFor': 'Đang chờ {agent}…',
   'chat.prompt.yourAnswer': 'Câu trả lời của bạn',
@@ -402,6 +411,8 @@ export default {
   // (components/agent-history-sheet.tsx, components/recent-sessions.tsx)
   'chat.history.title': 'Lịch sử phiên',
   'chat.history.search': 'Tìm phiên',
+  'chat.history.agent': 'Agent',
+  'chat.history.agentChoice': 'Agent: {agent}',
   'chat.history.all': 'Tất cả',
   'chat.history.loading': 'Đang tải các phiên…',
   'chat.history.empty': 'Chưa có phiên nào chạy trong thư mục này.',

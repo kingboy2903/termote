@@ -96,21 +96,40 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   variable in a Zellij server's environment is logged at start (it cannot be unset). The Chat
   view finds a pane's shell only among the children of the one same-uid `zellij --server`
   holding the session socket (Linux: `sock_diag` `UNIX_DIAG_VFS` matches the socket file's
-  inode, so a rename keeps it; macOS: `lsof -U` by the bound path, so a renamed session is not
-  found) with exactly one `ZELLIJ_PANE_ID=<N>`, failing closed; the pane command is cut to its
+  inode, so a rename keeps it; macOS: `lsof -U` by the bound path, so a session renamed under
+  Zellij 0.45 is not found) with exactly one `ZELLIJ_PANE_ID=<N>`, failing closed. Zellij 0.45 names the socket after
+  the session; 0.46 after a random 12-hex id (`server/zellij_pane_pid.go`): a name not found at
+  its own socket, or shaped like an id, is matched against the `name` in each socket's
+  `session_info/<id>/session-metadata.kdl` (a regular file of the current user, no symlink, first
+  4 KiB), else, only when there is no such file and the socket is at most 5 s old (a server too
+  new to have written it), the `ZELLIJ_SESSION_NAME` that server started with, which keeps a
+  name renamed since: a file that cannot be read or parsed, or an older socket with none, names
+  no session; more than one server matching is not found; the pane command is cut to its
   first word. The reaper matches only `zellij attach <name> options --show-startup-tips false
   --show-release-notes false` and the exact `subscribe` argv. New sessions get their floating
   plugin panes (setup wizard, release notes, tips) closed for 1.2 s after `attach -b`.
   Pane layout (`server/mux_zellij_layout.go`, Zellij 0.45.1 or later, the version checked; else
   501): each action runs once, never through `zellijRepeat`, on the `terminal_N` the listing
-  confirmed. Zoom and swap read the pane and act under the session's slot, so no client
+  confirmed. Only an action Zellij refused with "There is no active session!" while the pane is
+  still listed (a command dropped as another client connects) runs again, at most 3 runs in all, and
+  only when the listing has not shown it done within 2.5 s: zoom the pane's `is_fullscreen` as asked,
+  swap and resize any terminal pane of the tab moved or resized since the listing before it (a
+  resize lists the panes once, then only after a refusal, so a round refused after rounds that
+  moved an edge counts as done: one step short at most). A listing refused the same way during that
+  check is read again within the 2.5 s; only a session unlisted for all of it, or a listing without
+  the pane, is 404. Zellij gives no way to tell a dropped command from one it applies later, so a
+  refused action Zellij applies more than 2.5 s late is done twice (a zoom toggled back, a swap
+  undone, an edge moved twice); a later action or the user puts it right. Zoom, swap and resize read the pane and act under the session's slot, so no client
   positioning runs in between (its `focus-pane-id` onto another pane of a zoomed tab ends the
   zoom, and `move-pane` in a zoomed tab moves nothing). A client Termote attaches to a zoomed
   pane can land on another pane of the tab, which ends the zoom: once it is placed, a tab listed
   with no fullscreen pane left gets `toggle-fullscreen --pane-id` on that pane again (a failure is
-  logged only). Zoom is `toggle-fullscreen --pane-id` only when the listing's `is_fullscreen`
-  differs (another fullscreen pane of the tab put back first), checked again after for up to 1 s,
-  as the listing can lag the toggle (503 `busy` otherwise, never toggled twice); Zellij moves every client of the tab onto that pane. Swap is `move-pane` (next) or
+  logged only). Zoom is `toggle-fullscreen --pane-id` only when whether the pane is zoomed
+  differs (another zoomed pane of the tab put back first): zoomed is the listing's `is_fullscreen`,
+  and when several terminal panes of the tab have it (Zellij 0.46 flags every pane a client
+  focuses in a zoomed tab) only the one no other terminal pane of the tab equals or exceeds in both
+  columns and rows, checked again after for up to 1 s,
+  as the listing can lag the toggle (503 `busy` otherwise, the toggle not run again); Zellij moves every client of the tab onto that pane. Swap is `move-pane` (next) or
   `move-pane-backwards` (prev) `--pane-id`: it turns the panes around on screen, the strip keeps
   its id order, and it wraps (never 409). Resize is `resize increase <dir> --pane-id`, one round
   per 5 cells asked, at most 5, under the session's slot. Split has no pane target: under the
@@ -466,7 +485,11 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   whose group is the id is linked with that path and branch → 409 `changed` (`not_linked` for the
   repo's own). With the worktree setup on, the same check runs once before the slot too, and only a
   worktree that passes it gets its teardown (out of the slot, Worktree setup below); the check under
-  the slot still decides the remove. Codes: `unknown_group`, `not_found`, `not_git`, `linked_source`, `not_linked`,
+  the slot still decides the remove. Without `force`, once that check passes, the links the
+  repository's setup made there (`heldSetupLinks`, the worktree's path as the list names it, never
+  the body's alone) are unlinked through the worktree's `os.Root` (`dropSetupLinks`), only when the
+  worktree is clean but for them (`worktreeDirtyExcept`); any other change keeps them, and the
+  remove refuses as `dirty`. Codes: `unknown_group`, `not_found`, `not_git`, `linked_source`, `not_linked`,
   `ambiguous`, `create_failed`, `open_failed`, `dirty` (the PWA asks again, then sends `force`),
   `in_use` (409, git backend on Windows, below), `busy`, `unsupported`, else 500 `worktree_failed`; the backend's or git's message (git's stderr,
   with paths) is logged, never returned. The GET's `branches` come from the files routes'
@@ -590,7 +613,13 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     repository name only.
   - _Who changes it_: `PUT`/`DELETE` (64 KiB body), the proposal's `apply` and dismiss, and the rerun
     go through `writeGuard`, `requireWriteRole`, then `canGrant` (403 `worktree_setup_pwa_only`: never
-    the local socket, the machine bridge, Basic auth or a server without sign-in). A stale `updated`
+    the local socket, Basic auth or a server without sign-in). Over the machine bridge `canGrant` takes
+    a full role from a browser signed in on the other termote (`X-Termote-Origin-Auth` `password` or
+    `device`, `signedInBrowserOrigin`), never its CLI (`socket`), Basic auth, a server without sign-in
+    there (`none`) or an older termote that names no origin; the Machine proxy forwards the setup, the
+    suggestions, the rerun and the runs, never `proposal*`, which the bridge refuses with
+    `machine_forbidden` whatever the origin (`refuseBridge` too). Its client could already type the
+    commands in a terminal of that machine, so the setup gives it nothing new. A stale `updated`
     is 409 `worktree_setup_conflict` with the entry as it is now. The GET, the suggestions, a run's
     state and its log need a full client (view-only 403 `view_only`), same-site (`crossSiteRejection`),
     `Cache-Control: no-store`; the local socket reads them (show, and agents start waiting). The GET
@@ -624,7 +653,10 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     target is `<main>/<item>` resolved and inside the main checkout (`underDir`); on Windows a folder
     gets a junction (`setJunction`, which opens the folder by path, so every folder above it must
     resolve to the worktree's own first; checked with `isJunction`), a file symlink Windows refuses
-    is reported, never copied instead.
+    is reported, never copied instead. Job finish and the remove without `force` leave such a
+    link out of their dirty check and unlink it before the remove only while it still leads to that
+    item (Finishing a job in agents.md, Worktrees above). The form names a linked `node_modules` while a setup command installs packages
+    (`linksWrittenBySetup`, `pnpm|npm|bun install|i|ci|add`, `yarn`): a hint only, nothing refused.
   - _Commands_ (`worktree_setup_run.go`, `worktree_setup_proc_*.go`): `/bin/sh -c` or Windows
     PowerShell by its absolute path in the system dir (`GetSystemDirectory`, never PATH or the
     worktree) with `-NoProfile -NonInteractive -Command`; the folder is the worktree, stdin
@@ -674,7 +706,13 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   a rename keeps and a tmux server restart changes. A window name is never an id. A window
   index shifts with a move or `renumber-windows`, so each tab also carries `Tab.key`, tmux's
   window id `@N` (read in `tmuxListFormat` before the names; psmux keys a tab by its id until
-  its window ids are checked to be unique on the server).
+  its window ids are checked to be unique on the server). `tmuxListFormat` also reads
+  `#{automatic-rename}`, before the names, into `Tab.autoNamed` (snapshot `autoNamed`): 1 while
+  tmux still names the window itself, never true on psmux (it reports the option on for named
+  windows too). Herdr sets it for a label that is empty or the tab's number, herdr-core for a tab
+  without a name in its document, Zellij for `Tab #<n>`. It is display only: the PWA may show a
+  pane's agent title (`pwa/src/utils/tab-auto-name.ts`, plain text through `visibleUnsafe`) in
+  place of the name, and never targets, renames or matches a tab by it.
   Every command
   targets exactly: `$N:=i`, or `=<TMUX_SESSION>:=i` (each `=` turns off tmux's prefix and
   pattern matching, so `ma` never reaches `main` nor a missing index 9 a window named `9x`), and

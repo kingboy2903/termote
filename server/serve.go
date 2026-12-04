@@ -145,8 +145,14 @@ type serveConfig struct {
 	// MachineBridges (TERMOTE_E2E_MACHINE_BRIDGE, read only without a saved
 	// config) joins bridge sockets of servers on this machine instead.
 	MachineBridges string
-	// OnListen runs once the port is bound (serve records its PID then, so
-	// a server that cannot bind never replaces the running one's PID file).
+	// NoWeb opens no TCP listener (start --web=false): the server serves
+	// its local sockets only, and failing to open the CLI's or the desktop
+	// app's is fatal. Native only, from the saved config; never read from
+	// the environment.
+	NoWeb bool
+	// OnListen runs once the port is bound, or with NoWeb once the local
+	// sockets are open (serve records its PID then, so a server that cannot
+	// bind never replaces the running one's PID file).
 	OnListen func()
 	// OnFatal runs before serve exits on an error (log.Fatal skips defers),
 	// so its PID files do not outlive it.
@@ -722,7 +728,7 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	if agent.setup != nil && agent.jobs != nil {
 		agent.setup.runs.setOnChange(agent.setupRunChanged)
 	}
-	registerWorktreeRoutes(mux, m, agent.wm, files.git, allowed, agent.worktreeSlot, agent.setup)
+	registerWorktreeRoutes(mux, m, agent.wm, files.roots, allowed, agent.worktreeSlot, agent.setup)
 	registerWorktreeSetupRoutes(mux, &worktreeSetupAPI{m: m, wm: agent.wm, git: files.git, allowed: allowed,
 		slot: agent.worktreeSlot, setup: agent.setup, proposals: agent.setupProposals})
 	// Streams forwarded to machines have a hub of their own (they never push
@@ -732,6 +738,9 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	fwd.alive, fwd.sessionAlive = hub.alive, hub.sessionAlive
 	hub.linked = append(hub.linked, fwd)
 	registerMachineRoutes(mux, agent, agent.machinePoll, fwd, allowed, cfg.ProxyClientHeader)
+	// The desktop app's notifications, on the desktop socket only.
+	agent.desktopFeed = newDesktopFeed()
+	mux.HandleFunc(desktopEventsRoute, agent.desktopFeed.serveHTTP)
 	// Unknown /api/ paths get JSON 404 instead of the SPA fallback.
 	mux.HandleFunc("/api/", apiNotFound)
 
@@ -830,19 +839,24 @@ func startServeMode(cfg serveConfig) {
 		reapOrphanTerminals(isZellijStreamCmdline)
 		warnZellijTermoteEnv()
 	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.Bind, cfg.Port))
-	if err != nil {
-		fatal(err)
-	}
-	if cfg.CheckLocalUsers {
-		if check := newLocalPeerCheck(cfg.AllowLocalUsers); check != nil {
-			ln = check.listener(ln)
-		} else {
-			log.Printf("connections from other local users are not checked on this OS")
+	// With web off there is no listener: runServer calls OnListen once the
+	// local sockets are open, the live CLI socket being what keeps a second
+	// server from starting in place of the port.
+	var ln net.Listener
+	if !cfg.NoWeb {
+		if ln, err = net.Listen("tcp", net.JoinHostPort(cfg.Bind, cfg.Port)); err != nil {
+			fatal(err)
 		}
-	}
-	if cfg.OnListen != nil {
-		cfg.OnListen()
+		if cfg.CheckLocalUsers {
+			if check := newLocalPeerCheck(cfg.AllowLocalUsers); check != nil {
+				ln = check.listener(ln)
+			} else {
+				log.Printf("connections from other local users are not checked on this OS")
+			}
+		}
+		if cfg.OnListen != nil {
+			cfg.OnListen()
+		}
 	}
 	// After the first signal, a second one kills the process as usual.
 	go func() { <-ctx.Done(); stop() }()
@@ -853,9 +867,10 @@ func startServeMode(cfg serveConfig) {
 
 // serveAndPublish runs the server on ln and, with cfg.Tailscale, publishes
 // it over Tailscale while it runs: applied once the port answers, removed
-// once the server stopped.
+// once the server stopped. With web off (ln nil) nothing is published:
+// validateConfig refuses Tailscale then.
 func serveAndPublish(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) error {
-	if cfg.Tailscale == "" {
+	if cfg.Tailscale == "" || ln == nil {
 		return runServer(ctx, cfg, m, ln)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
@@ -874,10 +889,14 @@ func serveAndPublish(ctx context.Context, cfg serveConfig, m Mux, ln net.Listene
 
 // runServer serves on ln until ctx is cancelled, then stops accepting
 // requests, closes every terminal stream and waits for their processes.
+// With ln nil (web off) it serves the local sockets only, and ends when
+// every one of them stops serving.
 func runServer(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) error {
 	handler, hub, push, agent, err := buildServerWith(cfg, m)
 	if err != nil {
-		ln.Close()
+		if ln != nil {
+			ln.Close()
+		}
 		return err
 	}
 	// Here, not in buildServer: a handler built for a test sends nothing
@@ -890,14 +909,14 @@ func runServer(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) err
 	if agent.machinePoll != nil {
 		go agent.machinePoll.run(ctx)
 	}
-	if w := startPushWatcher(ctx, m, push, agent.activity, agent.machinePoll); w != nil {
+	if w := startPushWatcher(ctx, m, push, agent.desktopFeed, agent.activity, agent.machinePoll); w != nil {
 		agent.settings.setNotify(w.notifySettings)
 		agent.setupProposals.setNotify(w.notifyWorktreeSetup)
 		if agent.jobs != nil {
 			agent.jobs.setOnReview(w.notifyJobReview)
 		}
 		if agent.ci != nil {
-			agent.ci.onFailed, agent.ci.onMerged = w.notifyJobCIFailed, w.notifyJobMerged
+			agent.ci.onFailed, agent.ci.onMerged, agent.ci.onReviewed = w.notifyJobCIFailed, w.notifyJobMerged, w.notifyJobPRReview
 		}
 	}
 	// After the push hooks: a read that finds something new pushes it.
@@ -912,16 +931,48 @@ func runServer(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) err
 	} else if !webui.Built() {
 		pwa = "not built (placeholder page)"
 	}
-	log.Printf("Termote server listening on %s (PWA: %s, backend: %s)", ln.Addr(), pwa, m.Name())
+	addr := "its local sockets only (web off)"
+	if ln != nil {
+		addr = ln.Addr().String()
+	}
+	log.Printf("Termote server listening on %s (PWA: %s, backend: %s)", addr, pwa, m.Name())
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ConnContext:       localSocketConnContext,
 	}
+	// A feed reader's request never ends by itself: ended when shutdown
+	// starts, it does not hold Shutdown for its whole budget.
+	srv.RegisterOnShutdown(agent.desktopFeed.close)
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.Serve(ln) }()
-	cleanupSocket := serveLocalSocket(srv, cfg, ln)
+	port := cfg.Port
+	if ln != nil {
+		go func() { errCh <- srv.Serve(ln) }()
+		if a, ok := ln.Addr().(*net.TCPAddr); ok {
+			port = strconv.Itoa(a.Port)
+		}
+	}
+	// With web off the server is listening once its sockets are open.
+	var onOpen func()
+	if ln == nil {
+		onOpen = cfg.OnListen
+	}
+	socks, err := serveSockets(srv, cfg, port, onOpen)
+	if err != nil {
+		srv.Close()
+		stopSystem()
+		return err
+	}
+	cleanupSocket := socks.cleanup
+	if ln == nil {
+		// The only writer to errCh: Shutdown below closes the sockets too,
+		// and then nothing reads it any more.
+		go func() {
+			<-socks.done
+			errCh <- errors.New("no local socket is serving any more")
+		}()
+	}
 	select {
 	case err := <-errCh:
 		srv.Close()
@@ -947,49 +998,112 @@ func runServer(ctx context.Context, cfg serveConfig, m Mux, ln net.Listener) err
 	return nil
 }
 
-// serveLocalSocket serves srv on the local socket and the machine bridge
-// too when cfg names a socket dir, and returns what removes them once srv is
-// shut down. Without the socket the server runs all the same: the CLI then
-// uses TCP and the password; without the bridge, no other termote reaches
-// this one.
-func serveLocalSocket(srv *http.Server, cfg serveConfig, ln net.Listener) func() {
-	if cfg.LocalSocketDir == "" {
-		return func() {}
-	}
-	port := cfg.Port
-	if a, ok := ln.Addr().(*net.TCPAddr); ok {
-		port = strconv.Itoa(a.Port)
-	}
-	cleanCLI := serveSocket(srv, cfg.LocalSocketDir, port, "local socket for the CLI",
-		"the CLI uses TCP and the password", func(l net.Listener) net.Listener { return localSocketListener{l} })
-	cleanBridge := serveSocket(srv, cfg.LocalSocketDir, bridgeSocketName(port), "machine bridge",
-		"no other termote can reach this one", func(l net.Listener) net.Listener { return bridgeListener{l} })
-	return func() {
-		cleanCLI()
-		cleanBridge()
-	}
+// serveLocalSocket serves srv on the local socket, the machine bridge and
+// the desktop socket of port when cfg names a socket dir, and returns what
+// removes them once srv is shut down (see serveSockets).
+func serveLocalSocket(srv *http.Server, cfg serveConfig, port string) func() {
+	socks, _ := serveSockets(srv, cfg, port, nil)
+	return socks.cleanup
 }
 
-// serveSocket opens the socket name in dir, serves srv on it through wrap,
-// and returns what closes and removes it.
-func serveSocket(srv *http.Server, dir, name, what, without string, wrap func(net.Listener) net.Listener) func() {
-	sock, cleanup, err := openLocalSocket(dir, name)
-	if err != nil {
-		log.Printf("%s not opened (%s): %v", what, without, err)
-		return func() {}
-	}
-	log.Printf("%s: %s", what, sock.Addr())
-	go func() {
-		if err := srv.Serve(wrap(sock)); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("%s: %v", what, err)
+// serverSockets are the local sockets serveSockets opened.
+type serverSockets struct {
+	// cleanup closes and removes them once srv is shut down.
+	cleanup func()
+	// done closes once every one of them has stopped serving (at once
+	// when none was opened).
+	done <-chan struct{}
+}
+
+// localSocketSpec is one local socket of the server.
+type localSocketSpec struct {
+	name, what string
+	// without says what is lost when it does not open; required: with web
+	// off the server cannot run without it.
+	without  string
+	required bool
+	wrap     func(net.Listener) net.Listener
+}
+
+// openedSocket is a local socket open and not served yet.
+type openedSocket struct {
+	spec    localSocketSpec
+	ln      net.Listener
+	cleanup func()
+}
+
+// serveSockets serves srv on the local socket, the machine bridge and the
+// desktop socket of port when cfg names a socket dir. With the port on, a
+// socket that does not open is logged and the server runs all the same:
+// without the CLI's, the CLI uses TCP and the password; without the bridge,
+// no other termote reaches this one; without the desktop socket, the desktop
+// app cannot connect. With web off (cfg.NoWeb) the CLI's and the desktop
+// app's are the only way in, so either failing is an error, the sockets
+// already opened closed again: a second server on the port finds the CLI
+// socket live and stops there. onOpen (may be nil) runs once every socket is
+// open and before any is served, so what it records exists before a client
+// gets an answer (a connection made meanwhile waits in the backlog).
+func serveSockets(srv *http.Server, cfg serveConfig, port string, onOpen func()) (serverSockets, error) {
+	none := make(chan struct{})
+	close(none)
+	if cfg.LocalSocketDir == "" {
+		if cfg.NoWeb {
+			return serverSockets{cleanup: func() {}, done: none}, errors.New("web is off and no local socket dir is set: nothing could reach the server")
 		}
-	}()
+		if onOpen != nil {
+			onOpen()
+		}
+		return serverSockets{cleanup: func() {}, done: none}, nil
+	}
+	specs := []localSocketSpec{
+		{port, "local socket for the CLI", "the CLI uses TCP and the password", true,
+			func(l net.Listener) net.Listener { return localSocketListener{l} }},
+		{bridgeSocketName(port), "machine bridge", "no other termote can reach this one", false,
+			func(l net.Listener) net.Listener { return bridgeListener{l} }},
+		{desktopSocketName(port), "desktop socket", "the desktop app cannot connect", true,
+			func(l net.Listener) net.Listener { return desktopListener{l} }},
+	}
+	var opened []openedSocket
 	// Closed here too: srv.Close may run before Serve has taken the
 	// listener, and the cleanup leaves a socket something answers on.
-	return func() {
-		sock.Close()
-		cleanup()
+	cleanupAll := func() {
+		for _, o := range opened {
+			o.ln.Close()
+			o.cleanup()
+		}
 	}
+	for _, sp := range specs {
+		ln, cleanup, err := openLocalSocket(cfg.LocalSocketDir, sp.name)
+		if err != nil {
+			if cfg.NoWeb && sp.required {
+				cleanupAll()
+				return serverSockets{cleanup: func() {}, done: none}, fmt.Errorf("%s not opened, and with web off nothing else reaches the server: %w", sp.what, err)
+			}
+			log.Printf("%s not opened (%s): %v", sp.what, sp.without, err)
+			continue
+		}
+		log.Printf("%s: %s", sp.what, ln.Addr())
+		opened = append(opened, openedSocket{sp, ln, cleanup})
+	}
+	if onOpen != nil {
+		onOpen()
+	}
+	var wg sync.WaitGroup
+	for _, o := range opened {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := srv.Serve(o.spec.wrap(o.ln)); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("%s: %v", o.spec.what, err)
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return serverSockets{cleanup: cleanupAll, done: done}, nil
 }
 
 // authRateLimiter tracks failed auth attempts per IP, and per /64 for IPv6, to
@@ -1077,6 +1191,10 @@ var envInContainer = runningInContainer
 // would pass a client's header through), Tailscale-User-Login is ignored.
 func rateKey(r *http.Request, o authOpts) string {
 	ip := requestIP(r)
+	// The desktop app is one client: no header it sends names another.
+	if isDesktopSocket(r.Context()) {
+		return ip
+	}
 	if client := proxyClientIP(r, o); client != "" {
 		return authProxyPrefix + client
 	}

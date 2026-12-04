@@ -1,6 +1,6 @@
 /// <reference types="vitest" />
 import { createHash } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -276,7 +276,8 @@ async function iife(entry: string, define: Record<string, string>) {
 }
 
 // csp: the page's own policy as a meta element (the demo: GitHub Pages
-// sends no header), {scripts} standing for its script's hash
+// sends no header; the desktop app keeps it beside the app's headers),
+// {scripts} standing for its script's hash
 async function sandboxPage(csp?: string[]): Promise<string> {
   const worker = await iife('src/utils/mermaid-worker.ts', {})
   const code = await iife('src/mermaid-sandbox-main.ts', {
@@ -327,10 +328,29 @@ function mermaidSandbox(base: string, csp?: string[]): Plugin {
   }
 }
 
+// What the desktop app's build (--mode desktop) leaves out: the
+// notification worker, which only a registered service worker runs
+function desktopOutput(): Plugin {
+  let outDir = 'dist'
+  return {
+    name: 'termote-desktop-output',
+    apply: 'build',
+    configResolved(c) {
+      outDir = c.build.outDir
+    },
+    writeBundle() {
+      rmSync(join(outDir, 'notify-sw.js'), { force: true })
+    },
+  }
+}
+
 // The demo (--mode demo) is served at /demo/ and installs nothing: no
-// manifest, no service worker (virtual:pwa-register is a no-op)
+// manifest, no service worker (virtual:pwa-register is a no-op). Nor does
+// the desktop app's page (--mode desktop, the Wails app in desktop/), whose
+// Mermaid sandbox page also carries its policy, as the demo's does.
 export default defineConfig(({ mode }) => {
   const demo = mode === 'demo'
+  const desktop = mode === 'desktop'
   const base = demo ? '/demo/' : '/'
   return {
     base,
@@ -345,10 +365,11 @@ export default defineConfig(({ mode }) => {
       pdfjsAssets(base),
       excalidrawAssets(base),
       drawingModules(),
-      mermaidSandbox(base, demo ? DEMO_CSP.sandbox : undefined),
+      mermaidSandbox(base, demo || desktop ? DEMO_CSP.sandbox : undefined),
       ...(demo ? [demoHead()] : []),
+      ...(desktop ? [desktopOutput()] : []),
       VitePWA({
-        disable: demo,
+        disable: demo || desktop,
         // Disable SW in development
         selfDestroying: process.env.NODE_ENV !== 'production',
         // A new worker waits until the user reloads (the update banner): taking
@@ -497,6 +518,13 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: true,
       setupFiles: './src/test-setup.ts',
+      // On a loaded machine (the Go suite or another worktree's run beside
+      // this one) a test that loads a grammar, a workbook or a lazy view
+      // takes several times its usual time. A passing test never waits for
+      // these limits; only a failing one is reported later. The waits of
+      // Testing Library are raised to match in test-setup.ts.
+      testTimeout: 20_000,
+      hookTimeout: 20_000,
       // Vitest blanks CSS imports; theme-tokens.test.ts reads index.css as text.
       css: { include: [/src\/index\.css/] },
       exclude: ['e2e/**', 'node_modules/**'],

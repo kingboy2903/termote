@@ -156,7 +156,7 @@ import { Trans } from './i18n/trans'
 import type { Translate } from './i18n/translate'
 import type { Session, SessionPane } from './types/session'
 import { applyUiAccent, applyUiStyle, syncThemeColor } from './ui-style'
-import { canResumeHere } from './utils/agent-start'
+import { canResumeHere, resumeHereAgent } from './utils/agent-start'
 import { currentMachine, switchMachine } from './utils/api-base'
 import { badgeCount } from './utils/app-badge'
 import { buildAppCommands, type PaletteMode } from './utils/app-commands'
@@ -169,6 +169,7 @@ import {
 } from './utils/app-update'
 import { backendIsPaneStream } from './utils/backend'
 import { requestDraftInsert } from './utils/chat-draft'
+import { writeClipboard } from './utils/copy-text'
 import {
   type DeepLink,
   formatDeepLink,
@@ -177,6 +178,7 @@ import {
   parseDeepLink,
   parseScreenLink,
 } from './utils/deep-link'
+import { isDesktop } from './utils/desktop'
 import { signOutPage } from './utils/files-persist'
 import { isFocusWindow } from './utils/focus-mode'
 import { visibleGroups, visibleSessions } from './utils/hidden-workspaces'
@@ -339,7 +341,10 @@ export default function App({
   // Stable, so the handlers that depend on it are not rebuilt every render;
   // it reads the ref at call time.
   const getTerminal = useCallback(() => terminalRef.current, [])
-  const gestureRef = useRef<HTMLDivElement>(null)
+  // State, not a ref: the overlay leaves the page on a wide screen and comes
+  // back as a new element (a phone turned sideways and back), which the
+  // gestures have to follow.
+  const [gestureEl, setGestureEl] = useState<HTMLDivElement | null>(null)
   const ctrlInputRef = useRef<HTMLInputElement>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const { isCollapsed: sidebarCollapsed, toggle: toggleSidebarCollapsed } =
@@ -417,6 +422,8 @@ export default function App({
   // Desktop only: the command palette, app shortcuts and other windows
   const finePointer = useMediaQuery('(pointer: fine)')
   const desktop = finePointer && !isMobile
+  // Windows of their own: the desktop app opens none
+  const otherWindows = desktop && !isDesktop()
   // Desktop: a machine also opens in a window of its own, so the one open
   // here stays on screen; a phone has no second window to open
   const openMachineWindow = useCallback(
@@ -432,7 +439,7 @@ export default function App({
         machines={machines}
         current={currentMachine()}
         onSelect={switchMachine}
-        onOpenWindow={desktop ? openMachineWindow : undefined}
+        onOpenWindow={otherWindows ? openMachineWindow : undefined}
       />
       <MachineListHeading machines={machines} current={currentMachine()} />
     </>
@@ -775,6 +782,11 @@ export default function App({
     groupId: string
     force?: Omit<WorktreeRemoval, 'force'>
   } | null>(null)
+  // The worktree groups whose removal is under way: the sidebar shows each
+  // as being removed until the list drops it or the removal fails
+  const [removingWorktrees, setRemovingWorktrees] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
   // The setup a new worktree runs: told when it ends, unless it went well
   // at once
   const toldRun = (run: SetupRunRef) => {
@@ -794,6 +806,7 @@ export default function App({
         onOpenWorktree: (groupId: string) =>
           setWorktreeDialog({ mode: 'open', groupId }),
         onRemoveWorktree: (groupId: string) => setWorktreeRemove({ groupId }),
+        removingIds: removingWorktrees,
       }
     : {}
   // Moving tabs and groups, where the server offers it; a refusal is told
@@ -1093,7 +1106,7 @@ export default function App({
   // Open in main window would then lead back to that window, not the main one
   const openFileWindow = useMemo(() => {
     const group = activeSession.groupId
-    if (!desktop || focus || !group) return undefined
+    if (!otherWindows || focus || !group) return undefined
     return (target: FileWindowTarget, e: OpenWindowEvent) =>
       openLinkWindow(
         formatDeepLink({
@@ -1110,7 +1123,7 @@ export default function App({
         e.shiftKey,
       )
   }, [
-    desktop,
+    otherWindows,
     focus,
     activeSession.groupId,
     activeSession.id,
@@ -1131,17 +1144,21 @@ export default function App({
     [getTerminal, isTerminalView, showView, isMobile],
   )
   // The session history of a pane: Resume here only on the pane on screen
-  // when it shows its idle shell
+  // when it shows its idle shell, or Claude Code or Codex waiting at its
+  // prompt
   const openHistory = useCallback(
-    (paneId: string, open?: HistorySession) =>
+    (paneId: string, open?: HistorySession) => {
+      const here =
+        !readOnly &&
+        paneId === activeSession.paneId &&
+        canResumeHere(mux, activeSession)
       setHistoryTarget({
         paneId,
-        here:
-          !readOnly &&
-          paneId === activeSession.paneId &&
-          canResumeHere(mux, activeSession),
+        here,
+        hereAgent: here ? resumeHereAgent(activeSession) : undefined,
         open,
-      }),
+      })
+    },
     [readOnly, activeSession, mux],
   )
   // A resumed session: its new tab's Chat view, once the tabs read again
@@ -1399,7 +1416,7 @@ export default function App({
         // No clipboard API over plain HTTP: that throws, and is caught too.
         onClick: () => {
           Promise.resolve()
-            .then(() => navigator.clipboard.writeText(insert))
+            .then(() => writeClipboard(insert))
             .catch(() => showToast(t('shell.image.copyFailed'), 'danger'))
         },
       })
@@ -1558,7 +1575,7 @@ export default function App({
     setWelcomeRequest((n) => n + 1)
   }, [])
 
-  useGestures(gestureRef, gestureHandlers)
+  useGestures(gestureEl, gestureHandlers)
 
   const handleKey = useCallback(
     (key: string) => {
@@ -1749,37 +1766,50 @@ export default function App({
     setWorktreeRemove(null)
     const name = visibleUnsafe(w.branch)
     if (w.teardownMs) showToast(t('worktree.remove.running', { name }), 'info')
-    removeWorktree(groupId, w, w.teardownMs ?? 0).then(
-      (teardown) => {
-        if (teardown && setupRunTone(teardown) !== 'ok') {
-          showToast(
-            t('worktree.remove.done', {
-              name,
-              run: setupRunText(teardown, 'teardown', t),
-            }),
-            'warning',
-          )
-        }
-      },
-      (err) => {
-        const code = err instanceof RequestError ? err.code : ''
-        if (code === 'dirty' && !w.force) {
-          setWorktreeRemove({
-            groupId,
-            force: { path: w.path, branch: w.branch, teardownMs: w.teardownMs },
-          })
-          return
-        }
-        const variant =
-          code === 'changed'
-            ? 'info'
-            : code === 'unknown'
-              ? 'warning'
-              : 'danger'
-        showToast(worktreeProblem(code, t), variant)
-        if (code !== 'unknown') void refreshSessions()
-      },
-    )
+    setRemovingWorktrees((ids) => new Set(ids).add(groupId))
+    const settled = () =>
+      setRemovingWorktrees((ids) => {
+        const next = new Set(ids)
+        next.delete(groupId)
+        return next
+      })
+    removeWorktree(groupId, w, w.teardownMs ?? 0)
+      .then(
+        (teardown) => {
+          if (teardown && setupRunTone(teardown) !== 'ok') {
+            showToast(
+              t('worktree.remove.done', {
+                name,
+                run: setupRunText(teardown, 'teardown', t),
+              }),
+              'warning',
+            )
+          }
+        },
+        (err) => {
+          const code = err instanceof RequestError ? err.code : ''
+          if (code === 'dirty' && !w.force) {
+            setWorktreeRemove({
+              groupId,
+              force: {
+                path: w.path,
+                branch: w.branch,
+                teardownMs: w.teardownMs,
+              },
+            })
+            return
+          }
+          const variant =
+            code === 'changed'
+              ? 'info'
+              : code === 'unknown'
+                ? 'warning'
+                : 'danger'
+          showToast(worktreeProblem(code, t), variant)
+          if (code !== 'unknown') void refreshSessions()
+        },
+      )
+      .finally(settled)
   }
 
   // A refusal the user can act on (Zellij: no client attached to the
@@ -2027,10 +2057,10 @@ export default function App({
     : soloLink(activeSession, activeSession.paneId, { view: currentView.id })
   const openShownWindow = useMemo(
     () =>
-      desktop && !focus && shownSoloLink
+      otherWindows && !focus && shownSoloLink
         ? (e?: OpenWindowEvent) => openLinkWindow(shownSoloLink, !!e?.shiftKey)
         : undefined,
-    [desktop, focus, shownSoloLink, openLinkWindow],
+    [otherWindows, focus, shownSoloLink, openLinkWindow],
   )
   // A tab or pane picked in the palette with Mod+Enter
   const openPickWindow = useCallback(
@@ -2044,9 +2074,7 @@ export default function App({
   const copyLink = useCallback(async () => {
     const { origin, pathname, search } = window.location
     try {
-      await navigator.clipboard.writeText(
-        `${origin}${pathname}${search}${shownLink}`,
-      )
+      await writeClipboard(`${origin}${pathname}${search}${shownLink}`)
       showToast(t('shell.link.copied'), 'success')
     } catch {
       showToast(t('shell.link.copyFailed'), 'danger')
@@ -2760,7 +2788,9 @@ export default function App({
                 setSettingsGroup(undefined)
                 setSettingsOpen(true)
               },
-              onCopyLink: shownLink ? copyLink : undefined,
+              // The desktop app's page has a wails:// address, which opens
+              // nowhere else
+              onCopyLink: shownLink && !isDesktop() ? copyLink : undefined,
               onOpenWindow: openShownWindow,
               onLogout: mux.caps.auth ? handleLogout : undefined,
               updateVersion: notifyUpdate ? updateVersion : null,
@@ -2914,7 +2944,10 @@ export default function App({
                     className={`relative h-full ${isTerminalView ? '' : 'invisible'}`}
                     onContextMenu={(e) => e.preventDefault()}
                   >
-                    <div className="h-full">
+                    {/* isolate: xterm.js's own layers keep their z-index in
+                      here (the WebGL renderer's link layer is z-index 2 and
+                      takes touches), under the gesture overlay below */}
+                    <div className="isolate h-full">
                       <TerminalStack
                         terminalRef={terminalRef}
                         panes={activeSession.panes ?? []}
@@ -3002,7 +3035,8 @@ export default function App({
                     {/* Gesture overlay - captures touch gestures (mobile only) */}
                     {isMobile && (
                       <div
-                        ref={gestureRef}
+                        ref={setGestureEl}
+                        data-testid="gesture-overlay"
                         className="absolute inset-0 touch-none"
                       />
                     )}
@@ -3359,6 +3393,7 @@ export default function App({
         initialGroup={settingsGroup}
         settings={settings}
         onUpdateSetting={updateSetting}
+        machine={currentMachine() && (openMachine?.label || currentMachine())}
         tmuxBufferSupported={copyModeSupported}
         pasteBufferLabel={
           mux.backend === 'tmux'
@@ -3428,7 +3463,7 @@ export default function App({
               selectPane={
                 mux.caps.clientSideSelect || !readOnly ? pickPane : undefined
               }
-              openInWindow={focus ? undefined : openPickWindow}
+              openInWindow={focus || !otherWindows ? undefined : openPickWindow}
               sessionsOff={focus ? t('shell.focus.noSessions') : undefined}
             />
           </Suspense>

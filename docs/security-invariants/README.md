@@ -10,7 +10,7 @@ list under that file below, in the same change.
 
 ## [Access](access.md)
 
-Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles, local connections. Code: `server/serve.go`, `server/guard.go`, `server/login.go`, `server/auth_role.go`, `server/device_*.go`, `server/pair_page.go`, `server/stream.go`, `server/signin*.go`, `server/local_*.go`, `server/peer*.go`, `server/listener*.go`, `server/security_headers.go`, `server/tailscale*.go`, the Cloudflare options.
+Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles, local connections. Code: `server/serve.go`, `server/guard.go`, `server/login.go`, `server/auth_role.go`, `server/device_*.go`, `server/pair_page.go`, `server/stream.go`, `server/signin*.go`, `server/local_*.go`, `server/desktop_*.go`, `server/peer*.go`, `server/listener*.go`, `server/security_headers.go`, `server/tailscale*.go`, the Cloudflare options.
 
 - Service reads the saved config, ignoring the environment
 - Logout
@@ -24,6 +24,8 @@ Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles
 - Server hardening
 - Connections from other local users
 - CLI local socket
+- Desktop socket
+- Web off
 - Signed-in browsers
 - Sign-in link
 - CLI and the saved password
@@ -63,6 +65,7 @@ Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.g
 - Agent interrupt
 - Agent draft submit
 - Codex chat
+- Startup trust dialogs
 - OpenCode service client
 - OpenCode chat
 
@@ -86,6 +89,7 @@ Covers agent status, overview, subagents, starting and resuming agents, usage, p
 - Orchestrator asks
 - Dialog delegation
 - Job pull requests
+- Job issues
 - Finishing a job
 
 ## [Files: reading and previews](files-read.md)
@@ -135,11 +139,25 @@ Covers notifications, settings proposals and the interactive demo. Code: `server
 - Settings proposals
 - Interactive demo
 
+## [Desktop app](desktop.md)
+
+Covers the desktop app and its proxy between the webview and the desktop socket. Code: `desktop/`, the desktop build in `pwa/src` (`utils/desktop*.ts`, `desktop-init.ts`, `components/desktop-sign-in.tsx`).
+
+- Desktop proxy token
+- Desktop proxy
+- Desktop device cookie
+- Desktop Content-Security-Policy
+- Desktop terminal relay
+- Desktop save
+- Desktop notifications
+- Desktop targets and web access
+
 ## [Machines](machines.md)
 
-Covers other termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`.
+Covers other termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`, `server/cli_bridge.go`, `server/cli_desktop_link.go`.
 
 - Machine bridge
+- Desktop link
 - Machines CLI
 - Machine transport
 - Machine proxy
@@ -151,6 +169,7 @@ Covers Homebrew, release integrity, the website build, git hooks and the agent g
 
 - Homebrew install
 - Release integrity
+- Desktop app release
 - Git hooks
 - Agent guide
 - Orchestrator skill

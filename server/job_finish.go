@@ -197,7 +197,7 @@ func (a *agentAPI) finishJob(ctx context.Context, w http.ResponseWriter, id stri
 		return nil, false, errJobNotFound
 	case j.Updated.Format(time.RFC3339Nano) != in.Updated:
 		return nil, false, &jobConflict{codedError{"job_conflict", "the job was changed elsewhere", http.StatusConflict}, j}
-	case j.CreatedBy != in.By:
+	case !j.ownedBy(in.By):
 		return nil, false, errFinishNotMine
 	case j.State != "review" && !jobFinished(j.State):
 		return nil, false, errFinishJobActive
@@ -270,10 +270,10 @@ func (a *agentAPI) finishJob(ctx context.Context, w http.ResponseWriter, id stri
 	return a.finishAct(actx, j, in, plan, reason)
 }
 
-// sameFinishJob: b is a as far as a finish goes: its state, who made it,
-// its agent and its worktree.
+// sameFinishJob: b is a as far as a finish goes: its state, who made it and
+// who started it, its agent and its worktree.
 func sameFinishJob(a, b job) bool {
-	return a.State == b.State && a.CreatedBy == b.CreatedBy && reflect.DeepEqual(a.Agent, b.Agent) &&
+	return a.State == b.State && a.CreatedBy == b.CreatedBy && a.StartedBy == b.StartedBy && reflect.DeepEqual(a.Agent, b.Agent) &&
 		reflect.DeepEqual(treeWithoutSetup(a.Worktree), treeWithoutSetup(b.Worktree))
 }
 
@@ -388,7 +388,7 @@ func (a *agentAPI) finishCheck(ctx context.Context, j job, in jobFinishInput) (f
 		}
 	}
 	if in.RemoveWorktree {
-		if plan.tree, err = readFinishTree(ctx, a.files.git, a.files.roots, a.home, *j.Worktree); err != nil {
+		if plan.tree, err = readFinishTree(ctx, a.files.git, a.files.roots, a.home, *j.Worktree, a.setup.symlinks); err != nil {
 			return finishPlan{}, err
 		}
 	}
@@ -659,6 +659,10 @@ func (a *agentAPI) finishAct(ctx context.Context, j job, in jobFinishInput, plan
 	}
 	already = in.Close && plan.pane == nil
 	if in.RemoveWorktree {
+		// The setup's own links go first: git lists one as untracked even
+		// where the repository ignores its name as a folder, and the
+		// backend's remove would refuse it as dirty.
+		unlinkSetupLinks(plan.tree.repo.Main, plan.tree.repo.Top, plan.tree.links)
 		var err error
 		if plan.removeGroup != "" {
 			err = a.wm.RemoveWorktree(ctx, plan.removeGroup, false)

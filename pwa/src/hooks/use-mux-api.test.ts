@@ -100,6 +100,7 @@ import {
   setPlanLimitsStatusline,
   signInUrl,
   splitPane,
+  startAgent,
   submitAgentDraft,
   subscribePush,
   swapPane,
@@ -1133,6 +1134,45 @@ describe('agent API client', () => {
     })
   })
 
+  it('starts an agent, with a prompt only when given, and says whether it was taken', async () => {
+    const calls: { url: string; body?: string }[] = []
+    let reply: () => Response = () =>
+      new Response(JSON.stringify({ ok: true, prompt: true }), { status: 200 })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), body: init?.body as string })
+        return reply()
+      }),
+    )
+    await expect(startAgent('w1:p1', 'claude', 'hi')).resolves.toEqual({
+      prompt: true,
+    })
+    expect(calls[0].url).toBe('/api/mux/panes/w1%3Ap1/agent/start')
+    expect(calls[0].body).toBe(JSON.stringify({ kind: 'claude', prompt: 'hi' }))
+    await expect(startAgent('w1:p1', 'codex')).resolves.toEqual({
+      prompt: false,
+    })
+    expect(calls[1].body).toBe(JSON.stringify({ kind: 'codex' }))
+    // An older server: no prompt in its answer, or no JSON at all
+    reply = () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    await expect(startAgent('w1:p1', 'claude', 'hi')).resolves.toEqual({
+      prompt: false,
+    })
+    reply = () => new Response('', { status: 200 })
+    await expect(startAgent('w1:p1', 'claude', 'hi')).resolves.toEqual({
+      prompt: false,
+    })
+    reply = () =>
+      new Response(
+        JSON.stringify({ code: 'prompt_unsupported_shell', error: 'x' }),
+        { status: 409 },
+      )
+    await expect(startAgent('w1:p1', 'claude', 'hi')).rejects.toMatchObject({
+      code: 'prompt_unsupported_shell',
+    })
+  })
+
   it('sends a message as JSON with its cursor', async () => {
     const { calls } = mockFetch({ body: {}, status: 204 })
     vi.stubGlobal(
@@ -1265,7 +1305,8 @@ describe('agent API client', () => {
         body: {
           prompt: null,
           activity,
-          suggestion: 'Run it',
+          suggestion: 'Run i…',
+          suggestionCut: true,
           queued: ['next', 3, 'last'],
         },
       },
@@ -1275,13 +1316,15 @@ describe('agent API client', () => {
       prompt,
       activity: null,
       suggestion: '',
+      suggestionCut: false,
       queued: [],
     })
     // Only strings in the queue
     expect(await fetchAgentPrompt('%3')).toEqual({
       prompt: null,
       activity,
-      suggestion: 'Run it',
+      suggestion: 'Run i…',
+      suggestionCut: true,
       queued: ['next', 'last'],
     })
     // An older server sends none of them
@@ -1289,6 +1332,7 @@ describe('agent API client', () => {
       prompt: null,
       activity: null,
       suggestion: '',
+      suggestionCut: false,
       queued: [],
     })
     expect(calls[0].url).toBe('/api/mux/panes/%253/agent/prompt')

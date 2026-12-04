@@ -70,9 +70,12 @@ export default {
   'dialogs.startAgent.pending':
     'Herdr còn giữ lượt khởi động trước trong pane này (tối đa 30 giây). Hãy thử lại sau giây lát.',
   'dialogs.startAgent.failed': 'Không khởi động được agent.',
+  'dialogs.startAgent.alreadyStarting':
+    'Đã có một agent đang khởi động trong pane này.',
   'dialogs.startAgent.lost':
     'Mất dấu quá trình khởi động. Hãy mở terminal để kiểm tra.',
   'dialogs.startAgent.readyElsewhere': '{agent} đã sẵn sàng ở một pane khác.',
+  'dialogs.startAgent.askingChat': '{agent} đang hỏi bạn.',
   'dialogs.startAgent.askingHere': '{agent} đang hỏi bạn trong terminal.',
   'dialogs.startAgent.askingElsewhere':
     '{agent} đang hỏi bạn trong terminal của một pane khác.',
@@ -95,5 +98,6 @@ export default {
   'dialogs.notify.jobFallback': 'Có một việc đang chờ bạn xem lại',
   'dialogs.notify.jobCIFailed': 'Có check không đạt',
   'dialogs.notify.jobMerged': 'Đã merge mọi pull request',
+  'dialogs.notify.jobPRReview': 'Pull request có review mới',
   'dialogs.notify.jobOther': 'Một việc trong kế hoạch cần bạn xem',
 } satisfies Translation<typeof en>

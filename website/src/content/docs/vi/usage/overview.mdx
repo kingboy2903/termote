@@ -87,10 +87,25 @@ và ghi tên những nhóm chưa có việc nào. Trên điện thoại, các c�
 chưa làm, những việc không còn chờ gì đứng trước. Thẻ của mỗi việc hiện tiêu đề
 và trạng thái, agent của nó đang làm gì, pane và branch, số liệu diff gần nhất và các ủy quyền còn
 hiệu lực. Thẻ còn có dấu ưu tiên cao hoặc thấp, **Chờ** kèm số việc nó còn chờ (màu đỏ khi một trong số đó thất
-bại hoặc bị bỏ, màu nhạt khi việc đã chạy, lúc ấy chỉ để ghi thứ tự) và workspace của việc. Phía
+bại hoặc bị bỏ, màu nhạt khi việc đã chạy, lúc ấy chỉ để ghi thứ tự), **Mở khóa** kèm số việc chưa
+xong đang chờ nó, và workspace của việc. Di chuột lên hai chip này để xem tên các việc đó. Phía
 trên các cột có bộ lọc chỉ hiện việc của một workspace (hoặc việc không thuộc workspace nào), và
-**Nhóm theo workspace** chia mỗi cột theo workspace; trình duyệt này nhớ cả hai lựa chọn. **Đã kết thúc** mở ra một bảng các việc đã kết thúc: việc, trạng thái, worktree, thay đổi
+**Nhóm theo workspace** chia mỗi cột theo workspace; trình duyệt này nhớ cả hai lựa chọn. Bên cạnh
+bộ lọc, ô **Tìm việc** chỉ giữ lại những việc của workspace ấy có tiêu đề hoặc id chứa chữ bạn gõ
+(nhấn Esc để xóa); khi ô có chữ, các việc đã kết thúc khớp với nó cũng hiện ra, và ô tìm không được
+ghi nhớ. **Đã kết thúc** mở ra một bảng các việc đã kết thúc: việc, trạng thái, worktree, thay đổi
 và lần cập nhật cuối.
+
+Nút **Cột / Đồ thị** cạnh bộ lọc chuyển các việc đang mở sang dạng đồ thị việc nào chờ việc nào;
+trình duyệt này nhớ lựa chọn cùng với bộ lọc. Mỗi nhóm việc nối với nhau nằm trong một khung riêng,
+đọc từ trái sang phải bắt đầu từ những việc không chờ gì, trong mỗi cột xếp theo ưu tiên rồi theo
+thời gian tạo. Chỉ những việc chờ việc khác hoặc có việc khác chờ mới hiện; việc đã kết thúc chỉ hiện
+khi còn việc đang mở chờ nó. Đường nối từ việc đã xong có màu nhạt, từ việc thất bại hoặc bị bỏ có màu
+đỏ; việc có agent đang ở một hộp thoại được ghi rõ. Việc bị bộ lọc hoặc ô tìm bỏ ra hiện mờ nếu nối với một việc
+đang hiện, việc của workspace bị ẩn chỉ ghi **Đã ẩn**. Dòng bên dưới đếm số việc không phụ thuộc việc
+nào, trong đó bao nhiêu việc đang chờ bạn, kèm liên kết về dạng cột. Trên điện thoại, đồ thị thành dàn
+ý thụt lề: việc chờ hai việc chỉ hiện một lần, chỗ còn lại ghi *xem ở trên*. Đồ thị chỉ để đọc; muốn
+đổi việc nào chờ việc nào thì vào **Sửa**.
 
 Việc đã kết thúc không được giữ mãi. Việc nào không đổi trong 30 ngày sẽ bị xóa ở lần kế hoạch thay
 đổi tiếp theo (bất kỳ việc hay câu hỏi nào); sửa việc ấy thì nó được giữ lại. Khi kế hoạch đã đủ 200
@@ -185,7 +200,7 @@ Số liệu đến từ ba nguồn:
   container), cài bằng trình cài đặt hoặc Homebrew, và nó sửa `statusLine` trong `settings.json` của
   Claude Code (bản đầu tiên được giữ lại là `settings.json.termote-bak` cho tới khi status line của bạn được trả lại). Chừng nào status line còn báo
   trong 30 phút gần nhất, Termote không hỏi API usage cho tài khoản đó.
-- **API usage**: bật **Đọc đăng nhập để lấy giới hạn**. Khi đó Termote đọc token đăng nhập của
+- **API usage**: bật **Đọc thông tin đăng nhập để lấy giới hạn**. Khi đó Termote đọc token đăng nhập của
   Claude Code và Codex trên máy chạy server rồi hỏi API usage của chính từng nhà cung cấp.
   Mỗi tài khoản được hỏi nhiều nhất 15 phút một lần, và chỉ khi có trình duyệt đang hiện giới hạn gói
   được mở và đang hiển thị; mở chip hay màn hình tổng quan chỉ hiện số liệu giữ lại từ lần trả lời
@@ -224,10 +239,13 @@ Thiết bị chỉ có quyền xem thấy các thanh, không bao giờ thấy em
 - Trên macOS, chọn **Always Allow** khi Keychain hỏi sẽ cho mọi chương trình của bạn đọc token mà không
   hỏi lại. Hãy chọn **Allow**, hoặc dùng status line.
 
-Muốn thu hồi, tắt các công tắc trong Cài đặt. `termote uninstall` thu hồi sự đồng ý và trả lại status
+Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép có toàn quyền mới bật được hai công tắc
+này: lệnh `termote` thì không, nên agent trong một pane cũng không, và server chạy với `--no-auth` cũng
+không. Thiết bị nào có toàn quyền cũng tắt được. Muốn thu hồi, tắt các công tắc trong Cài đặt. `termote uninstall` thu hồi sự đồng ý và trả lại status
 line của bạn (status line bạn đã tự đổi sau đó thì được giữ nguyên); hãy tắt status line trước khi
-`brew uninstall`, vì lệnh đó không chạy bước này. Giới hạn gói chỉ áp dụng cho máy này, không áp dụng
-cho [các máy khác](/vi/usage/machines/).
+`brew uninstall`, vì lệnh đó không chạy bước này. Khi đang mở [một máy khác](/vi/usage/machines/),
+giới hạn gói là của máy đó: thông tin đăng nhập, status line và sự đồng ý của nó, do một trình duyệt
+đăng nhập ở đây bằng mật khẩu hoặc thiết bị đã ghép có toàn quyền bật hay tắt.
 
 ## Token và chi phí
 

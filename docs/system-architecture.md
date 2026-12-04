@@ -366,8 +366,8 @@ POST   /api/mux/panes/{id}/agent/submit-draft body: {cursor, draft} → 204 | 40
 GET    /api/mux/panes/{id}/agent/prompt                          → {prompt: null | {promptId, kind, title, body, options, steps, freeText}}
 POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | agent_no_turn | interrupt_pending | session_changed
 GET    /api/mux/jobs?all=1&workspace=                            → {jobs, readOnly, serverNow, canGrant}   (view-only: id, title, state, branch, live, updated)
-POST   /api/mux/jobs                       body: {title, prompt?, note?, state?, pane?, createdBy? (socket), workspace?, worktree? (socket)} → 201 {job}
-PATCH  /api/mux/jobs/{id}                  body: {title?, prompt?, note?, state?, pane?, worktree? (socket), updated (browser)} → {job} | 409 job_conflict {job}
+POST   /api/mux/jobs                       body: {title, prompt?, note?, state?, pane?, createdBy? (socket), startedBy? (socket; "" clears), workspace?, worktree? (socket)} → 201 {job}
+PATCH  /api/mux/jobs/{id}                  body: {title?, prompt?, note?, state?, pane?, startedBy? (socket; "" clears), worktree? (socket), updated (browser)} → {job} | 409 job_conflict {job}
 DELETE /api/mux/jobs/{id}?updated=                               → {ok}
 POST   /api/mux/jobs/{id}/event            body: {kind, text?, lastTs?, cursor?, sig?, diff?} (socket only) → {job}
 POST   /api/mux/jobs/{id}/grants           body: {kind: bash|edit, prefix?, minutes?} (signed-in browser only) → 201 {job, grant}
@@ -449,7 +449,10 @@ then its own (`server/agent_codex_fork.go`). `/agent/resume` types
 (`codex fork --no-daemon <id>` with `fork`) or `opencode --session <id>` (a fork's new id, made
 by the service, with `fork`) into a
 new tab of the pane's group, or into the pane's own idle shell, as Tasks types a task
-(`taskMux`; not on psmux); a session running in a pane is never opened twice (409
+(`taskMux`; not on psmux); in a pane where Claude Code or Codex waits at its prompt, a session of
+that agent and of its own dir is opened by sending it `/resume <id>` as a message (`resumeInAgent`;
+Codex's TUI takes an id, `SlashCommand::Resume` with inline args, read in 0.130.0 and 0.172.0; the Chat view
+follows the rollout it opens as below); a session running in a pane is never opened twice (409
 `session_live`). The rules are in `docs/security-invariants/agents.md` (Tasks).
 
 `/agent/start` (`caps.agentStart`: Herdr 0.8.2 or later, on Linux, macOS and Windows; tmux,
@@ -483,8 +486,8 @@ start), or `timeout` 35 s after the start, kept 60 s once final (a refused start
 `invalid_kind`, 404 `not_found`, 501 `unsupported` (also Herdr's `unsupported_agent_kind` and an
 older Herdr's `invalid_request` naming the method), 504 `start_unknown` (the `agent.start`
 call timed out; the start is followed as if typed) and 500 `start_failed`. The Chat view is
-offered on such a pane and holds the start buttons; Codex writes its rollout only with its first
-message, so after a Codex start the Chat view asks for that message in the terminal.
+offered on such a pane on every backend with `caps.agentStart` and holds the start composer: the first
+message starts the agent with it as `prompt` (`pwa/src/components/start-composer.tsx`).
 tmux, Zellij and hc have no `agent.start`: termote types the line itself (`shellStarter`,
 `server/agent_start_shell.go`), with the same checks as a resume in the pane (`IdleShell`, `C-c`,
 `IdleShell` again, a supported shell, `TypeLine` with the arguments quoted for it), and follows
@@ -909,7 +912,9 @@ placeholder counts as empty), with status idle, done or working. While Codex wor
 or, since the rollout lags, a working line `• Working (… esc to interrupt)` in the rows above the
 composer, read right before the key and above the "Queued follow-up inputs" block) the message
 is submitted with Tab, which queues it for after the turn; Enter would steer the running turn.
-A `/` command is refused while Codex works: Tab would take the popup's pick instead. The paste must show in the composer before Enter:
+A `/` command is refused while Codex works: Tab would take the popup's pick instead; one that
+Codex started working on between the first check and the key stays in the composer, unsent
+(`delivered_not_submitted`). The paste must show in the composer before Enter:
 for a paste over 1000 characters Codex shows `[Pasted Content N chars]` instead of the text,
 and that token is matched against the text's length. A dialog-like text the model printed above
 the composer is never a dialog: an approval dialog is recognised only with its footer ("Press
@@ -1820,9 +1825,11 @@ Agent status (Herdr event / Claude session file)
   ├── PWA open: each snapshot poll → transitions → notifyDone (done only) → no confirmed push
   │     on this device: on screen → banner (not the pane open; a banner that cannot show
   │     notifies), not on screen → notify through the service worker
-  └── server watcher, every 5 s, only with ≥1 sendable subscription → peekSnapshot (never creates)
-        → transitions → queue (64, oldest dropped) → sender (4 at a time, 5 s each)
-        → push service (allowlist, IP check after DNS, no proxy, no redirects)
+  └── server watcher, every 5 s, only with ≥1 sendable subscription or ≥1 desktop feed reader
+        → peekSnapshot (never creates) → transitions
+        ├── desktop feed (each reader: 64, oldest dropped, numbered; see Desktop socket)
+        └── queue (64, oldest dropped) → sender (4 at a time, 5 s each)
+              → push service (allowlist, IP check after DNS, no proxy, no redirects)
   notify-sw.js: push → /api/mux/snapshot?peek=1 (3 s) → app badge, names → focused window?
                 → termote-banner (1 s): shown or quiet → no notification (Apple: shown anyway)
                 → otherwise showNotification
@@ -1925,6 +1932,68 @@ PWA ──► main termote ── /api/machines/{id}/mux/* ──► ssh -S <mas
 
 Every invariant: [`security-invariants/machines.md`](security-invariants/machines.md) (Machine bridge, Machines CLI,
 Machine transport, Machine proxy, Machines list).
+
+## Desktop socket
+
+The desktop app reaches the server without a TCP port, through a third socket beside the CLI's and the
+bridge's (`server/desktop_socket.go`, `server/cli_desktop_link.go`, `server/desktop_events.go`).
+
+```
+desktop app ── spawns ──► termote desktop-link (natively, or wsl.exe -- termote desktop-link)
+     │                         │ TERMOTE-DESKTOP 1 <version>, then one yamux session over stdio
+     └── one stream per ──────►│ each stream: dialSocketOS (owner check) ──► <port>.desktop.sock
+         HTTP connection                                                    │ signs in as over TCP
+                                                                            ▼
+                                                                      /api/mux/* here
+```
+
+- **Socket** (`server/desktop_socket.go`): `<stateDir>/run/<port>.desktop.sock` or the pipe
+  `termote-<SID>-<port>-desktop`, opened by `serveLocalSocket` with the CLI's and the bridge's. A transport
+  only: a request there signs in as over TCP (the app pairs once as a full device), never as the CLI or
+  another termote. Host `termote.desktop`, accepted there only; audit and rate limit `ip=desktop`.
+- **Link** (`server/cli_desktop_link.go`): one long-lived process per app, since starting one per
+  connection costs about 300 ms on Windows. It checks the server end's owner before its greeting and for
+  every stream, and joins each stream to a new connection to the socket (`joinConn`, shared with
+  `termote bridge`).
+- **Notifications** (`server/desktop_events.go`): `GET /api/mux/desktop/events`, on the desktop socket
+  only, streams the push watcher's events as NDJSON (a `hello` line, then one numbered event per line).
+  The watcher reads the panes while a reader is connected even without a Web Push subscription; each
+  reader has its own bounded buffer, and the feed ends when shutdown starts.
+
+Every invariant: [`security-invariants/access.md`](security-invariants/access.md) (Desktop socket) and
+[`security-invariants/machines.md`](security-invariants/machines.md) (Desktop link).
+
+## Desktop app
+
+The app (`desktop/`, its own Go module on Wails v3) shows the PWA's desktop build (`pnpm build:desktop`,
+embedded) in the system webview: WebView2 on Windows, WKWebView on macOS, WebKitGTK 6.0 on Linux. It never
+opens a TCP port and runs no server of its own; it signs in as a paired full device.
+
+```
+webview (wails://localhost, the embedded PWA)
+   │ fetch /api/* + X-Termote-Desktop (per-launch token, main frame only)
+   ▼
+asset middleware (internal/core/proxy.go) ── checks the token, Origin, Sec-Fetch-Site
+   │ Host termote.desktop, the device cookie the app keeps; page cookies removed
+   │                                    terminal: Wails Streams (internal/core/streams.go)
+   │                                       └─► WebSocket /api/mux/stream over the same link
+   ▼
+yamux stream ──► termote desktop-link (natively, or through wsl.exe -d <distro> in a login shell)
+                     └─► <port>.desktop.sock ──► the server, as in "Desktop socket" above
+Go side alone: GET /api/mux/desktop/events ──► native notifications (internal/core/notify.go)
+```
+
+- **Targets** (`internal/core/targets*.go`): "This computer" and, on Windows, each WSL distro; the choice
+  and each target's device cookie are saved apart in the app's config dir (0600).
+- **Web access** (`internal/core/webtoggle.go`): the menu runs the target's `termote start --web[=false]`
+  after a confirmation, and starts the previous mode again when health fails after it.
+- **Packaging** (`scripts/package-desktop.sh`, `.github/workflows/desktop.yml`): a Linux AppImage (GTK and
+  WebKitGTK from the system), a macOS zip of `Termote.app` (signed ad hoc), a Windows zip; CI builds them on
+  pull requests that touch the app, the release signs them into `checksums.txt`. Not code signed or
+  notarized yet.
+
+Every invariant: [`security-invariants/desktop.md`](security-invariants/desktop.md) and, for the release,
+[`security-invariants/release.md`](security-invariants/release.md) (Desktop app release).
 
 ## Paired devices and the view-only role
 

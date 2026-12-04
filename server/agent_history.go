@@ -99,7 +99,14 @@ type historyResponse struct {
 	Sessions  []historySession `json:"sessions"`
 	Next      string           `json:"next,omitempty"`
 	Truncated bool             `json:"truncated"`
+	// Agents are the agents with a session in the root, whichever one the
+	// page is for, in historyAgents' order: the filter a client offers.
+	Agents []string `json:"agents"`
 }
+
+// historyAgents are the agents the history lists, in the order a client's
+// filter shows them.
+var historyAgents = []string{"claude", "codex", "opencode"}
 
 // historyScan is every session of one root, newest first.
 type historyScan struct {
@@ -199,12 +206,14 @@ type historyAPI struct {
 	// time.updated
 	opencode       *ttlCache[opencodeHistoryList]
 	opencodeModels *ttlCache[string]
+	// opencodeScans: a root's OpenCode sessions, from opencode
+	opencodeScans *ttlCache[opencodeRootScan]
 }
 
 func newHistoryAPI() *historyAPI {
 	return &historyAPI{index: newHistoryIndex(), scans: newTTLCache[historyScan](historyTTL), dirs: serverHistoryDirs,
 		children: newTTLCache[[]string](codexChildTTL), opencode: newTTLCache[opencodeHistoryList](historyTTL),
-		opencodeModels: newTTLCache[string](opencodeModelTTL)}
+		opencodeModels: newTTLCache[string](opencodeModelTTL), opencodeScans: newTTLCache[opencodeRootScan](historyTTL)}
 }
 
 // registerHistoryRoutes adds the history routes. They need the files
@@ -294,7 +303,7 @@ func viewHistoryTitles(sessions []historySession) {
 
 // historyAgent: the history lists agent's sessions.
 func historyAgent(agent string) bool {
-	return agent == "claude" || agent == "codex" || agent == "opencode"
+	return slices.Contains(historyAgents, agent)
 }
 
 // historySessionID: id has the form of agent's session ids (a lowercase
@@ -357,7 +366,16 @@ func historyOrder(a, b historySession) int {
 // historyPageOf is the page of scan after the cursor, for one agent or
 // both.
 func historyPageOf(scan historyScan, agent string, after *historyCursor) historyResponse {
-	res := historyResponse{Sessions: []historySession{}, Truncated: scan.truncated}
+	res := historyResponse{Sessions: []historySession{}, Truncated: scan.truncated, Agents: []string{}}
+	seen := map[string]bool{}
+	for _, s := range scan.sessions {
+		seen[s.Agent] = true
+	}
+	for _, a := range historyAgents {
+		if seen[a] {
+			res.Agents = append(res.Agents, a)
+		}
+	}
 	for _, s := range scan.sessions {
 		if agent != "" && s.Agent != agent {
 			continue
@@ -375,29 +393,32 @@ func historyPageOf(scan historyScan, agent string, after *historyCursor) history
 	return res
 }
 
-// scan lists root's sessions, shared by every request for the root within
-// historyTTL.
+// scan lists root's sessions. The Claude Code and Codex files are scanned
+// once for every request for the root within historyTTL; OpenCode's
+// sessions are added to each request's copy from scanOpencode, which keeps
+// only a listing the service answered: one made while it did not answer is
+// not kept with the files.
 func (h *historyAPI) scan(root string) historyScan {
 	dirs := h.dirs()
+	// OpenCode's service is asked meanwhile: a slow one does not add its
+	// wait to the file scans'.
+	var opencode []historySession
+	var ot bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		opencode, ot = h.scanOpencode(root)
+	}()
 	// A scan never fails: a dir it cannot read holds no session.
-	scan, _ := h.scans.do(root+"\x00"+dirs.claude+"\x00"+dirs.codex, func() (historyScan, error) {
-		// OpenCode's service is asked meanwhile: a slow one does not add
-		// its wait to the file scans'.
-		var opencode []historySession
-		var ot bool
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			opencode, ot = h.scanOpencode(root)
-		}()
+	files, _ := h.scans.do(root+"\x00"+dirs.claude+"\x00"+dirs.codex, func() (historyScan, error) {
 		claude, ct := h.scanClaude(dirs.claude, root)
 		codex, xt := h.scanCodex(dirs.codex, root)
-		<-done
-		all := slices.Concat(claude, codex, opencode)
-		slices.SortFunc(all, historyOrder)
-		return historyScan{sessions: all, truncated: ct || xt || ot}, nil
+		return historyScan{sessions: slices.Concat(claude, codex), truncated: ct || xt}, nil
 	})
-	return scan
+	<-done
+	all := slices.Concat(files.sessions, opencode)
+	slices.SortFunc(all, historyOrder)
+	return historyScan{sessions: all, truncated: files.truncated || ot}
 }
 
 // inHistoryRoot places a session's recorded cwd under root: its path

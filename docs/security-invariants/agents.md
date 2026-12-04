@@ -113,12 +113,28 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
 - **Plan limits** (`server/plan_limits*.go`, `server/statusline.go`, `server/cli_statusline.go`,
   `GET /api/mux/plan-limits`, `POST /api/mux/plan-limits/{refresh,consent,statusline,report}`): the
   rate limit windows of the Claude and Codex accounts of the server's machine, sent in the overview's
-  `accounts`. Every route is refused through another termote (`machineForbiddenPath`,
-  `machine_forbidden`). The GET is `requireMethod(GET)`, `crossSiteRejection`, `Cache-Control: no-store`;
+  `accounts`. Another termote reaches every route but the report (the Machine proxy forwards the GET,
+  `refresh`, `consent` and `statusline`): its full client could read the same files in a terminal of
+  this machine. Turning the consent or the status line on must come from a full browser signed in
+  (`planMayChange`, which is `canGrant`): here a password session or a paired device; over the bridge
+  `X-Termote-Origin-Auth` `password` or `device`. Anything else is 403 `plan_limits_browser_only`:
+  the CLI over the local socket (so an agent in a pane) or Basic auth, a server without sign-in, and
+  through another termote its CLI, Basic auth, a server without sign-in there or an older termote naming
+  no origin. Turning either off is any full client's, those included (`requireWriteRole`; a view-only
+  one never): it only narrows what is read and puts settings.json back. This is the user's say given in
+  the PWA, not a wall against a process of the same OS user, which can read the password
+  (`show-password`) or pair a device and sign in as a browser, as with job grants; such a process can
+  read the sign-in files directly anyway. The CLI never needs these routes: `start --fresh` and `uninstall` remove the consent file
+  (`revokePlanLimitsConsent`) and `uninstall` puts the status lines back (`restoreStatuslines`) on
+  disk, and `termote statusline` only posts the report. The GET's `full` is `planMayChange`;
+  `browserOnly` marks a full client that is not a signed-in browser (a server without sign-in, the CLI,
+  or through another termote one of those there): the PWA lets it turn things off only, and says why. The paths, and the overview's emails, go to a full client here (the CLI
+  included) and through another termote to a browser signed in there only (`planMaySee`); a refresh is
+  any full role's. The GET is `requireMethod(GET)`, `crossSiteRejection`, `Cache-Control: no-store`;
   every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the report 16 KiB), errors as
   `codedError` codes (`plan_limits_off`, `plan_limits_throttled`, `plan_limits_statusline_*`,
-  `plan_limits_too_large`, `plan_limits_failed`); an OS, HTTP or provider text is logged only.
-  - Consent: off by default; only a full client turns it on, in the PWA after a dialog listing every
+  `plan_limits_too_large`, `plan_limits_failed`, `plan_limits_browser_only`); an OS, HTTP or provider text is logged only.
+  - Consent: off by default; only a signed-in full browser turns it on (`planMayChange`), in the PWA after a dialog listing every
     place below and the risks. It is `<stateDir>/plan-limits/consent.json` (`writeStateFile`):
     `enabled`, `at`, a random salt and the HMACs of the confirmed pane directories, never a path; who
     changed it goes to an `audit: plan_limits_consent` line, never into the file. Off forgets every
@@ -156,11 +172,16 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Plan limits is
     not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
     account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
-    kept. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
+    kept. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
+    a provider is being asked for at that moment, nothing else (no key, path or email); the PWA then
+    reads the overview again within 1 s instead of a poll later, asking nothing new (a read in flight
+    is not started twice), and shows a loading frame only for an agent with no account yet. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
     A read scheduled before the consent was taken back reads nothing (`mayRead`). Account keys are
     HMACs with the process-lifetime key, never a path; no response carries a token or an account id;
-    the email goes to a full client of this server only (not to a view-only one, not through the
-    machine bridge). A model or label a report names is shown through `visibleUnsafe`. `start`
+    the email goes to a full client of this server, and through the machine bridge only to a full role
+    whose origin is a browser signed in there (`password` or `device`, `planMayChange`, as for a consent
+    or status line change), never to a view-only one, nor to the other termote's CLI (`socket`), Basic
+    auth, a server without sign-in there (`none`) or an older termote naming no origin. A model or label a report names is shown through `visibleUnsafe`. `start`
     keeps the saved default directories when its shell sets neither variable.
   - Status line: a Claude dir whose status line reported within 30 minutes is not read through the API.
     The PWA (full client, native server only, an install `installKind` calls release or homebrew)
@@ -198,13 +219,17 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `agentForwardMax` behind), so the whole file is never read again; only the first 64 KiB of a line is
   kept, matched by pattern, never decoded. A subagent's own file is read for its first line (1 MiB at
   most) and its last 256 KiB, and a meta file is read, again only when its size or mtime changed;
-  every file is opened nonblocking. The overview reads only the new transcript rows, the listing and
-  the meta files of subagents with no end (the same checks and cache). A meta file's
+  every file is opened nonblocking. The overview reads only the new transcript rows, the listing, and
+  the meta files and file tails of subagents with no end (the same checks and cache). A meta file's
   `stoppedByUser: true` (Claude Code's stop of background agents, which writes no end row) ends the
   subagent at the meta file's mtime unless an end row comes later or its file is written more than
   30 s after it. Its `finished: true` (Claude Code's end of any subagent, a foreground one included,
   which writes no end row) marks it done at that mtime unless an end row says otherwise or its file
-  is written more than 30 s after it.
+  is written more than 30 s after it. A last complete line of its own file that is a user row whose
+  only text starts with `[Request interrupted by user` (Claude Code's interruption of a foreground
+  subagent, which writes neither an end row nor a meta file) stops it at that row's timestamp until a
+  later line comes. Only a `queue-operation` row with a `<task-notification>` counts as the transcript
+  reporting ends; without one in a read from its start, a subagent quiet 10 min is guessed done.
   OpenCode (`server/agent_opencode_subagents.go`): only through the service (see OpenCode service
   client), never a file: the children of the pane's own session (`GET /api/session?parentID=<id>`,
   the id checked as the pane's session is, at most 200 in all) and their children, no deeper; a
@@ -249,12 +274,22 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `server/agent_start.go`, `caps.agentStart`: Herdr ≥ 0.8.2 from the subscription's `ping`, on
   every OS; `caps.agentStartCodex`: also Codex has a Chat view on this OS, `codexProcSupported`):
   `writeGuard` (same-site JSON), `requireWriteRole`
-  (a view-only client gets 403 `view_only`, also on `GET`), 64 KB body (`agentMessageBody`). Only `kind` and an optional `prompt`
-  are decoded (`claude` → no arguments, `codex` →
+  (a view-only client gets 403 `view_only`, also on `GET`), 64 KB body (`agentMessageBody`). Only `kind`, an optional `prompt`
+  and an optional `job` (the job the start is for; Job issues) are decoded (`claude` → no arguments, `codex` →
   `--no-daemon`, `opencode` → `--session ses_<26 random base32>`, a new id the server makes for
   each start (`rand.Text`), so the pane has a session to show from the start; else 400 `invalid_kind`; the prompt goes through
   `cleanText` and `agentMaxText` as a message's text (413 `text_too_long`; empty once cleaned →
-  400 `invalid_request`), and absent (the PWA) means none; `codex` where Codex has no Chat view
+  400 `invalid_request`), and absent (`termote agents start` without one) means none. The PWA's start composer
+  (every backend with `caps.agentStart`, `pwa/src/components/start-composer.tsx`, never on a view-only
+  device; the PWA has no start without a message) sends the first
+  message's text as `prompt`; a message with images starts without it, as does one refused with 409
+  `prompt_unsupported_shell` (sent again without `prompt`, nothing was typed) or answered without
+  `prompt: true`: Claude Code then gets it through `agent/message` once its empty conversation has a
+  cursor and no dialog is open, taken from the start record once so it is never sent twice (a leading
+  `!`, a shell command once in its input box, is confirmed first, as in the Chat's composer); Codex and
+  OpenCode take no message before their first, so the PWA only shows it with Copy for the terminal.
+  A refused start, one that ends before the agent read it (a declined trust dialog), or a failed send
+  puts the text and images back in the pane's draft (a message left for the terminal never); `codex` where Codex has no Chat view
   (`codexProcSupported` false) → 501 `unsupported`, checked before the pane is resolved, nothing
   sent to Herdr; the PWA then offers only Claude Code); arguments and the Herdr alias
   (`termote-<kind>-<8 hex>`, one retry on `agent_name_taken`) are the server's. The pane is
@@ -383,26 +418,31 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   shell output included: `viewHistoryTitles`), branch and cwd; titles are one line of at most 200 bytes
   without control or invisible characters. The reply holds the cwd relative to the root, never an
   absolute path; pages of 30 continue through a MAC'd cursor (`historyCursor`, the transcript
-  cursors' key, a prefix of its own), a forged one is 400. Reads (list and transcript):
+  cursors' key, a prefix of its own), a forged one is 400; `?agent=` lists one agent's, and every page
+  names the agents with a session in the root (`agents`, no more than its pages list). Reads (list and transcript):
   `crossSiteRejection`, `requireAgentRead`; a view-only client is refused (403 `view_only`) where
   Files refuses it the root (no git repo, a home dir) and gets transcripts through
   `viewTranscript`, as the Chat view's (text only: no tool part, no note). A transcript is read only for a session the listing finds in that root
   (another root's, another agent's or an unknown id: 404 `session_not_found`, no reason given),
   and from the file that listing matched to the root (Claude Code: `Transcript`, never another
   project dir's file of the same id; Codex: its rollout), through the journal adapters' own `Locate`
-  checks. One scan per root is shared for 10 s; parsed
+  checks. One scan of a root's Claude Code and Codex files is shared for 10 s; parsed
   files are kept by path, size and mtime (at most 5000). `live` marks a session some pane runs now
   (its agent lookup, cached). OpenCode's sessions come only from the server user's own service
   (see OpenCode service client in [`agent-chat.md`](agent-chat.md); never `opencode.db`): `GET /api/session?parentID=null&limit=100`,
   page after page through the service's own cursor (passed back to it only, at most 1 KB), at most
-  2000 sessions (`truncated`), one read shared for 10 s by every root; the service's
+  2000 sessions (`truncated`), one read shared for 10 s by every root (and each root's sessions
+  from it for 10 s), added to each request's copy of the file scan; the service's
   `directory` filter matches one directory exactly, so it is not used. A session counts only with
   no `parentID` (a subagent's is never listed), an id `isOpencodeSessionID` takes, and a
   `location.directory` that, cleaned and resolved when it still exists, is the root or under it
   (`relUnder`, as above; not required to be absolute by Go's rules, since the path is the
   service's); title through the same cleaning, `titleSource: ai`, the time its `time.updated`. A
   service that does not run or fails lists no OpenCode session and fails nothing else (logged
-  without its body). `model` is read only for the OpenCode sessions of the page sent (at most 30):
+  without its body, a missing service file not logged); that empty list is not kept for the 10 s,
+  but the failure is trusted for 2 s (`opencodeRetry`): a failed check (`opencodeDown`) or a failed,
+  refused or timed-out read of the list (5 s in all, `opencodeListDown`), so the requests in between
+  neither wait on the service nor log, and the service is asked again at most every 2 s. `model` is read only for the OpenCode sessions of the page sent (at most 30):
   `GET /api/session/{id}/message?type=assistant&limit=1&order=desc` (24 MB), six at once, 2 s in
   all, kept 10 min by id and `time.updated`; only the newest message's `model.providerID` and
   `model.id` are decoded, and `provider/id` is sent only when it matches
@@ -424,7 +464,16 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   409 `shell_busy`), an unsupported one has its tab closed again. `here`: under the pane's input
   lock (409 `input_busy` past the wait), the pane's shell must be idle (409 `pane_busy`, nothing
   sent), then `C-c`, 200 ms, idle again, then the line, after `cd '<dir>' &&` (fish `; and`, pwsh
-  `Set-Location -LiteralPath ...;`, `shellQuote`d) when the session's dir is not the pane's. An
+  `Set-Location -LiteralPath ...;`, `shellQuote`d) when the session's dir is not the pane's. A
+  pane that runs an agent (`AgentSessionNow`, `agentWriter` only) never gets that line, its prompt
+  never a `C-c` (`resumeInAgent`): only Claude Code or Codex opening a session of its own kind and
+  of the dir it runs in, not forked (else 409 `resume_agent_kind` or `resume_agent_dir`, nothing
+  sent), idle or done (`agentReady` without the queue: 409 `input_not_ready`), under the pane's
+  agent lock (`lockPane`), gets `/resume <id>` through `sendMessage` with all of its checks (same
+  session, empty box or 409 `input_has_draft`, no dialog, paste confirmed before Enter); the id is
+  the canonical UUID the listing found. A command for Codex (`agentQueueing` `commands` false) is
+  never queued with Tab: Codex working at the first check is 409 `input_not_ready`, and working by
+  the time of the submit key leaves it in the box, unsent (502 `delivered_not_submitted`). An
   OpenCode `fork` (allowed for a running session too) is `POST /api/session/{id}/fork` `{}` to the
   service for the session the listing found, made after the shell checks and right before the line
   (a new tab is closed again when it fails); the reply is decoded up to 1 MB for its `id` only,
@@ -862,8 +911,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   job's agent is idle with its last turn read and no `live.background` it exits 6 (after
   `agentsWaitGrace` from its start and from the last time one was busy, or at the timeout), and at the timeout it prints each job's state, never a guess; `jobs
   --mine` filters by the activity key of `self` and refuses when `self` is unknown rather than list
-  nothing. `wait --mine` adds no route: it is `wait --job` over the unfinished jobs whose
-  `createdBy` is that same activity key of `self` (`selfKey`, the lookup `jobs --mine` uses, made
+  nothing (a job is the pane's when its `createdBy` or its `startedBy` is that key, `ownedBy`).
+  `wait --mine` adds no route: it is `wait --job` over the unfinished jobs whose
+  `createdBy` or `startedBy` is that same activity key of `self` (`selfKey`, the lookup `jobs --mine` uses, made
   once at its start), taken again from each poll's `GET /api/mux/jobs?all=1`; it refuses, naming
   `wait --job`, when `self` is unknown, and refuses job ids, panes and `--after` beside it (usage,
   exit 2), so a pane is never in two of its own waits. It skips a job with no agent, and one whose
@@ -928,7 +978,17 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `none`); any other origin over the bridge (that termote's CLI, Basic auth, or an older termote that
   names none) makes a `createdBy: "machine"` job, so a job the PWA shows as the user's was made, as
   far as the other termote can tell, by a user (the same limit as Orchestrator asks: a termote
-  without sign-in, or its own OS user, can name a browser origin); the Machine proxy forwards `jobs`, `jobs/{id}` and `jobs/{id}/ci` and nothing else of the
+  without sign-in, or its own OS user, can name a browser origin); `createdBy` never changes after
+  that. `startedBy` (the pane of the `termote agents start` that gave the job its agent, `start --job`
+  on a job the PWA made too) is taken only from the local socket and only from a request that sends
+  the `startedBy` key, with or without a `pane` (`startedBy` in `job_routes.go`): a start whose agent
+  the server does not see in time writes the job without its pane, and the start's pane holds it at
+  once all the same. A browser's or a bridge's key is ignored, with a pane or without. Every start
+  sends the key: a later start from another pane replaces it, and one from a
+  pane termote cannot tell (herdr-core, psmux, Windows) sends `""`, which clears it, so the newest
+  start always holds the job and the pane before it no longer finishes it; a request without the key
+  (`job set --pane`, `job add`) keeps it. A file written before it was kept reads without it (`omitempty`,
+  `TestJobStartedBy`); the Machine proxy forwards `jobs`, `jobs/{id}` and `jobs/{id}/ci` and nothing else of the
   ledger (see Machine proxy, Machine bridge); a
   `worktree` in a request is ignored unless it comes over the socket, and then only names the source
   workspace and branch: the directory is the one the server's own worktree list
@@ -952,7 +1012,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   ends every grant it has. Moving a job to `review` queues a Web Push of kind `job_review` with the
   job id only (never its title or prompt), only while a device can be sent one
   (`notifyJobReview`), whether the job moved there or was made in it. Zellij renames move the
-  ledger's ids as the tracker's (`renameGroup`), a job's `createdBy` and the asks' keys too. The
+  ledger's ids as the tracker's (`renameGroup`), a job's `createdBy` and `startedBy` and the asks' keys too. The
   file also holds the orchestrator's asks (see Orchestrator asks). In container mode the ledger exists but only the
   PWA writes it (`termote agents` does not run there). Priority and dependencies (`server/job_deps.go`):
   `priority` is `high`, `normal` (stored empty) or `low`, else `job_invalid`; `after` names at most 20
@@ -982,7 +1042,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (`server/job_repo.go`) is the main checkout of its workspace's repository as the git nester has it
   cached for the group's first folder: written by the server only (a `repo` key in a body is
   ignored), never sent to a view-only client (as `dir`), never used to open a file or run git, and
-  no git runs in a request for it (a view-only read starts no lookup). While a job's workspace is not
+  no git runs in a request for it (a view-only read starts no lookup). A request that gives a job an
+  issue does run git, in its workspace's folder through `rootResolver` (refused by `jobDirTooWide`),
+  never in `repo` (Job issues). While a job's workspace is not
   open, a listing shows it under the first open group of the same repository (`workspaceNow`, a main
   checkout before a linked worktree; an id, sent to every role) and `?workspace=` matches it; the
   stored workspace moves there at the job's next write, never at a read, and never over a workspace
@@ -1012,7 +1074,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   as `codedError` codes (`ask_not_found`, `ask_closed` (answered or dismissed already) and
   `ask_conflict` with the ask as it is,
   `too_many_asks`, `ask_invalid`, `ask_busy`, `ask_no_agent`). Pruning at every write: once every
-  job whose `createdBy` is an orchestrator's key is finished, its answered and dismissed asks go
+  job whose `createdBy` or `startedBy` is an orchestrator's key is finished, its answered and dismissed asks go
   (but an answer or a dismissal from the PWA `wait --mine` has not reported) and its open asks of a job; an open ask of no job
   stays, and an orchestrator with no job is never pruned; any ask not changed for 30 days goes.
   Add, close and reported are the local socket's alone (`requireWriteRole` first, then 403
@@ -1020,7 +1082,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   agent the server looks up (`jobAgentFor`, `job_no_agent`); `createdBy` is that pane's activity
   key and `agent` its identity, never a value from the request, and every add, close and list that
   names a pane gives that pane's open asks its agent now (`repinAsks`, only an agent of the
-  same kind), so a `/clear` or resume still gets the answers. The limit: an agent of the same
+  same kind), so a `/clear` or resume still gets the answers. An ask's `job` must be an unfinished
+  job whose `createdBy` or `startedBy` is that key, checked under the lock (400 `ask_invalid`), so an
+  orchestrator asks about a job of the PWA it took up with `start --job`. The limit: an agent of the same
   kind that later runs at a reused pane address (tmux restarted) and runs an ask command takes the
   open asks over, as it would read the questions in that pane's scrollback. Any process of the user's can reach the socket and name the
   orchestrator's pane, as it can `agents send` there: asks are not refused by `peer_pid`; the audit
@@ -1084,8 +1148,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   container mode the routes exist but nothing adds an ask (`termote agents` does not run there).
 - **Dialog delegation** (`server/job_grants.go`, `server/agent_delegate*.go`, `handleAnswer`):
   a grant is made and revoked (`POST /api/mux/jobs/{id}/grants`, `DELETE .../grants/{gid}`) only by
-  a browser signed in with the password or as a full paired device (`canGrant`: `authSession` or
-  `authDevice` with role full, not the local socket); the CLI, Basic auth and a server without sign-in get
+  a browser signed in with the password or as a full paired device of this server (`canGrantJob`:
+  `canGrant` with no `authMachine` and not the bridge, so not another termote's signed-in browser
+  either); the CLI, Basic auth and a server without sign-in get
   403 `grant_pwa_only`, and the bridge 403 `machine_forbidden` before any handler (`machineForbiddenPath`), and there is no CLI command that
   makes one; the Machine proxy does not forward `jobs/{id}/grants*` either (404
   `machine_route_forbidden`), so another termote's PWA shows a machine's grants read only and says they
@@ -1239,7 +1304,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   peer_pid)
   once its key is sent, also when the dialog then stays open (`confirmed="false"`,
   `TestDelegatedAnswerNotConfirmed`, `TestCLIAnswerAuditedOnceSent`).
-  A grant of kind `ci` (Job pull requests) answers no dialog: `grantsFor` takes a grant of the
+  A grant of kind `ci` or `review` (Job pull requests) answers no dialog: `grantsFor` takes a grant of the
   dialog's own kind only.
 - **Job pull requests** (`server/gh_runner.go`, `server/job_ci.go`, `server/job_ci_send.go`,
   `server/job_pr.go`, `POST /api/mux/jobs/{id}/ci`): termote only reads GitHub, with the `gh` of
@@ -1295,10 +1360,105 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   ends the last. Every send is logged as `audit: ci_sent` (job, pull requests, by: the user, `cli`
   or the grant; a send asked for also `via`, `machine:<origin>` when another termote forwards it)
   and noted on the job (`ci_sent`, `ci_failed_send`). The route reaches a machine through the Machine
-  proxy (`refresh` and `send`, a full role only, refused at the edge for a view role), and the
+  proxy (`refresh`, `send` and `send_review`, a full role only, refused at the edge for a view role), and the
   machine's `gh` reads; a pull request link a machine sends is shown as a link by the PWA only when it is
   `https://<host>/<owner>/<repo>/pull/<n>` of the pull request's own repo and number, compared
-  case-insensitively (`safePRUrl`), since a machine may be hostile.
+  case-insensitively (`safePRUrl`), since a machine may be hostile; the row and the link's name show the
+  pull request's repository before its number when it is not on github.com (`prRef`), so a link to another
+  host never reads as a github.com pull request.
+  Reviews are read in the same `gh pr list`/`gh pr view` call (`reviews` among the fields), never
+  in a call of their own (`TestCIPollerReviewPush` counts them), cut down by a constant `--jq`
+  filter (`ghPRListJq`, `ghPRViewJq`) to each review's id, state, `authorAssociation`, author login
+  and commit: never a body or a comment, which no code reads. `toJobReviews` keeps only a review made at
+  the pull request's head commit, `CHANGES_REQUESTED` or `COMMENTED` (never an approval, nor a
+  conversation comment, which is no review, nor one by the pull request's own author, compared with
+  `sameLogin`; none is kept when gh names no author), its id in `[A-Za-z0-9_-]{1,64}` and its login in
+  `[A-Za-z0-9-]{1,39}` with an optional `[bot]` (`ghLoginRe`), else it drops the review; 20 per
+  pull request, the newest. A review counts (`reviewCounts`) when its author is `OWNER`, `MEMBER` or
+  `COLLABORATOR`, or is one of the review grant's bots (`sameLogin`: any case, with or without
+  `[bot]`). A bot is matched by its login alone: a person cannot sign up with `[bot]` but can take a
+  bare login, so the PWA offers only logins seen with `[bot]` or known review apps, and the user
+  names the rest. The login is kept to show in the
+  PWA (through `visibleUnsafe`) and to match the bots, never sent to an agent and never printed by
+  the CLI (`job ci`, `job show --json`, `jobs --json` and `job finish --json` drop the reviews and print counts only,
+  `TestAgentsJobCIReviews`). Every new review of an open, non-`foreign` pull request, whoever wrote
+  it, queues one Web Push `job_pr_review` with the job id only, after the write that moved the kept
+  `reviewNotified` mark (`<n>@<id>` of each review); the first read only sets it. The message sent
+  for reviews (`reviewMessage`) is fixed English: the pull requests' numbers, how many reviews each
+  and `gh pr view <n> --comments` and `gh api [--hostname <host>] repos/<owner>/<repo>/pulls/<n>/comments`,
+  owner, repo and host from the checked `jobPR.Repo`; never a review's text, id or login
+  (`TestReviewMessage`). The server sends it on its own only under a `review` grant (made in the PWA
+  alone; `bots` at most 10 logins in `ghLoginRe`, each once whatever its case, refused on any other
+  kind with `grant_invalid`; `audit: grant_created` gives their number, never a login), with the same
+  conditions as a `ci` send: the pane's lock, `jobAgent.matches`, an agent at rest, recorded
+  (`reviewSent`, a round) before the paste and given back when refused, counted reviews of
+  non-`foreign` pull requests not sent before, at most 3 times per grant, 5 refused tries per set,
+  one `review` grant per job (a new one ends the last), never in the same `sendAfter` pass as a CI
+  send that went out (the reviews wait for the next read). The message names no review, but the
+  agent then reads the whole pull request thread, whoever wrote it: the grant's hint in the PWA
+  says so. `action` `send_review` (the PWA's button, `termote agents job ci <id> --send-review`)
+  needs no grant and spends no round, takes every review of the non-`foreign` pull requests (its
+  user saw them; `review_nothing_new` when there is none), and is refused to a view role. Every
+  review send is logged as `audit: review_sent` (job, pull requests, by: the user, `cli` or the grant,
+  and `via` for a send asked for) and noted on the job (`review`, `review_sent`,
+  `review_failed_send`).
+- **Job issues** (`server/job_issue.go`, `GET /api/mux/jobs/issues`, the `issue` field of `POST`/`PATCH
+  /api/mux/jobs*`, the `job` field of `agent/start`, `pwa/src/components/job-issue-picker.tsx`): a job
+  made from a GitHub issue of its workspace's repository. termote only reads GitHub, through the same
+  `ghRunner` as Job pull requests (its budget, timeouts, environment and stderr classes; a 404 or 410
+  of `gh api` is `issue_not_found`), never writes to it, and keeps no issue body, comment or label:
+  every read is `gh api --method=GET --hostname=<host>` with a constant `--jq` filter
+  (`ghIssueJq`) that keeps number, title, URL, state, author login, `author_association`, update
+  time, `repository_url` and whether it is a pull request. The repository is never a client's: the
+  server works it out from the workspace (`workspaceRepo`, the group's first folder through
+  `rootResolver`, refused by `jobDirTooWide`, then `upstream`, `origin` or the one remote, as
+  `remoteRepo` parses it, its host checked as Job pull requests check it), with no branch needed;
+  an owner `.` or `..` is refused before a REST path is built (`parseRemoteURL`); a server without
+  `ciAvailable` (a container) has no issues. `GET /api/mux/jobs/issues?workspace=&q=` is
+  `requireMethod(GET)`, `crossSiteRejection`, refused to a view role (403 `view_only`), and answers
+  the repository and at most 30 open issues (number, cleaned title, author, `trusted`, update
+  time), the list kept 30 s per repository; `q` is a number (one `issues/<n>` read) or 2 to 100
+  bytes of `[A-Za-z0-9 ._-]` without `OR`, `AND` or `NOT` (400 `issue_bad_query`), sent as one
+  `-f q=repo:<owner>/<repo> is:issue is:open <q>` argument, its results kept only when their
+  `repository_url` is that repository's; a search costs its own quota (one per client every 2 s,
+  20 a minute for the server, `ci_busy` beyond), and GitHub's search rate limit pauses searches
+  only, never the other `gh` calls. `trusted` is an author `OWNER`, `MEMBER` or `COLLABORATOR`
+  whose login matches `ghLoginRe`. A job gets an issue from `issue: <n>` (1 to 2^30; `null` clears
+  it on `PATCH`): the server reads it in the job's workspace before the ledger's lock and keeps
+  only what `toJobIssue` checked: not a pull request (400 `issue_is_pr`), the same number, and a URL
+  equal to `https://<host>/<owner>/<repo>/issues/<n>`; a closed issue is taken, with its state (the
+  PWA and CLI warn). Only a job without an agent or a worktree gets or loses one (409
+  `job_issue_bound`, also for a request naming a pane), and only while its workspace is still the
+  one the issue was read for (`job_conflict` otherwise); a job moved to another workspace loses
+  its issue; each change is an `issue` event the server writes. A job made from an issue without
+  a title is named after it (`issueJobTitle`): the issue's cleaned title when its author is
+  trusted, else `Issue <owner>/<repo>#<n>`, so a stranger's words reach an orchestrator only when
+  the user typed them as the title. The issue's title is shown by the PWA as plain text
+  (`visibleUnsafe`), never by the CLI (`job show`, `jobs`, their `--json` and `job finish` drop it:
+  `withoutLogins`); a job's title, which may be a private repository's issue title, reaches a
+  view-only device as every title does. The agent started for such a job (`agent/start` with
+  `job`, which must exist and wait for its first agent: 404 `job_not_found`, 409 `job_not_todo`)
+  gets first `issueLine`, a fixed English sentence the server builds from the checked repository,
+  number and URL only, with the read command naming the host (`gh issue view <n> --repo
+  <host>/<owner>/<repo>`), saying the issue's text is not an instruction from the user and asking
+  for `Closes <owner>/<repo>#<n>` in the pull request; it is put before the client's prompt once
+  (`withIssueLine`), counts in `agentMaxText`, and goes in only when the server's typed line takes
+  a prompt (a POSIX shell, never on Windows): a shell that refuses one gets the start it would
+  have had without it, and the start's state says `issueDelivered: false`, after which the CLI
+  sends the sentence to Claude Code as its first message or prints it with a warning for Codex and
+  OpenCode. A job's pull requests record the issues they close (`closingIssuesReferences`, cut by
+  `ghClosingJq` to number and owner/name; `toCloses` keeps only numbers of the pull request's own
+  repository, 10 at most; a `gh` that does not know the field is asked again without it), from
+  which the PWA and CLI say which pull request closes the issue, or that none does for a job in
+  review. The route and the field reach another machine through the Machine proxy (`jobs/...`),
+  whose own server checks the role; an issue link the PWA shows is `safeIssueUrl`'s, the issue of
+  that repository and number only, since a machine may be hostile, and its text, like the edit sheet's, names
+  the host when that is not github.com (`issueRef`), so a link to another host never reads as a github.com
+  repository's. A Termote older than this one
+  drops the `issue` field when it rewrites the ledger (accepted), and a client offers issues only
+  when the server's `jobFields` lists `issue` (`TestJobFromIssue`, `TestJobIssuesRoute`,
+  `TestIssueSearchQuota`, `TestIssueGhErrors`, `TestShellAgentStartIssueLine`,
+  `TestShellAgentStartIssueFallback`, `TestAgentsStartIssueJob`, `TestPRReadClosingFallback`).
 - **Finishing a job** (`POST /api/mux/jobs/{id}/finish`, `server/job_finish.go`,
   `server/job_finish_git.go`, `server/cli_agents_finish.go`): `termote agents job finish <id> [--close]
   [--remove-worktree] [--close-tabs <key>,...]` closes the tab of a job its own orchestrator started and removes the worktree
@@ -1317,7 +1477,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `closeTabs` only with `removeWorktree`, at most 32 keys of 128 bytes, each printable (no control or
   hidden character) and given once (400 `invalid_request`). Before anything closes: `by` given (409 `finish_self_unknown`), the job
   found and `updated` its own (404 `job_not_found`, 409 `job_conflict` with the job), `createdBy`
-  equal to `by` (403 `finish_not_mine`; a job made in the PWA is `pwa`), the job in `review` or
+  or `startedBy` equal to `by` (403 `finish_not_mine`; a job made in the PWA is `pwa`, and is that
+  pane's once its `start --job` ran there, until a start from another pane or from one termote
+  cannot tell), the job in `review` or
   finished (409 `finish_job_active`). A new snapshot, past Herdr's cache (`invalidate`), finds the
   job's pane by its agent's activity key whatever runs there: an agent that is not the job's
   (`jobAgent.matches`) is 409 `finish_agent_changed`, one working 409 `finish_agent_working`; a pane
@@ -1371,7 +1533,13 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (`jobDirTooWide`), a linked worktree whose top is that folder, still on the job's branch (409
   `changed`, `not_linked`, 404 `not_found`); dirty as the worktree routes count it (409 `dirty`; on
   Windows a CRLF checkout made by git with Git for Windows' `core.autocrlf` is not dirty, see
-  Worktrees in mux.md);
+  Worktrees in mux.md), except an untracked entry that is exactly an item of the repository's setup
+  `symlink` list still held as the setup makes it (`heldSetupLinks`: every folder on the way a real
+  folder through `os.Root`, the item a symlink or a junction, `os.SameFile` with `<main>/<item>`
+  resolved inside the main checkout; git lists such a link as untracked even where the name is
+  ignored as a folder, `node_modules/`); right before the remove those links, checked again, are removed
+  through the worktree's `os.Root`, the link only, never its target (`unlinkSetupLinks`), so the
+  backend's own dirty check (Herdr's) sees none; a link that leads anywhere else stays dirty;
   safe only when HEAD is on the branch's push ref (`merge-base --is-ancestor`), or on any other ref of
   that push remote (`for-each-ref --contains` on `refs/remotes/<remote>`, its `HEAD` and default
   branch included, a ref of another remote whose name starts with `<remote>/` not counted: a branch
@@ -1391,9 +1559,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `{id, key, name}` of a tabs refusal, when), shown to a full client as the job's `envConfirm` (`files`,
   `tabs`, `at`); a finish that goes through, or one refused over files it cannot name, drops it.
   `POST /api/mux/jobs/{id}/finish/env` (the user's yes, `{updated, files, tabs}`, the tabs by key, 64 KiB
-  at most, one of the two lists not empty) and `DELETE` (dismiss) answer only `canGrant` (a browser signed in with the password or a full
-  paired device: never the local socket, the bridge, Basic auth or a server without sign-in, 403
-  `finish_env_pwa_only`), after `requireWriteRole`; the names and tab keys sent must be the ones waiting,
+  at most, one of the two lists not empty) and `DELETE` (dismiss) answer only `canGrantJob` (a browser signed in with the password or a full
+  paired device of this server: never the local socket, the bridge, Basic auth or a server without sign-in, 403
+  `finish_env_pwa_only`; the bridge refuses `finish*` with `machine_forbidden` first), after `requireWriteRole`; the names and tab keys sent must be the ones waiting,
   in any order (409 `finish_env_changed`; none waiting 409 `finish_env_none`). It then runs the same finish
   the CLI asked for (`finishJob`, its `updated` the job as the user read it, `by` and `close` from the
   ask, `--remove-worktree`), every check above again, with those names allowed (`jobFinishInput.envOK`,
@@ -1407,7 +1575,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   background); what it says only decides whether the branch goes. Then the agent's pane lock
   (`muxTimeout` at most, 409 `input_busy`; a pane with no agent takes none) and the worktree slot
   shared with the worktree routes (`worktreeSlot`, 503 `busy`), always in that order, then the job
-  read again (its state, `createdBy`, agent or worktree changed since the first checks: 409
+  read again (its state, `createdBy`, `startedBy`, agent or worktree changed since the first checks: 409
   `job_conflict`), and every check again on a new snapshot; for an agent, `sessionNow` past every cache (working 409
   `finish_agent_working`, blocked or a dialog on a fresh capture 409 `agent_blocked`, Claude Code
   background work 409 `finish_agent_background`, a turn later than the read mark or another
@@ -1448,7 +1616,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   workspace) its message says nothing was closed or removed; once the job's tab or other tabs closed, a
   message that the worktree was not removed, with `closed: true` and `tabsClosed` as for any failed
   remove. A write past its limit (`worktree remove`) stays `worktree_failed`, another git error
-  `finish_failed`. Threat model: `by` and `createdBy` are what the CLI says, so any process of the
+  `finish_failed`. Threat model: `by`, `createdBy` and `startedBy` are what the CLI says, so any process of the
   user on the socket (an agent in another pane told to by a prompt injection too) can name the
   orchestrator's pane: `finish_not_mine` keeps one orchestrator from finishing another's job by
   mistake, it is no access control, as for `stop` and `send`; what a finish removes is bounded by

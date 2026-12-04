@@ -53,6 +53,10 @@ export interface MuxTab {
   // shifts window indexes); Herdr's is the id. Absent from an older server.
   key?: string
   name: string
+  // Nobody named the tab: its backend still names it itself (tmux's
+  // automatic-rename, Herdr's number, Zellij's "Tab #n"). Absent from an
+  // older server.
+  autoNamed?: boolean
   active: boolean
   panes: MuxPane[]
   // Every pane's process, in pane order, when panes lists only some of them
@@ -428,10 +432,14 @@ export interface PlanLimitsPlace {
   fields: string
 }
 
-// GET /api/mux/plan-limits: what is on. full: this client may change it.
+// GET /api/mux/plan-limits: what is on. full: this client may change it;
+// browserOnly: it has full access, but turning things on takes a browser
+// signed in with the password or a paired device (a server without sign-in):
+// it turns them off only.
 export interface PlanLimitsStatus {
   os: string
   full: boolean
+  browserOnly?: boolean
   consent: {
     available: boolean
     enabled: boolean
@@ -546,6 +554,9 @@ export interface Overview {
   serverNow: string
   panes: OverviewPane[]
   accounts?: OverviewAccount[]
+  // With limits: the agents whose accounts a provider is being asked for
+  // now; their numbers come with a later read
+  accountsLoading?: OverviewAccount['agent'][]
 }
 
 // Every agent's summary, in one read for all the overview's cards; with
@@ -1798,6 +1809,9 @@ export interface HistoryPage {
   next?: string
   // Codex's rollouts past the newest 2000 were not read
   truncated: boolean
+  // The agents with a session in the root, whichever one the page is for;
+  // absent from a server older than this field
+  agents?: HistoryAgent[]
 }
 
 // A page of the pane's session history, newest first.
@@ -2057,20 +2071,26 @@ export type AgentStartState =
 // worst on the server): waited for longer than a read.
 export const START_REQUEST_TIMEOUT_MS = 30_000
 
-// Asks the server to start kind in the pane's shell. Resolves once the
-// command is typed, not once the agent is ready (agentStartState). Throws
-// RequestError when refused (pane_busy, starting, unsupported, ...).
+// Asks the server to start kind in the pane's shell, with prompt as its
+// first message when given (never typed: the server hands it over from a
+// file). Resolves once the command is typed, not once the agent is ready
+// (agentStartState); prompt tells whether the server took the prompt (an
+// older one starts the agent without it). Throws RequestError when refused
+// (pane_busy, starting, unsupported, prompt_unsupported_shell, ...).
 export async function startAgent(
   paneId: string,
   kind: StartAgentKind,
-): Promise<void> {
+  prompt?: string,
+): Promise<{ prompt: boolean }> {
   const res = await fetch(agentPath(paneId, 'start'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind }),
+    body: JSON.stringify(prompt ? { kind, prompt } : { kind }),
     signal: AbortSignal.timeout(START_REQUEST_TIMEOUT_MS),
   })
   if (!res.ok) throw await requestError(res)
+  const body = await res.json().catch(() => ({}))
+  return { prompt: !!prompt && body?.prompt === true }
 }
 
 // The state of this server's latest start in the pane. Throws RequestError
@@ -2091,7 +2111,14 @@ export async function agentStartState(
 // id was just used.
 export interface AgentPrompt {
   promptId?: string
-  kind: 'permission' | 'select' | 'multiselect' | 'form' | 'unsupported'
+  kind:
+    | 'permission'
+    | 'select'
+    | 'multiselect'
+    | 'form'
+    // A trust dialog the agent opens as it starts (a new folder, new hooks)
+    | 'trust'
+    | 'unsupported'
   title: string
   body?: string
   // checked: a multiSelect option ticked; its digit toggles it
@@ -2100,6 +2127,9 @@ export interface AgentPrompt {
     label: string
     detail?: string
     checked?: boolean
+    // A trust dialog's option that trusts the folder or its hooks: asked
+    // again before it is sent
+    grants?: boolean
   }[]
   // The tabs of a question with several parts, answered one tab at a time
   steps?: { label: string; answered?: boolean; current?: boolean }[]
@@ -2165,6 +2195,8 @@ export interface AgentScreenRead {
   activity: AgentActivity | null
   // The message Claude Code proposes in its empty input box, "" when none
   suggestion: string
+  // The suggestion is only the start the agent fit in a narrow pane
+  suggestionCut: boolean
   // The messages waiting in the agent's queue, oldest first, as its screen
   // shows them
   queued: string[]
@@ -2181,6 +2213,7 @@ export async function fetchAgentPrompt(
     prompt: body.prompt ?? null,
     activity: body.activity ?? null,
     suggestion: typeof body.suggestion === 'string' ? body.suggestion : '',
+    suggestionCut: body.suggestionCut === true,
     // A server before the queue sends none
     queued: Array.isArray(body.queued)
       ? body.queued.filter((q: unknown) => typeof q === 'string')
@@ -3711,7 +3744,7 @@ export interface GrantUse {
   path?: string
 }
 
-export type GrantKind = 'bash' | 'edit' | 'ci'
+export type GrantKind = 'bash' | 'edit' | 'ci' | 'review'
 
 // The user's leave for the orchestrator to answer one narrow kind of
 // permission dialog of the job's agent: a command that starts with prefix
@@ -3727,6 +3760,18 @@ export interface JobGrant {
   expires: string
   revoked?: string
   uses?: GrantUse[]
+  // A review grant's review apps (GitHub logins) whose reviews count
+  bots?: string[]
+}
+
+// One review of a pull request, made at its head commit, that asks for
+// changes or comments. trusted: its author has a say in the repository.
+// author: a GitHub login in a narrow charset, never sent to the agent
+export interface JobReview {
+  id: string
+  state: 'changes_requested' | 'commented'
+  trusted: boolean
+  author: string
 }
 
 // One pull request of a job, as the server's gh read it last
@@ -3746,6 +3791,32 @@ export interface JobPR {
   pinned?: boolean
   // Its head is not the job's pushed repo: never sent on its own
   foreign?: boolean
+  // Its reviews at the head commit, newest first
+  reviews?: JobReview[]
+  // The issues of repo it closes when merged, by number
+  closes?: number[]
+}
+
+// The GitHub issue a job was made from, as the server read it with the
+// user's gh. repo is host/owner/name; title is the issue's, cleaned, never
+// sent to an agent; trusted: its author is an owner, member or collaborator
+export interface JobIssue {
+  repo: string
+  number: number
+  url: string
+  author?: string
+  trusted?: boolean
+  state: 'open' | 'closed'
+  title?: string
+}
+
+// An open issue a job can be made from (listJobIssues)
+export interface JobIssueItem {
+  number: number
+  title: string
+  author?: string
+  trusted?: boolean
+  updated?: string
 }
 
 // The ci_* code of the last failed read
@@ -3766,6 +3837,9 @@ export interface JobCI {
   notified?: string
   // The failing set last sent to the agent
   sent?: string
+  // The reviews last pushed and last sent to the agent (keys)
+  reviewNotified?: string
+  reviewSent?: string
 }
 
 // What a card shows of the pull requests, worked out by the server for
@@ -3794,8 +3868,13 @@ export type JobPriorityChoice = (typeof JOB_PRIORITIES)[number]
 
 // The job fields a server reads from a client beyond the first ones
 // (jobFields): an older one lacks them, and their editors are hidden.
-export type JobField = 'priority' | 'after' | 'workspace'
-const JOB_FIELDS: readonly string[] = ['priority', 'after', 'workspace']
+export type JobField = 'priority' | 'after' | 'workspace' | 'issue'
+const JOB_FIELDS: readonly string[] = [
+  'priority',
+  'after',
+  'workspace',
+  'issue',
+]
 
 // A job as the server lists it. A view-only client gets id, title, state,
 // branch, live, updated, priority, after, waitsOn, waitsOnFailed and
@@ -3815,6 +3894,8 @@ export interface Job {
   // is in now when the server found it again under another id
   workspace?: string
   workspaceNow?: string
+  // The GitHub issue it was made from (full clients)
+  issue?: JobIssue
   priority?: JobPriority
   // The jobs it waits on (ids), as set
   after?: string[]
@@ -3959,13 +4040,17 @@ export interface JobOrderChange {
 }
 
 // Adds a todo job, for the orchestrator to take up (termote agents start
-// --job). Throws RequestError (job_invalid, too_many_jobs, newer_format,
-// busy, job_cycle, job_after_missing, job_workspace_unknown).
+// --job). issue: an issue of the workspace's repository, read by the server;
+// the title may then be left out (the server names the job after it).
+// Throws RequestError (job_invalid, too_many_jobs, newer_format, busy,
+// job_cycle, job_after_missing, job_workspace_unknown, issue_not_found,
+// issue_is_pr, ci_*).
 export async function createJob(
   j: {
-    title: string
+    title?: string
     prompt?: string
     note?: string
+    issue?: number
   } & JobOrderChange,
 ): Promise<Job> {
   return (await jobRequest(`${apiBase()}/jobs`, 'POST', j)).job
@@ -3975,10 +4060,12 @@ export async function createJob(
 // agent takes it over (job_no_agent when none runs there), which ends every
 // grant of the job. Throws RequestError: job_conflict carries the job as it
 // is now, job_not_found when it was removed, job_workspace_bound for a
-// job with an agent or a worktree given another workspace.
+// job with an agent or a worktree given another workspace, and
+// job_issue_bound for one given or cleared an issue (null clears it).
 export async function updateJob(
   id: string,
   change: JobOrderChange & {
+    issue?: number | null
     title?: string
     prompt?: string
     note?: string
@@ -3997,6 +4084,39 @@ export async function updateJob(
       change,
     )
   ).job
+}
+
+// The open issues of a workspace's repository, the newest first, or those
+// q finds (a number, or words); at most 30. repo is host/owner/name. Throws
+// RequestError (issue_bad_query, issue_not_found, busy, ci_*).
+export async function listJobIssues(
+  workspace: string,
+  q = '',
+  signal?: AbortSignal,
+): Promise<{ repo: string; issues: JobIssueItem[] }> {
+  const query = new URLSearchParams({ workspace })
+  if (q) query.set('q', q)
+  const res = await fetch(`${apiBase()}/jobs/issues?${query}`, {
+    // The picker's own, which it aborts when the query changes
+    signal: signal ?? AbortSignal.timeout(CI_REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res)
+  const body = await res.json()
+  return {
+    repo: typeof body.repo === 'string' ? body.repo : '',
+    issues: Array.isArray(body.issues) ? body.issues.filter(isIssueItem) : [],
+  }
+}
+
+function isIssueItem(v: unknown): v is JobIssueItem {
+  const i = v as JobIssueItem | null
+  return (
+    typeof i === 'object' &&
+    i !== null &&
+    Number.isInteger(i.number) &&
+    i.number > 0 &&
+    typeof i.title === 'string'
+  )
 }
 
 // Removes the job as it was when updated was read (job_conflict otherwise).
@@ -4026,12 +4146,15 @@ export async function createGrant(
 
 // Reads the job's pull requests again (refresh), answered once that read
 // ended, its ci_* error on the job; or sends their failed checks to the
-// job's agent (send), queued when the agent was working. Throws
-// RequestError (ci_nothing_failed, job_no_agent, ci_unavailable, ci_busy,
+// job's agent (send), or the number of their reviews (send_review), queued
+// when the agent was working. Throws RequestError (ci_nothing_failed,
+// review_nothing_new, job_no_agent, ci_unavailable, ci_busy,
 // input_has_draft...).
+export type JobCIAction = 'refresh' | 'send' | 'send_review'
+
 export async function jobCI(
   id: string,
-  action: 'refresh' | 'send',
+  action: JobCIAction,
 ): Promise<{ job: Job; queued: boolean }> {
   const res = await fetch(`${apiBase()}/jobs/${encodeURIComponent(id)}/ci`, {
     method: 'POST',

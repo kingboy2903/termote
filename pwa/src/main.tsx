@@ -1,3 +1,5 @@
+// First, so that every request of the desktop app carries its token
+import './desktop-init'
 import { registerSW } from 'virtual:pwa-register'
 import type { ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
@@ -8,6 +10,7 @@ import { APP_INFO } from './utils/app-info'
 import { markStale, onChunkLoadError } from './utils/app-update'
 import { markClassicScrollbars } from './utils/classic-scrollbars'
 import { guardContextMenu } from './utils/context-menu-guard'
+import { isSignInPage } from './utils/desktop-signin'
 import { registerInstallPrompt } from './utils/install-prompt'
 import './index.css'
 import { watchIPadWindow } from './utils/ipad-window'
@@ -15,9 +18,12 @@ import { recordVersion } from './utils/star-prompt'
 
 window.addEventListener('vite:preloadError', onChunkLoadError)
 
-watchIPadWindow()
-// Chromium may offer the install before the welcome screen asks for it
-registerInstallPrompt()
+// Neither an iPad's window nor an install offer in the desktop app
+if (import.meta.env.MODE !== 'desktop') {
+  watchIPadWindow()
+  // Chromium may offer the install before the welcome screen asks for it
+  registerInstallPrompt()
+}
 markClassicScrollbars()
 guardContextMenu()
 // Before the first render, so Settings knows the page was just updated
@@ -32,8 +38,10 @@ function render(app: ReactNode) {
 }
 
 // The demo build (--mode demo) answers the app's requests in the browser and
-// registers no service worker. MODE is replaced at build time, so the release
-// build drops this branch and the demo's chunk with it.
+// registers no service worker; nor does the desktop app's (--mode desktop),
+// whose page comes with the app (virtual:pwa-register is a no-op there).
+// MODE is replaced at build time, so the release build drops this branch and
+// the demo's chunk with it.
 if (import.meta.env.MODE === 'demo') {
   import('./demo/install-demo').then(({ installDemo, DemoShell }) => {
     installDemo()
@@ -43,6 +51,16 @@ if (import.meta.env.MODE === 'demo') {
       </DemoShell>,
     )
   }, onChunkLoadError)
+} else if (import.meta.env.MODE === 'desktop') {
+  // /login and /pair come to the app's own sign-in screen: a navigation
+  // carries no token, so the server's pages could not post their form.
+  if (isSignInPage(window.location.pathname)) {
+    import('./components/desktop-sign-in').then(({ DesktopSignIn }) => {
+      render(<DesktopSignIn />)
+    }, onChunkLoadError)
+  } else {
+    render(<App />)
+  }
 } else {
   // A new service worker waits; the update banner offers the reload. When
   // another tab lets it take over, onNeedReload replaces Workbox's reload of

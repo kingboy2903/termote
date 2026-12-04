@@ -44,7 +44,11 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   Codex (Tab would take the popup's pick). Claude Code's `/` popup under its box runs the command under
   its pointer on Enter, not the box's text: the box takes the message only while that pointer is on the
   very command typed (`findCommandPopup`, `TestReadClaudeScreenCommandPopup`); a popup that marks its
-  pick by colour alone is no box. After Enter the box must stop holding the message; one that still
+  pick by colour alone is no box. The list of background agents Claude Code draws under its statusline
+  (one row per agent, past the statusline's 9-row allowance) is set aside only when it is exactly a blank
+  row, a `● main` row and `◯` agent rows, each indented two columns, down to the last row (`agentsPanelTop`,
+  `TestAgentsPanelTop`); the box must still have both borders right above the statusline, so a
+  screen whose grid kept rows of earlier frames is no box. After Enter the box must stop holding the message; one that still
   does counts as taken only once the agent has left the pane (gone, the pane gone or another agent
   there, read fresh within `agentConfirmWait`: `agentLeft`), since `/exit` leaves its last frame on
   the screen, else 502 `delivered_not_submitted`; no key goes again either way. Under the pane's lock the screen is read again right
@@ -90,7 +94,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   faint, never a fresh session's `Try "…"` example, a known placeholder or text while a working
   line shows). It adds no capture and no write and takes nothing from the client; the PWA only
   shows it as the box's placeholder and puts it in the draft on Tab or its **Use the suggestion**
-  button, never sends it by itself.
+  button, never sends it by itself. `suggestionCut` marks one Claude Code cut to its box's one row in a
+  narrow pane (`suggestionCut`: the row ends in `…` at the bottom border's width, in columns): the
+  PWA still shows it but neither Tab nor the button takes it, since its `…` would be sent.
   View-only clients get it as they get the screen's other text; their composer ignores it.
   `GET agent/prompt` also returns `queued`, the messages waiting in the agent's queue, read off the
   same capture (`server/agent_queued.go`: Claude Code's `❯` blocks drawn on a background between
@@ -164,7 +170,11 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   the pane's root, or one whose `..` leaves it, is never requested, and none is a link
   without `caps.files`. A relative path starts from the pane's directory: `files/tree` names it
   (`dir`, relative to the root, only when under it), and a view-only client gets `dir` only when
-  its tracked list holds that directory.
+  its tracked list holds that directory. A name alone (no directory, a code/docs/config
+  extension, `isFileName`) found in neither place is looked up with `files/find` under that
+  root (the same guards, deny lists and view-only tracked list as Quick Open; no other route),
+  and only a result whose last part is that name is opened; several are shown in Files' file
+  search, never opened without the user's pick.
   A tool call carries `detail` for its card: the model's description (a Claude Code Skill call's
   `args`, one line of 200 bytes), a Bash/Codex command whole
   (8 KiB) and an Edit/MultiEdit/Write's old and new text (16 KiB per call); the edits of a file
@@ -380,6 +390,48 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   and their errors are not returned. Custom prompts (gone from Codex), the project's
   `.codex/config.toml`, profiles, `-c`, `project_root_markers` and `agents/openai.yaml` are not
   read
+- **Startup trust dialogs** (`POST /api/mux/panes/{id}/agent/answer` on a `trust` card): two dialogs
+  an agent opens as it starts are answerable: Claude Code's folder trust (`claudeTrustDialog`, header
+  `Accessing workspace:`, its two unnumbered options `No, exit` and `Yes, I trust this folder` as the
+  last rows before the `Enter to confirm · Esc to cancel` footer, one under `❯`) and Codex's hooks
+  review (`findCodexHooksDialog`, title `Hooks need review`, its three options `Review hooks`,
+  `Trust all and continue`, `Continue without trusting (hooks won't run)` numbered 1 to 3 right
+  above `enter confirm · esc skip` as the last row with text, one under `›`). Only these exact
+  titles, labels, order and footers read as `trust`; anything else under those footers stays a
+  read-only card. The agent's status says nothing of them (Claude Code has written no session file
+  yet; Codex on tmux never reports a dialog, `DialogsReadOnly`), so for a `trust` card alone the
+  screen decides (`statusAllows`, for a proven agent too, such as a resumed Codex on tmux): its
+  footer is the last row, so no composer is under it and text the model printed cannot pass for one. They open before the agent has a session, so the pane's
+  agent is then a starting one (`AgentSession.Starting`, empty ID), returned only by
+  `startingAgentLocator` (`StartingAgent`, `StartingAgentNow`) and never by `AgentSession`: the ID
+  gate of `agentAPI.session` stays for the transcript, usage, overview, jobs and every write. On tmux
+  a starting Claude Code is a process whose argv[0] is `claude` (`isClaudeArgv0`), whose config dir
+  is readable and holds no session file for it, with a known start time (`claudeStartingOf`; a
+  session file of its own but unproven, another start time or pid namespace, makes it neither), in
+  the foreground (`startingForeground`: a background `claude -p` or `claude mcp serve` shows no
+  dialog), kept by the walk only when it meets no proven agent, and never turned into a session
+  (`sessionOfProc` refuses it: the next walk proves the process, pid namespace and argv included); a starting Codex is a proven Codex process
+  (`codexProcOf`) holding no rollout of its CODEX_HOME open at all, even only to read it
+  (`codexHoldsRollout`, `procOpenFiles`; on Windows only handles open for writing are seen); on Herdr it is the Claude Code or Codex Herdr names in a pane
+  where `AgentSession` finds no session. The tmux snapshot reports it (status `unknown`) so the Chat
+  is offered. For it `prompt` reads the screen and answers only a `trust` card, else no dialog,
+  with no activity, suggestion or queue (`startingPrompt`); `answer` alone takes it under the pane's
+  lock (`lockPaneFor`) and re-reads it fresh (`sessionNowFor`, a `findStartingSessionNow` walk with the
+  process in the foreground) only for a `trust` record, the same process (`sameAgent`: PID and start
+  time) as when the card was read. `message`, `interrupt`, `submit-draft` and the rest call
+  `sessionNow`, which never returns a starting agent, so nothing else is sent to it. A start from the
+  Chat (`agent/start`) reads such an agent showing its trust dialog as `blocked` (`trustWaits`: the
+  starting agent of that kind and a `trust` card on its screen; Herdr reports its own `blocked`), and
+  the PWA then stays in the Chat when the prompt route returns a `trust` card, else opens the terminal. The option is reached with Up or Down one row at a time,
+  each seen on the screen with the pointer there on the same dialog before the next key
+  (`arrowSelect`, `movePointer`), then Enter: Claude Code takes no digit there, and Codex picks some
+  options at once on their digit and only moves to others. The option that trusts (`grants`: the
+  folder, every listed hook, which then run outside Codex's sandbox) is asked again in the PWA
+  before it is sent (`chat.prompt.trustConfirm`); the CLI, Basic auth and the bridge never choose it
+  (403 `answer_always_refused`, `grantsChoice`, checked when the `promptId` is taken), and a
+  delegation grant never answers a `trust` card (only `permission`). The view-only role gets no
+  `promptId` and is refused by `requireWriteRole`. Every answer to a `trust` card, from any client,
+  writes an `audit: dialog_answer` line with the option chosen
 - **OpenCode service client** (`server/agent_opencode_client.go`): termote reads OpenCode 2.x
   only through the user's own background service, never `opencode.db`, the TUI's screen or the
   `opencode` CLI (`opencode api` and the TUI start the service when none runs; termote never

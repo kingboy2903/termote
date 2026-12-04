@@ -36,7 +36,8 @@ needed for different workflows (e.g., Claude Code, Copilot, builds).
 - **Remove**: Hover and click X icon (requires 2+ sessions), then confirm with "Close session".
   Closing the session on screen shows the one after it in the session tabs, or the one before it
   when it was the workspace's last, as a browser does; closing another session keeps the one on
-  screen. The order is the tab bar's, with each tab group's tabs together
+  screen. The order is the tab bar's, with each tab group's tabs together, and a tab of a tab group
+  shows another tab of its group while there is one (the one before it, when it was the group's last)
 - **Touch screen (iPad)**: With no hover to show the icons, swipe a session in the sidebar to the right to edit it, or to the left to remove it, as on a phone
 - **Add**: Click "New session" in the sidebar, or the "+" after the session tabs. In the
   [compact layout](#compact-layout) the "+" first asks for a name and an icon. The name can be
@@ -75,8 +76,8 @@ needed for different workflows (e.g., Claude Code, Copilot, builds).
 ### Compact Layout
 
 With many workspaces open, the sidebar's list of every tab gets long. The compact layout gives each
-workspace one line and moves its tabs to the header. Turn it on in Settings → Sessions → **Sidebar
-layout** → **Compact** (desktop only; a phone keeps its sessions sheet).
+workspace one line and moves its tabs to the header. It is the default on desktop (a phone keeps its
+sessions sheet); Settings → Sessions → **Sidebar layout** → **Detailed** brings the full list back.
 
 - **A workspace's line**: a coloured letter, its name, the first chip of its
   [metadata](#naming-a-pane) (then **+N**), its branch on the right when known, and
@@ -160,10 +161,23 @@ arguments. The confirmations to close a session, a pane or a group add what will
 (`Running: bash, vim.`), as the last poll saw it, so a command started a few seconds earlier may
 be missing. An idle pane shows its shell (`bash`).
 
+### Tabs named by their agent
+
+A tab nobody named shows the title Claude Code or Codex gave its conversation ("Fix the login
+bug") instead of the backend's own name (`claude`, `2`, `Tab #3`), in the tab bar, the sidebar,
+the header and the tab switcher, cut to 32 characters. The hover names the tab as the backend
+does, the command palette finds it by either name, and Rename starts from the backend's name: a
+tab you name keeps that name. Nothing is renamed in tmux, Herdr or Zellij, so their own clients
+keep showing their names. A tab counts as unnamed while tmux still names the window itself
+(`automatic-rename`), Herdr's label is its number, herdr-core's tab has no name, or Zellij calls
+it `Tab #n`; on psmux every tab keeps its name. Claude Code's idle title, a folder, a path or a
+single word is never used.
+
 ### Groups: tmux sessions, Herdr workspaces and Zellij sessions
 
 When the server can manage groups, every group has a header with a **⋯** menu, even a single
-tmux session:
+tmux session. A right click on the header opens the same menu where you clicked, and **Shift+F10**
+(or the menu key) on a focused header opens it there; on a touch screen use the **⋯** button:
 
 - **New**: **New tmux session** (tmux), **New workspace** (Herdr) or **New Zellij session** (Zellij), under **New session** in the
   sidebar or at the top of the mobile sheet, asks for a name and a directory: an absolute path on
@@ -610,7 +624,8 @@ characters are refused.
 
 A repository can have a worktree setup, kept by Termote (in its state folder, never in the
 repository) and changed only in the PWA, by a browser signed in with the password or a full paired
-device: **Setup** in the worktree dialog. It applies to every worktree Termote makes from then on,
+device, here or on a Termote that has this one as a [machine](/usage/machines/): **Setup** in the
+worktree dialog. It applies to every worktree Termote makes from then on,
 from the PWA or from `termote agents start --worktree`, on every backend:
 
 - **Copy** lists files copied from the main checkout into each new worktree, such as an ignored
@@ -620,7 +635,12 @@ from the PWA or from `termote agents start --worktree`, on every backend:
 - **Symlink** lists folders or files linked from the worktree to the main checkout instead of
   copied (a shared data folder, a cache). An agent working in the worktree can then change the main
   checkout's files through it. On Windows a folder gets a junction; a file symlink needs Developer
-  Mode, and is reported when Windows refuses it.
+  Mode, and is reported when Windows refuses it. When a setup command installs packages (`pnpm`,
+  `npm`, `bun` or `yarn install`) and `node_modules` is linked, the form warns: the install then changes
+  the main checkout's dependencies to the new branch's. With pnpm's shared store an install in each
+  worktree is cheap, so leaving `node_modules` unlinked is usually better. Removing the worktree (from the
+  PWA or the orchestrator's cleanup) does not count a link the setup made as an untracked change,
+  and removes the link, never its target, before it removes the worktree.
 - **Setup commands** run in the new worktree, one after another, once its files are copied:
   `/bin/sh -c` on Linux and macOS, Windows PowerShell on Windows. The first one that fails stops the
   rest. They get `WORKTREE_BRANCH`, `WORKTREE_PATH`, `WORKTREE_NAME`, `WORKTREE_SLUG` (the branch with

@@ -1,5 +1,11 @@
-import { ChevronDown, ChevronRight, EyeOff, GitBranch } from 'lucide-react'
-import type { KeyboardEvent, ReactNode } from 'react'
+import {
+  ChevronDown,
+  ChevronRight,
+  EyeOff,
+  GitBranch,
+  LoaderCircle,
+} from 'lucide-react'
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { useT } from '../i18n/i18n-context'
 import type { AgentStatus, SessionGroup } from '../types/session'
 import { avatarLetter, avatarTone } from '../utils/group-avatar'
@@ -34,7 +40,9 @@ interface Props {
   // Double click: rename, where the group can be renamed
   onRename?: () => void
   // Alt+Up/Down moves the group, where it can move
-  onKeyDown?: (e: KeyboardEvent) => void
+  onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void
+  // A right click on the row: its menu at the pointer
+  onContextMenu?: (e: MouseEvent<HTMLElement>) => void
   // The row's main button, for focus to come back to
   buttonRef?: (el: HTMLButtonElement | null) => void
   keyShortcuts?: string
@@ -42,6 +50,9 @@ interface Props {
   menu?: ReactNode
   // A hidden workspace shown for a while: an eye struck through by its name
   hidden?: boolean
+  // A worktree being removed: a spinner for its badge, faded until the list
+  // drops it
+  removing?: boolean
 }
 
 // One workspace on one line (the compact sidebar): a letter on its colour,
@@ -61,10 +72,12 @@ export function CompactGroupRow({
   onSelect,
   onRename,
   onKeyDown,
+  onContextMenu,
   buttonRef,
   keyShortcuts,
   menu,
   hidden = false,
+  removing = false,
 }: Props) {
   const { t } = useT()
   const name = visibleUnsafe(group.name || group.id)
@@ -83,6 +96,7 @@ export function CompactGroupRow({
   const label = [
     name,
     hidden && t('shell.hidden.label'),
+    removing && t('shell.sidebar.removingWorktree'),
     t('shell.sidebar.tabCount', { count: tabCount }),
     branch && `${t('shell.sidebar.branch')} ${branch}`,
     status && t(agentStatusLabel(status)),
@@ -91,7 +105,8 @@ export function CompactGroupRow({
     .join(', ')
   return (
     <div
-      className={`group/crow relative flex items-center rounded-control ${ROW_PRESS} ${
+      aria-busy={removing || undefined}
+      className={`group/crow relative flex items-center rounded-control ${ROW_PRESS} ${removing ? 'opacity-60' : ''} ${
         active ? ACTIVE_ROW_CLASSES : ROW_CLASSES
       } ${nested ? 'ml-3 border-l border-border' : ''}`}
     >
@@ -122,7 +137,10 @@ export function CompactGroupRow({
         onClick={onSelect}
         onDoubleClick={onRename}
         onKeyDown={onKeyDown}
-        title={branch ? `${name}\n${branch}` : name}
+        onContextMenu={onContextMenu}
+        title={[name, branch, removing && t('shell.sidebar.removingWorktree')]
+          .filter(Boolean)
+          .join('\n')}
         className={`flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control pl-1 pr-2 text-left text-[13px] ${menuRoom} ${FOCUS_RING} focus-visible:-outline-offset-2`}
       >
         {nested ? (
@@ -162,7 +180,15 @@ export function CompactGroupRow({
             {branch}
           </span>
         )}
-        <AgentStatusBadge status={status} size={12} />
+        {removing ? (
+          <LoaderCircle
+            size={12}
+            aria-hidden="true"
+            className="shrink-0 text-fg-muted motion-safe:animate-spin"
+          />
+        ) : (
+          <AgentStatusBadge status={status} size={12} />
+        )}
       </button>
       {/* opacity, not hidden: the button stays in the Tab order. No fill of
           its own: the row makes room for it. With a mouse its trigger is

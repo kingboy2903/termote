@@ -22,7 +22,8 @@ A PWA for remotely controlling CLI tools (Claude Code, GitHub Copilot, any termi
 ## Project Structure
 
 pnpm workspace: `pwa/` (React PWA), `server/` (Go server + CLI, one binary embedding the built PWA from
-`server/webui/`), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
+`server/webui/`), `desktop/` (the desktop app: Wails v3, its own Go module, reaching the server through
+`termote desktop-link`; [`desktop/README.md`](desktop/README.md)), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
 installers, dev shims, hooks), `tests/` (shell/PowerShell tests), `herdr-plugin/`. Directory map:
 [`docs/codebase-summary.md`](docs/codebase-summary.md); where each feature lives:
 [`docs/key-files.md`](docs/key-files.md).
@@ -41,6 +42,7 @@ brew install lamngockhuong/tap/termote     # or Homebrew (macOS, Linux); update 
                                            # brew upgrade termote && termote restart
 termote start                              # native: host tools (Claude Code, git, ...)
 termote start --lan                        # native, LAN accessible
+termote start --web=false                  # native, no TCP port: only the local sockets (CLI, desktop app)
 termote start --no-auth                    # native, without auth (local dev only)
 termote start --tailscale host             # native, Tailscale HTTPS
 termote start --cloudflare term.example.com  # native, behind a Cloudflare Tunnel you run
@@ -177,6 +179,8 @@ link / unlink        Create or remove the 'termote' command in ~/.local/bin
 show-password        Show the saved username and passwords (native, container)
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove, status, import --herdr
 bridge               The forced command another termote's key runs here (never by hand)
+desktop-link         What the desktop app runs to reach the desktop socket (never by hand; one long-lived process,
+                     a yamux session over stdio, server/cli_desktop_link.go)
 statusline           What Claude Code's status line runs once the PWA turned plan limits' status line source on (never by
                      hand; runs the user's own line, reports the limits over the local socket, server/cli_statusline.go)
 settings <cmd>       PWA settings an agent may propose: schema [--json], propose <json|-> (native only, the user applies it per browser)
@@ -189,6 +193,8 @@ agents <cmd>         The agents in the panes, for an orchestrator agent (native 
                      (the job ledger, server/job_store.go; remove and prune: finished jobs only),
                      job add|set [--priority] [--after <job>] [--no-after <job>] [--workspace] [--no-workspace]
                      (its order and workspace, server/job_deps.go),
+                     job add|set [--issue <n>] [--no-issue] (a GitHub issue of the workspace's repository, read with
+                     the user's gh, server/job_issue.go),
                      job ci <id> [--refresh] [--send] (its pull requests via the user's gh, server/job_ci.go),
                      job finish <id> [--close] [--remove-worktree] (after the user's yes, server/job_finish.go)
                      ask add --text [--choice]... [--job <id>], ask list [--all], ask close <Qn> [--answer]
@@ -213,6 +219,9 @@ pipe, nor in a Herdr plugin action): the username and `termote show-password` in
 
 `start` options (saved in the config; a flag not given keeps its saved value; a boolean is
 turned off with `=false`): `--port <port>` (default 7680, Windows 7690), `--lan[=false]`,
+`--web[=false]` (`=false`: no TCP listener, only the CLI, bridge and desktop sockets, saved as `NoWeb`;
+refused while `--lan`, `--tailscale`, `--cloudflare` or `--proxy-client-header` remains and by
+`container up`; `url`/sign-in links refuse and `update` will not go below 2.38.0 while it is off),
 `--tailscale <host[:port]>`, `--no-tailscale`, `--cloudflare <host>`/`--no-cloudflare` (a tunnel the user
 runs; refused with `--no-auth`, and in `container up` with `--lan`),
 `--proxy-client-header <name>`/`--no-proxy-client-header` (default with `--cloudflare`: `CF-Connecting-IP`),
@@ -319,6 +328,10 @@ make test-install     # Test install.sh (fake curl)
 make test-termote-plugins # Test the termote-plugins marketplace generator
 make test-entrypoints # Test Docker entrypoints
 make test-git-hooks   # Test the git hooks installer (prepare)
+make test-desktop     # The desktop app's tests (not in make test: needs GTK 4 + WebKitGTK 6.0 on Linux,
+                      # Xcode tools on macOS; TERMOTE_DESKTOP_TEST_BIN=<termote> adds a real-server test)
+make build-desktop    # The desktop app (desktop/termote-desktop); scripts/package-desktop.sh <os> <arch>
+                      # <version> <out> builds and packages one platform as the release does
 
 # Manual checks
 pnpm --filter termote exec tsc --noEmit     # Type check

@@ -425,7 +425,19 @@ func (a *agentAPI) writer(w http.ResponseWriter) (agentWriter, bool) {
 // of one pane share a lock. work bounds what the request does once it holds
 // the lock: the wait for it is what agentRequestMost leaves.
 func (a *agentAPI) lockPane(ctx context.Context, paneID string, work time.Duration) (func(), error) {
+	return a.lockPaneFor(ctx, paneID, work, false)
+}
+
+// lockPaneFor is lockPane that, with starting, also locks the pane of an
+// agent still starting (the answer route: its trust dialog is answered under
+// the same lock, and answer re-reads the pane with sessionNowFor).
+func (a *agentAPI) lockPaneFor(ctx context.Context, paneID string, work time.Duration, starting bool) (func(), error) {
 	s, err := a.session(paneID)
+	if starting && errors.Is(err, errNoAgentSession) {
+		if st, ok := a.startingSession(paneID); ok {
+			s, err = st, nil
+		}
+	}
 	if err != nil {
 		if paneMissing(err) || errors.Is(err, errAgentUnsupported) {
 			return nil, errTargetChanged
@@ -439,9 +451,31 @@ func (a *agentAPI) lockPane(ctx context.Context, paneID string, work time.Durati
 	return a.input.lockWithin(ctx, s.Target, agentRequestMost-work)
 }
 
+// startingSession is the agent starting in the pane while it has no session
+// (startingAgentLocator), for a trust dialog only.
+func (a *agentAPI) startingSession(paneID string) (AgentSession, bool) {
+	sl, ok := a.loc.(startingAgentLocator)
+	if !ok {
+		return AgentSession{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+	defer cancel()
+	s, ok, err := sl.StartingAgent(ctx, paneID)
+	return s, ok && err == nil && agentTakesInput(s.Agent)
+}
+
 // sessionNow re-reads the pane's session, bypassing every cache.
 func sessionNow(ctx context.Context, wr agentWriter, paneID string) (AgentSession, error) {
+	return sessionNowFor(ctx, wr, paneID, false)
+}
+
+// sessionNowFor is sessionNow that, with starting, also takes an agent still
+// starting (a trust dialog's answer), read as fresh.
+func sessionNowFor(ctx context.Context, wr agentWriter, paneID string, starting bool) (AgentSession, error) {
 	s, ok, err := wr.AgentSessionNow(ctx, paneID)
+	if sl, can := wr.(startingAgentLocator); starting && can && err == nil && !ok {
+		s, ok, err = sl.StartingAgentNow(ctx, paneID)
+	}
 	if paneMissing(err) {
 		return AgentSession{}, errTargetChanged // the window or pane is gone
 	}
@@ -902,6 +936,11 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	}
 	key, queued := "Enter", agentWorking(now, shown)
 	if queued {
+		// A turn started since the first check: a command for an agent that
+		// takes none while it works stays in the box, for the user to see
+		if !agentQueueing[s.Agent].commands && strings.HasPrefix(strings.TrimSpace(parts[0]), "/") {
+			return fail(http.StatusBadGateway, "delivered_not_submitted", "the agent started working; the command is in the input box but was not submitted")
+		}
 		key = agentQueueing[s.Agent].key
 	}
 	if err := wr.SendKeySequence(ctx, s.Target, []string{key}); err != nil {
@@ -1125,6 +1164,9 @@ type promptResponse struct {
 	Activity *AgentActivity `json:"activity"`
 	// Suggestion: the message Claude Code proposes in its empty input box
 	Suggestion string `json:"suggestion,omitempty"`
+	// SuggestionCut: Suggestion is only the start Claude Code could fit in a
+	// narrow pane, to show but not to take as the message
+	SuggestionCut bool `json:"suggestionCut,omitempty"`
 	// Queued: the messages the agent holds in its queue, oldest first
 	Queued []string `json:"queued,omitempty"`
 }
@@ -1148,6 +1190,12 @@ func (a *agentAPI) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	paneID := r.PathValue("id")
 	s, err := a.session(paneID)
+	if errors.Is(err, errNoAgentSession) {
+		if st, ok := a.startingSession(paneID); ok {
+			a.startingPrompt(w, r, paneID, wr, st)
+			return
+		}
+	}
 	if err == nil && !agentTakesInput(s.Agent) {
 		err = errAgentUnsupported
 	}
@@ -1174,10 +1222,36 @@ func (a *agentAPI) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	sc := readAgentScreen(s.Agent, screen)
 	if isViewOnly(r) {
-		jsonOK(w, promptResponse{Prompt: viewPrompt(sc), Activity: sc.activity, Suggestion: sc.suggestion, Queued: sc.queued})
+		jsonOK(w, promptResponse{Prompt: viewPrompt(sc), Activity: sc.activity, Suggestion: sc.suggestion, SuggestionCut: sc.suggestionCut, Queued: sc.queued})
 		return
 	}
-	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc), Activity: sc.activity, Suggestion: sc.suggestion, Queued: sc.queued})
+	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc), Activity: sc.activity, Suggestion: sc.suggestion, SuggestionCut: sc.suggestionCut, Queued: sc.queued})
+}
+
+// startingPrompt answers the prompt route for an agent still starting: only
+// a trust dialog on its screen is a card; anything else is no dialog, and no
+// activity, suggestion or queue is read for it.
+func (a *agentAPI) startingPrompt(w http.ResponseWriter, r *http.Request, paneID string, wr agentWriter, s AgentSession) {
+	screen, err := a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+		defer cancel()
+		return wr.Capture(ctx, s.Target)
+	})
+	if err != nil {
+		a.agentError(w, "capture", err)
+		return
+	}
+	sc := readAgentScreen(s.Agent, screen)
+	if sc.prompt == nil || sc.prompt.Kind != "trust" {
+		a.input.answered(paneID, "")
+		jsonOK(w, promptResponse{})
+		return
+	}
+	if isViewOnly(r) {
+		jsonOK(w, promptResponse{Prompt: viewPrompt(sc)})
+		return
+	}
+	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc)})
 }
 
 // errShellFromCLI refuses a message from the CLI that the agent would run as
@@ -1255,12 +1329,12 @@ func (a *agentAPI) promptOf(paneID string, s AgentSession, sc agentScreen) *Agen
 		return nil
 	}
 	p := *sc.prompt
-	if s.DialogsReadOnly {
+	if s.DialogsReadOnly && p.Kind != "trust" {
 		// Never answerable here: the card says to answer in the terminal
 		// instead of waiting for a status that never comes.
 		p.Kind, p.Options = "unsupported", nil
 	}
-	if p.Kind != "unsupported" && dialogStatus(s) && !a.input.answered(paneID, sc.sig) {
+	if p.Kind != "unsupported" && statusAllows(s, &p) && !a.input.answered(paneID, sc.sig) {
 		p.PromptID = a.input.issuePrompt(paneID, s, sc.sig, p)
 	}
 	return &p
@@ -1296,7 +1370,7 @@ func (a *agentAPI) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	// key that submits it must follow even if the client goes away.
 	work := 12*agentConfirmWait + muxTimeout
 	holdForLock(w)
-	unlock, err := a.lockPane(r.Context(), paneID, work)
+	unlock, err := a.lockPaneFor(r.Context(), paneID, work, true)
 	if err != nil {
 		a.writeFailure(w, err)
 		return
@@ -1326,7 +1400,8 @@ func (a *agentAPI) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		if body.Delegated {
 			a.recordDelegation(paneID, d, confirmed, via, peer)
 		}
-		if cli && rec != nil && rec.prompt.Kind == "permission" {
+		// Every answer to a trust dialog is logged, whoever sent it.
+		if rec != nil && ((cli && rec.prompt.Kind == "permission") || rec.prompt.Kind == "trust") {
 			auditf("dialog_answer", "pane", paneID, "agent", rec.session.Agent, "dialog", rec.prompt.Title,
 				"option", optionLabel(rec.prompt, choice), "delegated", body.Delegated, "grant", d.grantID,
 				"confirmed", confirmed, "by", via, "peer_pid", peer)
@@ -1350,6 +1425,14 @@ func browserOrigin(origin string) bool {
 	return origin == "password" || origin == "device" || origin == "none"
 }
 
+// signedInBrowserOrigin: a request another termote forwards came from a
+// browser signed in there with the password or a paired device; never its
+// CLI, Basic auth, a server without sign-in or an older termote that names
+// no origin.
+func signedInBrowserOrigin(origin string) bool {
+	return origin == "password" || origin == "device"
+}
+
 // errDialogOpen: a dialog is on the screen where a message would go.
 var errDialogOpen = fail(http.StatusConflict, "input_not_ready", "a dialog is open")
 
@@ -1357,6 +1440,34 @@ var errDialogOpen = fail(http.StatusConflict, "input_not_ready", "a dialog is op
 // of a permission dialog that would stop it from asking again.
 var errAnswerAlwaysRefused = fail(http.StatusForbidden, "answer_always_refused",
 	"an option that stops a permission dialog from asking again is never chosen from the command line; ask the user")
+
+// errAnswerTrustRefused: the CLI, or another termote's CLI, chose an option
+// of a trust dialog that trusts the folder or the hooks.
+var errAnswerTrustRefused = fail(http.StatusForbidden, "answer_always_refused",
+	"an option that trusts a folder or hooks is never chosen from the command line; ask the user")
+
+// grantsChoice: choice names an option of p that grants trust.
+func grantsChoice(p AgentPrompt, choice json.RawMessage) bool {
+	var n int
+	if json.Unmarshal(choice, &n) != nil {
+		return false
+	}
+	for _, o := range p.Options {
+		if o.Index == n {
+			return o.Grants
+		}
+	}
+	return false
+}
+
+// statusAllows: a trust dialog opens as the agent starts, before its status
+// can say so (Claude Code has written no session file yet, and Codex on tmux
+// never reports a dialog), so its shape on the screen alone makes it
+// answerable: the footer is the last row, so no composer is under it. Every
+// other dialog also needs the status (dialogStatus).
+func statusAllows(s AgentSession, p *AgentPrompt) bool {
+	return p.Kind == "trust" || dialogStatus(s)
+}
 
 // cliYesRe: the first option of a permission dialog that allows this once
 // (Claude Code "Yes", Codex "Yes, proceed (y)", OpenCode "Yes, once").
@@ -1414,6 +1525,10 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 		if cli && r.prompt.Kind == "permission" && !cliMayChoose(r.prompt, choice) {
 			return errAnswerAlwaysRefused
 		}
+		// Nor one that trusts a folder or its hooks.
+		if cli && grantsChoice(r.prompt, choice) {
+			return errAnswerTrustRefused
+		}
 		if r.session.Agent == "opencode" {
 			var err error
 			decision, answer, err = opencodeChoice(r.prompt, choice)
@@ -1438,7 +1553,7 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 	if out != nil {
 		*out = rec
 	}
-	s, err := sessionNow(ctx, wr, paneID)
+	s, err := sessionNowFor(ctx, wr, paneID, rec.prompt.Kind == "trust")
 	if err != nil {
 		return err
 	}
@@ -1458,7 +1573,7 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 	sc := readAgentScreen(s.Agent, screen)
 	// A typed answer also needs the free-text option ready now: the
 	// signature leaves out the pointer, which a multiSelect tab moves from.
-	if sc.prompt == nil || sc.sig != rec.sig || sc.prompt.Kind == "unsupported" || !dialogStatus(s) || (typed && sc.prompt.FreeText == nil) {
+	if sc.prompt == nil || sc.sig != rec.sig || sc.prompt.Kind == "unsupported" || !statusAllows(s, sc.prompt) || (typed && sc.prompt.FreeText == nil) {
 		f := fail(http.StatusConflict, "prompt_changed", "the screen changed; check the dialog again")
 		f.prompt = a.promptOf(paneID, s, sc)
 		return f
@@ -1474,7 +1589,24 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 		return a.typeAnswer(ctx, wr, paneID, s, rec, sc, text)
 	}
 	closeFrom := rec.sig
-	if n, err := strconv.Atoi(key); err == nil && rec.prompt.moveThenEnter {
+	if n, err := strconv.Atoi(key); err == nil && rec.prompt.arrowSelect {
+		// A trust dialog: Up or Down one row at a time, each seen on the
+		// screen, then Enter on the option.
+		for at := sc.prompt.pointer; at != n; {
+			arrow := "Down"
+			if n < at {
+				arrow, at = "Up", at-1
+			} else {
+				at++
+			}
+			moved, err := a.movePointer(ctx, wr, paneID, s, rec, arrow, at)
+			if err != nil {
+				return err
+			}
+			closeFrom = moved
+		}
+		key = "Enter"
+	} else if n, err := strconv.Atoi(key); err == nil && rec.prompt.moveThenEnter {
 		// A question with previews: the digit moves the pointer, then Enter
 		// picks the option, once the screen shows the pointer on it.
 		if sc.prompt.pointer != n {
@@ -1498,8 +1630,9 @@ func (a *agentAPI) answer(ctx context.Context, wr agentWriter, paneID, promptID 
 	return nil
 }
 
-// movePointer sends an option's digit to a question with previews and
-// waits for the pointer to be on that option of the same question. It
+// movePointer sends a key that moves the pointer (an option's digit on a
+// question with previews, an arrow on a trust dialog) and waits for the
+// pointer to be on option n of the same question. It
 // returns the signature of that screen. Enter follows without another
 // read: a pointer moved in the terminal within that poll interval would get
 // the Enter, a window as small as the one between any check and its key.

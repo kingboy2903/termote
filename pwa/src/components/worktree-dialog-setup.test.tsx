@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   RequestError,
@@ -120,6 +127,8 @@ describe('WorktreeDialog worktree setup', () => {
     )
     // One Rerun per linked worktree on a branch, run or not
     expect(screen.getAllByText(t('worktree.run.rerun'))).toHaveLength(2)
+    // What a rerun does is said once, under the list
+    expect(screen.getAllByText(t('worktree.run.rerunNote'))).toHaveLength(1)
     await act(async () =>
       fireEvent.click(
         screen.getByRole('button', {
@@ -141,12 +150,14 @@ describe('WorktreeDialog worktree setup', () => {
     const { unmount } = dialog('open', true)
     await act(async () => {})
     expect(screen.queryByText(t('worktree.run.rerun'))).toBeNull()
+    expect(screen.queryByText(t('worktree.run.rerunNote'))).toBeNull()
     expect(screen.getByTestId('setup-chip-setup')).toBeInTheDocument()
     unmount()
     api.setup.mockResolvedValueOnce({ ...INFO, entry: null })
     dialog('open', true)
     await act(async () => {})
     expect(screen.queryByText(t('worktree.run.rerun'))).toBeNull()
+    expect(screen.queryByText(t('worktree.run.rerunNote'))).toBeNull()
   })
 })
 
@@ -164,10 +175,12 @@ describe('WorktreeRemoveDialog teardown', () => {
     )
     return onConfirm
   }
-  const confirm = async () =>
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Remove worktree' }),
-    )
+  // The button shows at once, disabled until the worktree is read
+  const confirm = async () => {
+    const button = screen.getByRole('button', { name: 'Remove worktree' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+  }
 
   it('says the teardown runs first, and gives the request its time', async () => {
     api.setup.mockResolvedValue(INFO)

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -271,6 +272,38 @@ func (m *herdrMux) AgentSession(ctx context.Context, paneID string) (AgentSessio
 		Agent: "claude", ID: ref.Value, Status: status,
 		ClaudeDir: dir, ForkOf: forkOf, Target: paneID,
 	}, true, nil
+}
+
+// StartingAgent reports the Claude Code or Codex Herdr names in the pane
+// while no session of it is known (AgentSession finds none), as while it
+// shows a trust dialog at start. Herdr's own report is what tells the agent,
+// as for an OpenCode pane without a session.
+func (m *herdrMux) StartingAgent(ctx context.Context, paneID string) (AgentSession, bool, error) {
+	if _, ok, err := m.AgentSession(ctx, paneID); err != nil || ok {
+		return AgentSession{}, false, err
+	}
+	var res struct {
+		Pane struct {
+			Agent       string `json:"agent"`
+			AgentStatus string `json:"agent_status"`
+		} `json:"pane"`
+	}
+	if err := m.rpc.call(ctx, "pane.get", map[string]string{"pane_id": paneID}, &res); err != nil {
+		return AgentSession{}, false, herdrInputError(err)
+	}
+	if res.Pane.Agent != "claude" && res.Pane.Agent != "codex" {
+		return AgentSession{}, false, nil
+	}
+	status := res.Pane.AgentStatus
+	if !herdrAgentStatuses[status] {
+		status = "unknown"
+	}
+	return AgentSession{Agent: res.Pane.Agent, Status: status, Starting: true, Target: paneID}, true, nil
+}
+
+// StartingAgentNow is StartingAgent: pane.get is read fresh each time.
+func (m *herdrMux) StartingAgentNow(ctx context.Context, paneID string) (AgentSession, bool, error) {
+	return m.StartingAgent(ctx, paneID)
 }
 
 // herdrSessionRef is the agent session Herdr's integration reported.
@@ -737,7 +770,11 @@ func mapHerdrSnapshot(s herdrSnapshot) herdrView {
 		if panes == nil {
 			panes = []Pane{}
 		}
-		tab := Tab{ID: t.ID, Key: t.ID, Name: cleanLabel(t.Label), Panes: panes}
+		// An unnamed tab's label is its number (Herdr 0.9.5); a rename to
+		// nothing leaves it empty.
+		label := strings.TrimSpace(t.Label)
+		tab := Tab{ID: t.ID, Key: t.ID, Name: cleanLabel(t.Label), Panes: panes,
+			AutoNamed: label == "" || label == strconv.Itoa(t.Number)}
 		if l, ok := layouts[t.ID]; ok {
 			tab.Layout = herdrTabLayout(l, panes)
 		}

@@ -10,6 +10,7 @@ import type {
   Subagents,
   TranscriptEntry,
 } from '../hooks/use-mux-api'
+import type { StartRecord } from '../hooks/use-start-agent'
 import type { MessageKey } from '../i18n/messages/en'
 import {
   chatSelection,
@@ -61,13 +62,15 @@ vi.mock('./chat-asks', () => ({
     paneId,
     clockOffset,
     hiddenGroupIds,
+    dialogOpen,
   }: {
     paneId: string
     clockOffset: number
     hiddenGroupIds?: ReadonlySet<string>
+    dialogOpen?: boolean
   }) => (
     <p data-testid="chat-asks">
-      {`${paneId} ${clockOffset} ${[...(hiddenGroupIds ?? [])].join(',')}`}
+      {`${paneId} ${clockOffset} ${[...(hiddenGroupIds ?? [])].join(',')}${dialogOpen ? ' dialog' : ''}`}
     </p>
   ),
 }))
@@ -193,6 +196,16 @@ describe('ChatView', () => {
     expect(screen.queryByTestId('chat-asks')).toBeNull()
   })
 
+  it("tells the questions when the pane's agent has a dialog open", () => {
+    set({ entries: [entry(0)] })
+    const { rerender } = render(<ChatView {...props} />)
+    expect(promptStore.pane).toBe('0')
+    expect(screen.getByTestId('chat-asks')).not.toHaveTextContent('dialog')
+    promptStore.prompt = { kind: 'select', title: 'Windows' }
+    rerender(<ChatView {...props} />)
+    expect(screen.getByTestId('chat-asks')).toHaveTextContent('0 0 dialog')
+  })
+
   it('fades in only a message that came after the conversation showed', () => {
     const root = (text: string) =>
       screen.getByText(text).closest('[data-role]') as HTMLElement
@@ -231,6 +244,38 @@ describe('ChatView', () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
     expect(showView).toHaveBeenCalledWith('terminal')
+  })
+
+  it('without a session yet, shows the trust dialog at start as a card, and nothing else', () => {
+    set({ error: 'no-session' })
+    promptStore.prompt = {
+      promptId: 'p1',
+      kind: 'trust',
+      title: 'Accessing workspace:',
+      options: [
+        { index: 1, label: 'No, exit' },
+        { index: 2, label: 'Yes, I trust this folder', grants: true },
+      ],
+    }
+    // With a composer, the card is the composer's: the view says nothing
+    // of a missing session
+    const first = render(<ChatView {...props} />)
+    expect(promptStore.pane).toBe('0')
+    expect(
+      screen.queryByText('No Claude Code session found in this pane.'),
+    ).not.toBeInTheDocument()
+    first.unmount()
+    // View-only has no composer: the card, without buttons, is here
+    const { unmount } = render(<ChatView {...props} readOnly />)
+    expect(screen.getByText('Accessing workspace:')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Yes, I trust/ })).toBeNull()
+    unmount()
+    // Any other dialog of an agent without a session is not shown
+    promptStore.prompt = { ...promptStore.prompt, kind: 'permission' }
+    render(<ChatView {...props} />)
+    expect(
+      screen.getByText('No Claude Code session found in this pane.'),
+    ).toBeInTheDocument()
   })
 
   it('a failed first read says so', () => {
@@ -599,6 +644,36 @@ describe('ChatView file paths', () => {
     expect(showView).toHaveBeenCalledWith('files')
     expect(
       screen.queryByRole('button', { name: 'window.location' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens a file named alone, in prose or in a table', async () => {
+    mockFollowPath.mockResolvedValue('opened')
+    set({
+      entries: [
+        say(
+          'In `session-tabs.tsx:1106` (not `os.Root`):\n\n| File |\n| --- |\n| `menu.tsx` |',
+        ),
+      ],
+    })
+    render(<ChatView {...withFiles} />)
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole('button', { name: 'session-tabs.tsx:1106' }),
+      ),
+    )
+    expect(mockFollowPath).toHaveBeenCalledWith(
+      '0',
+      'session-tabs.tsx',
+      1106,
+      undefined,
+    )
+    expect(screen.getByRole('button', { name: 'menu.tsx' })).toHaveAttribute(
+      'title',
+      'Open menu.tsx in Files',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'os.Root' }),
     ).not.toBeInTheDocument()
   })
 
@@ -1081,7 +1156,7 @@ describe('ChatView agent state', () => {
     ).toBeInTheDocument()
   })
 
-  it('only view-only reads the dialog here, and shows it without buttons', () => {
+  it('only view-only shows the dialog here, without buttons', () => {
     const dialog: AgentPrompt = {
       promptId: 'id1',
       kind: 'permission',
@@ -1091,9 +1166,11 @@ describe('ChatView agent state', () => {
     promptStore.prompt = dialog
     set({ entries: entries(1) })
     const { rerender } = render(<ChatView {...props} />)
-    // The composer shows the card; the view does not poll the dialog
-    expect(promptStore.pane).toBeUndefined()
+    // The composer shows the card; the view reads the dialog (one poll
+    // with the composer's) only for the questions above it
+    expect(promptStore.pane).toBe('0')
     expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Bash command' })).toBeNull()
     rerender(<ChatView {...props} readOnly />)
     expect(promptStore.pane).toBe('0')
     expect(
@@ -1620,10 +1697,12 @@ describe('OpenTerminalButton', () => {
 
 describe('ChatView without an agent', () => {
   const start = vi.fn()
+  const takeQueued = vi.fn()
+  const clearFirst = vi.fn()
   const idle: ViewProps = {
     ...props,
     mux: {
-      backend: 'herdr',
+      backend: 'tmux',
       caps: {
         clientSideSelect: true,
         copyMode: false,
@@ -1643,7 +1722,7 @@ describe('ChatView without an agent', () => {
         { id: 'w1:p1', label: 'Pane 1', hasAgent: false, command: 'bash' },
       ],
     },
-    agentStart: { starts: {}, start },
+    agentStart: { starts: {}, start, takeQueued, clearFirst },
   }
   const withStart = (
     kind: 'claude' | 'codex',
@@ -1654,27 +1733,31 @@ describe('ChatView without an agent', () => {
     agentStart: {
       starts: { 'w1:p1': { kind, phase, error, since: 0 } },
       start,
+      takeQueued,
+      clearFirst,
     },
   })
 
-  it('offers every agent on an idle pane and starts the one picked', () => {
+  it('offers every agent in the composer on an idle pane', () => {
     render(<ChatView {...idle} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
-    expect(start).toHaveBeenCalledWith('w1:p1', 'codex')
-    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }))
-    expect(start).toHaveBeenCalledWith('w1:p1', 'opencode')
-    expect(screen.getByRole('button', { name: 'Claude Code' })).toBeTruthy()
+    // No button per agent: the agent is the composer's chip
+    expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Agent: Claude Code' }))
+    expect(
+      screen.getAllByRole('menuitemradio').map((i) => i.textContent),
+    ).toEqual(['Claude Code', 'Codex', 'OpenCode'])
   })
 
-  it('offers only Claude Code when the server cannot start Codex', () => {
+  it('offers only Claude Code and OpenCode when the server cannot start Codex', () => {
     const mux = {
       ...idle.mux,
       caps: { ...idle.mux.caps, agentStartCodex: false },
     }
     render(<ChatView {...idle} mux={mux} />)
-    expect(screen.getByRole('button', { name: 'Claude Code' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'OpenCode' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Agent: Claude Code' }))
+    expect(
+      screen.getAllByRole('menuitemradio').map((i) => i.textContent),
+    ).toEqual(['Claude Code', 'OpenCode'])
   })
 
   it('follows a start while the pane runs the agent but the snapshot has none yet', () => {
@@ -1689,33 +1772,59 @@ describe('ChatView without an agent', () => {
         }}
       />,
     )
-    expect(screen.getByRole('status').textContent).toContain(
-      'Starting Claude Code…',
+    expect(screen.getByRole('status').textContent).toBe(
+      'Claude Code is starting…',
     )
   })
 
-  it('tells Codex users to type the first message in the terminal', () => {
-    render(<ChatView {...withStart('codex', 'ready')} />)
-    expect(
-      screen.getByText(/Type your first message in the terminal/),
-    ).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
-    expect(showView).toHaveBeenCalledWith('terminal')
+  it('says the agent is starting for a start whose message is no longer shown apart', () => {
+    for (const kind of ['claude', 'codex'] as const) {
+      const { unmount } = render(<ChatView {...withStart(kind, 'ready')} />)
+      expect(screen.getByRole('status').textContent).toBe(
+        `${kind === 'claude' ? 'Claude Code' : 'Codex'} is starting…`,
+      )
+      // Neither the composer nor the old dead end for Codex
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(screen.queryByText(/in the terminal/)).toBeNull()
+      unmount()
+    }
   })
 
-  it('says Claude Code is starting until its session shows', () => {
+  it('once the agent runs with no session, says so rather than "starting"', () => {
+    // A ready record without a first message is one whose conversation
+    // already showed (clearFirst): it is not starting any more
     const p = withStart('claude', 'ready')
-    const { rerender } = render(<ChatView {...p} />)
-    expect(screen.getByText('Claude Code is starting…')).toBeTruthy()
-    // The snapshot has the agent, Herdr not its session yet
     set({ error: 'no-session' })
-    rerender(
+    render(
       <ChatView
         {...p}
         session={{ ...p.session, hasAgent: true, agentName: 'claude' }}
       />,
     )
-    expect(screen.getByText('Claude Code is starting…')).toBeTruthy()
+    expect(screen.queryByText('Claude Code is starting…')).toBeNull()
+    expect(
+      screen.getByText('No Claude Code session found in this pane.'),
+    ).toBeTruthy()
+  })
+
+  it('shows its trust dialog rather than "starting" while it asks', () => {
+    const p = withStart('claude', 'ready')
+    set({ error: 'no-session' })
+    promptStore.prompt = {
+      promptId: 'p1',
+      kind: 'trust',
+      title: 'Accessing workspace:',
+      options: [{ index: 1, label: 'No, exit' }],
+    }
+    render(
+      <ChatView
+        {...p}
+        readOnly
+        session={{ ...p.session, hasAgent: true, agentName: 'claude' }}
+      />,
+    )
+    expect(screen.queryByText('Claude Code is starting…')).toBeNull()
+    expect(screen.getByText('Accessing workspace:')).toBeInTheDocument()
   })
 
   it('never says Claude Code is starting once its session has ended', () => {
@@ -1785,7 +1894,7 @@ describe('ChatView without an agent', () => {
     expect(screen.getByRole('status').textContent).toBe(
       'Claude Code is starting…',
     )
-    // Neither the start buttons nor "no agent" while held
+    // Neither the start composer nor "no agent" while held
     expect(screen.queryByRole('button', { name: 'Claude Code' })).toBeNull()
     expect(screen.queryByText('No agent runs in this pane.')).toBeNull()
   })
@@ -1848,6 +1957,235 @@ describe('ChatView without an agent', () => {
     )
     expect(screen.getByText('No agent runs in this pane.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
+  })
+})
+
+describe('ChatView: starting with the first message', () => {
+  const start = vi.fn()
+  const takeQueued = vi.fn()
+  const clearFirst = vi.fn()
+  const herdr: ViewProps = {
+    ...props,
+    mux: {
+      backend: 'herdr',
+      caps: {
+        clientSideSelect: true,
+        copyMode: false,
+        agentChat: true,
+        agentStart: true,
+        agentStartCodex: true,
+        uploads: true,
+      },
+    },
+    session: {
+      id: 'w1:t1',
+      name: 'tab',
+      icon: '',
+      description: '',
+      paneId: 'w1:p1',
+      hasAgent: false,
+      panes: [
+        { id: 'w1:p1', label: 'Pane 1', hasAgent: false, command: 'zsh' },
+      ],
+    },
+    agentStart: { starts: {}, start, takeQueued, clearFirst },
+  }
+  const withFirst = (over: Partial<StartRecord> = {}): ViewProps => ({
+    ...herdr,
+    agentStart: {
+      starts: {
+        'w1:p1': {
+          kind: 'claude',
+          phase: 'starting',
+          since: 0,
+          first: 'fix the bug',
+          ...over,
+        },
+      },
+      start,
+      takeQueued,
+      clearFirst,
+    },
+  })
+  const running = (p: ViewProps): ViewProps => ({
+    ...p,
+    session: { ...p.session, hasAgent: true, agentName: 'claude' },
+  })
+
+  it.each(['herdr', 'tmux', 'zellij', 'hc'] as const)(
+    'shows the composer at once on %s and starts with the message',
+    async (backend) => {
+      start.mockResolvedValue(true)
+      render(<ChatView {...herdr} mux={{ ...herdr.mux, backend }} />)
+      expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Agent: Claude Code' }),
+      )
+      expect(screen.getAllByRole('menuitemradio')).toHaveLength(3)
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+      fireEvent.change(screen.getByRole('textbox', { name: /^Message to / }), {
+        target: { value: 'hi' },
+      })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      })
+      expect(start).toHaveBeenCalledWith(
+        'w1:p1',
+        'claude',
+        expect.objectContaining({ text: 'hi' }),
+      )
+    },
+  )
+
+  it('offers no start where the server cannot start an agent (psmux)', () => {
+    const mux = {
+      ...herdr.mux,
+      backend: 'psmux',
+      caps: { ...herdr.mux.caps, agentStart: false },
+    }
+    render(<ChatView {...herdr} mux={mux} />)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.getByText('No agent runs in this pane.')).toBeTruthy()
+  })
+
+  it('offers only Claude Code and OpenCode where Codex has no Chat view', () => {
+    const mux = {
+      ...herdr.mux,
+      caps: { ...herdr.mux.caps, agentStartCodex: false },
+    }
+    render(<ChatView {...herdr} mux={mux} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Agent: Claude Code' }))
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+  })
+
+  it('has no composer for a view-only device', () => {
+    render(<ChatView {...herdr} readOnly />)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Claude Code' })).toBeNull()
+  })
+
+  it('says why a start was refused under the composer', () => {
+    render(
+      <ChatView
+        {...withFirst({
+          phase: 'failed',
+          error: 'dialogs.startAgent.gone',
+          first: undefined,
+        })}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toBe('This pane is gone.')
+    expect(screen.getByRole('textbox', { name: /^Message to / })).toBeTruthy()
+  })
+
+  it('shows the bubble and a working row at once, with no starting screen', () => {
+    for (const phase of ['sending', 'starting', 'ready'] as const) {
+      const { unmount } = render(<ChatView {...withFirst({ phase })} />)
+      expect(screen.getByText('fix the bug')).toBeTruthy()
+      expect(screen.queryByText(/is starting/)).toBeNull()
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(
+        screen.getAllByText(/Claude Code is working|Working/).length,
+      ).toBeGreaterThan(0)
+      unmount()
+    }
+  })
+
+  it('keeps the bubble while the Chat is held for the start', () => {
+    render(
+      <ChatView
+        {...withFirst()}
+        chatHeld="starting"
+        session={{
+          ...herdr.session,
+          panes: [
+            { id: 'w1:p1', label: '', hasAgent: false, command: 'claude' },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getByText('fix the bug')).toBeTruthy()
+  })
+
+  it('holds with the neutral line on a tab with no pane yet', () => {
+    render(
+      <ChatView
+        {...withFirst()}
+        chatHeld="starting"
+        session={{ ...herdr.session, paneId: undefined }}
+      />,
+    )
+    expect(screen.queryByText('fix the bug')).toBeNull()
+  })
+
+  it('keeps the bubble until the conversation shows it, then forgets it', () => {
+    const p = running(withFirst({ phase: 'ready' }))
+    set({ loaded: false })
+    const { rerender } = render(<ChatView {...p} />)
+    expect(screen.getByText('fix the bug')).toBeTruthy()
+    set({ error: 'no-session' })
+    rerender(<ChatView {...p} />)
+    expect(screen.getByText('fix the bug')).toBeTruthy()
+    // The session shows, empty for a moment
+    set({ sessionId: 's1' })
+    rerender(<ChatView {...p} />)
+    expect(screen.getByText('fix the bug')).toBeTruthy()
+    expect(clearFirst).not.toHaveBeenCalled()
+    set({
+      sessionId: 's1',
+      entries: [
+        {
+          id: 'u',
+          role: 'user',
+          parts: [{ kind: 'text', text: 'fix the bug' }],
+        },
+      ],
+    })
+    rerender(<ChatView {...p} />)
+    expect(clearFirst).toHaveBeenCalledWith('w1:p1')
+  })
+
+  it('shows the trust dialog, not the working row, while the agent asks', () => {
+    set({ error: 'no-session' })
+    promptStore.prompt = {
+      promptId: 'p1',
+      kind: 'trust',
+      title: 'Accessing workspace:',
+      options: [{ index: 1, label: 'No, exit' }],
+    }
+    const p = running(withFirst({ phase: 'ready' }))
+    const { unmount } = render(<ChatView {...p} />)
+    expect(screen.getByText('fix the bug')).toBeTruthy()
+    expect(screen.queryByText(/working/i)).toBeNull()
+    unmount()
+    // View-only: the card itself, as before
+    render(<ChatView {...p} readOnly />)
+    expect(screen.getByText('Accessing workspace:')).toBeInTheDocument()
+    promptStore.prompt = null
+  })
+
+  it('leaves a message the shell could not hand over to the terminal, with Copy', async () => {
+    const p = withFirst({ kind: 'codex', phase: 'ready', inTerminal: true })
+    render(
+      <ChatView
+        {...p}
+        session={{ ...p.session, hasAgent: true, agentName: 'codex' }}
+      />,
+    )
+    expect(screen.getByText(/could not hand it your message/)).toBeTruthy()
+    // Copy reads the message itself
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
+    expect(showView).toHaveBeenCalledWith('terminal')
+  })
+
+  it('never shows the bubble of another agent', () => {
+    set({ error: 'no-session' })
+    const p = withFirst({ kind: 'codex', phase: 'ready' })
+    render(<ChatView {...running(p)} />)
+    expect(screen.queryByText('fix the bug')).toBeNull()
   })
 })
 
@@ -1944,11 +2282,19 @@ describe('ChatView session history', () => {
       <ChatView
         {...p}
         mux={{ backend: 'herdr', caps: { ...caps, agentStart: true } }}
-        agentStart={{ starts: {}, start: vi.fn() }}
+        agentStart={{
+          starts: {},
+          start: vi.fn(),
+          takeQueued: vi.fn(),
+          clearFirst: vi.fn(),
+        }}
         onSessionResumed={undefined}
       />,
     )
-    expect(screen.getByText('Start an agent in this pane')).toBeTruthy()
+    // Herdr: the start composer, with the sessions to resume below it
+    expect(
+      screen.getByText('Your first message starts Claude Code in this pane.'),
+    ).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
     await vi.waitFor(() => expect(posts).toHaveLength(1))
   })

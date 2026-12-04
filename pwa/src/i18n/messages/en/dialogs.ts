@@ -78,9 +78,12 @@ export default {
   'dialogs.startAgent.pending':
     'Herdr still holds the last start in this pane for up to 30 seconds. Try again shortly.',
   'dialogs.startAgent.failed': 'Could not start the agent.',
+  'dialogs.startAgent.alreadyStarting':
+    'An agent is already starting in this pane.',
   'dialogs.startAgent.lost':
     'Could not follow the start. Open the terminal to check.',
   'dialogs.startAgent.readyElsewhere': '{agent} is ready in another pane.',
+  'dialogs.startAgent.askingChat': '{agent} is asking you something.',
   'dialogs.startAgent.askingHere':
     '{agent} is asking something in the terminal.',
   'dialogs.startAgent.askingElsewhere':
@@ -107,5 +110,6 @@ export default {
   'dialogs.notify.jobFallback': 'A job is ready for you to review',
   'dialogs.notify.jobCIFailed': 'Checks failed',
   'dialogs.notify.jobMerged': 'Pull requests merged',
+  'dialogs.notify.jobPRReview': 'New review on a pull request',
   'dialogs.notify.jobOther': 'A job of the plan needs a look',
 } as const

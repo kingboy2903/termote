@@ -333,6 +333,38 @@ describe('CommandPalette', () => {
       })
     })
 
+    it('opens the row picked while the new list still has effects waiting', async () => {
+      const { result } = await filesStore()
+      act(() => result.current.open('src/b.ts'))
+      let answer!: (r: FindResponse) => void
+      mockFind.mockImplementation(() => new Promise((r) => (answer = r)))
+      const p = renderPalette()
+      type('ts')
+      await waitFor(() => expect(mockFind).toHaveBeenCalled())
+      // The results render outside act, as when waitFor polls on a loaded
+      // machine: the keys come before that render's passive effects ran
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      env.IS_REACT_ACT_ENVIRONMENT = false
+      const listed = new Promise<void>((done) => {
+        const watch = new MutationObserver(() => {
+          if (options().length !== 3) return
+          watch.disconnect()
+          done()
+        })
+        watch.observe(document.body, { childList: true, subtree: true })
+      })
+      try {
+        answer(found(['src/a.ts', 'src/b.ts', '.env']))
+        await listed
+      } finally {
+        env.IS_REACT_ACT_ENVIRONMENT = true
+      }
+      key('ArrowDown')
+      key('Enter', { ctrlKey: true })
+      expect(p.onRun).toHaveBeenCalledOnce()
+      expect(result.current.active).toMatchObject({ path: 'src/a.ts' })
+    })
+
     it('finds the name before a :line[:col] and opens the file there', async () => {
       const { result } = await filesStore()
       mockFind.mockResolvedValue(found(['src/repo.ts']))
@@ -806,6 +838,32 @@ describe('CommandPalette', () => {
       })
       type('@loose')
       expect(options().map((o) => o.textContent)).toEqual(['💻loose'])
+    })
+
+    it("lists an unnamed tab under its agent's title, found by the backend's name too", () => {
+      const p = renderPalette({
+        mode: 'sessions',
+        sessions: [
+          SESSION,
+          {
+            ...SESSION,
+            id: 'a',
+            name: 'claude',
+            autoName: 'Fix the login bug',
+            groupId: undefined,
+          },
+        ],
+      })
+      type('@login')
+      expect(options().map((o) => o.textContent)).toEqual([
+        '💻Fix the login bug',
+      ])
+      type('@claude')
+      expect(options().map((o) => o.textContent)).toEqual([
+        '💻Fix the login bug',
+      ])
+      key('Enter')
+      expect(p.selectSession).toHaveBeenCalledWith('a')
     })
 
     it('lists no pane where the backend picks it', () => {

@@ -51,6 +51,38 @@ export default {
   'jobs.filter.all': 'All workspaces',
   'jobs.filter.none': 'No workspace',
   'jobs.filter.group': 'Group by workspace',
+  // The search beside it (job-search-field.tsx), and what shows when no
+  // open job matches; query is the text typed
+  'jobs.search.label': 'Find a job',
+  'jobs.search.placeholder': 'Find a job by title or id…',
+  'jobs.search.none': 'No open job matches “{query}”',
+  'jobs.search.noneHint':
+    'The search looks at the titles and ids of the jobs shown',
+  'jobs.search.finishedHint_one': 'One finished job matches, in the list below',
+  'jobs.search.finishedHint_other':
+    '{count} finished jobs match, in the list below',
+  // How the Plan lays its open jobs out: in columns by what they need from
+  // the user, or as the graph of which job waits on which
+  'jobs.layout.label': 'Plan layout',
+  'jobs.layout.columns': 'Columns',
+  'jobs.layout.graph': 'Graph',
+  // The graph view (components/job-graph.tsx)
+  'jobs.graph.label': 'Jobs that wait on other jobs',
+  'jobs.graph.empty': 'No job waits on another yet',
+  // {title}: a job drawn higher up the outline already
+  'jobs.graph.seeAbove': '→ {title}, see above',
+  // A job the workspace filter or the search leaves out, drawn because a
+  // shown one is connected to it
+  'jobs.graph.outside': 'Not among the jobs shown',
+  // A job to do that waits on nothing (any more)
+  'jobs.graph.ready': 'Ready to start',
+  // Below the graph; <link> switches to the columns
+  'jobs.graph.isolated_one':
+    '{count} other job has no dependency: see it in <link>Columns</link>',
+  'jobs.graph.isolated_other':
+    '{count} other jobs have no dependency: see them in <link>Columns</link>',
+  'jobs.graph.dialogWaiting_one': '{count} of them is waiting for you',
+  'jobs.graph.dialogWaiting_other': '{count} of them are waiting for you',
   // A job's priority; normal is not marked on a card
   'jobs.priority.high': 'High priority',
   'jobs.priority.normal': 'Normal priority',
@@ -116,6 +148,12 @@ export default {
   'jobs.card.waitsOn_other': 'Waits on {count} jobs',
   'jobs.card.waitsOnFailed_one': '{count} failed or abandoned',
   'jobs.card.waitsOnFailed_other': '{count} failed or abandoned',
+  // For a screen reader and as the chip's tooltip; {names}: "Fix login, Hidden"
+  'jobs.card.waitsOnNames': 'Waits on: {names}',
+  // The unfinished jobs that wait on this one, which its being done lets go on
+  'jobs.card.unlocks_one': 'Unlocks {count} job',
+  'jobs.card.unlocks_other': 'Unlocks {count} jobs',
+  'jobs.card.unlocksNames': 'Unlocks: {names}',
   // For a screen reader, before the workspace's name the card shows
   'jobs.card.workspace': 'In workspace {name}',
   // A job's details (components/job-detail.tsx); {ago}: "3 min ago"
@@ -137,6 +175,7 @@ export default {
   'jobs.detail.grantsCount': 'Grants · {count}',
   'jobs.detail.priority': 'Priority',
   'jobs.detail.workspace': 'Workspace',
+  'jobs.detail.issue': 'Issue',
   // The jobs it waits on, and those that wait on it
   'jobs.detail.waitsOn': 'Waits on',
   'jobs.detail.neededBy': 'Needed by',
@@ -162,9 +201,14 @@ export default {
   'jobs.event.ci': 'Checks',
   'jobs.event.ci_sent': 'Failed checks sent to the agent',
   'jobs.event.ci_failed_send': 'Failed checks not sent',
+  'jobs.event.review': 'New review',
+  'jobs.event.review_sent': 'Reviews sent to the agent',
+  'jobs.event.review_failed_send': 'Reviews not sent',
   'jobs.event.priority': 'Priority changed',
   'jobs.event.after': 'Jobs it waits on changed',
   'jobs.event.workspace': 'Workspace changed',
+  // Its text: the issue given, or after a minus the one taken away
+  'jobs.event.issue': 'Issue changed',
   'jobs.event.deps': 'A job it waited on left the plan',
   // The editor
   'jobs.edit.title': 'Edit {title}',
@@ -196,6 +240,28 @@ export default {
   'jobs.edit.workspaceNone': 'No workspace',
   // A job with an agent or a worktree keeps its workspace
   'jobs.edit.workspaceBound': 'Set when the job started',
+  // A GitHub issue of the workspace's repository the job is made from
+  'jobs.edit.issueLabel': 'Issue',
+  'jobs.edit.issueFrom': 'From issue',
+  'jobs.edit.issueChange': 'Other issue',
+  'jobs.edit.issueRemove': 'Remove issue {issue}',
+  'jobs.edit.issueHint': "The job's agent is told to read this issue first",
+  'jobs.edit.issueBound': 'Kept once the job started',
+  'jobs.issue.search': 'Search open issues',
+  'jobs.issue.loading': 'Reading the issues…',
+  'jobs.issue.none': 'No open issue',
+  'jobs.issue.noMatch': 'No issue matches',
+  'jobs.issue.failed': 'The issues could not be read',
+  'jobs.issue.close': 'Close the list',
+  // Its author is not an owner, member or collaborator of the repository
+  'jobs.issue.stranger': 'outside the repo',
+  // Another unfinished job of the workspace has this issue
+  'jobs.issue.linked': 'Linked to job {title}',
+  'jobs.issue.closed': 'closed',
+  // prs: the pull requests that close it, "#7, #8"
+  'jobs.issue.closes': 'Closed by {prs} when merged',
+  'jobs.issue.missing':
+    'No pull request closes issue #{number}: ask the agent to put "Closes {issue}" in its body',
   'jobs.edit.titleEmpty': 'Give the job a title',
   'jobs.edit.titleLong': 'The title is longer than {max} characters',
   'jobs.edit.conflict':
@@ -302,6 +368,24 @@ export default {
   'jobs.grant.ciHint':
     'When a pull request of the job fails its checks on a new commit, the server tells the agent its number and how to read the failed checks while the agent is at rest, up to {count} times. It never sends a check’s name, which someone else may have written, and never a pull request from another repository.',
   'jobs.grant.rounds': 'sent {used} of {most} times',
+  'jobs.grant.kindReview': 'Send reviews',
+  'jobs.grant.reviewLabel': 'Send new reviews to the agent',
+  'jobs.grant.reviewHint':
+    'When a pull request of the job gets a new review on its latest commit that asks for changes or comments, the server tells the agent the pull request’s number, how many reviews it has and how to read them while the agent is at rest, up to {count} times. Only the reviews of people with a say in the repository and of the bots picked here count. The server never sends a review’s text or who wrote it, but the agent then reads every comment of the pull request, whoever wrote it. The pull request’s author answering a thread is no new review.',
+  'jobs.grant.bots': 'Review bots whose reviews count',
+  'jobs.grant.botsNone':
+    'No review bot seen on the job’s pull requests yet: type one’s login to add it',
+  'jobs.grant.botAdd': 'A review bot’s GitHub login',
+  'jobs.grant.botAddButton': 'Add',
+  'jobs.grant.botInvalid': 'That is not a GitHub login',
+  'jobs.grant.botTooMany': 'Up to {count} bots',
+  'jobs.grant.botsOf': 'Bots: {bots}',
+  'jobs.review.count_one': '{count} review',
+  'jobs.review.count_other': '{count} reviews',
+  'jobs.review.notCounted_one': '{count} not counted',
+  'jobs.review.notCounted_other': '{count} not counted',
+  'jobs.review.send': 'Send the new reviews to the agent',
+  'jobs.review.autoSent': 'Reviews sent on their own: {prs}',
   'jobs.ci.title': 'Pull requests',
   'jobs.ci.none': 'No pull request for the job’s branch yet',
   'jobs.ci.checked': 'Checked {ago}',
@@ -333,7 +417,7 @@ export default {
   'jobs.ci.attached': 'attached',
   'jobs.ci.notFound': 'attached, but no pull request of that number was found',
   'jobs.ci.foreign': 'from another repository: never sent on its own',
-  'jobs.ci.open': 'Open pull request #{n}',
+  'jobs.ci.open': 'Open pull request {pr}',
   'jobs.ci.detach': 'Detach',
   'jobs.ci.detachName': 'Detach pull request #{n}',
   'jobs.ci.attach': 'Attach',

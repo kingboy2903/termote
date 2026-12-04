@@ -5,6 +5,8 @@ import {
   memo,
   type ReactNode,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
 } from 'react'
 import Markdown from 'react-markdown'
@@ -138,9 +140,25 @@ function MdCode({ children }: ComponentProps<'code'>) {
 
 const MD_COMPONENTS = { a: MdLink, img: MdImage, pre: MdPre, code: MdCode }
 
+// How a message's Markdown reads: headings a step above the text, each with
+// room around it; tables with a header row and space for their cells;
+// inline code on a plain background (no frame: an answer often holds many)
+const MARKDOWN_CLASSES = [
+  'min-w-0 break-words leading-relaxed [&>:first-child]:mt-0',
+  '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:box-decoration-clone [&_:not(pre)>code]:bg-fg/[0.07] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.88em]',
+  '[&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-[1.3em] [&_h1]:leading-snug [&_h1]:font-semibold',
+  '[&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-[1.18em] [&_h2]:leading-snug [&_h2]:font-semibold',
+  '[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:text-[1.06em] [&_h3]:leading-snug [&_h3]:font-semibold',
+  '[&_h4]:mt-3 [&_h4]:mb-1 [&_h4]:font-semibold',
+  '[&_li]:ml-5 [&_li+li]:mt-1 [&_ol]:my-2 [&_ol]:list-decimal [&_p+p]:mt-2 [&_ul]:my-2 [&_ul]:list-disc',
+  '[&_table]:my-3 [&_table]:block [&_table]:max-w-full [&_table]:w-fit [&_table]:overflow-x-auto [&_table]:border-collapse',
+  '[&_th]:border [&_th]:border-border [&_th]:bg-fg/[0.05] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:align-bottom [&_th]:font-semibold',
+  '[&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_td]:align-top',
+].join(' ')
+
 export function MarkdownText({ text }: { text: string }) {
   return (
-    <div className="min-w-0 break-words leading-relaxed [&_:not(pre)>code]:rounded [&_:not(pre)>code]:box-decoration-clone [&_:not(pre)>code]:border [&_:not(pre)>code]:border-border [&_:not(pre)>code]:bg-surface-raised [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.88em] [&_h1]:mt-3 [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:font-semibold [&_li]:ml-5 [&_li+li]:mt-1 [&_ol]:my-2 [&_ol]:list-decimal [&_p+p]:mt-2 [&_ul]:my-2 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-border [&_td]:px-1.5 [&_th]:border [&_th]:border-border [&_th]:px-1.5 [&_ul]:list-disc">
+    <div className={MARKDOWN_CLASSES}>
       <Markdown
         remarkPlugins={[remarkGfm, htmlAsText]}
         rehypePlugins={[rehypeMermaidIndex]}
@@ -321,6 +339,62 @@ export function UserText({ text }: { text: string }) {
         return tok.text
       })}
     </p>
+  )
+}
+
+// A long message of the reader's own, cut to USER_LINES lines until opened:
+// when its text holds more lines, or overflows the cut (a long line wraps
+// over several). The cut is on while closed, so the overflow can be measured
+// against it; the last line shown fades out over the button that opens it.
+const USER_LINES = 12
+
+function UserFold({ lines, children }: { lines: number; children: ReactNode }) {
+  const { t } = useT()
+  const [open, setOpen] = useState(false)
+  const [tall, setTall] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the content changes
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || open) return
+    const measure = () => setTall(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    // A narrower list (a phone turned, a panel opened) wraps a line more
+    // often: measured again, or what the cut hides would have no way out.
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [children, open])
+  const capped = lines > USER_LINES || tall
+  const folded = capped && !open
+  return (
+    <>
+      <div
+        ref={ref}
+        data-user-fold={folded ? '' : undefined}
+        className={`space-y-1.5 ${open ? '' : 'max-h-[18em] overflow-hidden'} ${folded ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-3em),transparent)]' : ''}`}
+        // Folded, a quote takes only the lines shown (chat-quote.ts)
+        data-quote-clip={folded ? USER_LINES : undefined}
+      >
+        {children}
+      </div>
+      {capped && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex items-center gap-1 text-[12px] text-fg-muted hover:text-fg pointer-coarse:min-h-touch"
+        >
+          <ChevronRight
+            size={13}
+            aria-hidden="true"
+            className={`shrink-0 transition-transform ${open ? '-rotate-90' : 'rotate-90'}`}
+          />
+          {open ? t('chat.showLess') : t('chat.message.showMore')}
+        </button>
+      )}
+    </>
   )
 }
 
@@ -542,30 +616,32 @@ export const ChatMessage = memo(function ChatMessage({
           )}
         </div>
         <div className="w-fit min-w-0 max-w-[85%] space-y-1.5 rounded-control border border-border bg-surface px-3 py-2">
-          {partRuns(entry.parts).map((run) => {
-            const i = run[0]
-            const part = entry.parts[i]
-            if (part.kind === 'image') {
-              // Images side by side, wrapping
-              return (
-                <div key={i} className="flex flex-wrap items-end gap-1.5">
-                  {run.map((j) => (
-                    <ImageChip
-                      key={j}
-                      src={entry.parts[j].image}
-                      n={numbers[j]}
-                      srcs={srcs}
-                    />
-                  ))}
-                </div>
+          <UserFold lines={said.split('\n').length}>
+            {partRuns(entry.parts).map((run) => {
+              const i = run[0]
+              const part = entry.parts[i]
+              if (part.kind === 'image') {
+                // Images side by side, wrapping
+                return (
+                  <div key={i} className="flex flex-wrap items-end gap-1.5">
+                    {run.map((j) => (
+                      <ImageChip
+                        key={j}
+                        src={entry.parts[j].image}
+                        n={numbers[j]}
+                        srcs={srcs}
+                      />
+                    ))}
+                  </div>
+                )
+              }
+              return part.kind === 'tool' ? (
+                <ToolCard key={i} part={part} />
+              ) : (
+                <UserText key={i} text={part.text ?? ''} />
               )
-            }
-            return part.kind === 'tool' ? (
-              <ToolCard key={i} part={part} />
-            ) : (
-              <UserText key={i} text={part.text ?? ''} />
-            )
-          })}
+            })}
+          </UserFold>
         </div>
       </div>
     )

@@ -17,6 +17,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/session-tabs.tsx`             | Header tab bar, tab groups; menus: rename, icon, group, move   |
 | `pwa/src/components/new-tab-form.tsx`             | A new tab's name and icon, under the header's tab bar          |
 | `pwa/src/utils/tab-group.ts`                      | Tab groups (`review/PR 1`): the bar's order, drops, moves      |
+| `pwa/src/utils/tab-auto-name.ts`                  | An unnamed tab's shown name: its Claude Code/Codex title       |
 | `pwa/src/components/tab-icon.tsx`                 | A tab's icon: the picked one, else its agent's logo or default |
 | `pwa/src/components/agent-logo.tsx`               | Coding agents' logos (lobe-icons, MIT) keyed by agent name     |
 | `pwa/src/utils/sidebar-layout.ts`                 | Sidebar layout setting: detailed (tabs listed) or compact      |
@@ -42,7 +43,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/context-menu-guard.ts`             | Blocks the browser's menu on chrome, keeps it in text, fields  |
 | `pwa/src/components/select-text-sheet.tsx`        | Select text: the pane's text to select and copy (phone)        |
 | `pwa/src/hooks/use-pane-text.ts`                  | Pane text for the sheet: server history, else xterm buffer     |
-| `pwa/src/utils/copy-text.ts`                      | Clipboard write, `execCommand('copy')` fallback over HTTP      |
+| `pwa/src/utils/copy-text.ts`                      | Clipboard read/write (the app's in desktop), HTTP fallback     |
 | `pwa/src/components/app-header.tsx`               | Header: session chip / tabs, More menu                         |
 | `pwa/src/components/pane-layout-menu.tsx`         | Header Pane menu: rename, split, zoom, swap, resize, close     |
 | `pwa/src/components/pane-rename-dialog.tsx`       | Rename pane: the name, checked as the server checks it         |
@@ -87,6 +88,17 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/terminal-bridge.ts`                | Drives the xterm.js terminal (key mapping, clipboard paste)    |
 | `pwa/src/utils/terminal-webgl.ts`                 | WebGL renderer: load, DOM fallback, CPU renderers, 8 per page  |
 | `pwa/src/utils/spare-stream-token.ts`             | A stream token fetched ahead (full role, or no sign-in)        |
+| `pwa/src/utils/term-transport.ts`                 | Terminal stream: a WebSocket, or a Wails Stream (desktop app)  |
+| `pwa/src/utils/desktop.ts`                        | Desktop build (`build:desktop`): `isDesktop()`, Wails runtime  |
+| `pwa/src/utils/desktop-net.ts`                    | Desktop: proxy token on every request, links to the browser    |
+| `pwa/src/desktop-init.ts`                         | main.tsx's first import: installs desktop-net.ts in that build |
+| `pwa/src/utils/desktop-save.ts`                   | Desktop: downloads saved through the app's save dialog         |
+| `desktop/main.go`                                 | Desktop app: Wails window, menu, dialogs, notifications        |
+| `desktop/internal/core/proxy.go`                  | Desktop: token and Origin checks, `/api/*` to the server       |
+| `desktop/internal/core/transport.go`              | Desktop: the `termote desktop-link` process and its yamux      |
+| `desktop/internal/core/streams.go`                | Desktop: the terminal over Wails Streams                       |
+| `scripts/package-desktop.sh`                      | Desktop: build and package one platform as a release ships it  |
+| `.github/workflows/desktop.yml`                   | Desktop: packages for every platform (CI and release)          |
 | `pwa/src/utils/terminal-probe.ts`                 | E2E only: a terminal's rows read from its buffer               |
 | `pwa/src/components/chat-view.tsx`                | Chat view of a pane running Claude Code (lazy-loaded)          |
 | `pwa/src/components/chat-composer.tsx`            | Chat view message box                                          |
@@ -103,7 +115,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/chat-attachments.tsx`         | Images attached to the next Chat message, above the box        |
 | `pwa/src/utils/chat-image-tokens.ts`              | `[Image #n]` tokens that place a message's images in its text  |
 | `pwa/src/chat-agents.ts`                          | Agents with a Chat view (claude, codex, opencode), with input  |
-| `pwa/src/components/start-agent-panel.tsx`        | Chat view of an idle pane: start Claude Code, Codex, OpenCode  |
+| `pwa/src/components/start-composer.tsx`           | Idle pane's Chat composer: the first message starts the agent  |
+| `pwa/src/components/chat-pending-first.tsx`       | The first message's bubble and working row before its session  |
 | `pwa/src/hooks/use-start-agent.ts`                | Sends a start, follows it (`GET agent/start`), toasts          |
 | `pwa/src/utils/agent-start.ts`                    | Whether an agent can be started in the pane on screen          |
 | `pwa/src/components/agent-history-sheet.tsx`      | Session history of a pane: list, read, resume, open or fork    |
@@ -121,11 +134,14 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/overview-screen.tsx`          | Agent overview: Agents and Plan tabs, sections by status       |
 | `pwa/src/components/overview-tabs.tsx`            | Overview tabs with counts; the last tab kept on the device     |
 | `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening totals and limits     |
-| `pwa/src/components/overview-jobs.tsx`            | Plan tab: job columns, Finished table, details aside or sheet  |
-| `pwa/src/components/job-workspace-filter.tsx`     | Plan tab: the workspace filter and grouping, kept per browser  |
+| `pwa/src/components/overview-jobs.tsx`            | Plan tab: job columns or graph, Finished table, details        |
+| `pwa/src/components/job-graph.tsx`                | Plan tab's graph view: chains of jobs, a phone's outline       |
+| `pwa/src/utils/job-graph.ts`                      | Lays the jobs' dependencies out in layers and as an outline    |
+| `pwa/src/components/job-workspace-filter.tsx`     | Plan tab: workspace filter, grouping, layout; per browser      |
 | `pwa/src/components/job-card.tsx`                 | One job's compact card; a full client's opens its details      |
 | `pwa/src/components/job-detail.tsx`               | A job's details: pane, Grants, Edit, every field it has        |
 | `pwa/src/components/job-edit-sheet.tsx`           | Add or change a job: title, prompt, priority, after, workspace |
+| `pwa/src/components/job-issue-picker.tsx`         | Pick an open issue of the workspace's repository for a job     |
 | `pwa/src/components/job-grant-sheet.tsx`          | A job's grants: those in force, end one, give one more         |
 | `pwa/src/utils/grant-prefix.ts`                   | A grant's prefix checked as the server does, a table copy      |
 | `pwa/src/utils/job-ci.ts`                         | A job's pull requests: names and colours of the server's worst |
@@ -381,7 +397,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_touched_opencode.go`                | Files an OpenCode session changed: its edit/write/patch calls  |
 | `server/agent_pricing.go`                         | API list prices of Claude and OpenAI models, per request       |
 | `server/agent_overview_usage.go`                  | Overview: a session's totals, read in the background           |
-| `server/agent_resume.go`                          | Old session transcript, `agent/resume` (new tab or idle pane)  |
+| `server/agent_resume.go`                          | Old session transcript, `agent/resume` (tab, shell, Claude)    |
 | `server/agent_codex.go`                           | Codex rollout (JSONL): locate, parse, turn status              |
 | `server/agent_codex_prompt.go`                    | Reads a Codex screen: composer, approval dialogs               |
 | `server/agent_proc_codex.go`                      | Finds the Codex process holding a rollout (tmux, Herdr)        |
@@ -472,7 +488,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/cli_agents_worktree.go`                   | `agents start --worktree`: make or reuse a worktree            |
 | `server/cli_agents_self.go`                       | `agents list`: which pane the CLI runs in (tmux/Herdr/Zellij)  |
 | `server/cli_agents_jobs.go`                       | `agents jobs`, `job add/show/set`, `wait --job`, start's job   |
-| `server/cli_agents_wait_mine.go`                  | `agents wait --mine`: every unfinished job made from this pane |
+| `server/cli_agents_wait_mine.go`                  | `agents wait --mine`: unfinished jobs made or started here     |
 | `server/cli_agents_question.go`                   | A turn that ends with a question: `read` and `wait` say so     |
 | `server/cli_agents_ask.go`                        | `agents ask add/list/close`: the questions for the user        |
 | `server/cli_agents_finish.go`                     | `agents job finish`: checks it can make, the one request       |
@@ -525,8 +541,9 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/gh_runner.go`                             | The only `gh` call: env, `--repo`, budget, error codes         |
 | `server/ssh_host.go`                              | An SSH remote's real host via `ssh -G`, for a job's `--repo`   |
 | `server/job_ci.go`                                | Poller of the jobs' pull requests, where they are asked, push  |
-| `server/job_ci_send.go`                           | Failed checks to the agent: message, ci grant, `/ci` route     |
+| `server/job_ci_send.go`                           | Checks and reviews to the agent: messages, grants, `/ci`       |
 | `server/cli_agents_ci.go`                         | `termote agents job ci`, `job set --pr`                        |
+| `server/job_issue.go`                             | A job's GitHub issue: reads, `/jobs/issues`, the agent's line  |
 | `pwa/src/components/job-ci-section.tsx`           | A job's pull requests in its details: send, attach, done       |
 | `pwa/src/components/job-pr-chip.tsx`              | The pull request chip on a job's card                          |
 | `server/agent_delegate.go`                        | `answer --delegated`: dialog vs waiting tool call, grant check |

@@ -1,0 +1,52 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+func TestWindowPermissions(t *testing.T) {
+	p := windowPermissions()
+	for _, k := range []application.PermissionType{
+		application.PermissionMicrophone, application.PermissionCamera, application.PermissionGeolocation,
+	} {
+		if p[k] != application.PermissionDeny {
+			t.Errorf("kind %d: %d, want denied", k, p[k])
+		}
+	}
+	for _, k := range []application.PermissionType{application.PermissionClipboardRead, application.PermissionNotifications} {
+		if p[k] != application.PermissionAllow {
+			t.Errorf("kind %d: %d, want allowed", k, p[k])
+		}
+	}
+}
+
+// The menu is rebuilt on the main thread: refresh calls updateMenu from a
+// goroutine, and Wails' Menu.Update touches GTK on the caller's.
+func TestUpdateMenuOnMainThread(t *testing.T) {
+	orig := onMainThread
+	t.Cleanup(func() { onMainThread = orig })
+	var calls int
+	onMainThread = func(fn func()) {
+		calls++
+		// Not run: there is no application here, and what matters is that
+		// the update goes through the main thread's dispatch.
+	}
+	d := &desktop{}
+	d.updateMenu()
+	if calls != 1 {
+		t.Fatalf("updateMenu dispatched %d times to the main thread, want 1", calls)
+	}
+}
+
+func TestJSString(t *testing.T) {
+	in := "a\"</script>"
+	got := jsString(in)
+	var back string
+	if strings.Contains(got, "</") || json.Unmarshal([]byte(got), &back) != nil || back != in {
+		t.Fatal(got)
+	}
+}

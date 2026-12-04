@@ -67,6 +67,8 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
   that follow, when the agent goes on), to the left of yours. With a mouse they show when you hover
   over or focus the message; on a phone the Copy button is always there under the answer that ends
   a turn, and the time shows at the start of each turn.
+- A long message of yours (more than 12 lines, counting a long line as the lines it wraps over) is
+  folded to its first lines; **Show more** opens it and **Show less** folds it again.
 - Code blocks framed with their language, highlighted, with a Copy button. A ` ```mermaid ` block
   is drawn as a diagram, with the same Show source, export and full-screen buttons as the
   [Markdown preview](/usage/file-previews/#markdown-preview); one that cannot be drawn stays code
@@ -76,7 +78,11 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
   relative Markdown link. Tapping one opens that file in Files, at the line when one is given; a
   range (`src/app.ts:42-50`, `src/app.ts#L42-L50`) opens at its first line with the whole range
   highlighted, and a list (`src/app.ts:42,57`) with each line in it highlighted, as in [Quick Open](/usage/keyboard-shortcuts/#going-to-a-file). A
-  relative path is taken from the pane's directory, then from its root. An absolute path outside the
+  relative path is taken from the pane's directory, then from its root. A file named alone
+  (`menu.tsx`, `menu.tsx:42`, as agents often write it) is a link when it ends in a code, docs or
+  config extension; when it is in neither place, Files looks for that name under the root: one file
+  opens at its line, and several are listed in Files' file search, with the line kept, to pick one.
+  An absolute path outside the
   root, such as a note the agent wrote in its scratchpad under `/tmp`, opens read only in a Files tab
   of its own, beside the pane's files, when the agent's own conversation names it: the server checks
   the path is in that pane's transcript and then serves that one file alone (no folder listing, no
@@ -103,7 +109,9 @@ starts a new line. Multi-line messages arrive as one turn, exactly as written.
 When a turn ends, Claude Code often proposes your next message, drawn faint in its own input box.
 The chat box shows the same text in place of its placeholder; press Tab in the empty box to take it,
 as in the terminal, or tap the **Use the suggestion** button beside the box (a phone keyboard has no
-Tab key), then edit or send it.
+Tab key), then edit or send it. In a narrow pane Claude Code shows only the start of a long
+suggestion, ending in "…": the chat box shows it the same way but does not take it, since the rest
+would be missing. Once the pane is wide enough again, the whole suggestion comes back.
 
 To answer several questions in one message, select a question in the conversation and press the
 quote button beside the box (**Quote selected text**): it goes into the draft as a Markdown quote
@@ -253,6 +261,20 @@ option, already ticked; its button unticks it like the others.
 
 A question that shows a preview beside its options is answered the same way: one tap picks the
 option. The preview itself is only shown in the terminal.
+
+### Trust Dialogs at Start
+
+Two dialogs an agent opens as it starts are cards too, on tmux and Herdr alike: Claude Code's
+folder trust check (`No, exit` / `Yes, I trust this folder`, in a folder it has never trusted)
+and Codex's hooks review (`Review hooks` / `Trust all and continue` / `Continue without trusting`,
+when a hook is new or changed). Termote moves the pointer with the arrow keys one row at a time,
+checks each step on screen, then presses Enter. An agent you start from the Chat that opens with
+one of these dialogs keeps you in the Chat, with the card under the conversation.
+
+The option that trusts asks again before anything is sent: trusted, the agent runs what the folder
+or its hooks set up without asking, and Codex runs those hooks outside its sandbox. Tap **Yes,
+trust** to send it, or **Back** to choose again. `termote agents answer` never picks it: only you
+can, from the PWA or the terminal.
 
 ## Codex
 
@@ -443,33 +465,37 @@ On Windows the background service runs under the OpenCode window that started it
 pane while OpenCode still runs in it stops the service for every other OpenCode too. The next
 `opencode` you open starts a new one, and Termote finds it again within a few seconds.
 
-## Starting an Agent (Herdr)
+## Starting an Agent
 
-On Herdr, a pane that shows only its shell (nothing running, not even a program started with
-`exec`) also offers the Chat view. Instead of a conversation it shows **Claude Code**, **Codex**
-and **OpenCode**: tap one and Termote asks Herdr to start it in that pane.
+A pane that shows only its shell (nothing running, not even a program started with `exec`) also
+offers the Chat view. Instead of a conversation it shows a message box, with the agent to start as
+a chip inside it (**Claude Code**, **Codex** or **OpenCode**, picked from its menu), and your recent
+sessions to resume below. Your first message starts that agent in the pane with the message.
 
 - Claude Code starts as `claude`, Codex as `codex --no-daemon`, OpenCode as
   `opencode --session <id>` with a new session id Termote makes, so the Chat view knows the
-  session from the start. No other arguments, model or name can be given.
+  session from the start. The message is handed over as the agent's prompt: Termote writes it to a
+  private file and the command line it types reads it back, so the text is never typed into the
+  shell. No other arguments, model or name can be given.
 - Before typing the command, Termote presses Ctrl+C in the pane, so a half-typed line, a
   continuation prompt or a heredoc does not take the command. A pane running anything else is
   refused with nothing typed.
-- While the agent starts, the buttons wait and the view says "Starting Claude Code…". Once Claude
-  Code is ready the conversation shows here; until Herdr reports its session (a few seconds) the
-  view says it is starting.
-- If the agent first asks something in the terminal (trusting a new folder, signing in), the PWA
-  opens the Terminal view and tells you so. If it does not start (not installed, it exited), a
-  warning offers **Open terminal** to see why. Herdr then holds that start for up to 30 seconds:
-  starting again sooner says so, with nothing typed.
-- Codex writes its session only with its first message, which the Chat view cannot send without
-  one: type the first message in the terminal, and the Chat view follows from the next one.
-  OpenCode likewise makes the session only with its first message, typed in the terminal.
+- Your message shows at once with a working row under it; the conversation takes over once the
+  agent has written it. If the agent first asks to trust the folder, the question shows in the Chat
+  view to answer there.
+- A refused start (the pane is busy, a start is still under way) leaves the message in the box and
+  says why. A start that ends before the agent read the message (not installed, it exited, the
+  trust question declined) puts it back in the pane's draft, and a warning offers
+  **Open terminal** to see why.
+- Images go only to Claude Code, which gets the message once it is ready rather than as its
+  prompt. The same happens where the shell cannot hand a prompt over (PowerShell, and any shell on
+  Windows). Codex and OpenCode take no message before their first one there: the Chat view shows
+  your message with **Copy** to send it in the terminal, and follows from the next one.
 - You can move to another pane meanwhile: a toast tells you how the start went.
 
-Requirements: Herdr 0.8.2 or later on Linux, macOS or Windows (OpenCode: checked with Herdr 0.9.5;
-a Herdr that cannot start OpenCode says so). tmux and psmux do not offer it, and view-only mode
-hides it.
+Requirements: Herdr 0.8.2 or later (Linux, macOS, Windows), tmux or Zellij (Linux, macOS), or
+herdr-core (OpenCode on Herdr: checked with Herdr 0.9.5). psmux, the tmux of Windows, does not
+offer it, and view-only mode hides it.
 
 On Windows a pane counts as
 idle only when its shell has no child process, so a pane running `ping`, `nvim` or a nested
@@ -497,7 +523,8 @@ list from any of these:
 Each row shows the agent, a title, when it was last active, its git branch and its folder under
 the root; an OpenCode session also shows the model of its last answer (`provider/model`). The title is the one you gave it with `/rename`, else the one the agent made (Codex: the
 thread name; OpenCode: the title it made), else its first prompt, shown in italics. Search filters
-by title and branch; with more than one agent in the list, a filter picks one.
+by title and branch; when the folder has sessions of more than one agent, a menu picks one and
+lists only its sessions, page by page.
 
 Tap a session to read it, drawn as the Chat view draws a running one; **Show earlier messages**
 loads older parts. Its title shows the tokens the session used and their estimated cost, and the top
@@ -511,6 +538,12 @@ files the session changed, each opening its diff or the file (see
   shows the old conversation, and what you send goes on in the same session.
 - **Resume here** types the same line in this pane, offered only when the pane shows its shell and
   nothing else. As with Tasks, Termote presses Ctrl+C first and types nothing if the pane is busy.
+  When the pane runs Claude Code or Codex waiting at its prompt, **Resume here** is offered for a
+  session of that same agent instead: Termote sends `/resume <id>` to it, as a message, and the
+  agent opens the session itself. Its input box must be empty, and the session must have run in the
+  same folder. A fork always opens in a new tab. If Codex starts working before the command is
+  sent, it stays in the input box: Codex takes no command while it works. The Chat view follows the
+  resumed conversation right away.
 - A session that runs in a pane now is marked **Running**: it is never opened a second time (two
   processes writing one transcript would break it). **Open the running tab** goes there, and
   **Fork** starts a new session with its own id from that conversation

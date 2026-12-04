@@ -22,8 +22,8 @@ export default {
 
   // The conversation (components/chat-view.tsx)
   'chat.view.noAgent': 'No agent runs in this pane.',
-  'chat.view.codexStarted':
-    'Codex is running. Type your first message in the terminal; the Chat view follows from the next one.',
+  'chat.view.inTerminal':
+    "{agent} is running, but this pane's shell could not hand it your message. Send it in the terminal; the Chat view follows from the next one.",
   'chat.view.starting': '{agent} is starting…',
   'chat.view.switching': 'One moment…',
   'chat.view.outside': "This file is outside the pane's folder",
@@ -37,9 +37,14 @@ export default {
   'chat.view.empty': 'No messages yet.',
   'chat.view.newMessages': 'New messages',
   'chat.view.scrollToBottom': 'Scroll to bottom',
-  // A pane with only its shell (components/start-agent-panel.tsx)
-  'chat.start.title': 'Start an agent in this pane',
-  'chat.start.starting': 'Starting {agent}…',
+  // The composer that starts the agent with its first message
+  // (components/start-composer.tsx)
+  'chat.start.lead': 'Your first message starts {agent} in this pane.',
+  'chat.start.agent': 'Agent',
+  // The agent chip's name: the agent the message will start
+  'chat.start.agentChoice': 'Agent: {agent}',
+  'chat.start.placeholder': 'Message to {agent}',
+  'chat.start.noImages': '{agent} takes images from its second message on',
   // An agent the server cannot write to (components/chat-input.tsx)
   'chat.input.readOnly': 'Read only',
 
@@ -60,6 +65,7 @@ export default {
   'chat.message.copyCode': 'Copy code',
   'chat.message.copyAnswer': 'Copy answer',
   'chat.message.copyMessage': 'Copy message',
+  'chat.message.showMore': 'Show more',
   'chat.message.shortened': '(shortened)',
   'chat.message.thinking': 'Thinking',
   'chat.message.compacted': 'Conversation compacted',
@@ -371,6 +377,10 @@ export default {
   'chat.prompt.autoBlock':
     'Claude Code blocks this request by itself if it is not answered soon.',
   'chat.prompt.cancelEsc': 'Cancel (Esc)',
+  'chat.prompt.trustConfirm':
+    '“{option}”: once trusted, {agent} runs what is set up here (a folder’s settings, its hooks) without asking, and outside the sandbox. Trust it?',
+  'chat.prompt.trustYes': 'Yes, trust',
+  'chat.prompt.trustBack': 'Back',
   'chat.prompt.sent': 'Answer sent…',
   'chat.prompt.waitingFor': 'Waiting for {agent}…',
   'chat.prompt.yourAnswer': 'Your answer',
@@ -420,6 +430,8 @@ export default {
   // (components/agent-history-sheet.tsx, components/recent-sessions.tsx)
   'chat.history.title': 'Session history',
   'chat.history.search': 'Search sessions',
+  'chat.history.agent': 'Agent',
+  'chat.history.agentChoice': 'Agent: {agent}',
   'chat.history.all': 'All',
   'chat.history.loading': 'Loading sessions…',
   'chat.history.empty': 'No session ran in this folder yet.',

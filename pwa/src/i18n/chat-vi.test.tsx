@@ -9,7 +9,7 @@ import { stepLine } from '../components/chat-tool-card'
 import { runSummary } from '../components/chat-tool-run'
 import { NeedsMeQueue, type QueueCard } from '../components/needs-me-queue'
 import { PromptCard, WaitingCard } from '../components/prompt-card'
-import { StartAgentPanel } from '../components/start-agent-panel'
+import { StartComposer } from '../components/start-composer'
 import {
   SubagentTree,
   subagentDuration,
@@ -247,11 +247,11 @@ describe('the conversation in Vietnamese', () => {
     expect(
       stepLine({ kind: 'tool', tool: 'Bash', detail: { command: 'ls' } }, tVi),
     ).toBe('Đã chạy ls')
-    expect(tVi('chat.run.working')).toBe('Đang làm…')
+    expect(tVi('chat.run.working')).toBe('Đang làm việc…')
     expect(tVi('chat.run.workedFor', { duration: '15s' })).toBe(
-      'Đã làm trong 15s',
+      'Đã làm việc 15s',
     )
-    expect(tVi('chat.run.worked')).toBe('Đã làm')
+    expect(tVi('chat.run.worked')).toBe('Đã làm việc')
     expect(tVi('chat.run.needsYou')).toBe('Cần bạn')
     expect(tVi('chat.step.failed')).toBe('lỗi')
     expect(diffSummary(diffLines('a', 'a\nb'), tVi)).toBe('Thêm 1 dòng')
@@ -652,19 +652,27 @@ describe('picking an agent and starting one, in Vietnamese', () => {
 
   it('offers the agents by their names', () => {
     renderWithLocale(
-      <StartAgentPanel
+      <StartComposer
+        paneId="w1:p1"
         kinds={['claude', 'codex']}
-        record={{ kind: 'codex', phase: 'starting', since: 1 }}
-        onStart={vi.fn()}
+        uploads
+        onStart={vi.fn(async () => true)}
       />,
       'vi',
     )
     expect(
-      screen.getByText('Khởi động một agent trong pane này'),
+      screen.getByText(
+        'Tin nhắn đầu tiên của bạn sẽ khởi động Claude Code trong pane này.',
+      ),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Claude Code' })).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Đang khởi động Codex…',
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Agent: Claude Code' }))
+    expect(screen.getByRole('menu', { name: 'Agent' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Codex' }))
+    expect(
+      screen.getByPlaceholderText('Tin nhắn gửi Codex'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Đính kèm ảnh' }),
+    ).toHaveAttribute('title', 'Codex chỉ nhận ảnh từ tin nhắn thứ hai trở đi')
   })
 })

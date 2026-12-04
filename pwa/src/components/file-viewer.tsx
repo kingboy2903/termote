@@ -63,6 +63,7 @@ import {
 import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
+import { writeClipboard } from '../utils/copy-text'
 import type { Reapplied, Skipped, TableOp } from '../utils/csv-edits'
 import {
   DELIMITER_SEPARATED,
@@ -1340,8 +1341,16 @@ export function FileViewer({
   // pane), was discarded, or the file was read again: it is drawn again,
   // never written back over the change.
   const drawnText = useRef<string>(undefined)
+  // The text shown when the drawing last changed it. React may run the
+  // effect below of the render that showed it after the change (a click
+  // before React ran its effects): that run brings the text the drawing
+  // itself replaced, no change from elsewhere to draw again.
+  const shownSource = useRef(drawSource)
+  shownSource.current = drawSource
+  const changedFrom = useRef<string>(undefined)
   useEffect(() => {
-    if (drawSource === undefined) return
+    if (drawSource === undefined || drawSource === changedFrom.current) return
+    changedFrom.current = undefined
     if (drawnText.current !== undefined && drawSource !== drawnText.current)
       setDrawEpoch((n) => n + 1)
     drawnText.current = drawSource
@@ -1363,6 +1372,7 @@ export function FileViewer({
       }
       return now.text === text ? now : { ...now, text }
     })
+    changedFrom.current = shownSource.current
     drawnText.current = text
     if (made) onPin?.()
   }
@@ -1479,7 +1489,7 @@ export function FileViewer({
 
   const copyText = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      await writeClipboard(text)
       notify(t('files.viewer.textCopied'))
     } catch {
       notify(t('files.viewer.textCopyFailed'))
@@ -1488,7 +1498,7 @@ export function FileViewer({
 
   const copyPath = async () => {
     try {
-      await navigator.clipboard.writeText(path)
+      await writeClipboard(path)
       notify(t('files.viewer.pathCopied'))
     } catch {
       notify(t('files.viewer.pathCopyFailed'))

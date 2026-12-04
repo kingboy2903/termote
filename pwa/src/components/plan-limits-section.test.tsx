@@ -255,4 +255,99 @@ describe('PlanLimitsSection', () => {
       "An administrator's policy",
     )
   })
+
+  it('names the machine open, whose sign-ins and settings.json it changes', async () => {
+    mockFetch.mockResolvedValue(status())
+    mockConsent.mockResolvedValue(status())
+    render(<PlanLimitsSection machine={'pi\u202e'} />)
+    expect(await screen.findByTestId('plan-limits-machine')).toHaveTextContent(
+      'The plan limits of pi⟨U+202E⟩, the machine open now',
+    )
+    await clickSwitch('Read the sign-ins for plan limits')
+    const dialog = screen.getByTestId('plan-limits-consent')
+    expect(dialog).toHaveTextContent(
+      'on pi⟨U+202E⟩ (macOS), the machine open now',
+    )
+    expect(dialog).not.toHaveTextContent('machine that runs the server')
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' })),
+    )
+    await clickSwitch("Read Claude's limits from its status line")
+    expect(
+      screen.getByText(
+        /changes the files on pi⟨U\+202E⟩, the machine open now/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('tells a server without sign-in that a signed-in browser turns them on', async () => {
+    mockFetch.mockResolvedValue(status({ full: false, browserOnly: true }))
+    render(<PlanLimitsSection />)
+    expect(
+      await screen.findByText(/this server runs without sign-in/),
+    ).toBeInTheDocument()
+    expect(readSwitch()).toBeDisabled()
+    expect(statuslineSwitch()).toBeDisabled()
+  })
+
+  it('lets a server without sign-in turn them off', async () => {
+    const on = status({ full: false, browserOnly: true })
+    on.consent.enabled = true
+    on.statusline.installed = [{ key: 'claude-dir:x', agent: 'claude' }]
+    mockFetch.mockResolvedValue(on)
+    mockConsent.mockResolvedValue(on)
+    render(<PlanLimitsSection />)
+    expect(
+      await screen.findByText(/can only be turned off here/),
+    ).toBeInTheDocument()
+    expect(readSwitch()).toBeEnabled()
+    expect(statuslineSwitch()).toBeEnabled()
+    await clickSwitch('Read the sign-ins for plan limits')
+    expect(mockConsent).toHaveBeenCalledWith(false)
+  })
+
+  it('tells another machine reached from a server without sign-in that it only turns them off', async () => {
+    mockFetch.mockResolvedValue(status({ full: false, browserOnly: true }))
+    render(<PlanLimitsSection machine="pi" />)
+    expect(
+      await screen.findByText(/here it can only be turned off/),
+    ).toBeInTheDocument()
+  })
+
+  it('tells a client that may not change them on another machine who may', async () => {
+    mockFetch.mockResolvedValue(status({ full: false, places: undefined }))
+    render(<PlanLimitsSection machine="pi" />)
+    expect(
+      await screen.findByText(
+        /On another machine, only a browser signed in with the password/,
+      ),
+    ).toBeInTheDocument()
+    expect(readSwitch()).toBeDisabled()
+  })
+
+  it('shows a refusal of another termote by its code', async () => {
+    mockFetch.mockResolvedValue(status())
+    mockConsent.mockRejectedValue(
+      new PlanLimitsError('plan_limits_browser_only'),
+    )
+    render(<PlanLimitsSection machine="pi" />)
+    await clickSwitch('Read the sign-ins for plan limits')
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Read the sign-ins' }),
+      ),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Plan limits are turned on only from a browser signed in',
+    )
+  })
+
+  it('says nothing of a machine on this server', async () => {
+    mockFetch.mockResolvedValue(status())
+    render(<PlanLimitsSection machine="" />)
+    await screen.findByRole('switch', {
+      name: 'Read the sign-ins for plan limits',
+    })
+    expect(screen.queryByTestId('plan-limits-machine')).toBeNull()
+  })
 })

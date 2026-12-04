@@ -26,7 +26,10 @@ import { useAgentCommands } from '../hooks/use-agent-commands'
 import { useAgentActivity, useAgentPrompt } from '../hooks/use-agent-prompt'
 import { useAgentStop } from '../hooks/use-agent-stop'
 import { useAgentTranscript } from '../hooks/use-agent-transcript'
-import { useChatAttachments } from '../hooks/use-chat-attachments'
+import {
+  restoreChatAttachments,
+  useChatAttachments,
+} from '../hooks/use-chat-attachments'
 import {
   AgentRequestError,
   type PromptTemplate,
@@ -36,6 +39,7 @@ import {
 } from '../hooks/use-mux-api'
 import { usePromptTemplates } from '../hooks/use-prompt-templates'
 import { useSettings } from '../hooks/use-settings'
+import type { FirstMessage } from '../hooks/use-start-agent'
 import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
@@ -215,6 +219,7 @@ export function ChatComposer({
   mux,
   readOnly,
   openSettings,
+  agentStart,
 }: ViewProps) {
   const paneId = session.paneId ?? ''
   const agent = agentLabel(session.agentName)
@@ -490,6 +495,58 @@ export function ChatComposer({
     }
   }
 
+  // The first message of an agent started from this page that the server
+  // could not hand over as its prompt (a shell that cannot read it, images):
+  // sent once the agent takes messages, its conversation and no dialog open
+  // (its trust dialog first). Taken from the start first, so it never goes
+  // twice; put back in the box if it fails.
+  const started = agentStart?.starts[paneId]
+  const firstDue =
+    !readOnly &&
+    !!started?.queued &&
+    started.kind === session.agentName &&
+    !!t.cursor &&
+    // An empty conversation: a running one never gets a stale first message
+    t.entries.length === 0 &&
+    p.loaded &&
+    !p.prompt &&
+    status !== 'blocked' &&
+    !sending
+  const sendFirst = async (m: FirstMessage) => {
+    setSending(true)
+    setNotice(null)
+    try {
+      await sendAgentMessage(paneId, m.text, t.cursor as string, m.ids, m.at)
+      t.refresh()
+    } catch (err) {
+      setNotice(noticeFor(err, translate))
+      const { paneId: id } = latest.current
+      // Back in the box: no bubble or working row above it any more
+      agentStart?.clearFirst(id)
+      restoreChatAttachments(id, m.items ?? [])
+      const now = textRef.current
+      const back = now ? `${m.draft}\n\n${now}` : m.draft
+      textRef.current = back
+      setText(back)
+      saveDraft(id, back)
+      setCaret(back.length)
+      if (err instanceof AgentRequestError && err.images?.length) {
+        images.markGone(err.images)
+      }
+      if (err instanceof AgentRequestError && err.code === 'session_changed') {
+        t.refresh()
+      }
+    } finally {
+      setSending(false)
+    }
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs as it falls due
+  useEffect(() => {
+    if (!firstDue) return
+    const m = agentStart?.takeQueued(paneId)
+    if (m) void sendFirst(m)
+  }, [firstDue])
+
   // "Send it": the terminal's draft goes as it is; this message stays in
   // the box, to send once the user wants (the agent queues it meanwhile).
   // Its button shows only with a cursor, and is disabled while sending.
@@ -692,8 +749,10 @@ export function ChatComposer({
     })
   }
 
-  // The suggestion is offered while the box is empty
+  // The suggestion is offered while the box is empty; one the agent cut to
+  // fit a narrow pane only shows, as taking it would send its "…"
   const suggestionShown = !!suggestion && text === ''
+  const suggestionTaken = suggestionShown && !p.suggestionCut
   const takeSuggestion = () => {
     textRef.current = suggestion
     update(suggestion)
@@ -725,7 +784,7 @@ export function ChatComposer({
     // Tab in an empty box takes the agent's suggestion, as in the terminal
     if (
       e.key === 'Tab' &&
-      suggestionShown &&
+      suggestionTaken &&
       !e.shiftKey &&
       !e.ctrlKey &&
       !e.metaKey &&
@@ -828,7 +887,7 @@ export function ChatComposer({
         </IconButton>
       )}
       {/* The Tab key's twin, for a phone keyboard that has none */}
-      {suggestionShown && (
+      {suggestionTaken && (
         <IconButton
           aria-label={translate('chat.composer.useSuggestion')}
           title={translate('chat.composer.useSuggestion')}
@@ -1045,7 +1104,7 @@ export function ChatComposer({
                 className="whitespace-nowrap text-[12px] text-fg-subtle"
               >
                 {translate(
-                  suggestionShown
+                  suggestionTaken
                     ? 'chat.composer.hintSuggestion'
                     : enterSends
                       ? 'chat.composer.hintEnter'

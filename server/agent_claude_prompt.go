@@ -6,7 +6,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/width"
 )
 
 // Reading a Claude Code screen: whether its input box is at the bottom and
@@ -204,6 +207,10 @@ type agentScreen struct {
 	// suggestion: the next message Claude Code proposes, painted faint in
 	// the empty box (Tab takes it there); "" when it shows none
 	suggestion string
+	// suggestionCut: Claude Code cut the suggestion to the box's one row
+	// ("…" at the right edge): too narrow a pane shows only its start, and
+	// the rest is on no screen nor in the transcript
+	suggestionCut bool
 	// queued: the messages waiting in the agent's queue, oldest first
 	queued []string
 }
@@ -211,7 +218,7 @@ type agentScreen struct {
 // AgentPrompt is a dialog the PWA shows as a card.
 type AgentPrompt struct {
 	PromptID string         `json:"promptId,omitempty"`
-	Kind     string         `json:"kind"` // permission | select | multiselect | form | unsupported
+	Kind     string         `json:"kind"` // permission | select | multiselect | form | trust | unsupported
 	Title    string         `json:"title"`
 	Body     string         `json:"body,omitempty"`
 	Options  []PromptOption `json:"options,omitempty"`
@@ -232,8 +239,13 @@ type AgentPrompt struct {
 	// the labels stay in English for a client that does not.
 	Action        string `json:"action,omitempty"`
 	moveThenEnter bool
-	pointer       int // the option the ❯ is on, 0 when none
-	free          freeField
+	// arrowSelect: a dialog whose options are picked by moving the pointer
+	// with Up and Down to the option, then Enter (a startup trust dialog:
+	// Claude Code numbers none of its options, and Codex picks some at once
+	// on their digit and only moves to others).
+	arrowSelect bool
+	pointer     int // the option the ❯ is on, 0 when none
+	free        freeField
 	// opencodeID: the OpenCode permission or form the card answers, and
 	// which of the two it is.
 	opencodeID   string
@@ -273,6 +285,10 @@ type PromptOption struct {
 	Detail string `json:"detail,omitempty"`
 	// Checked: a multiSelect option ticked ("[✔]"); its digit toggles it.
 	Checked bool `json:"checked,omitempty"`
+	// Grants: an option of a trust dialog that trusts what the agent will
+	// run from then on (the folder, its hooks). The PWA asks again before it
+	// sends one; the CLI never chooses one.
+	Grants bool `json:"grants,omitempty"`
 }
 
 const (
@@ -317,7 +333,8 @@ func isTopBorder(s string) bool {
 }
 
 // findInputBox looks for the input box at the bottom: a bottom border with at
-// most claudeMaxStatusRows rows under it, a "❯" (or shell mode "!") row with
+// most claudeMaxStatusRows rows under it (above the background agents list,
+// agentsPanelTop, when one is drawn), a "❯" (or shell mode "!") row with
 // its wrapped continuation rows, and a top border. A typed "/" command opens
 // a popup of commands under the box instead (findCommandPopup), which can be
 // taller than that.
@@ -334,16 +351,47 @@ func findInputBox(lines []screenLine) (agentScreen, bool) {
 		}
 		return sc, true
 	}
-	n := len(lines)
+	n := agentsPanelTop(lines)
 	for b := n - 1; b >= 0 && b >= n-1-claudeMaxStatusRows; b-- {
 		if !isBareRule(lines[b].text) {
 			continue
 		}
-		if sc, ok := boxAbove(lines, b); ok {
+		if sc, ok := boxAbove(lines[:n], b); ok {
 			return sc, true
 		}
 	}
 	return agentScreen{}, false
+}
+
+var (
+	// agentsPanelMainRe and agentsPanelAgentRe: the list of background
+	// agents Claude Code (2.1.330, 2.1.333) draws under the statusline while
+	// they run, the main session's row ("  ● main") and one row per agent
+	// ("  ◯ general-purpose  Sleep 200 seconds · 28s · ↓ 71.7k tokens").
+	agentsPanelMainRe  = regexp.MustCompile(`^  ● main\s*$`)
+	agentsPanelAgentRe = regexp.MustCompile(`^  ◯ \S`)
+)
+
+// agentsPanelTop is the row where the background agents list at the bottom
+// starts, the blank row above its "● main" row, or len(lines) without one.
+// One agent per row makes it as tall as the agents are many, past the
+// statusline's allowance: only a blank row, the main session's row and at
+// least one agent row under it, nothing else, is one.
+func agentsPanelTop(lines []screenLine) int {
+	n := len(lines)
+	end := n
+	for end > 0 && strings.TrimSpace(lines[end-1].text) == "" {
+		end--
+	}
+	i := end - 1
+	for i >= 0 && agentsPanelAgentRe.MatchString(lines[i].text) {
+		i--
+	}
+	if i == end-1 || i < 1 || !agentsPanelMainRe.MatchString(lines[i].text) ||
+		strings.TrimSpace(lines[i-1].text) != "" {
+		return n
+	}
+	return i - 1
 }
 
 var (
@@ -414,6 +462,9 @@ func boxAbove(lines []screenLine, b int) (agentScreen, bool) {
 			break
 		}
 		sc := readInputBox(lines[p:b])
+		if sc.suggestion != "" {
+			sc.suggestionCut = suggestionCut(lines[p].text, lines[b].text)
+		}
 		sc.activity = claudeActivity(lines[:p-1])
 		sc.queued = claudeQueued(lines[:p-1])
 		if sc.activity == nil {
@@ -431,6 +482,33 @@ func boxAbove(lines []screenLine, b int) (agentScreen, bool) {
 		return sc, true
 	}
 	return agentScreen{}, false
+}
+
+// suggestionCut: the suggestion's row ends in "…" at the box's right edge,
+// where Claude Code cuts a suggestion wider than the pane (it never wraps
+// one). The edge is the bottom border's width; a suggestion that merely ends
+// in "…" stops short of it.
+func suggestionCut(row, border string) bool {
+	row = strings.TrimRight(row, " ")
+	return strings.HasSuffix(row, "…") &&
+		cellWidth(row) >= cellWidth(strings.TrimRight(border, " "))-1
+}
+
+// cellWidth is the columns s takes in a terminal: two for a wide (CJK,
+// fullwidth) rune, none for a combining mark.
+func cellWidth(s string) int {
+	n := 0
+	for _, r := range s {
+		k := width.LookupRune(r).Kind()
+		switch {
+		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r):
+		case k == width.EastAsianWide || k == width.EastAsianFullwidth:
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func readInputBox(rows []screenLine) agentScreen {
@@ -549,6 +627,9 @@ func findDialog(lines []screenLine) agentScreen {
 	}
 	// Only a question whose options have previews offers notes.
 	preview := strings.Contains(strings.Join(hints, " "), "n to add notes")
+	if t := claudeTrustDialog(lines[top+1 : footer]); t != nil {
+		return agentScreen{sig: dialogSig(lines[top:]), prompt: t}
+	}
 	p := parseDialog(lines[top+1:footer], preview)
 	// The edge may be a rule the dialog's text draws at column 0 (a command
 	// or a file that wraps), and the row under it then a row of that text:
@@ -557,6 +638,53 @@ func findDialog(lines []screenLine) agentScreen {
 		p.textTitle = true
 	}
 	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}
+}
+
+// claudeTrustOptions are the options of the dialog Claude Code (2.1.286 to
+// 2.1.332) opens in a folder it was never trusted in, unnumbered, the second
+// trusting the folder; claudeTrustTitle heads it.
+var claudeTrustOptions = [...]string{"No, exit", "Yes, I trust this folder"}
+
+const claudeTrustTitle = "Accessing workspace:"
+
+// claudeTrustDialog reads that dialog from the rows between its top edge and
+// its footer: the title first, the two options last, in that order, one under
+// the pointer. Nothing else is one: its options are picked with the arrows
+// (no digit picks them), so the pointer must be known.
+func claudeTrustDialog(region []screenLine) *AgentPrompt {
+	var rows []int // the last two rows with text, bottom first
+	for i := len(region) - 1; i >= 0 && len(rows) < 2; i-- {
+		if strings.TrimSpace(region[i].text) != "" {
+			rows = append(rows, i)
+		}
+	}
+	if len(rows) < 2 {
+		return nil
+	}
+	p := &AgentPrompt{Kind: "trust", arrowSelect: true}
+	for k, i := range []int{rows[1], rows[0]} {
+		t := strings.TrimSpace(region[i].text)
+		label := strings.TrimSpace(strings.TrimPrefix(t, "❯"))
+		if label != claudeTrustOptions[k] {
+			return nil
+		}
+		if strings.HasPrefix(t, "❯") {
+			p.pointer = k + 1
+		}
+		p.Options = append(p.Options, PromptOption{Index: k + 1, Label: label, Grants: k == 1})
+	}
+	var head []string
+	for _, l := range region[:rows[1]] {
+		if t := strings.TrimSpace(l.text); t != "" {
+			head = append(head, t)
+		}
+	}
+	if p.pointer == 0 || len(head) == 0 || head[0] != claudeTrustTitle {
+		return nil
+	}
+	p.Title = head[0]
+	p.Body = strings.Join(head[1:], "\n")
+	return p
 }
 
 // claudeDialogHeaders are the headers Claude Code (2.1.329) puts under a

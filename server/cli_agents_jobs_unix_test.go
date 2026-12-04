@@ -314,6 +314,19 @@ func TestAgentsStartRecordsJob(t *testing.T) {
 	todo := addJob(t, tc, "--title", "From the phone")
 	// Its prompt, set in the PWA, is the start's.
 	setJobPrompt(t, tc, todo.ID, "prompt from the phone")
+	// Started from %2 of this tmux: that pane started the job, which it did
+	// not make, and finds it with --mine.
+	tc.env["TMUX"], tc.env["TMUX_PANE"] = "/tmp/tmux-1000/default,1,0", "%2"
+	tc.runner.outputs["tmux display-message -p -t %2 #{window_id}\t#{session_name}"] = "\tweb\n"
+	port, _ := tc.agentsPort()
+	snap, err := tc.agentsSnapshot(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := tc.selfKey(snap)
+	if self == "" {
+		t.Fatal("no self key for %2")
+	}
 	tc.stdout.Reset()
 	if err := tc.dispatch("agents", []string{"start", "--workspace", "web", "--kind", "claude", "--job", todo.ID}); err != nil {
 		t.Fatalf("--job: %v (%s)", err, tc.stderr)
@@ -322,8 +335,35 @@ func TestAgentsStartRecordsJob(t *testing.T) {
 		t.Errorf("prompt %q", f.promptText)
 	}
 	for _, j := range jobsOf(t, tc) {
-		if j.ID == todo.ID && (j.State != "active" || j.Agent == nil) {
+		if j.ID == todo.ID && (j.State != "active" || j.Agent == nil || j.StartedBy != self || j.CreatedBy != "cli") {
 			t.Errorf("taken up: %+v", j)
+		}
+	}
+	if mine := jobsOf(t, tc, "--mine"); len(mine) != 1 || mine[0].ID != todo.ID {
+		t.Errorf("--mine: %+v", mine)
+	}
+	tc.stdout.Reset()
+	if err := tc.dispatch("agents", []string{"job", "show", todo.ID}); err != nil || !strings.Contains(tc.stdout.String(), "Started by: "+self) {
+		t.Errorf("show: %v %s", err, tc.stdout)
+	}
+	delete(tc.env, "TMUX")
+	delete(tc.env, "TMUX_PANE")
+	// The job started again from a pane termote cannot tell: the newest
+	// start holds it, so %2 holds it no more.
+	var taken jobView
+	for _, j := range jobsOf(t, tc) {
+		if j.ID == todo.ID {
+			taken = j
+		}
+	}
+	if taken.Agent == nil {
+		t.Fatalf("no agent: %+v", taken)
+	}
+	snap, _ = tc.agentsSnapshot(port)
+	tc.recordStart(port, startTarget{paneID: taken.Agent.PaneID}, startRecord{snap: snap, group: Group{ID: "web", Name: "web"}, kind: "claude", todo: &taken})
+	for _, j := range jobsOf(t, tc) {
+		if j.ID == todo.ID && (j.StartedBy != "" || j.CreatedBy != "cli") {
+			t.Errorf("started from an unknown pane: %+v", j)
 		}
 	}
 	// Only a todo job is taken up.
@@ -450,10 +490,37 @@ func TestAgentsStartJobAgentLate(t *testing.T) {
 		!strings.Contains(out, "termote agents job set "+j.ID+" --pane %t") || strings.Contains(out, "was not updated") {
 		t.Errorf("never, --title: %+v\n%s", j, out)
 	}
+	// Run from %2: the job is that pane's at once, agent seen or not, and
+	// giving it the pane afterwards (job set --pane) keeps it so.
+	tc.env["TMUX"], tc.env["TMUX_PANE"] = "/tmp/tmux-1000/default,1,0", "%2"
+	tc.runner.outputs["tmux display-message -p -t %2 #{window_id}\t#{session_name}"] = "\tweb\n"
+	port, _ := tc.agentsPort()
+	snap, err := tc.agentsSnapshot(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := tc.selfKey(snap)
+	if self == "" {
+		t.Fatal("no self key for %2")
+	}
 	todo = addJob(t, tc, "--title", "Never todo")
 	out = start("--job", todo.ID, "go")
-	if j := byTitle("Never todo"); j.Agent != nil || j.State != "todo" || !strings.Contains(out, "termote agents job set "+j.ID+" --pane") {
+	j := byTitle("Never todo")
+	if j.Agent != nil || j.State != "todo" || j.StartedBy != self || !strings.Contains(out, "termote agents job set "+j.ID+" --pane") {
 		t.Errorf("never, --job: %+v\n%s", j, out)
+	}
+	if mine := jobsOf(t, tc, "--mine"); !slices.ContainsFunc(mine, func(m jobView) bool { return m.ID == j.ID }) {
+		t.Errorf("--mine without the agent: %+v", mine)
+	}
+	f.mu.Lock()
+	f.found = true
+	f.mu.Unlock()
+	time.Sleep(agentCacheTTL + 50*time.Millisecond)
+	if err := tc.dispatch("agents", []string{"job", "set", j.ID, "--pane", "%1", "--state", "active"}); err != nil {
+		t.Fatalf("job set --pane: %v (%s)", err, tc.stderr)
+	}
+	if j := byTitle("Never todo"); j.Agent == nil || j.StartedBy != self {
+		t.Errorf("after job set --pane: %+v", j)
 	}
 }
 
@@ -505,7 +572,7 @@ func TestAgentsJobUsage(t *testing.T) {
 	}{
 		{[]string{"job", "add", "Fix X"}, "job add takes no arguments; the title goes in --title", jobAddUsage},
 		{[]string{"job", "add", "--title", "x", "extra"}, "job add takes no arguments", jobAddUsage},
-		{[]string{"job", "add"}, "job add needs --title <title>", ""},
+		{[]string{"job", "add"}, "job add needs --title <title> or --issue <number>", ""},
 		{[]string{"job", "add", "--title", "  "}, "job add needs --title <title>", ""},
 		{[]string{"job"}, "agents job needs add, show, set, ci, remove or finish", jobFinishUsage},
 		{[]string{"job", "finish"}, "job finish takes one job id", jobFinishUsage},
@@ -515,7 +582,7 @@ func TestAgentsJobUsage(t *testing.T) {
 		{[]string{"job", "show"}, "job show takes one job id", jobShowUsage},
 		{[]string{"job", "show", "a", "b"}, "job show takes one job id", jobShowUsage},
 		{[]string{"job", "set"}, "job set takes one job id", jobSetUsage},
-		{[]string{"job", "set", "a"}, "job set needs --state, --title, --note, --pane, --pr, --no-pr, --priority, --after, --no-after, --workspace or --no-workspace", jobSetUsage},
+		{[]string{"job", "set", "a"}, "job set needs --state, --title, --note, --pane, --pr, --no-pr, --priority, --after, --no-after, --workspace, --no-workspace, --issue or --no-issue", jobSetUsage},
 		{[]string{"job", "set", "a", "--workspace", "web", "--no-workspace"}, "--workspace and --no-workspace go one at a time", jobSetUsage},
 		{[]string{"job", "set", "a", "--pane", "ui", "--no-workspace"}, "leave --no-workspace out", jobSetUsage},
 		{[]string{"job", "set", "a", "--after", "J3"}, "job --after names jobs", ""},
@@ -795,5 +862,165 @@ func TestAgentsWaitJobBackgroundShell(t *testing.T) {
 		if err := tc.dispatch("agents", []string{"wait", "--job", j.ID, "--timeout", "300ms"}); exitCode(err) != agentsExitIdle {
 			t.Errorf("%s, shell ended: exit %d %s", name, exitCode(err), tc.stdout)
 		}
+	}
+}
+
+// job add --issue: the job and its issue, warnings for a closed issue and
+// one another job of the workspace has, never the issue's title.
+func TestAgentsJobIssue(t *testing.T) {
+	tc, s := scriptedCLI(t)
+	iss := &jobIssue{Repo: "github.com/o/r", Number: 42, URL: "https://github.com/o/r/issues/42", State: "closed", Author: "m", Title: "SECRET TITLE"}
+	other := jobView{job: job{ID: "j0", Title: "Older", State: "todo", Workspace: "w", Issue: iss}}
+	made := jobView{job: job{ID: "j1", Title: "Issue o/r#42", State: "todo", Workspace: "w", Issue: iss}, IssueLine: issueLine(*iss)}
+	s.set("GET /api/mux/snapshot", jsonAnswer(oneAgent("idle")))
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{other}, "jobFields": jobFields}))
+	s.set("POST /api/mux/jobs", answer(http.StatusCreated, string(mustJSON(map[string]any{"job": made}))))
+	if err := tc.dispatch("agents", []string{"job", "add", "--issue", "#42", "--workspace", "w"}); err != nil {
+		t.Fatal(err)
+	}
+	out := tc.stdout.String() + tc.stderr.String()
+	for _, want := range []string{"Added job j1: Issue o/r#42", "Issue: o/r#42 (closed) https://github.com/o/r/issues/42",
+		"issue o/r#42 is closed", "job j0 (Older) of the same workspace has issue o/r#42 too"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if !strings.Contains(s.posts[len(s.posts)-1], `"issue":42`) || strings.Contains(s.posts[len(s.posts)-1], `"title"`) {
+		t.Errorf("body %v", s.posts)
+	}
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{other, made}, "jobFields": jobFields}))
+	for _, args := range [][]string{{"job", "add", "--issue", "42", "--workspace", "w", "--json"}, {"job", "show", "j1"},
+		{"job", "show", "j1", "--json"}, {"jobs", "--json"}, {"jobs"}} {
+		tc.stdout.Reset()
+		tc.stderr.Reset()
+		if err := tc.dispatch("agents", args); err != nil {
+			t.Fatal(args, err)
+		}
+		if strings.Contains(tc.stdout.String()+tc.stderr.String(), "SECRET") {
+			t.Errorf("%v printed the issue's title:\n%s", args, tc.stdout)
+		}
+	}
+	tc.stdout.Reset()
+	tc.dispatch("agents", []string{"jobs"})
+	if !strings.Contains(tc.stdout.String(), "Issue o/r#42 #42") {
+		t.Errorf("jobs %s", tc.stdout)
+	}
+	// A pull request that closes the issue: named in show and the list.
+	linked := made
+	linked.State = "review"
+	linked.CI = &jobCI{PRs: []jobPR{{Number: 7, State: prOpen, Repo: "github.com/o/r", Closes: []int{42}}}}
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{linked}, "jobFields": jobFields}))
+	tc.stdout.Reset()
+	tc.dispatch("agents", []string{"job", "show", "j1"})
+	if out := tc.stdout.String(); !strings.Contains(out, "PR #7 closes issue o/r#42 when merged") || !strings.Contains(out, "Its agent gets first: This job is GitHub issue o/r#42") {
+		t.Errorf("show %s", out)
+	}
+	tc.stdout.Reset()
+	tc.dispatch("agents", []string{"jobs"})
+	if !strings.Contains(tc.stdout.String(), "closes #42") {
+		t.Errorf("jobs %s", tc.stdout)
+	}
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{other, made}, "jobFields": jobFields}))
+	// job set
+	s.set("PATCH /api/mux/jobs/j1", jsonAnswer(map[string]any{"job": made}))
+	tc.stdout.Reset()
+	if err := tc.dispatch("agents", []string{"job", "set", "j1", "--issue", "42"}); err != nil || !strings.Contains(tc.stdout.String(), "Issue: o/r#42") {
+		t.Errorf("set %v %s", err, tc.stdout)
+	}
+	cleared := made
+	cleared.Issue = nil
+	s.set("PATCH /api/mux/jobs/j1", jsonAnswer(map[string]any{"job": cleared}))
+	tc.stdout.Reset()
+	if err := tc.dispatch("agents", []string{"job", "set", "j1", "--no-issue"}); err != nil || !strings.Contains(tc.stdout.String(), "no issue any more (it was o/r#42)") {
+		t.Errorf("clear %v %s", err, tc.stdout)
+	}
+	// An older server would drop the issue: refused before the write.
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{}, "jobFields": []string{"priority"}}))
+	if err := tc.dispatch("agents", []string{"job", "add", "--issue", "42", "--workspace", "w"}); err == nil || !strings.Contains(err.Error(), "termote update") {
+		t.Errorf("old server %v", err)
+	}
+	for _, args := range [][]string{{"job", "add", "--issue", "x", "--workspace", "w"}, {"job", "add", "--issue", "4", "--pane", "%1", "--workspace", "w"},
+		{"job", "add", "--issue", "4"}, {"job", "add"}, {"job", "set", "j1", "--issue", "4", "--no-issue"},
+		{"job", "set", "j1", "--issue", "4", "--pane", "%1"}, {"job", "set", "j1", "--issue", "4", "--no-workspace"}} {
+		if err := tc.dispatch("agents", args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// issueStartScript serves workspace w, whose new tab w:9 has pane %9, a
+// todo job j1 made from an issue, and a start that reports delivered.
+func issueStartScript(t *testing.T, s *scripted, delivered bool) string {
+	t.Helper()
+	iss := jobIssue{Repo: "github.com/o/r", Number: 42, URL: "https://github.com/o/r/issues/42", State: "open"}
+	line := issueLine(iss)
+	todo := jobView{job: job{ID: "j1", Title: "Issue o/r#42", State: "todo", Workspace: "w", Issue: &iss}, IssueLine: line}
+	snap := oneAgent("idle")
+	snap.Groups[0].Tabs = append(snap.Groups[0].Tabs, Tab{ID: "w:9", Key: "w:9", Name: "claude", Panes: []Pane{{ID: "%9"}}})
+	snap.Groups = append(snap.Groups, Group{ID: "v", Name: "v"})
+	s.set("GET /api/mux/snapshot", jsonAnswer(snap))
+	s.set("GET /api/mux/jobs", jsonAnswer(map[string]any{"jobs": []jobView{todo}, "jobFields": jobFields}))
+	s.set("POST /api/mux/tabs", jsonAnswer(map[string]string{"id": "w:9"}))
+	s.set("POST /api/mux/panes/%9/agent/start", jsonAnswer(map[string]any{"ok": true, "state": startStarting, "prompt": false, "issueLine": line, "issueDelivered": delivered}))
+	s.set("GET /api/mux/panes/%9/agent/start", jsonAnswer(map[string]any{"state": startReady, "issueLine": line, "issueDelivered": delivered}))
+	s.set("GET /api/mux/panes/%9/agent/transcript", answer(http.StatusOK, `{"agent":"claude","cursor":"c9","entries":[]}`))
+	s.set("POST /api/mux/panes/%9/agent/message", answer(http.StatusNoContent, ""))
+	active := todo
+	active.State = "active"
+	s.set("PATCH /api/mux/jobs/j1", jsonAnswer(map[string]any{"job": active}))
+	return line
+}
+
+// A start for a job made from an issue names the job to the server; when
+// the line typed could not hand over the sentence about the issue, Claude
+// Code gets it as its first message and any other agent's user gets it
+// printed with a warning.
+func TestAgentsStartIssueJob(t *testing.T) {
+	shortWorktreeWaits(t)
+	start := func(tc *testCLI, args ...string) error {
+		tc.stdout.Reset()
+		tc.stderr.Reset()
+		return tc.dispatch("agents", append([]string{"start", "--workspace", "w", "--job", "j1"}, args...))
+	}
+	tc, s := scriptedCLI(t)
+	line := issueStartScript(t, s, true)
+	if err := start(tc, "--kind", "claude"); err != nil {
+		t.Fatalf("%v (%s)", err, tc.stderr)
+	}
+	if countPosts(s, `/api/mux/panes/%9/agent/start {"job":"j1"`) != 1 || countPosts(s, "/api/mux/panes/%9/agent/message") != 0 ||
+		strings.Contains(tc.stdout.String()+tc.stderr.String(), line) {
+		t.Errorf("delivered: %v %s %s", s.posts, tc.stdout, tc.stderr)
+	}
+
+	tc, s = scriptedCLI(t)
+	line = issueStartScript(t, s, false)
+	if err := start(tc, "--kind", "claude"); err != nil {
+		t.Fatalf("%v (%s)", err, tc.stderr)
+	}
+	msg := `/api/mux/panes/%9/agent/message {"cursor":"c9","text":` + string(mustJSON(line)) + `}`
+	if countPosts(s, msg) != 1 || !strings.Contains(tc.stdout.String(), "Sent the sentence about the job's issue to pane %9") {
+		t.Errorf("claude: %v %s", s.posts, tc.stdout)
+	}
+	// It cannot be sent: named, with the sentence to give.
+	s.set("POST /api/mux/panes/%9/agent/message", answer(http.StatusConflict, `{"error":"busy","code":"agent_busy"}`))
+	if err := start(tc, "--kind", "claude"); err != nil || !strings.Contains(tc.stdout.String(), "could not be sent to pane %9") ||
+		!strings.Contains(tc.stdout.String(), line) {
+		t.Errorf("not sent: %v %s %s", err, tc.stdout, tc.stderr)
+	}
+	// Codex takes no message before its first one: printed.
+	before := countPosts(s, "/api/mux/panes/%9/agent/message")
+	if err := start(tc, "--kind", "codex"); err != nil || !strings.Contains(tc.stdout.String(), "codex in pane %9 did not get the sentence") ||
+		!strings.Contains(tc.stdout.String(), line) || countPosts(s, "/api/mux/panes/%9/agent/message") != before {
+		t.Errorf("codex: %v %s %s", err, tc.stdout, tc.stderr)
+	}
+	// Another workspace: the job's issue is of w's repository.
+	if err := tc.dispatch("agents", []string{"start", "--workspace", "v", "--kind", "claude", "--job", "j1"}); err == nil ||
+		!strings.Contains(err.Error(), "job j1 is issue o/r#42 of workspace w; start it there: --workspace w") {
+		t.Errorf("elsewhere: %v", err)
+	}
+	// The sentence takes room from the prompt.
+	long := strings.Repeat("a", agentMaxText-len(line))
+	if err := start(tc, "--kind", "claude", long); err == nil || !strings.Contains(err.Error(), "the room left by the sentence") {
+		t.Errorf("long: %v", err)
 	}
 }

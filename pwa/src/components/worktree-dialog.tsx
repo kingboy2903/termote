@@ -317,29 +317,34 @@ export function WorktreeDialog({
             </p>
           )}
           {openable.length > 0 && (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {openable.map((w) => (
-                <li key={w.path}>
-                  <Button
-                    size="grow"
-                    variant="secondary"
-                    disabled={sending}
-                    onClick={() => open(w)}
-                    className="w-full justify-start text-left"
-                  >
-                    <GitBranch size={14} aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {visibleUnsafe(w.branch ?? '')}
-                      <span className="ml-2 text-fg-subtle">
-                        {visibleUnsafe(lastPart(w.path))}
+                <li
+                  key={w.path}
+                  className="flex min-w-0 flex-col rounded-control border border-border bg-surface"
+                >
+                  <div className="p-1">
+                    <Button
+                      size="grow"
+                      variant="onSurface"
+                      disabled={sending}
+                      onClick={() => open(w)}
+                      className="w-full justify-start text-left"
+                    >
+                      <GitBranch size={14} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate text-fg">
+                        {visibleUnsafe(w.branch ?? '')}
+                        <span className="ml-2 text-fg-subtle">
+                          {visibleUnsafe(lastPart(w.path))}
+                        </span>
                       </span>
-                    </span>
-                    {w.groupId && (
-                      <span className="text-[12px] text-fg-subtle">
-                        {t('files.worktree.isOpen')}
-                      </span>
-                    )}
-                  </Button>
+                      {w.groupId && (
+                        <span className="text-[12px] text-fg-subtle">
+                          {t('files.worktree.isOpen')}
+                        </span>
+                      )}
+                    </Button>
+                  </div>
                   {setup && (
                     <WorktreeSetupRow
                       groupId={groupId}
@@ -351,6 +356,11 @@ export function WorktreeDialog({
                 </li>
               ))}
             </ul>
+          )}
+          {setup && canRerun && openable.some((w) => w.branch) && (
+            <p className="m-0 text-[11px] text-fg-subtle">
+              {t('worktree.run.rerunNote')}
+            </p>
           )}
           {problemLine}
           <div className="flex justify-end gap-2">
@@ -524,6 +534,19 @@ interface RemoveProps {
   setup?: boolean
 }
 
+// How long the worktree may take to read before the dialog says it is reading
+const READING_DELAY_MS = 150
+
+// True once ms have passed since the first render
+function useAfter(ms: number) {
+  const [passed, setPassed] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setPassed(true), ms)
+    return () => clearTimeout(id)
+  }, [ms])
+  return passed
+}
+
 // Asks before removing a worktree workspace, naming the checkout Herdr
 // reports for it (with unsafe characters shown), which the request then
 // carries: the server removes nothing else. With force, asks the second time.
@@ -587,45 +610,72 @@ function RemoveConfirm({
       ? MAX_TEARDOWN_MS
       : 0
   const entry = list?.worktrees.find((w) => w.groupId === groupId && w.linked)
-  if (!entry) {
-    return (
-      <Sheet isOpen onClose={onCancel} title={t('files.worktree.removeTitle')}>
-        <div className="flex flex-col gap-4 p-4">
-          <p
-            role={problem || list ? 'alert' : undefined}
-            className="m-0 text-sm text-fg-muted"
-          >
-            {problem ??
-              (list
-                ? worktreeProblem('not_linked', t)
-                : t('files.worktree.readingOne'))}
-          </p>
-          <div className="flex justify-end">
-            <Button onClick={onCancel}>{t('common.cancel')}</Button>
-          </div>
-        </div>
-      </Sheet>
-    )
-  }
-  const branch = entry.branch ?? ''
+  // Shown only when the read is slow, so a quick one goes straight to the
+  // question rather than through a line that flashes by
+  const slow = useAfter(READING_DELAY_MS)
+  const branch = entry?.branch ?? ''
+  // One dialog from the click to the answer: swapping a reading box for the
+  // question would close one dialog and open another, which flashes
   return (
     <ConfirmDialog
       isOpen
-      title={t('files.worktree.ask', {
-        name: visibleUnsafe(branch || lastPart(entry.path)),
-      })}
+      title={
+        entry
+          ? t('files.worktree.ask', {
+              name: visibleUnsafe(branch || lastPart(entry.path)),
+            })
+          : t('files.worktree.removeTitle')
+      }
       confirmLabel={t('files.worktree.remove')}
       destructive
-      onConfirm={() =>
-        onConfirm({
-          force: false,
-          path: entry.path,
-          branch,
-          ...(allowance ? { teardownMs: allowance } : {}),
-        })
+      // Nothing to remove until the worktree is read: Remove stays disabled
+      onConfirm={
+        entry
+          ? () =>
+              onConfirm({
+                force: false,
+                path: entry.path,
+                branch,
+                ...(allowance ? { teardownMs: allowance } : {}),
+              })
+          : undefined
       }
       onCancel={onCancel}
     >
+      {entry ? (
+        <RemoveDetails
+          path={entry.path}
+          branch={branch}
+          teardown={teardown}
+          t={t}
+        />
+      ) : problem || list ? (
+        <p role="alert" className="m-0">
+          {problem ?? worktreeProblem('not_linked', t)}
+        </p>
+      ) : (
+        <p className={`m-0 ${slow ? '' : 'invisible'}`}>
+          {t('files.worktree.readingOne')}
+        </p>
+      )}
+      {entry && children}
+    </ConfirmDialog>
+  )
+}
+
+function RemoveDetails({
+  path,
+  branch,
+  teardown,
+  t,
+}: {
+  path: string
+  branch: string
+  teardown: number
+  t: Translate<MessageKey>
+}) {
+  return (
+    <>
       {branch && (
         <p className="m-0 mb-2">
           <Trans
@@ -646,7 +696,7 @@ function RemoveConfirm({
           tags={{
             name: () => (
               <span className="break-all font-term text-fg">
-                {visibleUnsafe(entry.path)}
+                {visibleUnsafe(path)}
               </span>
             ),
           }}
@@ -657,7 +707,6 @@ function RemoveConfirm({
           {t('worktree.remove.teardown', { count: teardown / 60_000 })}
         </p>
       )}
-      {children}
-    </ConfirmDialog>
+    </>
   )
 }

@@ -53,6 +53,7 @@ export default {
     'No grant covers this dialog. Answer it yourself',
   'errors.delivered_not_submitted':
     'The text is in the input box but was not submitted',
+  'errors.desktop_feed_busy': 'Too many desktop apps are following this server',
   'errors.devices_not_revoked':
     'Signed out, but the devices it paired are still paired',
   'errors.dirty': 'The worktree has uncommitted or untracked changes',
@@ -112,6 +113,8 @@ export default {
   'errors.full_needs_password':
     'Only a password sign-in or the CLI can do this',
   'errors.grant_invalid': 'This command prefix cannot be granted',
+  'errors.review_nothing_new':
+    'No pull request of the job has a review to send',
   'errors.grant_not_found': 'This grant no longer exists',
   'errors.grant_outside_worktree':
     "The job's agent works outside the job's worktree, so no grant to edit files can be given",
@@ -162,12 +165,20 @@ export default {
   'errors.invalid_validity': 'The time limit is not valid',
   'errors.invalid_worktree_setup':
     'Some items of the worktree setup cannot be saved',
+  'errors.issue_bad_query':
+    'Search with letters, digits, spaces, dots, dashes or underscores only',
+  'errors.issue_is_pr': 'That number is a pull request, not an issue',
+  'errors.issue_not_found':
+    "No such issue in the workspace's repository, or gh cannot see it",
   'errors.job_after_missing': 'A job it waits on no longer exists',
   'errors.job_conflict': 'The job was changed elsewhere meanwhile',
   'errors.job_cycle': 'These jobs would wait on each other',
   'errors.job_invalid': 'The job cannot take this change',
+  'errors.job_issue_bound':
+    'This job has an agent or a worktree: its issue stays',
   'errors.job_no_agent': 'No agent runs in that pane',
   'errors.job_not_found': 'This job no longer exists',
+  'errors.job_not_todo': 'This job was started already',
   'errors.job_unfinished':
     'Only a done, failed or abandoned job can be removed',
   'errors.job_workspace_bound':
@@ -246,12 +257,17 @@ export default {
     'Windows may run this file as a program. Confirm to run it',
   'errors.sensitive': 'This file may hold secrets. Reveal it first',
   'errors.session_changed': 'The pane runs another session now',
+  'errors.resume_agent_kind':
+    'The agent in this tab cannot open this session: resume it in a new tab',
+  'errors.resume_agent_dir':
+    'This session ran in another folder than the agent in this tab: resume it in a new tab',
   'errors.session_live': 'This session is running in another tab',
   'errors.session_not_found': 'This session is no longer in this folder',
   'errors.setup_running': 'The setup is still running in this worktree',
   'errors.shell_busy': "The tab's shell is busy",
   'errors.shell_refused':
     'A message sent from the command line never starts with "!": the agent would run it as a shell command',
+  'errors.shutting_down': 'The server is shutting down',
   'errors.signed_out': 'This sign-in has ended. Sign in again',
   'errors.socket_only': 'Only termote agents on this machine can do this',
   'errors.stale_hunk': 'The change no longer matches the file',
@@ -337,4 +353,6 @@ export default {
     'Only termote installed with the installer or Homebrew can be the status line',
   'errors.plan_limits_too_large': 'The request is too large',
   'errors.plan_limits_failed': 'Plan limits could not be changed',
+  'errors.plan_limits_browser_only':
+    'Plan limits are turned on only from a browser signed in with the password or a paired device',
 } as const

@@ -23,8 +23,9 @@ const OS_NAME: Record<string, string> = {
 // (asked through a dialog that lists every place read and the risks) and
 // Claude's status line as a source (asked through a dialog naming the
 // settings.json changed). Only a full device changes either; a view-only
-// one sees them as they are.
-export function PlanLimitsSection() {
+// one sees them as they are. machine: the label of the machine open, whose
+// plan limits these are ('' or absent for this server).
+export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
   const { t, locale } = useT()
   const [status, setStatus] = useState<PlanLimitsStatus | null>(null)
   const [asking, setAsking] = useState<'consent' | 'statusline' | null>(null)
@@ -78,7 +79,10 @@ export function PlanLimitsSection() {
 
   if (!status) return null
   const full = status.full
+  // A full client that is not a signed-in browser turns things off only.
+  const offOnly = !full && !!status.browserOnly
   const os = OS_NAME[status.os] ?? status.os
+  const machineName = machine ? visibleUnsafe(machine) : ''
   const statuslineOn = status.statusline.installed.length > 0
   const reason = status.statusline.reason
   const claudeDirs = status.consent.dirs
@@ -89,6 +93,14 @@ export function PlanLimitsSection() {
     : Number.NaN
   return (
     <div className="flex flex-col gap-3 px-4 py-2.5 ui-native:bg-surface-raised">
+      {machineName && (
+        <p
+          className="m-0 text-[12px] text-fg-muted"
+          data-testid="plan-limits-machine"
+        >
+          {t('settings.planLimitsMachine', { machine: machineName })}
+        </p>
+      )}
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]">
@@ -96,13 +108,26 @@ export function PlanLimitsSection() {
           </p>
           <p className="m-0 text-[12px] text-fg-muted">
             {t('settings.planLimitsReadDesc')}
-            {!full && ` ${t('settings.planLimitsFullOnly')}`}
+            {!full &&
+              ` ${t(
+                offOnly
+                  ? machineName
+                    ? 'settings.planLimitsSignInOnlyMachine'
+                    : 'settings.planLimitsSignInOnly'
+                  : machineName
+                    ? 'settings.planLimitsFullOnlyMachine'
+                    : 'settings.planLimitsFullOnly',
+              )}`}
           </p>
         </div>
         <Switch
           label={t('settings.planLimitsRead')}
           checked={status.consent.enabled}
-          disabled={!full || busy || !status.consent.available}
+          disabled={
+            busy ||
+            !status.consent.available ||
+            (!full && !(offOnly && status.consent.enabled))
+          }
           onChange={(on) =>
             on ? setAsking('consent') : void setConsent(false)
           }
@@ -128,7 +153,9 @@ export function PlanLimitsSection() {
           label={t('settings.planLimitsStatusline')}
           checked={statuslineOn}
           disabled={
-            !full || busy || (!status.statusline.available && !statuslineOn)
+            busy ||
+            (!status.statusline.available && !statuslineOn) ||
+            (!full && !(offOnly && statuslineOn))
           }
           onChange={(on) =>
             on ? setAsking('statusline') : void setStatusline(false)
@@ -165,7 +192,14 @@ export function PlanLimitsSection() {
         }}
       >
         <div className="flex flex-col gap-2" data-testid="plan-limits-consent">
-          <p className="m-0">{t('settings.planLimitsConsent.intro', { os })}</p>
+          <p className="m-0">
+            {machineName
+              ? t('settings.planLimitsConsent.introMachine', {
+                  os,
+                  machine: machineName,
+                })
+              : t('settings.planLimitsConsent.intro', { os })}
+          </p>
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
             {(status.places ?? []).map((p) => (
               <li key={`${p.agent}-${p.where}`}>
@@ -207,6 +241,8 @@ export function PlanLimitsSection() {
         {t('settings.planLimitsStatuslineConfirm.body', {
           dirs: claudeDirs.map((d) => visibleUnsafe(d)).join(', '),
         })}
+        {machineName &&
+          ` ${t('settings.planLimitsStatuslineConfirm.machine', { machine: machineName })}`}
       </ConfirmDialog>
     </div>
   )

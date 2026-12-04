@@ -1,4 +1,4 @@
-import type { Job, JobGrant, JobState } from '../hooks/use-mux-api'
+import type { Job, JobGrant, JobIssue, JobState } from '../hooks/use-mux-api'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
 import { visibleUnsafe } from './unsafe-chars'
@@ -110,6 +110,28 @@ export function jobsNeeding(job: Job, jobs: readonly Job[]): Job[] {
   return jobs.filter((j) => j.after?.includes(job.id))
 }
 
+// The unfinished jobs whose after names job: those its being done lets go
+// on (a finished one waits on nothing any more)
+export function jobUnlocks(job: Job, jobs: readonly Job[]): Job[] {
+  return jobsNeeding(job, jobs).filter((j) => !jobFinished(j.state))
+}
+
+// What the jobs ids name are called, for a list in words: a job's title,
+// hiddenLabel for one of a hidden workspace (its title may name the
+// project), the bare id of one no longer in jobs
+export function jobNames(
+  ids: readonly string[],
+  jobs: readonly Job[],
+  hidden: ReadonlySet<string>,
+  hiddenLabel: string,
+): string[] {
+  return ids.map((id) => {
+    const j = jobs.find((x) => x.id === id)
+    if (!j) return visibleUnsafe(id)
+    return hidden.has(jobWorkspace(j)) ? hiddenLabel : visibleUnsafe(j.title)
+  })
+}
+
 // The ids of the jobs that wait on id, however far round: picking one of
 // them for id to wait on would make a cycle
 export function jobDependents(id: string, jobs: readonly Job[]): Set<string> {
@@ -187,19 +209,21 @@ export function grantLeft(
 export function grantLabel(g: JobGrant, t: Translate<MessageKey>): string {
   if (g.kind === 'bash')
     return t('jobs.grant.runLabel', { prefix: visibleUnsafe(g.prefix ?? '') })
+  if (g.kind === 'review') return t('jobs.grant.reviewLabel')
   return g.kind === 'ci' ? t('jobs.grant.ciLabel') : t('jobs.grant.editLabel')
 }
 
-// How much of a grant was used: "used 2 times", or for a ci grant "sent 1
-// of 3 times"
+// How much of a grant was used: "used 2 times", or for a ci or review
+// grant "sent 1 of 3 times"
 export function grantUsed(g: JobGrant, t: Translate<MessageKey>): string {
   const used = g.uses?.length ?? 0
-  return g.kind === 'ci'
+  return g.kind === 'ci' || g.kind === 'review'
     ? t('jobs.grant.rounds', { used, most: CI_ROUNDS })
     : t('jobs.grant.uses', { count: used })
 }
 
-// How many times a ci grant sends (server/job_ci_send.go's maxCIRounds)
+// How many times a ci or review grant sends (server/job_ci_send.go's
+// maxCIRounds)
 export const CI_ROUNDS = 3
 
 // The pane a job's agent runs in, as the card names it
@@ -213,15 +237,17 @@ export function jobPaneRef(job: Job): string {
   )
 }
 
-// PR_PATH: /<owner>/<repo>/pull/<n>, the only path of a pull request link
-const PR_PATH = /^\/[^/]+\/[^/]+\/pull\/([1-9][0-9]*)$/
+// REPO_ITEM_PATH: /<owner>/<repo>/<pull|issues>/<n>, the only path of a
+// pull request or an issue link
+const REPO_ITEM_PATH = /^\/[^/]+\/[^/]+\/(pull|issues)\/([1-9][0-9]*)$/
 
-// url when it is an https link to pull request n of repo (host/owner/name),
-// else undefined. The server keeps such links only, but through Machines the
-// ledger is the machine's JSON, which a hostile machine writes as it likes:
-// a link to another host would pass for that repo's pull request.
-export function safePRUrl(
+// url when it is an https link to the pull request or issue (kind) n of repo
+// (host/owner/name), else undefined. The server keeps such links only, but
+// through Machines the ledger is the machine's JSON, which a hostile machine
+// writes as it likes: a link to another host would pass for that repo's.
+function safeRepoItemUrl(
   url: string | undefined,
+  kind: 'pull' | 'issues',
   n: number,
   repo: string,
 ): string | undefined {
@@ -234,12 +260,78 @@ export function safePRUrl(
   }
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash)
     return undefined
-  const m = PR_PATH.exec(u.pathname)
-  if (!m || Number(m[1]) !== n) return undefined
+  const m = REPO_ITEM_PATH.exec(u.pathname)
+  if (!m || m[1] !== kind || Number(m[2]) !== n) return undefined
   return `${u.host}${u.pathname}`.toLowerCase() ===
-    `${repo}/pull/${n}`.toLowerCase()
+    `${repo}/${kind}/${n}`.toLowerCase()
     ? url
     : undefined
+}
+
+// A pull request's number as its row shows it: with its repository in front
+// when that is not on github.com, so a link a machine's ledger points at
+// another host never reads as a github.com repository's
+export function prRef(pr: { repo: string; number: number }): string {
+  const parts = pr.repo.split('/')
+  return parts.length === 3 && parts[0].toLowerCase() !== 'github.com'
+    ? `${pr.repo}#${pr.number}`
+    : `#${pr.number}`
+}
+
+// url when it is an https link to pull request n of repo, else undefined
+export function safePRUrl(
+  url: string | undefined,
+  n: number,
+  repo: string,
+): string | undefined {
+  return safeRepoItemUrl(url, 'pull', n, repo)
+}
+
+// The issue's url when it is an https link to that issue of its repo, else
+// undefined
+export function safeIssueUrl(issue: JobIssue): string | undefined {
+  return safeRepoItemUrl(issue.url, 'issues', issue.number, issue.repo)
+}
+
+// An issue as owner/repo#n (host/owner/repo cut to its last two parts)
+export function issueShort(issue: Pick<JobIssue, 'repo' | 'number'>): string {
+  const parts = issue.repo.split('/')
+  return parts.length === 3
+    ? `${parts[1]}/${parts[2]}#${issue.number}`
+    : `#${issue.number}`
+}
+
+// issueShort as a link's text: with its host in front when that is not
+// github.com, so a link a machine's ledger points at another host never
+// reads as that owner/repo of github.com
+export function issueRef(issue: Pick<JobIssue, 'repo' | 'number'>): string {
+  const host = issue.repo.split('/')[0]
+  const short = issueShort(issue)
+  return host.toLowerCase() === 'github.com' || short.startsWith('#')
+    ? short
+    : `${host}/${short}`
+}
+
+// How a job's pull requests stand with its issue: those of its repository
+// that close it when merged (closing, not closed ones), and missing, a job
+// for review with an open pull request none of which closes it
+// (server/job_issue.go's issueLink)
+export function issueLink(job: Job): { closing: number[]; missing: boolean } {
+  const issue = job.issue
+  if (!issue || !job.ci?.prs) return { closing: [], missing: false }
+  const repo = issue.repo.toLowerCase()
+  let open = false
+  const closing: number[] = []
+  for (const pr of job.ci.prs) {
+    if (pr.repo.toLowerCase() !== repo) continue
+    open ||= pr.state === 'open'
+    if (pr.state !== 'closed' && pr.closes?.includes(issue.number))
+      closing.push(pr.number)
+  }
+  return {
+    closing,
+    missing: closing.length === 0 && open && job.state === 'review',
+  }
 }
 
 const DAY_MS = 86_400_000

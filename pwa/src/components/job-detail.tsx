@@ -19,10 +19,13 @@ import {
   grantLabel,
   grantLeft,
   grantUsed,
+  issueLink,
+  issueRef,
   jobExpiry,
   jobPaneRef,
   jobsNeeding,
   jobWorkspace,
+  safeIssueUrl,
   workspaceName,
 } from '../utils/jobs'
 import { serverErrorText } from '../utils/server-error'
@@ -63,9 +66,13 @@ const EVENT_WORDS: Record<string, MessageKey> = {
   ci: 'jobs.event.ci',
   ci_sent: 'jobs.event.ci_sent',
   ci_failed_send: 'jobs.event.ci_failed_send',
+  review: 'jobs.event.review',
+  review_sent: 'jobs.event.review_sent',
+  review_failed_send: 'jobs.event.review_failed_send',
   priority: 'jobs.event.priority',
   after: 'jobs.event.after',
   workspace: 'jobs.event.workspace',
+  issue: 'jobs.event.issue',
   deps: 'jobs.event.deps',
 }
 
@@ -322,6 +329,11 @@ export function JobDetail({
             {workspaceName(workspace, groups)}
           </Row>
         )}
+        {job.issue && (
+          <Row label={t('jobs.detail.issue')}>
+            <IssueRow job={job} />
+          </Row>
+        )}
         {agent && <Row label={t('jobs.detail.agent')}>{agent}</Row>}
         {branch && (
           <Row label={t('jobs.detail.branch')}>
@@ -477,7 +489,11 @@ export function JobDetail({
                     ? t('jobs.ci.autoSent', {
                         prs: ciSetNumbers(u.command ?? ''),
                       })
-                    : visibleUnsafe(u.command ?? u.path ?? '')}
+                    : u.kind === 'review'
+                      ? t('jobs.review.autoSent', {
+                          prs: ciSetNumbers(u.command ?? ''),
+                        })
+                      : visibleUnsafe(u.command ?? u.path ?? '')}
                 </span>
                 <span className="shrink-0 text-fg-muted">{ago(u.at)}</span>
               </li>
@@ -521,6 +537,53 @@ export function JobDetail({
         </Section>
       )}
     </div>
+  )
+}
+
+// The job's issue: a link only to that issue of its repository (another
+// machine's ledger comes through Machines as it wrote it), its title as
+// plain text, and how the job's pull requests stand with it
+function IssueRow({ job }: { job: Job }) {
+  const { t } = useT()
+  const issue = job.issue as NonNullable<Job['issue']>
+  const short = visibleUnsafe(issueRef(issue))
+  const url = safeIssueUrl(issue)
+  const { closing, missing } = issueLink(job)
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex flex-wrap items-baseline gap-x-1.5">
+        {url ? (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`font-term text-[11px] text-accent underline ${FOCUS_RING}`}
+          >
+            {short}
+          </a>
+        ) : (
+          <span className="font-term text-[11px]">{short}</span>
+        )}
+        {issue.state === 'closed' && (
+          <span className="text-warning">{t('jobs.issue.closed')}</span>
+        )}
+      </span>
+      {issue.title && (
+        <span className="break-words">{visibleUnsafe(issue.title)}</span>
+      )}
+      {closing.length > 0 && (
+        <span className="text-fg-muted">
+          {t('jobs.issue.closes', {
+            prs: closing.map((n) => `#${n}`).join(', '),
+          })}
+        </span>
+      )}
+      {missing && (
+        <span className="text-warning">
+          {t('jobs.issue.missing', { number: issue.number, issue: short })}
+        </span>
+      )}
+    </span>
   )
 }
 

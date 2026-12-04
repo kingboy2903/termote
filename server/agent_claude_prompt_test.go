@@ -13,7 +13,13 @@ import (
 // from Claude Code 2.1.288 the same way, "2.1.288-herdr-*" through herdr
 // pane.read ansi, both 52 columns wide; "collie-*"
 // come from collie's fixture corpus (MIT), captured through herdr pane.read
-// ansi ("collie-2.1.278-*" from Claude Code 2.1.278).
+// ansi ("collie-2.1.278-*" from Claude Code 2.1.278). "2.1.333-*" come from
+// Claude Code 2.1.333 with five background agents running, in tmux (200x50,
+// capture-pane -p -e) and "2.1.333-herdr-*" through herdr pane.read ansi
+// (120x40); "2.1.333-herdr-agents-panel-stale" is the bottom of a user's
+// Herdr pane whose grid kept rows of earlier frames.
+// "2.1.336-idle-suggestion" and "-cut" are one suggestion of Claude Code
+// 2.1.336 in tmux (capture-pane -p -e), 80 and 12 columns wide.
 func readScreen(t *testing.T, name string) agentScreen {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "claude", "screens", name+".txt"))
@@ -48,6 +54,12 @@ func TestReadClaudeScreenInput(t *testing.T) {
 		{"2.1.332-idle-suggestion", inputEmpty, ""},
 		{"2.1.332-working-faint", inputEmpty, ""},
 		{"collie-2.1.278-mode-bash--w82", inputDraft, "!ls -1 src | head -3"},
+		// Background agents list under the statusline, past its allowance.
+		{"2.1.333-done-background-agents-panel", inputEmpty, ""},
+		{"2.1.333-herdr-working-agents-panel", inputEmpty, ""},
+		// Rows of earlier frames over the box: no bottom border, the top one
+		// cut by a label. Nothing on it can be read as the box.
+		{"2.1.333-herdr-agents-panel-stale", inputNone, ""},
 		// The popup is taller than the statusline allowance: not ready either way.
 		{"collie-2.1.278-popup-slash-all--w82", inputNone, ""},
 		// A typed command whose popup, taller than that allowance, points at
@@ -76,6 +88,53 @@ func TestReadClaudeScreenInput(t *testing.T) {
 	}
 }
 
+// TestAgentsPanelTop: only a blank row, "● main" and agent rows to the
+// bottom are the background agents list; anything else under the box keeps
+// the statusline's allowance.
+func TestAgentsPanelTop(t *testing.T) {
+	box := []string{strings.Repeat("─", 40), "❯ ", strings.Repeat("─", 40), "  status", "  -- INSERT -- · 5 shells"}
+	agent := "  ◯ general-purpose  Sleep 240 seconds · since 6:28 AM"
+	tests := []struct {
+		name string
+		rows []string
+		want int // rows kept above the list; -1: all of them
+	}{
+		{"list", []string{"", "  ● main", agent, agent}, len(box)},
+		{"trailing blank rows", []string{"", "  ● main", agent, "", ""}, len(box)},
+		{"no agent row", []string{"", "  ● main"}, -1},
+		{"no blank row above", []string{"  ● main", agent}, -1},
+		{"another main row", []string{"", "  ● main  8  7m) wk 86%", agent}, -1},
+		{"a row of an earlier frame", []string{"", "  ● main", agent, "        build test binary   11m 21s"}, -1},
+		{"an option under the agents", []string{"", "  ● main", agent, "❯ 1. Yes"}, -1},
+		{"agent rows alone", []string{"", agent, agent}, -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := append(append([]string{}, box...), tt.rows...)
+			lines := parseScreen(strings.Join(rows, "\n"))
+			want := tt.want
+			if want < 0 {
+				want = len(lines)
+			}
+			if got := agentsPanelTop(lines); got != want {
+				t.Errorf("agentsPanelTop = %d, want %d", got, want)
+			}
+		})
+	}
+	// Past the statusline's allowance, the box reads only with the list.
+	many := append(append([]string{}, box...), "", "  ● main")
+	for range 12 {
+		many = append(many, agent)
+	}
+	if sc := readClaudeScreen(strings.Join(many, "\n")); sc.input != inputEmpty {
+		t.Errorf("twelve agents: input = %q, want empty", sc.input)
+	}
+	many[len(many)-1] = "        an earlier frame's row"
+	if sc := readClaudeScreen(strings.Join(many, "\n")); sc.input != inputNone {
+		t.Errorf("a stray row under the agents: input = %q, want none", sc.input)
+	}
+}
+
 // TestReadClaudeScreenSuggestion: the message Claude Code proposes once a
 // turn ends is faint text in the empty box. "2.1.332-*" are the 2.1.286
 // after-turn, 2.1.330 working and done-background screens with the box row as 2.1.332 draws a
@@ -93,6 +152,9 @@ func TestReadClaudeScreenSuggestion(t *testing.T) {
 		{"2.1.310-working-queued", ""},
 		// The turn is done with a shell left running: the suggestion shows.
 		{"2.1.332-done-background-suggestion", "Check the server log"},
+		{"2.1.336-idle-suggestion", "commit this"},
+		// Too narrow a pane: only its start, which is shown, flagged as cut.
+		{"2.1.336-idle-suggestion-cut", "commit th…"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.screen, func(t *testing.T) {
@@ -103,7 +165,35 @@ func TestReadClaudeScreenSuggestion(t *testing.T) {
 			if sc.suggestion != tt.want {
 				t.Errorf("suggestion=%q, want %q", sc.suggestion, tt.want)
 			}
+			if cut := strings.HasSuffix(tt.screen, "-cut"); sc.suggestionCut != cut {
+				t.Errorf("suggestionCut=%v, want %v", sc.suggestionCut, cut)
+			}
 		})
+	}
+}
+
+// TestSuggestionCut: cut only with "…" at the box's right edge, measured in
+// columns (a wide rune takes two, a combining mark none).
+func TestSuggestionCut(t *testing.T) {
+	border := strings.Repeat("─", 12)
+	tests := []struct {
+		row  string
+		want bool
+	}{
+		{"❯ commit th…", true},
+		{"❯ commit th… ", true},
+		// One column short of the edge still counts: the row may keep one
+		{"❯ commit t…", true},
+		{"❯ commit…", false},     // ends in "…" well short of the edge
+		{"❯ commit this", false}, // fits
+		{"❯ 日本語の…", true},        // four wide runes: 11 columns
+		{"❯ 日本…", false},
+		{"❯ ééééé…", false}, // marks take no column
+	}
+	for _, tt := range tests {
+		if got := suggestionCut(tt.row, border); got != tt.want {
+			t.Errorf("suggestionCut(%q) = %v, want %v", tt.row, got, tt.want)
+		}
 	}
 }
 
@@ -159,7 +249,10 @@ func TestReadClaudeScreenDialogs(t *testing.T) {
 		{"2.1.286-ask-wizard-multi-cursor-free-text", "unsupported", "Which extras would you like?", "", ""},
 		{"2.1.286-ask-wizard-multi-typed", "unsupported", "Which extras would you like?", "", ""},
 		{"collie-claude--wizard-multiselect-q1", "multiselect", "Which toppings would you like on your pizza?", "1. Pepperoni | 2. Mushrooms | 3. Bell peppers | 4. Extra cheese | 6. Chat about this", ""},
-		{"2.1.286-trust-unnumbered", "unsupported", "Accessing workspace:", "", "Quick safety check"},
+		// The folder trust dialog: unnumbered options, picked with the arrows.
+		{"2.1.286-trust-unnumbered", "trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder", "Quick safety check"},
+		{"2.1.332-trust-folder", "trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder", "/home/user/demo"},
+		{"2.1.332-trust-folder-pointer-2", "trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder", "Quick safety check"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.screen, func(t *testing.T) {
