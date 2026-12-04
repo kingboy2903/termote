@@ -19,7 +19,8 @@ interface Props {
   status?: AgentStatus
   // The group of the tab on screen
   active: boolean
-  // A linked worktree under its checkout: indented, its branch for a name
+  // A linked worktree under its checkout: indented, a branch icon for its
+  // letter
   nested: boolean
   tabCount: number
   // A checkout with worktrees under it: a chevron shows or hides them
@@ -67,8 +68,12 @@ export function CompactGroupRow({
 }: Props) {
   const { t } = useT()
   const name = visibleUnsafe(group.name || group.id)
-  const branch = group.worktree?.branch && visibleUnsafe(group.worktree.branch)
-  const shownName = nested ? branch || name : name
+  // The workspace's own label is the title, a worktree's too (Herdr's
+  // `worktree open --label`); its branch is secondary text, left out where
+  // the label already says it
+  const fullBranch =
+    group.worktree?.branch && visibleUnsafe(group.worktree.branch)
+  const branch = fullBranch !== name ? fullBranch : undefined
   // Spoken as one: the parts on screen would run into each other
   // Room for the menu while it shows: the branch truncates before it
   // instead of running under it
@@ -76,10 +81,10 @@ export function CompactGroupRow({
     ? 'pointer-coarse:pr-12 group-hover/crow:pr-8 group-focus-within/crow:pr-8 group-has-[[aria-expanded=true]]/crow:pr-8'
     : ''
   const label = [
-    shownName,
+    name,
     hidden && t('shell.hidden.label'),
     t('shell.sidebar.tabCount', { count: tabCount }),
-    !nested && branch && `${t('shell.sidebar.branch')} ${branch}`,
+    branch && `${t('shell.sidebar.branch')} ${branch}`,
     status && t(agentStatusLabel(status)),
   ]
     .filter(Boolean)
@@ -135,7 +140,7 @@ export function CompactGroupRow({
           </span>
         )}
         <span className="min-w-0 flex-1 truncate ui-terminal:font-label ui-terminal:text-[12px]">
-          {shownName}
+          {name}
         </span>
         {hidden && (
           <EyeOff
@@ -152,7 +157,7 @@ export function CompactGroupRow({
           {tabCount}
         </span>
         <MetaChips tokens={group.meta} shown={1} className="max-w-[40%]" />
-        {!nested && branch && (
+        {branch && (
           <span className="min-w-0 max-w-[45%] shrink truncate text-[11px] font-normal text-fg-subtle">
             {branch}
           </span>

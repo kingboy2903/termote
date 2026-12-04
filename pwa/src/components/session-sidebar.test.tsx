@@ -2992,7 +2992,7 @@ describe('SessionSidebar — compact layout', () => {
     render(<SessionSidebar {...p} />)
     expect(groupRows().map((b) => b.getAttribute('aria-label'))).toEqual([
       'main, 2 tabs, branch trunk',
-      'feat/x, 1 tab',
+      'main-wt, 1 tab, branch feat/x',
       'work, 2 tabs, Agent blocked',
     ])
     expect(screen.queryByText('shell')).toBeNull()
@@ -3054,7 +3054,7 @@ describe('SessionSidebar — compact layout', () => {
       { ...GROUPS[2], agentStatus: undefined },
     ]
     render(<SessionSidebar {...props({ groups })} />)
-    expect(row(/^feat\/x,/).parentElement!.className).toContain('ml-3')
+    expect(row(/^main-wt,/).parentElement!.className).toContain('ml-3')
     expect(row(/^main,/)).toHaveAttribute(
       'aria-label',
       'main, 2 tabs, branch trunk, Agent working',
@@ -3062,7 +3062,7 @@ describe('SessionSidebar — compact layout', () => {
     const chevron = screen.getByRole('button', { name: 'Worktrees of main' })
     fireEvent.click(chevron)
     expect(chevron).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('button', { name: /^feat\/x,/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^main-wt,/ })).toBeNull()
     expect(row(/^main,/)).toHaveAttribute(
       'aria-label',
       'main, 2 tabs, branch trunk, Agent blocked',
@@ -3075,7 +3075,7 @@ describe('SessionSidebar — compact layout', () => {
 
   it('marks a collapsed checkout whose hidden worktree holds the tab on screen', () => {
     render(<SessionSidebar {...props({ activeId: 'w9:1' })} />)
-    expect(row(/^feat\/x,/)).toHaveAttribute('aria-current', 'true')
+    expect(row(/^main-wt,/)).toHaveAttribute('aria-current', 'true')
     expect(row(/^main,/)).not.toHaveAttribute('aria-current')
     fireEvent.click(screen.getByRole('button', { name: 'Worktrees of main' }))
     expect(row(/^main,/)).toHaveAttribute('aria-current', 'true')
@@ -3154,7 +3154,7 @@ describe('SessionSidebar — compact layout', () => {
     })
     // Collapsed or not, a search shows the worktree; toggling would change
     // the saved state without showing it
-    expect(row(/^feat\/x,/).parentElement!.className).toContain('ml-3')
+    expect(row(/^main-wt,/).parentElement!.className).toContain('ml-3')
     const chevron = screen.getByRole('button', { name: 'Worktrees of main' })
     expect(chevron).toHaveAttribute('aria-expanded', 'true')
     expect(chevron).toBeDisabled()
@@ -3206,8 +3206,8 @@ describe('SessionSidebar — compact layout', () => {
     )
     expect(row(/^work,/)).toHaveFocus()
     // A linked worktree does not move on its own
-    expect(row(/^feat\/x,/)).not.toHaveAttribute('aria-keyshortcuts')
-    fireEvent.keyDown(row(/^feat\/x,/), { key: 'ArrowUp', altKey: true })
+    expect(row(/^main-wt,/)).not.toHaveAttribute('aria-keyshortcuts')
+    fireEvent.keyDown(row(/^main-wt,/), { key: 'ArrowUp', altKey: true })
     expect(r.onMoveGroup).toHaveBeenCalledTimes(1)
   })
 
@@ -3237,7 +3237,7 @@ describe('SessionSidebar — compact layout', () => {
     fireEvent.dragStart(wrapper(/^work,/), { dataTransfer: dt() })
     dragAt('dragOver', wrapper(/^main,/), 5)
     expect(
-      wrapper(/^feat\/x,/).querySelector(':scope > .bg-accent'),
+      wrapper(/^main-wt,/).querySelector(':scope > .bg-accent'),
     ).not.toBeNull()
   })
 
@@ -3249,7 +3249,7 @@ describe('SessionSidebar — compact layout', () => {
       />,
     )
     // A worktree here cannot be renamed
-    fireEvent.doubleClick(row(/^feat\/x,/))
+    fireEvent.doubleClick(row(/^main-wt,/))
     expect(screen.queryByRole('textbox')).toBeNull()
     fireEvent.doubleClick(row(/^work,/))
     const field = screen.getByRole('textbox', {

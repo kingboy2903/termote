@@ -22,7 +22,7 @@ const renderRow = (over: Partial<Props> = {}) => {
 }
 const main = () =>
   screen.getByRole('button', {
-    name: /ter|feat/,
+    name: /ter|feat|4c-/,
     current: undefined,
   }) as HTMLElement
 
@@ -91,18 +91,56 @@ describe('CompactGroupRow', () => {
     expect(main()).toHaveAttribute('title', 'termote\nmain')
   })
 
-  it('names a worktree by its branch, indented with a branch icon', () => {
+  it('names a worktree by its workspace label, its branch beside it, indented with a branch icon', () => {
     renderRow({
       nested: true,
       group: {
         id: 'w2',
-        name: 'termote-wt',
+        name: '4c-1869(cr/4c-operator-login-tech-1869)',
+        worktree: {
+          linked: true,
+          parent: 'w1',
+          branch: 'cr/4c-operator-login-tech-1869',
+        },
+      },
+    })
+    expect(main()).toHaveAccessibleName(
+      '4c-1869(cr/4c-operator-login-tech-1869), 3 tabs, branch cr/4c-operator-login-tech-1869',
+    )
+    const title = main().querySelector('.flex-1.truncate')!
+    expect(title).toHaveTextContent(
+      /^4c-1869\(cr\/4c-operator-login-tech-1869\)$/,
+    )
+    // The branch stays on the row, as secondary text after the title
+    const secondary = [...main().querySelectorAll('span')].find(
+      (el) => el.textContent === 'cr/4c-operator-login-tech-1869',
+    )
+    expect(secondary).toBeDefined()
+    expect(secondary).toHaveClass('text-fg-subtle')
+    expect(main()).toHaveAttribute(
+      'title',
+      '4c-1869(cr/4c-operator-login-tech-1869)\ncr/4c-operator-login-tech-1869',
+    )
+    expect(main().parentElement!.className).toContain('ml-3 border-l')
+    expect(main().querySelector('.lucide-git-branch')).not.toBeNull()
+  })
+
+  it('shows a worktree’s branch once when its label is the branch', () => {
+    renderRow({
+      nested: true,
+      group: {
+        id: 'w2',
+        name: 'feat/x',
         worktree: { linked: true, parent: 'w1', branch: 'feat/x' },
       },
     })
     expect(main()).toHaveAccessibleName('feat/x, 3 tabs')
-    expect(main().parentElement!.className).toContain('ml-3 border-l')
-    expect(main().querySelector('.lucide-git-branch')).not.toBeNull()
+    expect(main()).toHaveAttribute('title', 'feat/x')
+    expect(
+      [...main().querySelectorAll('span')].filter(
+        (el) => el.textContent === 'feat/x',
+      ),
+    ).toHaveLength(1)
   })
 
   it('names a worktree without a branch by its name', () => {
