@@ -38,6 +38,7 @@ import { STUCK_MINUTES_OPTIONS } from '../utils/agent-stuck'
 import { badgeSupported } from '../utils/app-badge'
 import type { AppCommand } from '../utils/app-commands'
 import type { ServerInfo } from '../utils/app-update'
+import { isDesktop } from '../utils/desktop'
 import {
   needsHomeScreenApp,
   notificationSupport,
@@ -60,11 +61,17 @@ import {
   type ToolbarPosition,
 } from '../utils/toolbar-position'
 import { DevicesSection } from './devices-section'
+import { LogsSection } from './logs-section'
+import { MachinesSection } from './machines-section'
 import { PlanLimitsSection } from './plan-limits-section'
 import { PromptTemplatesSection } from './prompt-templates-section'
+import { ServerSection } from './server-section'
+import { ITEM_LIST } from './settings-item-list'
 import { SettingsTransferSection } from './settings-transfer-section'
 import { ShortcutsSection } from './shortcuts-section'
 import { SigninsSection } from './signins-section'
+import { SkillsSection } from './skills-section'
+import { StartOptionsSection } from './start-options-section'
 import { Button, FOCUS_RING, IconButton } from './ui/button'
 import { SegmentedControl } from './ui/segmented-control'
 import { Sheet } from './ui/sheet'
@@ -97,6 +104,9 @@ interface Props {
     reloading: boolean
     onReload: () => void
     onRunUpdate?: () => Promise<string | undefined>
+    runInApp?: boolean
+    onUpdateApp?: () => Promise<string | undefined>
+    backend?: { onRun?: (name: string) => Promise<string | undefined> }
   }
   onClearHistory?: () => void
   historyCount?: number
@@ -180,22 +190,20 @@ function SettingsRow({
   )
 }
 
-// The rows of a group, and on a phone the list of groups: a hairline between
-// items, a card in the native and neutral styles
-const ITEM_LIST =
-  'divide-y divide-border border-y border-border ui-native:mx-4 ui-native:overflow-hidden ui-native:rounded-panel ui-native:border-0 ui-neutral:mx-4 ui-neutral:rounded-panel ui-neutral:border'
-
 // A titled block of rows. Only the group picked shows: in the left rail on
 // desktop, from the list of groups on a phone.
 function SettingsGroup({
   id,
   title,
   active,
+  cards = false,
   children,
 }: {
   id: string
   title: string
   active: boolean
+  // cards: the rows draw their own lists (several cards, each titled)
+  cards?: boolean
   children: ReactNode
 }) {
   const headingId = useId()
@@ -214,7 +222,7 @@ function SettingsGroup({
       >
         {title}
       </h3>
-      <div className={ITEM_LIST}>{children}</div>
+      {cards ? children : <div className={ITEM_LIST}>{children}</div>}
     </section>
   )
 }
@@ -667,6 +675,8 @@ interface GroupDef {
   id: string
   title: string
   rows: ReactNode
+  // The rows draw their own cards rather than sit in one list
+  cards?: boolean
   // Under the title in a phone's list: what the group is set to now
   summary?: string
 }
@@ -713,6 +723,7 @@ export function SettingsModal({
   const [phoneList, setPhoneList] = useState(true)
   const navId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
+  const groupsRef = useRef<HTMLDivElement>(null)
   // The group a phone just left, to focus in the list again
   const leftGroup = useRef<string | null>(null)
 
@@ -813,6 +824,8 @@ export function SettingsModal({
     // The sheet's scrolling body holds this content
     const body = contentRef.current?.parentElement
     if (body && isMobile) body.scrollTop = 0
+    // Desktop scrolls the groups' column instead
+    if (groupsRef.current && !isMobile) groupsRef.current.scrollTop = 0
     // Into a group from the list: its way back has focus, so a keyboard or
     // screen reader does not start over from the top of the page
     if (isMobile && !phoneList && enteredGroup.current) {
@@ -1427,7 +1440,11 @@ export function SettingsModal({
     groups.push({
       id: 'devices',
       title: t('settings.group.devices'),
-      rows: <DevicesSection />,
+      rows: (
+        <DevicesSection
+          onOpenOptions={isDesktop() ? () => openGroup('server') : undefined}
+        />
+      ),
     })
   }
 
@@ -1497,6 +1514,39 @@ export function SettingsModal({
     title: t('settings.group.transfer'),
     rows: <SettingsTransferSection />,
   })
+
+  if (isDesktop()) {
+    groups.push({
+      id: 'server',
+      title: t('settings.group.server'),
+      cards: true,
+      rows: (
+        <>
+          <div className={ITEM_LIST}>
+            <ServerSection />
+          </div>
+          <StartOptionsSection
+            onOpenUpdates={updates ? () => openGroup('updates') : undefined}
+          />
+        </>
+      ),
+    })
+    groups.push({
+      id: 'machines',
+      title: t('settings.group.machines'),
+      rows: <MachinesSection />,
+    })
+    groups.push({
+      id: 'logs',
+      title: t('settings.group.logs'),
+      rows: <LogsSection />,
+    })
+    groups.push({
+      id: 'skills',
+      title: t('settings.group.skills'),
+      rows: <SkillsSection />,
+    })
+  }
 
   if (updates) {
     groups.push({
@@ -1568,14 +1618,16 @@ export function SettingsModal({
       // pushed below it.
       className="max-md:h-(--app-height) max-md:max-h-(--app-height) max-md:pt-[env(safe-area-inset-top)] md:h-[34rem] md:max-w-3xl"
     >
-      <div ref={contentRef} className="md:flex md:min-h-full">
+      {/* Desktop: the list and the open group scroll on their own, so a long
+          list never moves with the group beside it */}
+      <div ref={contentRef} className="md:flex md:h-full">
         {showList && (
           <nav
             aria-label={t('settings.groups')}
             className={
               isMobile
                 ? `mt-3 flex flex-col ${ITEM_LIST}`
-                : 'sticky top-0 flex w-48 shrink-0 flex-col gap-0.5 self-start border-r border-border p-2'
+                : 'flex w-48 shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-border p-2 scrollbar-hover'
             }
           >
             {groups.map((g) =>
@@ -1624,7 +1676,7 @@ export function SettingsModal({
                   onClick={() => openGroup(g.id)}
                   // Grows with its label: a long one wraps to a second line
                   // rather than spilling onto the next button
-                  className={`min-h-9 rounded-control px-3 py-1.5 text-left leading-snug pointer-coarse:min-h-touch text-[14px] ui-terminal:font-label ui-terminal:text-[13px] ${FOCUS_RING} ${
+                  className={`min-h-9 shrink-0 rounded-control px-3 py-1.5 text-left leading-snug pointer-coarse:min-h-touch text-[14px] ui-terminal:font-label ui-terminal:text-[13px] ${FOCUS_RING} ${
                     g.id === shownGroup
                       ? 'bg-accent-soft font-semibold text-fg ui-terminal:shadow-[inset_2px_0_0_var(--color-accent)]'
                       : 'text-fg-muted hover:bg-surface hover:text-fg'
@@ -1637,7 +1689,13 @@ export function SettingsModal({
           </nav>
         )}
         {showGroups && (
-          <div className="min-w-0 flex-1">
+          <div
+            ref={groupsRef}
+            // Its scrollbar shows only under the pointer, as the rail's
+            className={`min-w-0 flex-1 md:overflow-y-auto md:overscroll-contain ${
+              isMobile ? '' : 'scrollbar-hover'
+            }`}
+          >
             {/* Desktop keeps every group mounted (a draft in one survives
                 switching); a phone draws only the one open */}
             {(isMobile && shown ? [shown] : groups).map((g) => (
@@ -1646,6 +1704,7 @@ export function SettingsModal({
                 id={g.id}
                 title={g.title}
                 active={g.id === shownGroup}
+                cards={g.cards}
               >
                 {g.rows}
               </SettingsGroup>

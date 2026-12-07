@@ -109,6 +109,14 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   agent reads, committed with `make llms`, which runs the build's dependencies on the machine of
   whoever regenerates them, the result reviewed in the pull request; `check-website` compares them
   with the build, so a docs change carries them).
+  The download page's desktop app links are read in the `build` job's first step (`Check the tag`), the only
+  one that holds `GH_TOKEN`, before the checkout and any dependency: `gh api releases?per_page=30`, kept to
+  published stable releases from 1.0 to the tag, each asset name only compared with `release.yml`'s 14 exact
+  names for that release's version, never passed on; the tag's own release must be in that list and have none,
+  the 6 portable files or all 14, and a `gh` or `jq` error fails the step (`set -euo pipefail`). The `Build` step gets only
+  that list of `{ version, files }` (`TERMOTE_DESKTOP_RELEASES`, no token); `astro.config.mjs` makes the links
+  with `website/src/desktop-release.mjs`, which takes each file from the newest release that has it, never
+  newer than the site's version, ignores a name it does not make, and fails the build on any other shape.
   Its `build` job runs the site's and the PWA's dependencies and uploads the built site as a plain
   artifact, naming its id as a job output. The Pages artifact is made and deployed by `deploy`, one
   job that runs no dependency code, after the `github-pages` approval and with no wait between the
@@ -166,7 +174,11 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   `https://raw.githubusercontent.com/lamngockhuong/termote/` `release/0.x` or a version tag, then
   `/scripts/install` or `/scripts/get` `.sh`/`.ps1` (a markdown destination's escapes undone, its
   references decoded; a reference definition read after quote marks and list markers too; an IPv6
-  host written out read as one); and a meta refresh, `url=` or not, stays on the site and is held
+  host written out read as one); every link to a package of the desktop app or its `.sha256` (a path's
+  `/termote-desktop-…` ending in `.dmg .exe .deb .rpm .AppImage .zip`, case ignored, the pathname decoded), in
+  the same places, must be `https://github.com/lamngockhuong/termote/releases/download/v<X.Y.Z>/termote-desktop-<X.Y.Z>-`,
+  `darwin`, `windows` or `linux`, `-amd64` or `-arm64`, then `.dmg`, `.zip`, `-setup.exe`, `.deb`, `.rpm` or
+  `.AppImage` (`.sha256` after it or not), its two versions equal; and a meta refresh, `url=` or not, stays on the site and is held
   to the same link rule; links resolve against the page's own address or its first `<base>`. A file with a UTF-16
   byte order mark or a NUL byte is refused. Else the deploy fails. CI runs the same check on every
   website build, in a job of its own (`check-website`) that runs no dependency code, on the built
@@ -218,25 +230,72 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   whose outputs nothing reads, before `release`), since a process one left behind could write
   another leg's key into the outputs the release signs from; an id no longer
   found is only a warning to `download-artifact`, so `release` fails on its count of 5 archives.
-- **Desktop app release** (`.github/workflows/desktop.yml`, `scripts/package-desktop.sh`): the desktop
+- **Update check and lock** (`server/cli_update_check.go`, `server/cli_update.go`,
+  `server/release_tags.go`): `termote update --check [--json]` reads the releases list only (no
+  download, no change on disk, no lock) and applies `update`'s unpinned rules (`unpinnedRefusal`: never
+  older than the install unless it is a pre-release, never from a signed release to an unsigned one); its
+  JSON names a reason (`rate_limited`, `unreachable`, `no_release`, `older_than_current`, `unsigned`),
+  never GitHub's text, and exits 0 once printed. It runs on a checkout and a Homebrew install too and
+  reports them. `update` takes `<dataDir>/update.lock` (exclusive, 0600, never through a symlink,
+  `lockStateFile`) after its refusals and before it asks GitHub, held until it exits, so a second `update`
+  refuses with "an update is already running" instead of switching `current` under the first one's
+  rollback. Releases before this one take no lock: an update racing one of theirs is not stopped.
+  `start`, `stop` and `restart` take the same lock (`holdLifecycleLock`, wait 0) after parsing their
+  arguments and before they read the config or touch the service, held until they exit: while an update
+  holds it they refuse with "an update is running" and change nothing, and an update started meanwhile
+  refuses. Without an install root (`<dataDir>` missing: a checkout, Homebrew) no update can run, so they
+  make nothing and take nothing; a lock that cannot be taken (a dir in its place) is an error, never a pass.
+  Before the lock, `update` refuses when the registered service runs another binary than this install's
+  `current` one (`exeRegistrar`): systemd's `ExecStart`, launchd's `ProgramArguments`, and on Windows the
+  binary named in the launcher the `Termote` task's action runs (`taskSupervisor.RegisteredExe`,
+  `server/cli_service_schtasks.go`). The task name is one for the whole machine, so every install shares it
+  and without this an `update` from a second install restarted the first one's task. The task is only read:
+  its file under `%SystemRoot%\System32\Tasks` (UTF-16; readable by the user who registered it, SYSTEM and
+  Administrators, so an elevated token reads every user's task), else `schtasks /Query /XML`, whose output is
+  in the console's code page and is trusted only as valid UTF-8. Only a task whose principal is the current
+  user counts (`isCurrentUser`: the file names it as `whoami` prints it, the query by SID, compared with
+  `whoami /user`): a task another account registered first would otherwise name a binary that
+  `machine whereami` runs with this user's, possibly elevated, token. An unreadable task, or one of another
+  account, skips the check, as a missing unit or plist does. Paths compare as one file
+  (`os.SameFile`), and on Windows also case-insensitively. Tests read a task file under a temporary
+  `SystemRoot` and a fake `schtasks`, never the real task. `start` reads the same registration before it
+  rewrites it (`registeredOtherExe`, `server/cli_start.go`) and, when it ran another binary, still registers
+  this install and warns with the old binary's path; it never refuses, so `update`'s advice (`<current> start`)
+  keeps working, and nothing it cannot read fails `start` or prints a warning.
+- **Desktop app release** (`.github/workflows/desktop.yml`, `scripts/package-desktop.sh`,
+  `scripts/package-desktop-installer.sh`): the desktop
   app (`desktop/`) is built and packaged by a called workflow that gets no secret (its callers pass no
   `secrets:`), names no environment and reads only (`contents: read`), so cgo and the Wails dependency
   never run near `RELEASE_SIGNING_KEY`; it runs no test (CI's `desktop-test` does), checks out the
-  commit `prepare` resolved, uses no cache, downloads every module and runs `go mod verify` against `go.sum`, and pins its runner images
+  commit `prepare` resolved, uses no cache, downloads every module and runs `go mod verify` against `go.sum`, builds with `-tags production` (no DevTools, see Desktop release build in
+  [desktop](desktop.md)), and pins its runner images
   (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`) and the AppImage tools (appimagetool and the type 2
   runtime) by version and sha256 in the script. The macOS bundle is signed ad hoc only (no identity,
   no key); nothing is notarized. Each leg names its artifact's id under its own key, and the release
   job downloads them by id into a folder of their own, so the CLI's archive checks never see them. It
-  takes only the exact names `termote-desktop-<version>-<os>-<arch>.AppImage|.zip` (a prefix no CLI
-  lookup matches: `update`, the installers, `listsVersion` and the formula ask for
-  `termote-<version>-...` by exact name), makes their `.sha256` itself from the files, and lists them
-  in `checksums.txt` before it is signed, so the release signature covers them. With
+  takes only exact names, in two groups, each shipped whole or not at all: the self-update packages
+  `termote-desktop-<version>-<os>-<arch>.AppImage|.zip` (six), and the installers
+  `termote-desktop-<version>-darwin-<arch>.dmg`, `-windows-<arch>-setup.exe`, `-linux-<arch>.deb|.rpm`
+  (eight), shipped only beside the whole first group, never instead of it (a prefix no CLI lookup
+  matches: `update`, the installers, `listsVersion` and the formula ask for `termote-<version>-...` by
+  exact name). It makes their `.sha256` itself from the files and lists them in `checksums.txt` before
+  it is signed, so the release signature covers them. The installers are built from each leg's
+  self-update package by a separate script and step, into an artifact of their own
+  (`termote-desktop-installers-<os>-<arch>`), so an installer failure never stops the self-update package
+  of that leg; the script builds and checks in a temporary directory and moves an installer to its output
+  only once every check passed, and the upload runs only when that step succeeded, so an installer that
+  failed a check is never uploaded; `installers_complete` is true only when `complete` is. Their tools are pinned: NSIS 3.09
+  (Ubuntu 24.04's `nsis`/`nsis-common` 3.09-4ubuntu1, which carries the CVE-2023-37378 fix) and nfpm
+  2.49.0, by version and sha256 in the script; 7z, dpkg-deb and rpm only read the results. With
   `allow-failure`, a failed leg leaves the called job passing and its `complete` output `false`: the
   release then ships the CLI without any desktop file, never a partial set, and so it does when a
-  package is missing (an artifact expired while the release waited for approval). A run that ships no
-  desktop file deletes any `termote-desktop-*` asset an earlier run left on the draft, so nothing public
-  sits outside the signed `checksums.txt`. The asset count (14, plus each desktop file and its
-  `.sha256`) follows what it shipped. A release with no open Wails
+  package is missing (an artifact expired while the release waited for approval); a missing installer
+  leaves out only the installers. Every run deletes each `termote-desktop-*` asset on the draft that is
+  not in what it ships (an earlier run's, a group missing now), so nothing public sits outside the
+  signed `checksums.txt`, and the asset count must equal exactly 14 plus each desktop file and its
+  `.sha256`. CI installs the Windows setup and the `.deb`/`.rpm` on every pull request that builds the
+  packages, the `.rpm` in a supported Fedora image pinned by digest (bumped before its end of life).
+  A release with no open Wails
   advisory affecting the version pinned in `desktop/go.mod` is checked by hand before it is cut
   (`desktop/README.md`)
 - **Git hooks** (`scripts/install-git-hooks.mjs`, `lefthook.yml`): `pnpm install` writes the
@@ -292,10 +351,10 @@ Part of the [security invariants](README.md): Homebrew, release integrity, the w
   only names a skill it finds installed for another version). It writes `SKILL.md` and the marker
   `.termote-skill.json` into `<agent dir>/skills/termote-orchestrator` (`CLAUDE_CONFIG_DIR` or
   `~/.claude`, `CODEX_HOME` or `~/.codex`), only for an agent whose dir exists, the marker first,
-  each file through a temporary file renamed over it, so a run cut short leaves a directory termote
+  each file through a temporary file renamed over it, so a run cut short leaves a directory Termote
   still knows. A path of that name without the marker (the user's directory, a file, a symlink) is
   never written to or removed, an empty directory excepted; `uninstall` removes the directory only
-  when it holds nothing but those two files and termote's temporary files, else nothing at all, the
+  when it holds nothing but those two files and Termote's temporary files, else nothing at all, the
   marker last. `termote uninstall` runs the same removal (`removeInstalledSkills`, a failure only warned)
   for every agent whose skill has the marker, never from a checkout while a release is installed (that
   install's skill). `status` calls it current only when the marker's version is this binary's and its `SKILL.md` (a

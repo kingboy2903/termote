@@ -104,7 +104,7 @@ func TestNoTCPFallbackWebOff(t *testing.T) {
 }
 
 // waitStopped of a server with web off waits for its socket and process,
-// not for the port.
+// not for the port; with web on, for the port and the process.
 func TestWaitStoppedSocketOnly(t *testing.T) {
 	tc, dir := socketCLI(t)
 	ln, cleanup, err := openLocalSocket(dir, "7700")
@@ -140,6 +140,16 @@ func TestWaitStoppedSocketOnly(t *testing.T) {
 		t.Fatalf("busy port: %v", err)
 	}
 	tcp.Close()
+	// The port closed but the process still runs: serve closes its listener
+	// first and cleans up after, while its supervisor still holds it.
+	writeFile(t, tc.pidFile(), "4242\n")
+	tc.procs = func() ([]procInfo, error) {
+		return []procInfo{{PID: 4242, Cmdline: "/x/termote serve"}}, nil
+	}
+	if err := tc.waitStopped(port, false, 300*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still runs") {
+		t.Fatalf("closed port, live process: %v", err)
+	}
+	tc.procs = func() ([]procInfo, error) { return nil, nil }
 	if err := tc.waitStopped(port, false, time.Second); err != nil {
 		t.Fatalf("free port: %v", err)
 	}
@@ -523,5 +533,96 @@ func TestStartWebOffEndToEnd(t *testing.T) {
 	}
 	if pidRunning(pid) {
 		t.Errorf("the web-off server %d still runs", pid)
+	}
+}
+
+// noInstallService is a modeService that fails the test when registered.
+type noInstallService struct {
+	*modeService
+	t *testing.T
+}
+
+func (s noInstallService) Install(string, map[string]string) error {
+	s.t.Error("the service was registered again")
+	return nil
+}
+
+// restart --web=false and --web change only the saved mode and start the
+// registered service again: no registration (its PATH stays the one start
+// gave it) and no backend lookup in this caller's PATH (herdr is not on it).
+func TestRestartWebTransitions(t *testing.T) {
+	tc, dir := socketCLI(t)
+	port := freePort(t)
+	tc.saveConfig(savedConfig{Port: port, Password: "pw", Mux: "herdr", AllowHosts: []string{"box.local"}})
+	svc := &modeService{c: tc.cli}
+	tc.testSupervisors = []supervisor{noInstallService{svc, t}}
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { svc.Stop() })
+	sock := localSocketPath(dir, strconv.Itoa(port))
+
+	for _, step := range []struct {
+		args   []string
+		noWeb  bool
+		output string
+	}{
+		{[]string{"restart", "--web=false"}, true, "Port " + strconv.Itoa(port) + " is off now"},
+		{[]string{"restart", "--web=false"}, true, "Web: off"},
+		{[]string{"restart"}, true, "Termote restarted"},
+		{[]string{"restart", "--web"}, false, "Web: on, port " + strconv.Itoa(port)},
+	} {
+		tc.stdout.Reset()
+		tc.stderr.Reset()
+		if code := tc.main(step.args); code != 0 {
+			t.Fatalf("%v: code %d\n%s%s", step.args, code, tc.stdout.String(), tc.stderr.String())
+		}
+		cfg, _ := tc.loadConfig()
+		if cfg.NoWeb != step.noWeb || cfg.Mux != "herdr" || cfg.Password != "pw" || len(cfg.AllowHosts) != 1 {
+			t.Fatalf("%v: saved %+v", step.args, cfg)
+		}
+		if !strings.Contains(tc.stdout.String(), step.output) {
+			t.Errorf("%v: output lacks %q:\n%s", step.args, step.output, tc.stdout.String())
+		}
+		if _, err := os.Lstat(sock); (err == nil) != step.noWeb {
+			t.Errorf("%v: socket present %v with NoWeb %v", step.args, err == nil, step.noWeb)
+		}
+	}
+	// Each change of the web mode left one audit line; the restart that
+	// changed nothing left none.
+	logged, _ := os.ReadFile(tc.serverLog())
+	if n := strings.Count(string(logged), `audit: start_options command="restart" changed="web" by="cli"`); n != 2 {
+		t.Errorf("%d audit lines of a web change, want 2:\n%s", n, logged)
+	}
+	if got := strings.Join(svc.calls, ","); got != "start web,stop,start socket,stop,start socket,stop,start socket,stop,start web" {
+		t.Errorf("service calls: %s", got)
+	}
+}
+
+// restart --web refuses a port another program holds before it stops the
+// server, which keeps running with web off.
+func TestRestartWebPortTaken(t *testing.T) {
+	tc, _ := socketCLI(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+	tc.saveConfig(savedConfig{Port: port, NoWeb: true, Password: "pw", Mux: "tmux"})
+	svc := &modeService{c: tc.cli}
+	tc.testSupervisors = []supervisor{svc}
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { svc.Stop() })
+	if code := tc.main([]string{"restart", "--web"}); code == 0 || !strings.Contains(tc.stderr.String(), "in use") {
+		t.Fatalf("code %d stderr %q", code, tc.stderr.String())
+	}
+	if cfg, _ := tc.loadConfig(); !cfg.NoWeb {
+		t.Error("web turned on with the port taken")
+	}
+	if got := strings.Join(svc.calls, ","); got != "start socket" {
+		t.Errorf("service calls: %s", got)
 	}
 }

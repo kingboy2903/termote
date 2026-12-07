@@ -429,6 +429,39 @@ func TestDelegatedOnlyFromSocket(t *testing.T) {
 	}
 }
 
+// A machine without a PWA (--web=false): the user gives the grant in the
+// browser of the Termote that reaches it, and that Termote's orchestrator
+// answers under it; a browser there never answers --delegated, and the CLI
+// there never gives a grant.
+func TestDelegatedFromOriginTermote(t *testing.T) {
+	dt := newDelegateTest(t, delegateScreen(t, "bash"), bashUse("pnpm test --run"))
+	logs := captureLogs(t)
+	if code, out := dt.do("bridge-full:socket", http.MethodPost, "/api/mux/jobs/"+dt.job+"/grants", map[string]any{"kind": "bash", "prefix": "pnpm test --run"}); code != http.StatusForbidden || out["code"] != "grant_pwa_only" {
+		t.Errorf("a grant from the CLI there = %d %v", code, out)
+	}
+	code, out := dt.do("bridge-full:password", http.MethodPost, "/api/mux/jobs/"+dt.job+"/grants", map[string]any{"kind": "bash", "prefix": "pnpm test --run"})
+	if code != http.StatusCreated {
+		t.Fatalf("a grant from a browser there = %d %v", code, out)
+	}
+	g := out["grant"].(string)
+	answer := map[string]any{"promptId": dt.promptID(), "delegated": true}
+	for _, as := range []string{"bridge-full:password", "bridge-full:device", "bridge-full:basic", "bridge-view:socket"} {
+		if code, out := dt.do(as, http.MethodPost, "/api/mux/panes/w1:pa/agent/answer", answer); code/100 != 4 {
+			t.Errorf("%s delegated = %d %v", as, code, out)
+		}
+	}
+	if code, out := dt.do("bridge-full:socket", http.MethodPost, "/api/mux/panes/w1:pa/agent/answer", answer); code != http.StatusNoContent {
+		t.Fatalf("delegated from the CLI there = %d %v", code, out)
+	}
+	if keys := dt.keys(); len(keys) != 1 || keys[0][0] != "1" {
+		t.Errorf("keys %v", keys)
+	}
+	want := `audit: dialog_delegated grant="` + g + `" `
+	if text := logs.String(); !strings.Contains(text, want) || !strings.Contains(text, `confirmed="true" by="machine:socket"`) {
+		t.Errorf("no dialog_delegated by the CLI there in\n%s", text)
+	}
+}
+
 // Over the socket, Basic auth and the bridge, a permission dialog's option
 // that stops it asking is never chosen; a browser still may.
 func TestCLINeverChoosesAlways(t *testing.T) {
@@ -448,7 +481,7 @@ func TestCLINeverChoosesAlways(t *testing.T) {
 		if rec := serve(dt.mux, req); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "answer_always_refused") {
 			t.Errorf("basic %v = %d %s", choice, rec.Code, rec.Body)
 		}
-		// Another termote's CLI (or one that names no origin) over the bridge.
+		// Another Termote's CLI (or one that names no origin) over the bridge.
 		for _, origin := range []string{"socket", "basic", ""} {
 			req := map[string]any{"promptId": dt.promptID(), "choice": choice}
 			if code, _ := dt.doMachine(req, origin); code != http.StatusForbidden {
@@ -466,7 +499,7 @@ func TestCLINeverChoosesAlways(t *testing.T) {
 	if code, out := dt.do("full", http.MethodPost, "/api/mux/panes/w1:pa/agent/answer", map[string]any{"promptId": dt.promptID(), "choice": 2}); code != http.StatusNoContent {
 		t.Errorf("browser 2 = %d %v", code, out)
 	}
-	// A browser on another termote, through Machines, as on this one.
+	// A browser on another Termote, through Machines, as on this one.
 	for _, origin := range []string{"password", "device", "none"} {
 		dt := setup(t)
 		if code, out := dt.doMachine(map[string]any{"promptId": dt.promptID(), "choice": 2}, origin); code != http.StatusNoContent {
@@ -517,7 +550,7 @@ func TestGrantRoutes(t *testing.T) {
 	dt := newDelegateTest(t, delegateScreen(t, "bash"), "")
 	path := "/api/mux/jobs/" + dt.job + "/grants"
 	body := map[string]any{"kind": "bash", "prefix": "pnpm test"}
-	// Never the CLI, another termote, Basic auth or a server without
+	// Never the CLI, another Termote, Basic auth or a server without
 	// sign-in: only a browser signed in.
 	for name, ctx := range map[string]authInfo{
 		"basic":   {Kind: authBasic, Role: roleFull},
@@ -629,6 +662,7 @@ func TestGrantRoutes(t *testing.T) {
 }
 
 func TestMachineForbidsGrants(t *testing.T) {
+	cli := authInfo{Kind: authMachine, Role: roleFull, OriginAuth: "socket"}
 	for p, want := range map[string]bool{
 		"/api/mux/jobs/abc/grants":     true,
 		"/api/mux/jobs/abc/grants/def": true,
@@ -637,7 +671,7 @@ func TestMachineForbidsGrants(t *testing.T) {
 		"/api/mux/jobs/abc/event":      false,
 		"/api/mux/jobs/grants":         false,
 	} {
-		if got := machineForbiddenPath(p); got != want {
+		if got := machineForbidden(p, cli); got != want {
 			t.Errorf("%s = %v", p, got)
 		}
 	}

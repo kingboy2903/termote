@@ -1,5 +1,122 @@
 # Changelog
 
+## [2.42.0](https://github.com/lamngockhuong/termote/compare/v2.41.0...v2.42.0) (2026-12-06)
+
+
+### Features
+
+* **agents:** orchestrate the agents of machines from this server ([#1205](https://github.com/lamngockhuong/termote/issues/1205)) ([196846d](https://github.com/lamngockhuong/termote/commit/196846da87f9b7336e208e3e5adb1776ea3e740d))
+* **desktop:** ship a DMG, a Windows setup and deb/rpm packages ([#1204](https://github.com/lamngockhuong/termote/issues/1204)) ([d113ce1](https://github.com/lamngockhuong/termote/commit/d113ce1fd60119d6402178dfae91c689a6a451ce))
+
+
+### Bug Fixes
+
+* make the newer Vietnamese strings read naturally ([#1207](https://github.com/lamngockhuong/termote/issues/1207)) ([b65ffbb](https://github.com/lamngockhuong/termote/commit/b65ffbbbdb553d5ae7112a29ea91ceb96f0fdaee))
+
+## [2.41.0](https://github.com/lamngockhuong/termote/compare/v2.40.0...v2.41.0) (2026-12-05)
+
+
+### Features
+
+* **desktop:** add machines, read logs and install the skill from the app ([#1199](https://github.com/lamngockhuong/termote/issues/1199)) ([42df3cb](https://github.com/lamngockhuong/termote/commit/42df3cbf4bf37a9142b542cfd703206c223bd60e))
+* **desktop:** card layout for start options, pair phones from Devices ([#1202](https://github.com/lamngockhuong/termote/issues/1202)) ([436a907](https://github.com/lamngockhuong/termote/commit/436a9074ab5a658c8c313216560aa44198281e9b))
+* **desktop:** change Termote's start options from the app ([#1196](https://github.com/lamngockhuong/termote/issues/1196)) ([e0af686](https://github.com/lamngockhuong/termote/commit/e0af686a4cb6fa93faa04ec3c9c00953a12a5233))
+* **desktop:** open Termote on a phone from the app ([#1198](https://github.com/lamngockhuong/termote/issues/1198)) ([9022694](https://github.com/lamngockhuong/termote/commit/9022694c4f42abddc54a9f74128e8b5ed1742a32))
+* **desktop:** show native dialogs, menu, pages and titles in the chosen language ([#1203](https://github.com/lamngockhuong/termote/issues/1203)) ([a8477e5](https://github.com/lamngockhuong/termote/commit/a8477e5ec006a38a49f155a8bf8778c416b7cafe))
+* **desktop:** update the app itself on macOS ([#1200](https://github.com/lamngockhuong/termote/issues/1200)) ([e65d51e](https://github.com/lamngockhuong/termote/commit/e65d51eeaffd63653a6657d007e52232c0d636d0))
+
+
+### Bug Fixes
+
+* **update:** wait for launchd to unload the job before starting it again ([#1201](https://github.com/lamngockhuong/termote/issues/1201)) ([e2307ab](https://github.com/lamngockhuong/termote/commit/e2307ab0fdc5cb8f41c9671ca72793dc3f51a4dc))
+
+## [2.40.0](https://github.com/lamngockhuong/termote/compare/v2.39.0...v2.40.0) (2026-12-05)
+
+
+### Features
+
+* **desktop:** install Termote from the app ([#1192](https://github.com/lamngockhuong/termote/issues/1192)) ([0ed0763](https://github.com/lamngockhuong/termote/commit/0ed076349aa59100821bb0736138cec17bbaa7eb))
+* **desktop:** start, stop and restart Termote from the app ([#1185](https://github.com/lamngockhuong/termote/issues/1185)) ([680c32d](https://github.com/lamngockhuong/termote/commit/680c32d8edd08cec64d5104e7f7a39e3edecd326))
+
+
+### Bug Fixes
+
+* **desktop:** build release packages without DevTools ([#1190](https://github.com/lamngockhuong/termote/issues/1190)) ([05fb7f8](https://github.com/lamngockhuong/termote/commit/05fb7f8abeef127a9a67f9eb79ac813112a298c5))
+* **desktop:** change only the hash when Open in main window differs by its fragment ([#1189](https://github.com/lamngockhuong/termote/issues/1189)) ([d472cb2](https://github.com/lamngockhuong/termote/commit/d472cb21a86e074234d12c475fcba10493f57801))
+* **pwa:** keep the sidebar header buttons inside its narrowest width ([#1195](https://github.com/lamngockhuong/termote/issues/1195)) ([704bada](https://github.com/lamngockhuong/termote/commit/704bada7e297e3b6568f1f8b3c0bd4ccbcae5b0d))
+* **pwa:** scroll the settings group list apart from the open group ([#1194](https://github.com/lamngockhuong/termote/issues/1194)) ([2e26a66](https://github.com/lamngockhuong/termote/commit/2e26a6667bd70199505f1020d0cd5f30e9017bd3))
+* **statusline:** end the user's status line command when the hook ends ([#1186](https://github.com/lamngockhuong/termote/issues/1186)) ([c314348](https://github.com/lamngockhuong/termote/commit/c3143483d7e6a0b3fa33b744eddf55b53589bbef))
+* **zellij:** find a pane's shell on macOS 27 by spawn order ([#1193](https://github.com/lamngockhuong/termote/issues/1193)) ([aef2ac8](https://github.com/lamngockhuong/termote/commit/aef2ac89db115332c2d562b358bc86de7f4236a0))
+
+## [2.39.0](https://github.com/lamngockhuong/termote/compare/v2.38.0...v2.39.0) (2026-12-05)
+
+
+### Features
+
+* **desktop:** check for and run Termote updates from the app ([#1166](https://github.com/lamngockhuong/termote/issues/1166)) ([4f26552](https://github.com/lamngockhuong/termote/commit/4f26552ebefbe34cc49796091cd39ca99e0ccbf5))
+* **desktop:** keep the manual sign-in behind a link while automatic pairing is offered ([#1169](https://github.com/lamngockhuong/termote/issues/1169)) ([bff996d](https://github.com/lamngockhuong/termote/commit/bff996d51a91de4c1d8df867fcec38b3194fa168))
+* **desktop:** move the Termote menu to a tray icon on Windows and Linux ([#1154](https://github.com/lamngockhuong/termote/issues/1154)) ([b268e10](https://github.com/lamngockhuong/termote/commit/b268e102fd22a23b06f628e5d94e1b035b739fff))
+* **desktop:** name the paired device after the computer ([#1170](https://github.com/lamngockhuong/termote/issues/1170)) ([cdb3174](https://github.com/lamngockhuong/termote/commit/cdb31748845895951ae339f96e583a53feae1f9e))
+* **desktop:** open new windows of the app through Go ([#1177](https://github.com/lamngockhuong/termote/issues/1177)) ([c04b742](https://github.com/lamngockhuong/termote/commit/c04b74234c151155594199de2093802fb7cf8a0b))
+* **desktop:** pair the app with its server on first run ([#1158](https://github.com/lamngockhuong/termote/issues/1158)) ([b37699a](https://github.com/lamngockhuong/termote/commit/b37699a0d4774dea708a70e7e0e3cd4990d6a13a))
+* **desktop:** show the count of waiting agents on the app's icon ([#1175](https://github.com/lamngockhuong/termote/issues/1175)) ([557a1da](https://github.com/lamngockhuong/termote/commit/557a1da5ed9fb5a93671fd6abb235f2f388c09f7))
+* **desktop:** update the app itself together with its server ([#1184](https://github.com/lamngockhuong/termote/issues/1184)) ([a3b2cc8](https://github.com/lamngockhuong/termote/commit/a3b2cc8dbddbd25433021a090447f43d32992768))
+* **mux:** update the terminal backend from Settings ([#1176](https://github.com/lamngockhuong/termote/issues/1176)) ([15dd162](https://github.com/lamngockhuong/termote/commit/15dd162dc8d1121faa9d7981d713fea683161b63))
+* **tasks:** add a row menu and manage my tasks from the Tasks view ([#1180](https://github.com/lamngockhuong/termote/issues/1180)) ([4a12e96](https://github.com/lamngockhuong/termote/commit/4a12e966a5320d78cc50fe3bdefcfe7e06aaf1be))
+
+
+### Bug Fixes
+
+* **chat:** open a pasted image full screen in the desktop app ([#1151](https://github.com/lamngockhuong/termote/issues/1151)) ([4aa21e5](https://github.com/lamngockhuong/termote/commit/4aa21e513b798b2a18c402bdac91f45e0d37ed22))
+* **chat:** show AskUserQuestion questions and tell declined calls from errors ([#1171](https://github.com/lamngockhuong/termote/issues/1171)) ([8ac3d93](https://github.com/lamngockhuong/termote/commit/8ac3d93a3ac401f5e49c0eef0f6d761bbe6e1b72))
+* **deps:** update module github.com/godbus/dbus/v5 to v5.2.4 ([#1156](https://github.com/lamngockhuong/termote/issues/1156)) ([c1080c0](https://github.com/lamngockhuong/termote/commit/c1080c07e237e31e73e120a1fd596af00e0e4d26))
+* **desktop:** reach the update page on every webview; show hc task tabs ([#1181](https://github.com/lamngockhuong/termote/issues/1181)) ([0697ed8](https://github.com/lamngockhuong/termote/commit/0697ed822ef90a05db14b5f4466474f547083562))
+* **desktop:** send Windows toasts from a thread of their own ([#1150](https://github.com/lamngockhuong/termote/issues/1150)) ([5560f7a](https://github.com/lamngockhuong/termote/commit/5560f7a9763fd8f11769e0f9cf3fbd805fa62c0f))
+* **desktop:** turn web access on or off without registering the service again ([#1159](https://github.com/lamngockhuong/termote/issues/1159)) ([8e2a226](https://github.com/lamngockhuong/termote/commit/8e2a22610e59ac16188f26ab92c56d7a051da273))
+* **pwa:** hide the touch gestures from help without the phone layout ([#1174](https://github.com/lamngockhuong/termote/issues/1174)) ([34fa605](https://github.com/lamngockhuong/termote/commit/34fa605e000eb1245c0991a532b8751538f7f6e8))
+* **tasks:** keep Run and the section counts at the right edge ([#1182](https://github.com/lamngockhuong/termote/issues/1182)) ([07cbd42](https://github.com/lamngockhuong/termote/commit/07cbd4249042847c19c9009af0f80512ef861acf))
+* **update:** act only on this install's scheduled task on Windows ([#1183](https://github.com/lamngockhuong/termote/issues/1183)) ([d1f9c28](https://github.com/lamngockhuong/termote/commit/d1f9c28304009f52b3a12d0e71ca719a8e4fb1bf))
+
+## [2.38.0](https://github.com/lamngockhuong/termote/compare/v2.37.0...v2.38.0) (2026-12-04)
+
+
+### Features
+
+* **desktop:** add a desktop app that needs no web port ([#1138](https://github.com/lamngockhuong/termote/issues/1138)) ([274fd50](https://github.com/lamngockhuong/termote/commit/274fd5089cef1e50baa7fb3ea75aaed10ecd4458))
+* **desktop:** build, test and release the desktop app ([#1139](https://github.com/lamngockhuong/termote/issues/1139)) ([f082020](https://github.com/lamngockhuong/termote/commit/f0820203ebb8f5862bc8ae84b98f84e40308dbaf))
+* follow a job's pull request reviews and send them to its agent ([#1125](https://github.com/lamngockhuong/termote/issues/1125)) ([b007432](https://github.com/lamngockhuong/termote/commit/b007432131b567dd9f36dbf9908d822ddb17ba45))
+* make a job from a GitHub issue of its workspace's repository ([#1136](https://github.com/lamngockhuong/termote/issues/1136)) ([ef085a2](https://github.com/lamngockhuong/termote/commit/ef085a299b24f1843c357f00aa49419ebf0bdc94))
+* pick one agent's sessions in the session history from a menu ([#1142](https://github.com/lamngockhuong/termote/issues/1142)) ([e1de772](https://github.com/lamngockhuong/termote/commit/e1de772e44b02817c35b7ebc6b1b9062e53502c8))
+* **pwa:** add a desktop build mode for the Wails app ([#1123](https://github.com/lamngockhuong/termote/issues/1123)) ([d466a1f](https://github.com/lamngockhuong/termote/commit/d466a1f14e6f2ab520f1ba86ab205e64583b1050))
+* **pwa:** find a job in the Plan by its title or id ([#1133](https://github.com/lamngockhuong/termote/issues/1133)) ([684d27c](https://github.com/lamngockhuong/termote/commit/684d27c24d9bfdea6edc88285bd8ca7840b44c5c))
+* **pwa:** fold a long user message in the Chat view behind Show more ([#1145](https://github.com/lamngockhuong/termote/issues/1145)) ([ff5b8de](https://github.com/lamngockhuong/termote/commit/ff5b8de5e8f2922e6d5004d7e7cae4869fda8223))
+* **pwa:** open with the compact sidebar and the right toolbar ([#1126](https://github.com/lamngockhuong/termote/issues/1126)) ([195c82b](https://github.com/lamngockhuong/termote/commit/195c82b3348d2f118f17d5cff447f3eb1bef74b8))
+* **pwa:** show the Plan's job dependencies as a graph ([#1134](https://github.com/lamngockhuong/termote/issues/1134)) ([edf9d6a](https://github.com/lamngockhuong/termote/commit/edf9d6ae45ea871625e74acae9747d8639c9c129))
+* **pwa:** tab groups settings: turn them off, a row layout, and sorting by name ([#1146](https://github.com/lamngockhuong/termote/issues/1146)) ([5a655e6](https://github.com/lamngockhuong/termote/commit/5a655e6c4241ffe59598498f18330267876213c2))
+* resume a Claude Code session in the tab's own Claude Code ([#1140](https://github.com/lamngockhuong/termote/issues/1140)) ([b527e34](https://github.com/lamngockhuong/termote/commit/b527e347fbe0438971424d35c2d1f7e03ade6ab3))
+* resume a Codex session in the tab's own Codex ([#1144](https://github.com/lamngockhuong/termote/issues/1144)) ([0f8e871](https://github.com/lamngockhuong/termote/commit/0f8e871fafce95c1f5016705d37592cb84ed939d))
+* **server:** add a desktop socket, desktop-link and an event feed ([#1122](https://github.com/lamngockhuong/termote/issues/1122)) ([b611c36](https://github.com/lamngockhuong/termote/commit/b611c363164dcb36a8ffdff9a64650a726cf3d1c))
+* **server:** let the pane that started a job own it (startedBy) ([#1135](https://github.com/lamngockhuong/termote/issues/1135)) ([08c2fca](https://github.com/lamngockhuong/termote/commit/08c2fcae64d6b358e26446334716240651f5800e))
+* **server:** turn the web port off with start --web=false ([#1128](https://github.com/lamngockhuong/termote/issues/1128)) ([4ade603](https://github.com/lamngockhuong/termote/commit/4ade603b9ba93981ad6ab09ddc597996e1d5d678))
+* worktree setup, plan limits and usage on another machine ([#1119](https://github.com/lamngockhuong/termote/issues/1119)) ([0701809](https://github.com/lamngockhuong/termote/commit/07018097a3117d05bfd1cf31b223b0d34f342e21))
+
+
+### Bug Fixes
+
+* ask the user each question one way, and hold the chat's questions under a dialog ([#1130](https://github.com/lamngockhuong/termote/issues/1130)) ([5ba253f](https://github.com/lamngockhuong/termote/commit/5ba253ffe34a4e2003220a748d520a31bc65422a))
+* **chat:** never take a suggestion Claude Code cut to fit a narrow pane ([#1148](https://github.com/lamngockhuong/termote/issues/1148)) ([58b2ab3](https://github.com/lamngockhuong/termote/commit/58b2ab398b965895a83bb8963b390e1725c01f25))
+* **desktop:** rebuild the menu on the main thread ([#1141](https://github.com/lamngockhuong/termote/issues/1141)) ([3638764](https://github.com/lamngockhuong/termote/commit/36387646a0402e496bac6c768fc64bb36caa8d2e))
+* let a worktree setup's symlinks pass the remove's dirty check ([#1114](https://github.com/lamngockhuong/termote/issues/1114)) ([e93f8ea](https://github.com/lamngockhuong/termote/commit/e93f8ea8a156aac5ddbd18fb3ab720b9340ff463))
+* **pwa:** closing a tab group's last tab stays in its group ([#1147](https://github.com/lamngockhuong/termote/issues/1147)) ([0db59b1](https://github.com/lamngockhuong/termote/commit/0db59b1ca23b885f17f4d3c1e07a3c366cc24b2e))
+* **pwa:** group each worktree's setup row with it in the open dialog ([#1118](https://github.com/lamngockhuong/termote/issues/1118)) ([b4800c2](https://github.com/lamngockhuong/termote/commit/b4800c2b8e7b58ee582f9e0ae8a85c974db267be))
+* **pwa:** keep one dialog open while the worktree to remove is read ([#1124](https://github.com/lamngockhuong/termote/issues/1124)) ([c30fa30](https://github.com/lamngockhuong/termote/commit/c30fa3034cd8dda756bdc7d91936cc2e94b61f23))
+* **pwa:** keep the Plan's column headings in view while the board scrolls ([#1129](https://github.com/lamngockhuong/termote/issues/1129)) ([2010ded](https://github.com/lamngockhuong/termote/commit/2010ded8f118232d9698231b8b954ce33757e582))
+* **pwa:** let the phone's terminal gestures through with the GPU renderer and after a rotation ([#1137](https://github.com/lamngockhuong/termote/issues/1137)) ([6061ee7](https://github.com/lamngockhuong/termote/commit/6061ee794889570a49e678b0c6c7b82b6678cab3))
+* **pwa:** make the newer Vietnamese strings read naturally ([#1116](https://github.com/lamngockhuong/termote/issues/1116)) ([c32466d](https://github.com/lamngockhuong/termote/commit/c32466d4e2326569c45ab26947743e48bc6ef893))
+* **pwa:** show a worktree as being removed until it is gone ([#1121](https://github.com/lamngockhuong/termote/issues/1121)) ([74ea299](https://github.com/lamngockhuong/termote/commit/74ea29952050281cabbc5651db2770589e130465))
+* **server:** stop an interrupted foreground subagent showing as running ([#1117](https://github.com/lamngockhuong/termote/issues/1117)) ([592db9b](https://github.com/lamngockhuong/termote/commit/592db9b4fe2dc4b87f898f54e1044cc46b05b940))
+* **server:** take a signed-in browser to turn plan limits on ([#1120](https://github.com/lamngockhuong/termote/issues/1120)) ([dcc7ede](https://github.com/lamngockhuong/termote/commit/dcc7edeef9f269817ade3d39640bcb2c96c9c925))
+
 ## [2.37.0](https://github.com/lamngockhuong/termote/compare/v2.36.0...v2.37.0) (2026-12-01)
 
 

@@ -60,6 +60,7 @@ export default {
   'chat.image.ofCount': 'Image {index} of {count}',
   'chat.image.openTab': 'Open in new tab',
   'chat.image.download': 'Download',
+  'chat.image.saveFailed': 'The image could not be saved.',
   'chat.image.failed':
     'The image could not be loaded: it may be gone from the transcript, or the agent session changed.',
   'chat.message.copyCode': 'Copy code',
@@ -82,6 +83,7 @@ export default {
   'chat.tool.showLast': 'Show last {count} lines',
   'chat.tool.orphan': 'The call is in an earlier part of the conversation.',
   'chat.tool.hiddenEdit': 'The edit of a sensitive file is not shown.',
+  'chat.tool.answer': 'Answer: {answer}',
   'chat.tool.artifactCreated': 'Created',
   'chat.tool.artifactUpdated': 'Updated',
   'chat.tool.artifactVersion': 'Version {version}',
@@ -114,6 +116,7 @@ export default {
   'chat.run.worked': 'Worked',
   'chat.step.ran': 'Ran {command}',
   'chat.step.failed': 'failed',
+  'chat.step.declined': 'declined',
 
   // A Claude session's subagents (components/subagent-tree.tsx)
   'chat.subagent.running': 'running',
@@ -143,7 +146,7 @@ export default {
   'chat.subagent.gone':
     "This subagent's conversation is no longer there. What was read stays.",
   'chat.subagent.unsupported':
-    "This server cannot show a subagent's conversation yet. Update termote on it.",
+    "This server cannot show a subagent's conversation yet. Update Termote on it.",
 
   // The list shown while a command or a skill is typed
   // (components/slash-command-list.tsx)

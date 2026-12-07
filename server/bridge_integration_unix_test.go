@@ -29,6 +29,15 @@ func bridgeTestServer(t *testing.T) (string, int) {
 // socketTestServer is bridgeTestServer with edit applied to its config.
 func socketTestServer(t *testing.T, edit func(*serveConfig)) (string, int) {
 	t.Helper()
+	// A backend that can watch a pane: the stream of a view role.
+	m := &viewMux{fakeMux: &fakeMux{snap: oneTabSnapshot()}, canView: true, attached: make(chan string, 16)}
+	m.attach = func(string, Size) (TermStream, error) { return newFakeTerm(), nil }
+	return socketTestServerOver(t, m, edit)
+}
+
+// socketTestServerOver is socketTestServer over the backend m.
+func socketTestServerOver(t *testing.T, m Mux, edit func(*serveConfig)) (string, int) {
+	t.Helper()
 	dir := filepath.Join(shortDir(t), "run")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -40,9 +49,6 @@ func socketTestServer(t *testing.T, edit func(*serveConfig)) (string, int) {
 	if edit != nil {
 		edit(&cfg)
 	}
-	// A backend that can watch a pane: the stream of a view role.
-	m := &viewMux{fakeMux: &fakeMux{snap: oneTabSnapshot()}, canView: true, attached: make(chan string, 16)}
-	m.attach = func(string, Size) (TermStream, error) { return newFakeTerm(), nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- runServer(ctx, cfg, m, ln) }()
@@ -77,7 +83,7 @@ type bufConn struct {
 func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // runBridge runs `termote bridge --socket-dir dir` for a CLI whose saved
-// config names port, on a pipe, and returns the other termote's end once it
+// config names port, on a pipe, and returns the other Termote's end once it
 // read the greeting.
 func runBridge(t *testing.T, dir string, port int) net.Conn {
 	t.Helper()
@@ -139,7 +145,7 @@ func bridgeDo(t *testing.T, cl *http.Client, method, path, role, body string) (i
 	return resp.StatusCode, out
 }
 
-// Through `termote bridge`, another termote reads the snapshot, is held to
+// Through `termote bridge`, another Termote reads the snapshot, is held to
 // the role it sends, never reaches the CLI's routes, and opens a terminal
 // stream with a token it fetched the same way.
 func TestBridgeEndToEnd(t *testing.T) {

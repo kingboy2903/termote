@@ -23,13 +23,13 @@ import (
 // view-only client sees how many wait and their ids, never their text.
 //
 // The machine proxy forwards the list, an answer and a dismissal only
-// (machine_proxy.go): another termote's browser answers or dismisses
+// (machine_proxy.go): another Termote's browser answers or dismisses
 // through its Machines, never its CLI.
 
 var (
 	errAskBusy        = &codedError{"ask_busy", "an answer to the question is being sent", http.StatusConflict}
 	errAskNoAgent     = &codedError{"ask_no_agent", "the orchestrator that asked no longer runs in its pane", http.StatusConflict}
-	errAskBrowserOnly = &codedError{"ask_browser_only", "another termote answers a question from a browser only", http.StatusForbidden}
+	errAskBrowserOnly = &codedError{"ask_browser_only", "another Termote answers a question from a browser only", http.StatusForbidden}
 )
 
 // askReservations holds the ids of the asks a write is in flight for: an
@@ -71,6 +71,8 @@ type askView struct {
 	ask
 	Live     *askLive `json:"live,omitempty"`
 	JobTitle string   `json:"jobTitle,omitempty"`
+	// MachineLabel: the label of the machine its job is on.
+	MachineLabel string `json:"machineLabel,omitempty"`
 }
 
 // askBrief is an open ask as a view-only client reads it: never its text,
@@ -87,7 +89,10 @@ type askInput struct {
 	Text    string   `json:"text"`
 	Choices []string `json:"choices"`
 	Job     string   `json:"job"`
-	Answer  string   `json:"answer"`
+	// Machine: the id of the machine Job is on (termote agents ask add
+	// --job <machine>::<id>).
+	Machine string `json:"machine"`
+	Answer  string `json:"answer"`
 }
 
 type askDismissInput struct {
@@ -179,12 +184,16 @@ func (a *agentAPI) addAskRoute(w http.ResponseWriter, r *http.Request, in askInp
 		writeJobError(w, invalidAsk("no unfinished job of this pane has that id"))
 		return
 	}
+	if in.Machine != "" && (!machineIDRe.MatchString(in.Machine) || in.Job == "") {
+		writeJobError(w, invalidAsk("a machine's job is named by the machine's id and the job's"))
+		return
+	}
 	ag, err := a.askOrchestrator(in.Pane)
 	if err != nil {
 		writeJobError(w, err)
 		return
 	}
-	q, err := a.jobs.addAsk(ask{Text: text, Choices: choices, Job: in.Job, CreatedBy: ag.Key, Agent: ag})
+	q, err := a.jobs.addAsk(ask{Text: text, Choices: choices, Job: in.Job, Machine: in.Machine, CreatedBy: ag.Key, Agent: ag})
 	if err != nil {
 		writeJobError(w, err)
 		return
@@ -248,8 +257,11 @@ func (a *agentAPI) viewAsk(q ask) askView {
 
 func (a *agentAPI) askViewIn(snap Snapshot, jobs []job, q ask) askView {
 	v := askView{ask: q}
-	if i := slices.IndexFunc(jobs, func(j job) bool { return j.ID == q.Job }); q.Job != "" && i >= 0 {
+	if i := slices.IndexFunc(jobs, func(j job) bool { return j.ID == q.Job }); q.Job != "" && q.Machine == "" && i >= 0 {
 		v.JobTitle = jobs[i].Title
+	}
+	if l := a.machines.link(q.Machine); q.Machine != "" && l != nil {
+		v.MachineLabel = l.rec.Label
 	}
 	if q.State != askOpen {
 		return v
@@ -417,8 +429,8 @@ func (a *agentAPI) handleAskAnswer(w http.ResponseWriter, r *http.Request) {
 }
 
 // askFromBrowser refuses an answer or a dismissal over the bridge from
-// anything but a browser of the other termote. Both are the user's: never
-// its CLI or an older termote that names no origin, as a permission
+// anything but a browser of the other Termote. Both are the user's: never
+// its CLI or an older Termote that names no origin, as a permission
 // dialog's choices are held (cliMayChoose).
 func askFromBrowser(w http.ResponseWriter, r *http.Request) bool {
 	if auth, ok := authFrom(r.Context()); ok && auth.Kind == authMachine && !browserOrigin(auth.OriginAuth) {

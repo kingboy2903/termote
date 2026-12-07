@@ -41,7 +41,7 @@ Manual testing checklist for Termote features before release.
 
 - [ ] `termote start` completes without error
 - [ ] Scheduled Task `Termote` registered, running hidden through wscript (no admin prompt)
-- [ ] psmux + termote running
+- [ ] psmux + Termote running
 - [ ] PWA accessible at <http://127.0.0.1:7690>
 
 ### Native Mode + Herdr (Linux)
@@ -385,7 +385,7 @@ Windows 11 (26200) with Herdr 0.9.4 (#395).
 
 - [ ] A workspace's ⋯ menu has New worktree and Open worktree, Windows included (Herdr, psmux,
       herdr-core); Herdr 0.9.1 has neither (`caps.worktrees` false)
-- [ ] Windows, psmux or herdr-core: Remove worktree while an editor outside termote holds a file
+- [ ] Windows, psmux or herdr-core: Remove worktree while an editor outside Termote holds a file
       in it says a program still has a file open, deletes nothing (`git worktree list` still has
       it); closing the editor and removing again deletes the folder
 - [ ] New worktree from Current HEAD and from another base: the workspace appears, is selected and
@@ -1449,11 +1449,67 @@ curl http://127.0.0.1:7680/api/mux/stream-token
 ### Windows
 
 - [ ] Container mode works (Docker Desktop)
-- [ ] Native mode works (psmux + termote)
+- [ ] Native mode works (psmux + Termote)
 - [ ] DPAPI password encryption works
 - [ ] Link/Unlink creates the global `termote` command
 - [ ] `termote` flags use the same Go syntax as Unix (`--lan`, `--no-auth`, `--port`,
       `--tailscale`, `--fresh`, `--mux`, `--allow-host`, `--allow-herdr-no-auth`)
+
+---
+
+## Desktop App Windows
+
+Run on Windows, Linux (GNOME without a tray, and a desktop with one) and macOS (macOS not yet checked: issue #1143).
+
+- [ ] A machine in the sidebar opens a new window on that machine; the main window stays as it was
+- [ ] A file in Files and a diff in Changes open a `solo` window; "Open in main window" sends the main window
+      there and closes this one
+- [ ] Tab/pane and overview from the header, Mod+Enter in the palette; Shift+Click opens a 1100×800 window
+- [ ] The 9th window shows the "too many windows" toast; a double click on "Open in new window" opens one window
+      and no toast
+- [ ] A window for this server and for another machine both open; the diff of a renamed file under a deep
+      Vietnamese path opens in a window
+- [ ] The terminal in a second window types and receives; the main window's terminal keeps running
+- [ ] DevTools (`make build-desktop`; a release package has none) in a second window: `window.__termoteDesktopToken` is gone once the page took it,
+      `window.open('/')` answers `null`, `getUserMedia({video:true})` is refused
+- [ ] Saving a file from a second window: the dialog sits on that window
+- [ ] Changing the target (Windows with WSL): the other windows close before the main window loads the new one
+- [ ] Stop the server, then Reload in the main window: it shows the offline page, the other windows close, the
+      title falls back; start the server, "Try again": "Open in new window" works at once
+- [ ] Closing the main window while others are open quits the app
+- [ ] A notification while a second window has focus: no native notification (the page shows its banner);
+      clicking one while the app is behind brings the main window forward
+- [ ] Reload in a second window reloads only that window, in tray mode and in menu bar mode; Reload in the main
+      window takes it back to `/`
+- [ ] "Open in main window" from a focused second window, then switch to another app: native notifications show
+- [ ] Titles: changing tab or opening a file changes that window's title within a second (title bar, taskbar or
+      Dock); `●` while an agent waits; the target's label at the end with two targets
+- [ ] A pane title with a bidi control (`printf '\033]2;A\u202eB\a'`): the window title has none
+- [ ] A 200-character pane title of `U+2800` and letters: the window title still ends with `— Termote`; the
+      server version is only in the menu
+- [ ] A release package (`scripts/package-desktop.sh`) cannot be inspected: on macOS Safari's Develop menu does
+      not list it under this Mac (a `make build-desktop` build is listed as `termote-desktop`); on Windows F12
+      and the context menu's Inspect do nothing; on Linux the context menu has no Inspect Element
+- [ ] DevTools (`make build-desktop`): `Window.SetTitle('x')`, `Window.Close()`, `Window.Hide()` of `@wailsio/runtime` are refused in
+      every window; copying and pasting more than 512 KB still works; "Open link" still opens the system browser
+
+## Desktop App Installers
+
+CI installs the Windows setup and the Linux packages (`desktop-installer-windows`, `desktop-packages-linux`);
+these need a person and the real systems.
+
+- [ ] macOS: open the DMG, start Termote from its window: Settings > Updates says to drag it to Applications
+- [ ] macOS, administrator: drag to `/Applications`, open, self-update from an older release works
+- [ ] macOS, standard (non-admin) account: drag to `~/Applications`, open, self-update works
+- [ ] Windows (amd64; arm64 too when there is a machine): install without admin, start from the Start menu,
+      the setup and its pages are in Vietnamese on a Vietnamese Windows
+- [ ] Windows: self-update the installed app from an older release; Installed apps shows the new version
+- [ ] Windows: a newer setup while the app runs is refused; after quitting it upgrades and keeps the Desktop
+      shortcut choice
+- [ ] Windows: uninstall while a portable copy (the zip's exe) runs is refused; after quitting it, uninstall
+      without the box keeps the portable copy's sign-in, with the box the next start asks to pair again
+- [ ] Linux (Ubuntu 24.04): `sudo apt install ./<deb>`, start from the applications menu (icon shown),
+      Settings > Updates names the package download; `sudo apt remove termote-desktop` leaves no file
 
 ---
 

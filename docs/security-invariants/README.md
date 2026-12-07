@@ -56,6 +56,7 @@ Covers tmux, psmux, Herdr, Zellij and herdr-core, panes, groups and worktrees. C
 - tmux sessions
 - tmux panes
 - Recent groups
+- Mux backend update
 
 ## [Agent chat](agent-chat.md)
 
@@ -145,22 +146,36 @@ Covers the desktop app and its proxy between the webview and the desktop socket.
 
 - Desktop proxy token
 - Desktop proxy
+- Desktop windows and device permissions
+- Desktop window titles
 - Desktop device cookie
 - Desktop Content-Security-Policy
 - Desktop terminal relay
 - Desktop save
 - Desktop notifications
+- Desktop icon badge
 - Desktop targets and web access
+- Desktop server control
+- Desktop start options
+- Desktop phone access
+- Desktop password
+- Desktop machines, logs and skills
+- Desktop install
+- Desktop update
+- Desktop self-update
+- Desktop installers
+- Desktop release build
 
 ## [Machines](machines.md)
 
-Covers other termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`, `server/cli_bridge.go`, `server/cli_desktop_link.go`.
+Covers other Termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`, `server/cli_bridge.go`, `server/cli_desktop_link.go`.
 
 - Machine bridge
 - Desktop link
 - Machines CLI
 - Machine transport
 - Machine proxy
+- Remote jobs index
 - Machines list
 
 ## [Release and install](release.md)
@@ -169,6 +184,7 @@ Covers Homebrew, release integrity, the website build, git hooks and the agent g
 
 - Homebrew install
 - Release integrity
+- Update check and lock
 - Desktop app release
 - Git hooks
 - Agent guide

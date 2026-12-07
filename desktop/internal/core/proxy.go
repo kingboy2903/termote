@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -25,11 +26,27 @@ import (
 //     compared in constant time and removed before forwarding, and never with
 //     an Origin or Sec-Fetch-Site of another page. /api/mux/desktop/* (the
 //     app's own event feed) is refused to the webview.
-//   - /desktop/*: the app's own routes (save, sign-in, preferences), with
-//     the token too; /desktop/offline and /desktop/retry are pages the window
-//     is sent to when the target cannot be reached, and take nothing.
+//   - /desktop/*: the app's own routes (save, sign-in, preferences, the
+//     icon's badge, the update check, starting the update of the target and
+//     the app, the target's server and start options, opening it on a
+//     phone and its password, its machines, logs and skill
+//     (tools_page.go), opening a window, a page's title;
+//     windows.go), with the token
+//     too; /desktop/offline and /desktop/retry are pages the window is sent
+//     to when the target cannot be reached, /desktop/app-old the one when
+//     the server's API is newer than the app's page, and GET /desktop/update
+//     the update's progress: GET only, and they take nothing but the
+//     update's start from the old-termote page, the app's own from the
+//     app-old page (?start=app) and the progress page's "Check again"
+//     (update_page.go). GET /desktop/server is the progress page of
+//     starting, stopping or restarting the target's server, and takes
+//     nothing but the offline page's Start (?start=1 with its one-time
+//     key, server_page.go). GET /desktop/install is the progress page of
+//     installing Termote on the target, and takes nothing but the offline
+//     page's Install (?start=1 with its one-time key, install_page.go).
 //   - /wails/*: Wails' runtime and Streams, refused to a page of another
-//     origin (the Mermaid sandbox frame's is "null").
+//     origin (the Mermaid sandbox frame's is "null"); /wails/runtime only for
+//     the calls the PWA makes (runtime_filter.go).
 //   - anything else: the PWA's files, with the server's security headers; a
 //     page route of the app (/login, /pair) gets index.html.
 
@@ -63,11 +80,18 @@ type Proxy struct {
 	policies *Policies
 	current  atomic.Pointer[Backend]
 	rp       *httputil.ReverseProxy
-	// Save asks where to save a file (the system's save dialog); "" when
-	// cancelled.
-	Save func(name string) (string, error)
+	// Save asks where to save a file (the system's save dialog, on window
+	// sender, 0 when unknown); "" when cancelled.
+	Save func(sender uint, name string) (string, error)
 	// Prefs keeps what the page tells of its notification choices.
 	Prefs *Prefs
+	// Badge shows the page's count on the app's icon (nil: the route
+	// answers 404).
+	Badge *Badge
+	// AutoPair pairs the app automatically (nil: never).
+	AutoPair *AutoPairer
+	// Settings keeps the targets the app signed in to (nil: none kept).
+	Settings *SettingsStore
 	// OnSignedIn runs after the app signed in (the event feed starts
 	// again with the new cookie).
 	OnSignedIn func()
@@ -76,8 +100,78 @@ type Proxy struct {
 	Offline func() OfflineInfo
 	// Retry tries to reach the target again; nil when it is reached.
 	Retry func(r *http.Request) error
-	// lastRetry is when Retry last ran (unix nanoseconds).
+	// lastRetry is when Retry, RecheckUpdate or StartAppUpdate last ran
+	// (unix nanoseconds), each from a link any page of the window can load.
 	lastRetry atomic.Int64
+	// appOldKey is the one-time key of the app-old page's "Update the app"
+	// link: only the page Go served last can start it, not a link any
+	// content of the window loads (an image).
+	appOldKey atomic.Pointer[string]
+	// serverKey is the offline page's "Start Termote" link's, likewise;
+	// lastServerStart is when that link was last taken.
+	serverKey       atomic.Pointer[string]
+	lastServerStart atomic.Int64
+	// installKey is the offline page's "Install Termote" link's, likewise;
+	// lastInstall is when that link was last taken.
+	installKey  atomic.Pointer[string]
+	lastInstall atomic.Int64
+	// StartInstall asks the user, in a native dialog, to install Termote on
+	// the current target (the offline page's button): true once they said
+	// yes and it started (it runs on, InstallStatus tells how it goes).
+	StartInstall func(ctx context.Context) bool
+	// InstallStatus is the current target's last install.
+	InstallStatus func() InstallStatus
+	// ServerInfo reads the current target's status (server_page.go); nil
+	// answers the server routes 503.
+	ServerInfo func(ctx context.Context) (ServerInfo, error)
+	// ServerAction starts, stops or restarts the current target's server
+	// for the page, asking the user first where it must, and answers once
+	// it ended.
+	ServerAction func(ctx context.Context, action string) (ServerAnswer, error)
+	// StartServer asks the user, in a native dialog, to start the current
+	// target's server (the offline page's button): true once they said yes
+	// and it started (it runs on, ServerOp tells how it goes).
+	StartServer func(ctx context.Context) bool
+	// ServerOp is the current target's last server action.
+	ServerOp func() ServerOpStatus
+	// StartOptions reads and changes the current target's start options
+	// (start_options_page.go); nil answers its routes 503.
+	StartOptions *StartOptionsAPI
+	// Phone lists where a phone reaches the current target, makes its
+	// pairing code and shows the password (phone_page.go); nil answers its
+	// routes 503.
+	Phone *PhoneAPI
+	// Tools lists, adds and removes the current target's machines, reads
+	// and empties its logs and installs its skill (tools_page.go); nil
+	// answers their routes 503.
+	Tools *ToolsAPI
+	// Releases checks the target for a newer Termote (nil: never).
+	Releases *ReleaseChecker
+	// Updates holds the app's own updates of a target (nil: none).
+	Updates *Updater
+	// Self holds the update of the app itself (nil: none).
+	Self *SelfUpdater
+	// AppInfo is the app's part of the update check (nil: none).
+	AppInfo func() AppUpdateInfo
+	// StartUpdate asks the user, in a native dialog, to update the current
+	// target (and the app with it), starts what they chose and answers
+	// once they did; false when one is already asked or running, or one
+	// was asked just now.
+	StartUpdate func(ctx context.Context, req UpdateRequest) (UpdateAnswer, bool)
+	// StartAppUpdate asks the user to update the app alone to the current
+	// target's version, after reading that version itself: true once they
+	// said yes and it started.
+	StartAppUpdate func(ctx context.Context) bool
+	// RecheckUpdate reads the target's version again for an update whose
+	// wait for the server ran out.
+	RecheckUpdate func()
+	// OpenWindow, OpenInMain and SetTitle serve the window routes
+	// (windows.go); nil answers them 404.
+	OpenWindow WindowOpener
+	OpenInMain MainOpener
+	SetTitle   TitleSetter
+	// runtime keeps the parts of split runtime calls.
+	runtime runtimeFilter
 }
 
 // retryEvery is the least time between two starts of the target that the
@@ -97,7 +191,7 @@ func NewProxy(token, origin string, policies *Policies) *Proxy {
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("proxy %s: %v", r.URL.Path, err)
-			writeJSONCode(w, http.StatusBadGateway, "desktop_unreachable", "the termote server cannot be reached")
+			writeJSONCode(w, http.StatusBadGateway, "desktop_unreachable", "the Termote server cannot be reached")
 		},
 	}
 	return p
@@ -182,11 +276,23 @@ func (p *Proxy) Middleware(next http.Handler) http.Handler {
 				refuse(w)
 				return
 			}
+			if pth == "/wails/runtime" {
+				p.serveRuntime(next, w, r)
+				return
+			}
 			next.ServeHTTP(w, r)
 		case strings.HasPrefix(pth, "/api/"):
 			p.serveAPI(w, r)
 		case pth == "/desktop/offline" || pth == "/desktop/retry":
 			p.servePage(w, r)
+		case pth == "/desktop/app-old":
+			p.serveAppOld(w, r)
+		case pth == "/desktop/update" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			p.serveUpdatePage(w, r)
+		case pth == "/desktop/server" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			p.serveServerPage(w, r)
+		case pth == "/desktop/install" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			p.serveInstallPage(w, r)
 		case strings.HasPrefix(pth, "/desktop/"):
 			p.serveOwn(w, r)
 		default:
@@ -230,6 +336,33 @@ func (p *Proxy) serveOwn(w http.ResponseWriter, r *http.Request) {
 		p.serveSignin(w, r)
 	case "/desktop/prefs":
 		p.Prefs.serveHTTP(w, r)
+	case "/desktop/badge":
+		if p.Badge == nil {
+			writeJSONCode(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		p.Badge.serveHTTP(w, r)
+	case "/desktop/update-check":
+		p.serveUpdateCheck(w, r)
+	case "/desktop/update":
+		p.serveUpdateStart(w, r)
+	case "/desktop/server-status":
+		p.serveServerStatus(w, r)
+	case "/desktop/server":
+		p.serveServerAction(w, r)
+	case "/desktop/start-options", "/desktop/start-options/preview":
+		p.serveStartOptions(w, r)
+	case "/desktop/phone/addresses", "/desktop/phone/pair", "/desktop/password":
+		p.servePhone(w, r)
+	case "/desktop/machines", "/desktop/machines/scan", "/desktop/machines/check", "/desktop/machines/add",
+		"/desktop/machines/remove", "/desktop/machines/user-key", "/desktop/logs", "/desktop/logs/clean", "/desktop/skills":
+		p.serveTools(w, r)
+	case "/desktop/window":
+		p.serveWindow(w, r)
+	case "/desktop/window/main":
+		p.serveWindowMain(w, r)
+	case "/desktop/title":
+		p.serveTitle(w, r)
 	default:
 		writeJSONCode(w, http.StatusNotFound, "not_found", "not found")
 	}
@@ -260,10 +393,19 @@ func isPageRoute(p string) bool {
 // OfflineInfo is what the offline page tells: the target, and why it cannot
 // be reached.
 type OfflineInfo struct {
-	Target  string
+	Target string
+	// Reached: the last check reached the target (no page is offline).
+	Reached bool
 	Missing bool
+	// Old: the target's Termote (Version) predates desktop-link.
+	Old     bool
+	Version string
 	Message string
 }
+
+// signedUpdateVersion is the first Termote whose update checks the
+// release's signature: an older one is told to run the installer instead.
+const signedUpdateVersion = "1.10.0"
 
 // servePage answers the offline page and its retry: GET only, and neither
 // carries anything of the target.
@@ -275,54 +417,110 @@ func (p *Proxy) servePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/desktop/retry" && p.Retry != nil && p.retryDue() {
 		if err := p.Retry(r); err == nil {
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			p.writeGoTo(w, "/")
 			return
 		}
 	}
-	var info OfflineInfo
-	if p.Offline != nil {
-		info = p.Offline()
+	info := p.offlineInfo()
+	writePage(w, offlinePageWith(p.lang(), info, p.StartUpdate != nil, p.offlineButton(info)))
+}
+
+// lang is the language the page chose, for the app's own pages.
+func (p *Proxy) lang() string {
+	if p.Prefs == nil {
+		return "en"
 	}
+	return p.Prefs.Locale()
+}
+
+func (p *Proxy) offlineInfo() OfflineInfo {
+	if p.Offline == nil {
+		return OfflineInfo{}
+	}
+	return p.Offline()
+}
+
+// writePage answers one of the app's own pages: no script, no frame.
+func writePage(w http.ResponseWriter, page string) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", pagePolicy)
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(offlinePage(info)))
+	_, _ = w.Write([]byte(page))
+}
+
+// writeGoTo sends the window on to to (a path of the app) with a page that
+// reloads there at once. Never a redirect: the webviews do not follow a 3xx
+// answered by the app's scheme handler (WebKitGTK shows its body, "See
+// Other.", as the page), and a page with a meta refresh goes on in every one.
+func (p *Proxy) writeGoTo(w http.ResponseWriter, to string) {
+	writePage(w, pageHeadAfter(p.lang(), to, "0")+`<p><a href="`+html.EscapeString(to)+`">`+NativeText(p.lang(), "page.continue")+`</a></p></main></body></html>`)
 }
 
 // retryDue reports whether Retry may run now, and marks it run.
-func (p *Proxy) retryDue() bool {
+func (p *Proxy) retryDue() bool { return due(&p.lastRetry) }
+
+// due reports whether retryEvery passed since the time last holds (unix
+// nanoseconds), and marks now.
+func due(last *atomic.Int64) bool {
 	now := time.Now().UnixNano()
-	last := p.lastRetry.Load()
-	return now-last >= int64(retryEvery) && p.lastRetry.CompareAndSwap(last, now)
+	prev := last.Load()
+	return now-prev >= int64(retryEvery) && last.CompareAndSwap(prev, now)
 }
 
-// offlinePage tells how to start termote on the target. Everything put in
-// it is escaped.
-func offlinePage(info OfflineInfo) string {
-	what := "Termote is not running on " + info.Target + "."
-	if info.Missing {
-		what = "Termote is not installed on " + info.Target + "."
+// offlinePage tells, in lang, how to start Termote on the target;
+// canUpdate offers the app's own update to a Termote too old for the app.
+// Everything put in it is escaped.
+func offlinePage(lang string, info OfflineInfo, canUpdate bool) string {
+	return offlinePageWith(lang, info, canUpdate, "")
+}
+
+// offlinePageWith is offlinePage with button, the one that installs a
+// Termote missing or starts one not running (offlineButton; "" for none).
+func offlinePageWith(lang string, info OfflineInfo, canUpdate bool, button string) string {
+	tr := func(key string, a ...any) string { return NativeText(lang, key, a...) }
+	what := tr("offline.notRunning", info.Target)
+	switch {
+	case info.Missing:
+		what = tr("offline.missing", info.Target)
+	case info.Old:
+		what = tr("offline.old", info.Target, info.Version, linkFirstVersion)
 	}
 	var b strings.Builder
-	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Termote</title>`)
-	b.WriteString(`<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#111;color:#ddd}` +
-		`main{max-width:36rem;padding:2rem}code{background:#222;padding:.15rem .4rem;border-radius:4px;color:#fff}` +
-		`pre{background:#222;padding:.75rem 1rem;border-radius:6px;white-space:pre-wrap}a{color:#7cc4ff}` +
-		`@media (prefers-color-scheme:light){body{background:#fafafa;color:#222}code,pre{background:#eee;color:#111}a{color:#0a58ca}}</style>`)
-	b.WriteString(`</head><body><main><h1>` + html.EscapeString(what) + `</h1>`)
-	if info.Missing {
-		b.WriteString(`<p>Install it, then start it without a web port:</p><pre>curl -fsSL https://termote.ohnice.app/install.sh | sh` +
-			"\ntermote start --web=false</pre>")
-	} else {
-		b.WriteString(`<p>Start it there (without a web port, the desktop app needs none):</p><pre>termote start --web=false</pre>`)
+	b.WriteString(pageHead(lang, ""))
+	b.WriteString(`<h1>` + html.EscapeString(what) + `</h1>`)
+	switch {
+	case info.Missing:
+		if button != "" {
+			b.WriteString(button + `<p>` + tr("offline.orInstall") + `</p>`)
+		} else {
+			b.WriteString(`<p>` + tr("offline.install") + `</p>`)
+		}
+		b.WriteString(`<pre>curl -fsSL https://termote.ohnice.app/install.sh | sh` + "\ntermote start --web=false</pre>")
+	case info.Old && versionBefore(info.Version, signedUpdateVersion):
+		// Its own update checks no release signature: the installer does.
+		b.WriteString(`<p>` + tr("offline.installer") + `</p><pre>curl -fsSL https://termote.ohnice.app/install.sh | sh` +
+			"\ntermote restart</pre>")
+	case info.Old:
+		if canUpdate {
+			b.WriteString(`<p><a class="button" href="/desktop/update?start=1">` + tr("offline.updateButton") + `</a> ` + tr("page.asksFirst") +
+				`</p><p>` + tr("offline.orUpdate") + `</p>`)
+		} else {
+			b.WriteString(`<p>` + tr("offline.update") + `</p>`)
+		}
+		b.WriteString(`<pre>termote update</pre>` +
+			`<p>` + tr("offline.homebrew") + `</p><pre>brew upgrade termote &amp;&amp; termote restart</pre>`)
+	case button != "":
+		b.WriteString(button + `<p>` + tr("offline.orStart") + `</p><pre>termote start --web=false</pre>`)
+	default:
+		b.WriteString(`<p>` + tr("offline.start") + `</p><pre>termote start --web=false</pre>`)
 	}
 	if info.Message != "" {
-		b.WriteString(`<p>termote said: <code>` + html.EscapeString(info.Message) + `</code></p>`)
+		b.WriteString(`<p>` + tr("page.termoteSaid") + ` <code>` + html.EscapeString(info.Message) + `</code></p>`)
 	}
-	b.WriteString(`<p><a href="/desktop/retry">Try again</a></p></main></body></html>`)
+	b.WriteString(`<p><a href="/desktop/retry">` + tr("page.retry") + `</a></p></main></body></html>`)
 	return b.String()
 }
 

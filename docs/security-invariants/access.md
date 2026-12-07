@@ -33,13 +33,13 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   the same session cookie; `next` is kept only as a path on this server. The PWA opens `/login`
   when the snapshot or health read answers 401, and the service worker never serves its shell
   for `/login`
-- termote binds to `127.0.0.1` by default; only `--lan` makes it listen on `0.0.0.0`
+- Termote binds to `127.0.0.1` by default; only `--lan` makes it listen on `0.0.0.0`
 - **Host allowlist** (`hostGuard`): requests with an unrecognised `Host` header get a 403; the
   allowed set is loopback + (with `--lan`) the address the request arrived on, so it keeps
   working as the LAN IP changes + the Tailscale name + the Cloudflare hostname (`--cloudflare`) +
   `--allow-host` entries, with no wildcard to disable the check. The 403 never names the
   `--allow-host` command: a DNS-rebinding page receives it in the victim's own browser, from loopback
-  or the LAN like the user, and would get termote to vouch for the command that lets it in. The
+  or the LAN like the user, and would get Termote to vouch for the command that lets it in. The
   command goes to the server log only (`rejected request for host`, at most one line per 10 s),
   and only for a name of letters, digits, `-`, `.` and `:` that does not start with `-`, so a
   Host header cannot put shell syntax into a line the user may paste
@@ -107,7 +107,11 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   memory only, at most 5 waiting (409 `too_many_codes`); a revoked device's waiting codes go with
   it. `termote pair` calls the same route over the local socket (else with the saved password through
   the listener-owner check)
-  and builds the link and QR as `url` does; `--role` defaults to `view`. `GET /pair[?code=]` only
+  and builds the link and QR as `url` does; `--role` defaults to `view`. `pair --json` prints one JSON
+  object on stdout only (`code`, `role`, `name`, `expiresAt`, `validFor`, `target`: `native` or
+  `container`, the server that made the code), no link, QR or ANSI; errors go to stderr as before and
+  never carry the code. It is what the desktop app runs to pair itself: listed in `termote help`, never in
+  the agent guide (`TestAgentGuideHasNoPairJSON`). `GET /pair[?code=]` only
   shows a script-free form; `POST /pair` (urlencoded, 8 KB) is checked like `/login`
   (`isCrossSiteLogin`, `writeGuard`'s `loginPath || pairPath`), with no code waiting → 401 at once
   and not counted, wrong codes counted by a limiter of its own (5/min per IP, 20/min per /64, so a
@@ -150,7 +154,7 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   What this does and does not protect: `docs/security-model.md`
 - **View-only role** (`server/auth_role.go`, `caps.role` = `full|view`, `caps.viewStream`): Basic,
   session and `--no-auth` are always `full`; a device carries its role, and a role other than
-  `full` (empty, unknown) reads as `view`. Another termote over the machine bridge (`authMachine`) carries the role
+  `full` (empty, unknown) reads as `view`. Another Termote over the machine bridge (`authMachine`) carries the role
   its `X-Termote-Role` names, `view` without one; the main server sends the role of the request it
   forwards, so a view-only device is view-only on every machine. `basicAuth` refuses every
   non-GET/HEAD/OPTIONS method of a view-only client on any path (403 `{"error", "code":
@@ -331,8 +335,11 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   paired device, Basic auth, or 401; with `--no-auth`, nothing to sign in) and never as `authLocal` or
   `authMachine`. Any process of the same OS user can open it, so signing it in by connection would let
   an agent approve its own grants, proposals and dialogs; the app instead pairs once as a full device
-  (`termote pair --role full --name Desktop --expires never`, redeemed on the pair page over the
-  socket), which `canGrant` takes as it takes any full device (`TestDesktopSocketRouteTable`).
+  (`termote pair --role full --name "Desktop (<computer>)" --expires never`, redeemed on the pair page over
+  the socket), which `canGrant` takes as it takes any full device (`TestDesktopSocketRouteTable`). The app
+  runs that command itself (`--json`), as the same OS user, on a target's first run (Desktop device
+  cookie in [desktop](desktop.md)): nothing signs in by connection, and the code goes through `/pair`
+  like a typed one.
   `hostGuard` takes `termote.desktop` there only (TCP, the CLI's socket and the bridge refuse it, even
   when `--allow-host` names it) and refuses `termote.local-socket` there; `writeGuard`,
   `crossSiteRejection` and the stream checks are unchanged, so the app's proxy sends what a
@@ -357,19 +364,24 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   again), so no server runs that nothing can reach; the live CLI socket (`errLocalSocketBusy`, the
   Windows pipe's exclusive first instance) keeps a second server from starting in place of the port;
   the PID file and `OnListen` come after the sockets open; serve ends when every socket stopped
-  serving. Only the CLI, as this user, turns the port on again (`start --web`): no route or socket
-  request can. `--web=false` is refused while `--lan`, `--tailscale`, `--cloudflare` or
+  serving. Only the CLI, as this user, turns the port on again (`start --web` or `restart --web`): no
+  route or socket request can. `restart --web[=false]` saves only `NoWeb` and starts the registered
+  service again without registering it (the service keeps the environment `start` gave it, and the
+  backend is not looked up in the caller's PATH); it checks the port is free before stopping when it
+  turns web on, refuses when a saved password cannot be read (saving again would drop it), and
+  starts the server again as it ran when the config cannot be saved. `--web=false` is refused while `--lan`, `--tailscale`, `--cloudflare` or
   `--proxy-client-header` remains, given or saved (the message names `--lan=false`, `--no-tailscale`,
   `--no-cloudflare`, `--no-proxy-client-header`), and `validateConfig` refuses such a config written by
   hand, so no mapping or tunnel leads to a port nobody holds (another user could listen there); turning
   web off removes a saved Tailscale mapping as any change of `--tailscale` does, and start says that a
   tunnel or proxy the user runs must be stopped. With web off the CLI never falls back to TCP for that
   port (`localRequest`, `serverCall`: whatever answers there is not this server), waits for the old
-  server's socket and PID instead of the port (`waitStopped` keyed on the old server's mode), skips
+  server's socket and PID instead of the port (`waitStopped` keyed on the old server's mode; with web on it
+  waits for the port and the PID, since serve closes its listener before its cleanup ends), skips
   `portFree`, and `url`, `url --open/--copy/--qr` and sign-in links refuse (`errWebOff`: no token is
   posted to a port nobody holds); `pair` prints the code without a link. `update` refuses a release
   below `firstNoWebVersion` while web is off: it would ignore `NoWeb` and open the port
-  (`TestStartWebTransitions`, `TestRunServerWebOff`, `TestStartWebOffEndToEnd`).
+  (`TestStartWebTransitions`, `TestRestartWebTransitions`, `TestRunServerWebOff`, `TestStartWebOffEndToEnd`).
 - **Signed-in browsers** (`server/sessions.go`, `server/signin_routes.go`, `caps.signins`): each
   password session (memory, 24 h, 256, LRU) keeps id (16 hex of the token's SHA-256), created,
   last used (1 min), `via` (`form|basic|link`), IP and a cleaned User-Agent (200 B). Basic auth
@@ -497,7 +509,9 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   chmod 600. One that does not decrypt is unreadable and replaced by a new one at that side's next
   `start` or `container up`. The password is never written to the systemd unit, launchd plist,
   Scheduled Task or any process command line; print it again with `termote show-password` (the
-  username, then each saved password labelled native or container). `start` and `container up`
+  username, then each saved password labelled native or container; `--json` prints `{user, native,
+  container}`, `""` for a side with `--no-auth` or an unreadable password, which the desktop app reads only
+  after its own native dialog and a full-session check, see Desktop password in `desktop.md`). `start` and `container up`
   print a new password (`showAccessInfo`) only when stdout is a terminal and no Herdr plugin runs
   them (`HERDR_PLUGIN_ID`); otherwise only the username and `termote show-password`, since a coding
   agent's output, a pipe or a log can end up in a transcript or a file. The container never gets
@@ -512,4 +526,19 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   replaces only the container's password, `start --fresh` only the native one; `--no-auth` on
   either side keeps that side's saved password. A password typed at the prompt that equals the
   other side's is refused (a generated one is used), and a generated one never equals it. Neither
-  command writes the other side's password.
+  command writes the other side's password. `restart` with options of `start` (`--fresh` included)
+  runs the same checks and saves the same way (`planStart`, `stopAndSave` in `server/cli_start.go`),
+  but starts the registered service again without registering it, so its environment stays the one
+  of the shell that ran `start`; it refuses without a saved config and a service ("not set up yet")
+  and while a saved password cannot be read (saving again would drop it). `start --dry-run` and
+  `restart --dry-run` (`dryRunStart`) run every check up to where the running server would stop,
+  Tailscale's without publishing, asking nothing; they write no config, secret or service, and their
+  JSON (`--json`) holds the options, `hasSavedConfig`, `hasService`, `devicesWillSignOut` and the
+  checks' warnings, never a password or a secret (a test checks); a refusal exits as the command
+  would, its `[ERROR]` line on stderr and nothing on stdout, and they write no audit line. Once
+  `start`, `restart` with options or `restart --web[=false]` saved the config, the CLI appends one
+  `audit: start_options command= changed=<option names> [devicesSignedOut] by="cli"` line to the
+  server log (`termote.log`, `server/start_audit.go`), or `first="true" options=<names given>` on a
+  first start; only option names, never a value (no password, username, host, folder or local user),
+  and no line when nothing changed (tests check). It is the user's own log: it helps notice a change,
+  it proves nothing.

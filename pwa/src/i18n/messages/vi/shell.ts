@@ -67,7 +67,7 @@ export default {
   'shell.localhost.dismiss': 'Bỏ qua',
   'shell.localhost.open': 'Mở 127.0.0.1',
   'shell.localhost.body':
-    'Trang đang mở qua localhost nên lần kết nối nào cũng thử IPv6 trước, chuyển tab có thể bị chậm. Hãy dùng 127.0.0.1. Trình duyệt coi đây là một địa chỉ khác: bạn sẽ phải đăng nhập lại, cài đặt và bản nháp chưa lưu vẫn nằm ở địa chỉ cũ, còn app đã cài thì phải cài lại.',
+    'Trang đang mở qua localhost nên lần kết nối nào cũng thử IPv6 trước, chuyển tab có thể bị chậm. Hãy dùng 127.0.0.1. Trình duyệt coi đây là một địa chỉ khác: bạn sẽ phải đăng nhập lại, cài đặt và bản nháp chưa lưu vẫn nằm ở địa chỉ cũ, còn ứng dụng đã cài thì phải cài lại.',
   'shell.demo.label':
     'Bản demo, dữ liệu giả: không có gì ở đây chạy trên máy thật',
   'shell.demo.install': 'Cài Termote',
@@ -232,7 +232,8 @@ export default {
   'shell.menu.light': 'Sáng',
   'shell.menu.dark': 'Tối',
   'shell.menu.system': 'Theo hệ thống',
-  'shell.menu.help': 'Trợ giúp và cử chỉ',
+  'shell.menu.help': 'Trợ giúp',
+  'shell.menu.helpGestures': 'Trợ giúp và cử chỉ',
   'shell.menu.about': 'Giới thiệu',
   'shell.menu.copyLink': 'Sao chép liên kết',
   'shell.menu.popupHint': 'Giữ Shift để mở trong cửa sổ popup',
@@ -345,6 +346,9 @@ export default {
   'shell.logoutFailed': 'Không đăng xuất được. Hãy thử lại',
   'shell.tabChanged': 'Tab vừa thay đổi; hãy thử lại',
   'shell.popupBlocked': 'Trình duyệt đã chặn cửa sổ popup',
+  'shell.tooManyWindows':
+    'Đang mở quá nhiều cửa sổ. Đóng bớt một cửa sổ rồi thử lại.',
+  'shell.windowFailed': 'Không mở được cửa sổ. Hãy thử lại.',
   'shell.packetLoss':
     'Mạng này có vẻ làm rớt các gói phản hồi lớn nên terminal không tải được. Hãy hạ MTU của Tailscale trên server để khắc phục',
   'shell.packetLoss.fix': 'Cách khắc phục',
@@ -430,6 +434,6 @@ export default {
   'shell.planLimits.confirm': 'Xác nhận',
   'shell.planLimits.confirmDir.title': 'Đọc thông tin đăng nhập trong {name}?',
   'shell.planLimits.confirmDir.body':
-    'Agent trong một pane đang chạy với thư mục này, và bất kỳ chương trình nào trong pane cũng tự khai báo được thư mục. Chỉ đồng ý với thư mục bạn biết: sau đó termote đọc thông tin đăng nhập trong đó như với thư mục mặc định.',
+    'Agent trong một pane đang chạy với thư mục này, và bất kỳ chương trình nào trong pane cũng tự khai báo được thư mục. Chỉ đồng ý với thư mục bạn biết: sau đó Termote đọc thông tin đăng nhập trong đó như với thư mục mặc định.',
   'shell.planLimits.confirmDir.confirm': 'Đọc thư mục này',
 } satisfies Translation<typeof en>

@@ -164,10 +164,11 @@ func TestProxyAPIWithoutBackend(t *testing.T) {
 
 func TestProxyWailsRoutes(t *testing.T) {
 	_, h := newTestProxy(t, nil)
-	if w := do(h, http.MethodPost, "/wails/runtime", nil, nil); w.Body.String() != "file:/wails/runtime" {
+	call := `{"object":1,"method":1}`
+	if w := do(h, http.MethodPost, "/wails/runtime", strings.NewReader(call), nil); w.Body.String() != "file:/wails/runtime" {
 		t.Fatalf("runtime: %s", w.Body)
 	}
-	if w := do(h, http.MethodPost, "/wails/runtime", nil, map[string]string{"Origin": "wails://localhost"}); w.Code != 200 {
+	if w := do(h, http.MethodPost, "/wails/runtime", strings.NewReader(call), map[string]string{"Origin": "wails://localhost"}); w.Code != 200 {
 		t.Fatalf("own origin: %d", w.Code)
 	}
 	if w := do(h, http.MethodPost, "/wails/stream/x", nil, map[string]string{"Origin": "null"}); w.Code != 403 {
@@ -213,6 +214,24 @@ func TestProxyOwnRoutes(t *testing.T) {
 	if w.Code != http.StatusNoContent || p.Prefs.Locale() != "vi" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("prefs: %d %s", w.Code, p.Prefs.Locale())
 	}
+	if w := do(h, http.MethodPost, "/desktop/badge", strings.NewReader(`{"count":1}`), withToken()); w.Code != 404 {
+		t.Fatalf("badge without a way to show it: %d", w.Code)
+	}
+	var shown []int
+	p.Badge = NewBadge(func(n int) error {
+		shown = append(shown, n)
+		return nil
+	})
+	if w := do(h, http.MethodPost, "/desktop/badge", strings.NewReader(`{"count":1}`), nil); w.Code != 403 || shown != nil {
+		t.Fatalf("badge without token: %d %v", w.Code, shown)
+	}
+	if w := do(h, http.MethodPost, "/desktop/badge", strings.NewReader(`{"count":1}`), withToken("Origin", "https://evil.example")); w.Code != 403 || shown != nil {
+		t.Fatalf("badge from another origin: %d %v", w.Code, shown)
+	}
+	w = do(h, http.MethodPost, "/desktop/badge", strings.NewReader(`{"count":3}`), withToken())
+	if w.Code != http.StatusNoContent || len(shown) != 1 || shown[0] != 3 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("badge: %d %v", w.Code, shown)
+	}
 }
 
 func TestProxyOfflinePages(t *testing.T) {
@@ -229,8 +248,20 @@ func TestProxyOfflinePages(t *testing.T) {
 	}
 	p.Offline = func() OfflineInfo { return OfflineInfo{Target: "This computer", Missing: true} }
 	if body := do(h, http.MethodGet, "/desktop/offline", nil, nil).Body.String(); !strings.Contains(body, "not installed") ||
-		!strings.Contains(body, "install.sh") || strings.Contains(body, "termote said") {
+		!strings.Contains(body, "install.sh") || strings.Contains(body, "Termote said") {
 		t.Fatalf("missing: %s", body)
+	}
+	p.Offline = func() OfflineInfo { return OfflineInfo{Target: "This computer", Old: true, Version: "2.37.0"} }
+	if body := do(h, http.MethodGet, "/desktop/offline", nil, nil).Body.String(); !strings.Contains(body, "(v2.37.0) is older than 2.38.0") ||
+		!strings.Contains(body, "<pre>termote update</pre>") || !strings.Contains(body, "brew upgrade termote &amp;&amp; termote restart") ||
+		strings.Contains(body, "install.sh") || strings.Contains(body, "not running") {
+		t.Fatalf("old: %s", body)
+	}
+	// Before 1.10.0, its own update checks no signature: the installer.
+	p.Offline = func() OfflineInfo { return OfflineInfo{Target: "This computer", Old: true, Version: "1.9.0"} }
+	if body := do(h, http.MethodGet, "/desktop/offline", nil, nil).Body.String(); !strings.Contains(body, "install.sh") ||
+		strings.Contains(body, "termote update") {
+		t.Fatalf("old before 1.10.0: %s", body)
 	}
 	if w := do(h, http.MethodPost, "/desktop/offline", nil, nil); w.Code != 405 {
 		t.Fatalf("POST: %d", w.Code)
@@ -246,8 +277,10 @@ func TestProxyOfflinePages(t *testing.T) {
 	}
 	p.lastRetry.Store(0)
 	p.Retry = func(*http.Request) error { return nil }
-	if w := do(h, http.MethodGet, "/desktop/retry", nil, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
-		t.Fatalf("retry ok: %d %v", w.Code, w.Header())
+	// Reached: on to Termote with a page that reloads there, not a 3xx.
+	if w := do(h, http.MethodGet, "/desktop/retry", nil, nil); w.Code != 200 || w.Header().Get("Location") != "" ||
+		!strings.Contains(w.Body.String(), `content="0;url=/"`) {
+		t.Fatalf("retry ok: %d %v %s", w.Code, w.Header(), w.Body)
 	}
 	p.Offline = nil
 	if w := do(h, http.MethodGet, "/desktop/offline", nil, nil); !strings.Contains(w.Body.String(), "not running") {

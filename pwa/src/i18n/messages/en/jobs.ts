@@ -169,7 +169,7 @@ export default {
   'jobs.detail.copyId': 'Copy ID',
   'jobs.detail.copyIdFor': 'Copy the ID of {title}',
   'jobs.detail.idLine':
-    'termote job {id} ("{title}"); see: termote agents job show {id}',
+    'Termote job {id} ("{title}"); see: termote agents job show {id}',
   'jobs.detail.idCopied': 'Copied',
   'jobs.detail.idCopyFailed': 'Could not copy',
   'jobs.detail.grantsCount': 'Grants · {count}',
@@ -279,8 +279,6 @@ export default {
     "A grant lets the orchestrator answer one kind of permission dialog of this job's agent for you, until it ends",
   'jobs.grant.cannot':
     'Only a browser signed in with the password, or a fully paired device, gives or ends grants. This browser has neither (no sign-in, or Basic auth)',
-  'jobs.grant.machine':
-    'Grants of this machine are given on its own Termote, signed in there. Here they are only shown',
   'jobs.grant.active': 'In force',
   'jobs.grant.none': 'No grant is in force',
   'jobs.grant.runLabel': 'Run: {prefix}',
@@ -433,6 +431,7 @@ export default {
   'jobs.asks.outdated':
     'Termote on this machine is too old to keep the orchestrator’s questions. Update it to answer them here',
   'jobs.asks.about': 'About',
+  'jobs.asks.aboutMachine': 'About job {job} on {machine}',
   'jobs.asks.choices': 'Choices for {id}',
   'jobs.asks.answerLabel': 'Your answer to {id}',
   'jobs.asks.send': 'Send',

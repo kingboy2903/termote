@@ -8,8 +8,8 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   `pwa/src/utils/desktop-net.ts`): every request of the webview to `/api/*` and to the app's own
   `/desktop/*` routes must carry `X-Termote-Desktop` with the launch's token, or the proxy answers 403
   `desktop_refused` before anything reaches the server. The token is 32 random bytes (`crypto/rand`, hex),
-  new at each launch, held in memory only (never in a file, a URL, argv or a log line). Go puts it into the
-  main frame only, once its Wails runtime is ready (`WindowRuntimeReady`, `window.__termoteDesktopToken`
+  new at each launch, held in memory only (never in a file, a URL, argv or a log line), one for every window
+  of the app. Go puts it into each window's main frame only, once its Wails runtime is ready (`WindowRuntimeReady`, `window.__termoteDesktopToken`
   then the `termote-desktop-token` event), and only when that document's scheme and host are the app's
   (Wails reports the runtime ready for any main-frame document that says so); the page takes it off the window at once and adds it to its own
   fetch and XMLHttpRequest calls to the app's origin only. A sandboxed frame (the Mermaid page) never gets
@@ -24,25 +24,121 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   cookies and `Referer` removed, the app's cookies attached, `Origin: http://termote.desktop` on a write
   (or when the page sent one) and `Sec-Fetch-Site: same-origin`, so the server's `writeGuard` and
   `crossSiteRejection` run unchanged. `/wails/*` (runtime calls and Streams) is refused to another
-  Origin, so the sandbox frame's `null` gets 403 without resting on Wails' own checks. A failure to reach
-  the server answers 502 `desktop_unreachable` and logs only the path and Go's error. `/desktop/offline`
-  and `/desktop/retry` take no token, GET only, and show only the target's label and the CLI's first
-  line, HTML-escaped; `/desktop/retry` starts the target's process at most once every 2 s. Every other path is the embedded PWA; a path without an extension (`/login`,
-  `/pair`) gets `index.html`, where the PWA shows its own sign-in screen. No Wails service is bound: the
-  page reaches Go only through these routes, Streams, and the clipboard and browser-open calls.
-- **Desktop windows and device permissions** (`desktop/main.go`, `pwa/src/utils/desktop-net.ts`): the
-  app has one window. The page's `window.open` answers null, and a click on a link of the app with a
-  target that opens a new window, or on a link of a scheme other than http, https or mailto, is stopped
-  in the capture phase (a handler stopping the click cannot let it through): WebView2 would open a window
-  of its own that the app does not serve, whose requests to `wails.localhost` go to whatever listens on
-  the loopback's port 80. A link to another host goes to the system browser. The window denies the
-  camera, the microphone and the location without asking, on every OS (Wails would grant every kind on
-  Windows, and media capture on Linux, to any document of the window); clipboard reads and notifications
-  are allowed as before; any other kind asks.
-- **Desktop device cookie** (`desktop/internal/core/pairing.go`): the app signs in through the server's
-  own `/pair` (a code from `termote pair --role full --name Desktop --expires never`) or `/login`, posted by
-  Go from `POST /desktop/signin` (JSON, 4 KB limit, token required); the password is never logged or
-  stored. Every `Set-Cookie` the server answers, there or through the proxy, is taken by Go and removed
+  Origin, so the sandbox frame's `null` gets 403 without resting on Wails' own checks. `/wails/runtime`
+  takes no token, so it reaches Wails only for the calls the PWA makes (`runtime_filter.go`): Clipboard `SetText` and `Text`, Browser `OpenURL` for an http, https or mailto link only (its `args` read as Wails reads them, a map's `url` key); any other object or method (a window's title, closing or hiding
+  it, events, dialogs, bound calls), any method but POST, and anything the proxy cannot read answer 403
+  `desktop_refused`, closed by default, logging the object and method numbers only. The call is read as
+  Wails reads it: `json.Unmarshal` of the whole body (a key given twice keeps its last value, as for
+  Wails), or the query's `object` and `method` when the body is empty; a query naming another call than
+  the body is refused. A body sent whole is capped at 2 MiB (the runtime splits above 512 Ki UTF-16 units,
+  up to 1.5 MiB of UTF-8), 413 above. A body the runtime split (`x-wails-chunk-*`) is kept by the proxy
+  itself, never by Wails: within Wails' own limits on a part (1 MiB), the parts (1024) and the whole
+  (64 MiB, also the sum of every kept part), at most 16 bodies at once for 60 s each, and at most 4 runtime requests served at once, whole or a part (429 `too_busy`, before the body is read); a bad index, a total
+  that changed or a part sent twice drops the body. Once every part came, the whole body is checked as
+  above and handed to Wails as one request, so no later part can name another call than the one checked.
+  The object and method numbers are Wails' constants: a test fails when Wails or `@wailsio/runtime` is not
+  3.1.0. A failure to reach
+  the server answers 502 `desktop_unreachable` and logs only the path and Go's error. `/desktop/offline`,
+  `/desktop/retry`, `/desktop/app-old` and `GET`/`HEAD /desktop/update` take no token and show only the
+  target's label, the CLI's first line, or the app's own update's output, HTML-escaped, under `pagePolicy`
+  (no script, no frame), in the page's language: their words are constants of `nativeTexts`
+  (`native_text.go`, `page_text.go`), and every value put into one is escaped first; `/desktop/retry` starts the target's process at most once every 2 s,
+  `/desktop/update?start=1` only asks for the app's update, and `/desktop/update?check=1` (reads the server's
+  version again) and `GET /desktop/app-old?start=app&key=<k>` (asks to update the app itself) share the retry's 2 s
+  (see Desktop update and Desktop self-update). `GET`/`HEAD /desktop/server` takes no token either: the
+  progress page of a server action, and with `?start=1&key=<k>` only the offline page's Start, which asks
+  the app (see Desktop server control). `GET`/`HEAD /desktop/install` likewise: the progress page of an
+  install, and with `?start=1&key=<k>` only the offline page's Install, which asks the app (see Desktop
+  install). Every other `/desktop/*`
+  route (`save`, `signin`, `prefs`, `badge`, `update-check`, `POST /desktop/update`, `server-status`,
+  `POST /desktop/server`, `window`, `window/main`, `title`) needs the token and the same Origin checks as `/api/*`. Every other path is the embedded PWA; a path without an extension (`/login`,
+  `/pair`) gets `index.html`, where the PWA shows its own sign-in screen. No Wails service is bound (the
+  notification and dock services are started by hand): the page reaches Go only through these routes, Streams, and the clipboard and browser-open calls, which the
+  runtime filter above now holds it to.
+- **Desktop windows and device permissions** (`desktop/windows.go`, `desktop/main.go`,
+  `desktop/internal/core/windows.go`, `pwa/src/utils/desktop-net.ts`, `pwa/src/utils/desktop-windows.ts`):
+  the webview never opens a window itself. The page's `window.open` answers null, and a click on a link of
+  the app with a target that opens a new window, or on a link of a scheme other than http, https or mailto,
+  is stopped in the capture phase (a handler stopping the click cannot let it through): WebView2 would
+  open a window of its own that the app does not serve, whose requests to `wails.localhost` go to whatever
+  listens on the loopback's port 80. A link to another host goes to the system browser. Only Go opens a
+  window, when the page asks `POST /desktop/window` (token, Origin and `Sec-Fetch-Site` as every
+  `/desktop/*` route, POST only, `application/json`, 4 KB, no unknown field), and only on a link of the app
+  (`ValidWindowLink`, matched on the raw string): `/`, an optional `?machine=` and 16 lowercase hex digits,
+  then nothing, or a fragment `#/s/` or `#/overview` of `[A-Za-z0-9%-_.!~*'()/?=&]` only (what
+  `encodeURIComponent` leaves, and the fragment's separators), the whole link at most 3584 bytes; else 400
+  `bad_link`. Go joins it to the app's own origin and opens a Wails window there; the page never names an
+  origin. At most 8 such windows (the main one not counted), a place held under the lock before the window
+  is made so concurrent requests cannot pass the limit (429 `too_many_windows`), one every 250 ms (429
+  `too_fast`, which the page leaves silent); none without a target or after the main window closed (409
+  `not_ready`). Every window, the main one too, is built from the same options (`windowOptions`): the
+  camera, the microphone and the location denied without asking on every OS (Wails would grant every kind
+  on Windows, and media capture on Linux, to any document of the window), clipboard reads and
+  notifications allowed as before, any other kind asks; the same Reload and Quit shortcuts. Each window's
+  token hook and closing hook are set in `Window.OnCreate`, which Wails runs before the window does, so a
+  page that loads at once still gets its token, under the same main-frame and origin check. The window that
+  sent a request is the ID in `x-wails-window-id`, which Wails sets on every request from the native window
+  it came from, over whatever the page sent (`x-wails-window-name` is set the same way; this code never reads it). `POST /desktop/window/main` (same checks) sends the main window to a
+  `ValidWindowLink` and closes only the window that sent it, and only when that is a window Go opened (403
+  `not_a_window` from the main window or an unknown ID). Go sends it there with a fixed script
+  (`mainLinkScript`) that gets the link only as JSON data (the app's origin, the link's path and query, its
+  fragment, the whole URL), never as code, and acts only when the main window's document has the app's
+  scheme and host (as the token): when the link has a fragment and the document shows the same path and
+  query, it sets `location.hash` (WKWebView would load the page again on any URL Go sets, dropping the
+  terminal streams), otherwise it loads the app's origin joined to the link. The windows Go opened close, and the proxy waits for them and for any being opened (2 s at most) **before** it reaches another target; from then until the main window was sent to the new target no window opens (409 `not_ready`), so none loads the new target on a link of the old; they close too when the main window shows
+  the offline page and after the app's update; closing the main window closes all of them, and a window
+  being opened then closes as soon as it is made (an epoch counter), so the app quits as before. A link,
+  like a title, is never logged.
+- **Desktop window titles** (`desktop/windows.go`, `desktop/internal/core/windows.go`,
+  `pwa/src/utils/desktop-net.ts`): each window's title follows its page's `document.title`, which the page
+  sends with `POST /desktop/title` (token, Origin and `Sec-Fetch-Site` as every `/desktop/*` route, POST
+  only, `application/json`, 2 KB, no unknown field; 204). Go sets the title only of the window in
+  `x-wails-window-id` (Wails' value, not the page's), and only when it is the main window or one Go opened
+  (403 `not_a_window`). The title is untrusted (a tab named by a program in a pane, an agent's title, a file
+  name, a tab of another machine): `cleanTitle` removes what the notifications' rule removes plus every
+  control, format, private-use, surrogate and unassigned character, variation selectors and blank fillers
+  (`U+034F`, `U+115F`, `U+1160`, `U+3164`, `U+FFA0`, `U+2800`), turns every kind of space into one plain
+  space, trims, and keeps 128 characters. Go then cuts the page's part to 80 characters and always adds its
+  own `" — Termote"` after it (and the target's label from its own list when there are several; this computer's label is Go's own word for it in the page's language, never the page's text), so no text can remove the app's name from the title string (a wide page title can still push it past what the OS shows of a narrow window); the offline page, and a page that told nothing yet, show `Termote` (with the target's label); while the main window shows the offline page a title it sends (a late request of the page before) is dropped, until Go sends that window back to the PWA. The title goes only to the native title API, on the main thread,
+  for a window Go finds by ID then, never into JS or HTML, and is never logged. This is the only way a page
+  changes a window's title: the runtime filter refuses `Window.SetTitle` (Desktop proxy), and Wails'
+  native message channel has no title command.
+- **Desktop device cookie** (`desktop/internal/core/pairing.go`, `autopair.go`, `device_name.go`,
+  `targets.go`): the app signs in through the server's own `/pair` (a code from
+  `termote pair --role full --expires never`; the form's `name`, kept only when the code has none, is the
+  app's device name below) or `/login`, posted by Go from `POST /desktop/signin` (JSON, 4 KB limit, token
+  required); the password is never logged or stored. `{"auto": true}` (with neither `code` nor `username`, else 400; `user` only with
+  `auto`) has Go pair the app itself: it runs the target's `termote pair --json --role=full --name=<name>
+  --expires=never` (60 s, an answer over 4 KB refused), where `<name>` is `Desktop (<computer>)`
+  (`device_name.go`): the computer's host name is untrusted, cut at its first dot, stripped of invalid
+  UTF-8, control and format characters, trimmed and bounded so the whole name stays within the server's 64
+  bytes, plain `Desktop` when nothing is left; it is one argv element (never a shell; inside WSL the
+  script's `"$@"`), not secret, and a CLI refusing it (`--name must be ...`, or `pair takes no
+  arguments` should the name ever be split) gets the same command once more with plain `Desktop`, so the
+  name never keeps the app from pairing; nothing else of the argv changes. It redeems the code on `/pair`
+  like a typed one, only when the answer parses, the code is `^[0-9A-Z]{5}-[0-9A-Z]{5}$`, `role` is
+  `full` and `target` is `native` (a container's code never redeems on the server `desktop-link` reaches). On 2.38.x only, whose
+  CLI refuses `--json`, it runs the same command without it, only when `status --json` names a service
+  (`supervisor`, so `pair` does not pick the container), and takes the one code on the one `Code:` line
+  saying `full access` (ANSI stripped). The code lives in Go's memory only: never logged, never in an argv,
+  never sent to the webview, never written. It runs on a target's **first run only**: once the app signed
+  in there (kept as `signedIn` in `settings.json` after any success, never cleared; a cookie file of the
+  target from an earlier version counts too), a page's `{"auto": true}` answers `auto_signed_out` and runs
+  nothing, and only `{"auto": true, "user": true}`, the page's "Pair automatically" button, pairs again,
+  so Log out, a revoke or a new password keeps its effect until the user asks. A script of the main frame
+  holds the token and could send `user: true` too; accepted, since it can already use the proxy, and any
+  process of the user can run `termote pair` (see agents.md). Per target and launch: one attempt in
+  flight (a second request waits for its answer), a code minted at most once per 30 s and 3 times (the
+  user's press restarts the count once; a failure that minted nothing does not count), an attempt started at most once per 2 s, minted or
+  not (a CLI that fails fast must not start a process per request): within a gap `auto_wait`, past
+  the count `auto_limit` (until the app restarts). A request of another backend of the same target (switched
+  away and back during an attempt) gets `auto_wait` rather than the previous backend's answer. The app never revokes a device itself: a code carries no device id, and a revoke cascades
+  to the devices that one paired; `termote devices` lists each `Desktop` record. Failures answer a fixed
+  reason (`auto_signed_out`, `auto_old`, `auto_refused` with the CLI's first stderr line, control
+  characters removed, at most 200 characters, `auto_container`, `auto_wait`, `auto_limit`, `auto_too_many_devices`,
+  `auto_too_many_codes`, `unreachable`, `failed`) and the target's label; the page shows it as text. After
+  `auto_signed_out` it shows only that reason and the button, the manual form behind a "Sign in another way"
+  link (hiding it changes nothing Go allows); after any other reason the manual form shows at once. Every `Set-Cookie` the server answers, there or through the proxy, is taken by Go and removed
   from the response, so the webview never holds a session or device cookie; the proxy also strips any
   cookie the page sends. The cookies are kept per target in `<user config dir>/termote-desktop/
   cookies-<target>.json` (on Windows `%LocalAppData%`, never the roaming `%AppData%`, and the file takes
@@ -64,7 +160,8 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   stream token and Origin checks run as for the web build; a refusal reaches the page as 4000 + the
   status. Frames are relayed as they are, at most 32 MiB each; either side closing closes the other.
 - **Desktop save** (`desktop/internal/core/save.go`): `POST /desktop/save` (token required) asks where
-  with the system's save dialog, then writes the request's body, or the server's answer at `url`, to the
+  with the system's save dialog, on the window that sent the request (`x-wails-window-id`) when Go opened
+  it, else on the main window, then writes the request's body, or the server's answer at `url`, to the
   path the user chose (a link written through to its file), through a temp file beside it and a rename; a
   file replaced keeps its permissions, a new one is 0644. A body the page sends is capped at the server's
   `files/upload` cap (100 MiB, a test compares the two): 413 `too_large` before the dialog when its length
@@ -79,14 +176,379 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   name rules (control, format and invisible characters removed, 64 characters, a workspace hidden on
   this device named nowhere, names read from `snapshot?peek=1`, job titles from `jobs?all=1`). The page
   tells Go its language, hidden workspaces and finished-turn choice through `POST /desktop/prefs` (token
-  required, 64 KB limit, unknown values ignored, at most 1024 hidden keys). A click opens only a link Go
-  built itself and that matches `ValidLink` (a pane of this server or a machine, or the Plan). On Windows,
+  required, 64 KB limit, unknown values ignored, at most 1024 hidden keys). The language only picks which of
+  the app's own word tables (en, vi) the dialogs, the menu and the app's pages use: no text of the page
+  reaches them. A click opens only a link Go
+  built itself and that matches `ValidLink` (a pane of this server or a machine, or the Plan), always in
+  the main window. No native notification shows while any window of the app is on screen and focused, asked
+  of each window as it is at that moment (the page shows its own banner). On Windows,
   Wails registers the toast activator for the current user only (`HKCU\Software\Classes\CLSID\<app
   GUID>\LocalServer32`, naming the running exe); the manifest runs the app `asInvoker`, never elevated.
+- **Desktop icon badge** (`desktop/internal/core/badge.go`, `launcher_entry.go`, `desktop/badge.go`,
+  `pwa/src/utils/app-badge.ts`): `POST /desktop/badge` (token and Origin checks as above, 1 KB limit,
+  `no-store`) takes only `{"count": n}` with n a JSON number written as a whole number from 0 to 9999 (no
+  string, fraction, exponent or `null`; else 400 and nothing changes); other fields are ignored. Go shows
+  only that number, never text from the page: `BadgeLabel` makes the dock's or the overlay's label (`99+`
+  past 99), the Linux LauncherEntry signal carries the count as an int64 and a boolean, for the fixed app
+  URI `application://termote-desktop.desktop` on the session bus. 0 clears the badge. The same count is
+  applied once (a failure is retried at the next post); a failure is logged as Go's error only and the page
+  still gets 204. Wails' dock service is started by hand on the main thread, never registered, so the page
+  cannot call its methods (hiding the dock icon among them). Every window's page posts the same count (the
+  server's); the last post wins.
 - **Desktop targets and web access** (`desktop/internal/core/targets.go`, `webtoggle.go`,
   `transport.go`): the app runs only the target's `termote` (found on PATH or where the installer or
-  Homebrew puts it; inside WSL through `wsl.exe -d <distro> --exec /bin/sh -lc 'exec termote "$@"'`, the
-  arguments passed as `$@`, never through the shell's parsing). Distro names come from the registry or
+  Homebrew puts it), and `brew` to update a Homebrew install (Desktop update), through `Target.Tool` (and
+  the installer it carries, through `Target.Installer`: Desktop install): the
+  name must be `termote` or `brew`, bare or a clean absolute path ending in one, else nothing runs; inside
+  WSL through `wsl.exe -d <distro> --exec /bin/sh -lc <script> <name> <args>`, the name and the
+  arguments passed as `$0` and `$@`, never through the shell's parsing (a test runs the script with `;`,
+  `$()` and spaces); the fixed script runs `exec "$0" "$@"`, and only for `termote` not on the login
+  shell's PATH it runs `${XDG_DATA_HOME:-$HOME/.local/share}/termote/current/bin/termote` when that is
+  executable. On this computer the candidates after PATH are `~/.local/bin`, the installer's
+  `current/bin` under `XDG_DATA_HOME` (absolute) or `~/.local/share`, then Homebrew's. Inside WSL `wsl.exe`
+  always runs, so the link reads the shell's exit 127 or a last `termote: not found` as not installed
+  (`Link.Shell`, set for a WSL target only). The link's command is computed again at each start (`NewLinkFunc`), so after an
+  update it runs the install's new current version (on Windows `versions\<v>\bin\termote.exe`). Distro names come from the registry or
   `wsl.exe -l -q` and must match `[A-Za-z0-9._-]{1,64}` without a leading `-`. It runs `desktop-link`,
-  `status --json` and `start --web`/`--web=false` only, without a console window; a refusal of the CLI
-  changes nothing and is shown as the CLI wrote it. The app never opens a listening socket of its own.
+  `status --json`, `restart --web`/`--web=false`, `pair --json --role=full --name=<name>
+  --expires=never` (on 2.38.x the same without `--json`; once more with plain `Desktop` when the CLI refuses the
+  computer's name; see Desktop device cookie), `pair --json --role=<view|full> --name=<name>
+  --expires=<1d|7d|30d|90d|never>` (Desktop phone access), `show-password --json` (Desktop password), `update --check --json`,
+  `update`, and for a Homebrew install `brew upgrade termote` then `termote restart` (Desktop update),
+  `status --json --no-probe` (again without `--no-probe` when a CLI before it refuses the flag while
+  parsing), `stop`, `restart`, and `start` or `start --web=false` (Desktop server control) only, without a
+  console window. `start` runs only when status names no service, with the PATH read from the user's own
+  shell: once a service is registered every change goes through `restart`, so the service keeps the
+  environment it was registered with (a login shell or `wsl.exe` lacks the user's PATH); a server without `restart --web` gets a message to update Termote; a refusal of
+  the CLI changes nothing and is shown as the CLI wrote it. A Termote older than 2.38.0 prints its help on
+  stdout before refusing `desktop-link`: the link reads the first stdout line, and `Termote vX.Y.Z -` below
+  2.38.0 makes the offline page name it as too old with its version (the process reads to its end and exits
+  on its own; after 3 s it is killed and the pipe closed), telling `termote update` (and
+  `brew upgrade termote && termote restart`), or below 1.10.0, whose `update` checks no signature, the
+  installer; every value in the page is HTML-escaped. The app never opens a listening socket of its own.
+- **Desktop server control** (`desktop/internal/core/opgate.go`, `server_control.go`, `server_page.go`,
+  `userpath.go`, `desktop/server.go`, `desktop/main.go`, `pwa/src/utils/desktop-server.ts`,
+  `pwa/src/components/server-section.tsx`): each target has one operation gate (`OpGate`) shared by the web
+  access toggle, the Updater and the update of the app, server actions and start options: one kind holds a target at a
+  time (holds of one kind may overlap, each kind keeping its own one-at-a-time rule), a second kind is
+  refused with `ErrBusy` (`{"code":"busy"}`, 409) before anything is asked or run. A hold that waits on a
+  native dialog ends after 10 min unanswered; after Yes it holds until the action ended. The CLI keeps the
+  same rule across processes (`update.lock`, Update check and lock in [release.md](release.md)), and its
+  refusal is shown as written. `GET /desktop/server-status` and `POST /desktop/server` need the token and
+  the Origin checks of `/api/*`; the POST body is JSON of at most 1 KB naming `action` `start`, `stop` or
+  `restart`, any other value 400 `bad_action`: the page names a verb, never an argument, so nothing of the
+  page reaches an argv. Stop and restart ask first in a native dialog a page cannot click (every device
+  connected loses its terminals); start from Settings runs at once, and does nothing when status already
+  reads a healthy server. Start runs `restart` when status names a service, else `start` (keeping the saved
+  options when `configured`) or `start --web=false`; restart's "not set up yet" moves on to `start`. Before
+  `start` the app reads the user's PATH once: the login shell (`$SHELL`; on macOS without it `dscl . -read
+  /Users/<user> UserShell`, the name holding no `/`; in WSL `getent passwd`) only when it is a clean absolute
+  path named `sh`, `bash`, `zsh`, `fish`, `dash` or `ksh`, run as `-ilc` with a fixed command that prints
+  `printenv PATH` between two marks, else `/bin/sh -lc`; 10 s each, its output kept to 1 MB, the line taken
+  only bounded (16 KB), without a control character and with an absolute dir. `start` then runs with that
+  PATH and without any `TERMOTE_*` (this computer), or inside WSL through `wsl.exe -d <distro> --exec
+  /bin/sh -lc <script> termote <PATH> start ...`, whose fixed script finds termote as above (`command -v`,
+  else the install's `current/bin` for `termote` only, else exit 127), sets PATH from `$1` and runs it,
+  the PATH an argument, never parsed as code. Without the user's own PATH the page says
+  the terminals may miss tools and how to start by hand. Nothing started, stopped or restarted is ever
+  killed: the CLI bounds its own waits, the page leaving does not cancel it. The answer is the CLI's first
+  line (300 runes), `server_failed` (502). `GET /desktop/server?start=1&key=<k>` (no token: the offline
+  page's Start, a link) is taken only on GET while the offline page tells the target is not running (not
+  `Missing`, not `Old`, not reached), with the one-time 128-bit key of the offline page Go served last
+  (compared in constant time, used up, cleared by any page of another state), at most once per 2 s; it only
+  asks the app, which asks in the native dialog and starts after Yes, then the window goes to
+  `/desktop/server`, after No back to `/desktop/offline` (both through `writeGoTo`). `GET /desktop/server`
+  is the progress page of the target's last action under `pagePolicy`, the target's label and the CLI's
+  output HTML-escaped. Each target runs one status read at a time, its answer kept 2 s. The action is bound
+  to the target it started on: once the user picked another target, the refresh and navigation after it
+  are skipped. The Settings section exists only in the desktop build (`isDesktop()`).
+- **Desktop start options** (`desktop/internal/core/start_options.go`, `start_options_confirm.go`,
+  `start_options_page.go`, `cli_contract.txt`, `autopair.go` `PairAgain`, `desktop/server.go`,
+  `pwa/src/utils/desktop-start-options.ts`, `pwa/src/components/start-options-section.tsx`): Settings reads
+  and changes the target's start options by running its own CLI as the same OS user. `GET
+  /desktop/start-options`, `POST /desktop/start-options/preview` and `POST /desktop/start-options` need the
+  token and the Origin checks of `/api/*`; a POST body is one JSON object of at most 8 KB with only
+  `StartChange`'s fields (unknown fields, a second value, a wrong type: 400). The page sends typed values,
+  never an argv: Go checks each one (port 1-65535; the backend among those the target's OS runs, no zellij on
+  Windows; host names by a strict pattern with an optional port, at most 253 bytes; a header name; the
+  username and the local user names by the CLI's own patterns; folders absolute on the target's OS, at most
+  4 KB, without a control character; at most 64 entries a list) and builds each flag as one argument
+  `--flag=value`, or `--no-x` to clear, so no value becomes another flag; the lists become `--allow-x` and
+  `--remove-x` against what was read. Read runs `restart --dry-run --json` (without a service `start
+  --dry-run --json`), Preview the same dry run with the flags; both and Apply run with the user's PATH read
+  as for server control (kept 5 min). The dry run's JSON never holds a password. Apply holds the target in
+  the operation gate as its own kind (`options`), runs the dry run again, then asks in a native dialog a page
+  cannot click, naming what the change lets in: sign-in off, the web port opened while sign-in is off, the LAN, Tailscale, Cloudflare, an added host,
+  an added local user, herdr or hc without auth, a proxy client header and devices that must pair again are
+  marked ⚠, and with any of them Cancel is the default button; an added folder, a backend change, a port
+  change and the restart are said plainly. After Yes it runs `restart <flags>` when a service is registered
+  (never registering it again, so the service keeps its PATH), else `start <flags>` with the user's PATH
+  (either writes the `audit: start_options` line of Config persistence in `access.md`),
+  and waits up to 45 s for a healthy server on the new port and web mode. A refusal before anything changed
+  (the options read again equal the ones before and the server answers) is the CLI's last `[ERROR]` line
+  (else its last stderr line), without control characters, at most 200 runes, `cli_refused` (502); a
+  failure after that, or a server that does not come back, runs `restart` with every option read before and
+  the reverse of the lists' changes, never `--fresh`, and the error says so (with the rollback's own line
+  when it failed too, and `termote logs server`). Nothing it runs is killed, and the page leaving does not
+  cancel it. When the dry run said `devicesWillSignOut`, the app pairs itself again once it ended, as a
+  press of "Pair automatically" (the per-launch limits of Desktop device cookie hold; `auto_limit` is shown),
+  only while the same target is still chosen. A Termote without `--dry-run` answers 426 `old`: the page
+  offers Settings > Updates. `desktop/internal/core/cli_contract.txt` lists every command and flag the app
+  runs; `server/cli_desktop_contract_test.go` checks each against `termote help` and the command's parser,
+  `TestCLIContract` in the app that it builds no other. The Settings section exists only in the desktop
+  build (`isDesktop()`).
+- **Desktop phone access** (`desktop/internal/core/phone.go`, `phone_page.go`, `autopair.go` `pairArgsFor`
+  `parsePairJSONRole`, `desktop/server.go`, `pwa/src/utils/desktop-phone.ts`, `pwa/src/components/phone-section.tsx`):
+  Settings > Devices > Pair a device lists where a phone reaches the target, Tailscale first, and makes a
+  pairing code for one of those addresses. `GET /desktop/phone/addresses` and `POST /desktop/phone/pair` need the token and the Origin
+  checks of `/api/*`, answer `no-store`, and a POST body is one JSON object of at most 1 KB with only
+  `address`, `role`, `name` and `expires` (unknown fields, a second value: 400). The addresses come only from
+  the target's own `status --json --no-probe` `urls`: a LAN entry must be `http://<IPv4>:<port>`, Tailscale and
+  Cloudflare `https://<host>`, nothing after the port, no user info; loopback, unspecified and link-local
+  addresses and `localhost` are dropped. A LAN address held here by an interface whose name marks it virtual
+  (Docker, bridges, VMs' host-only networks, VPN tunnels, `vEthernet`) is left out and counted; one in
+  100.64.0.0/10 is labelled a Tailscale address. A WSL target counts as NAT unless `[wsl2] networkingMode` in
+  the user's `.wslconfig` is `mirrored`, and then every LAN address is left out (the page tells how to turn
+  mirrored mode on; the app never edits `.wslconfig`). The page sends an index into that list, never a URL:
+  Go reads the list again, refuses an index outside it (400) before any dialog or command, and builds the
+  link `<address>/pair?code=<code>` and its QR code (`rsc.io/qr`, a PNG data URL) itself. `role` is `view` or
+  `full`, `expires` one of `1d`, `7d`, `30d`, `90d`, `never`, `name` 1-64 bytes of valid UTF-8 without
+  control characters or spaces around it (empty: `Phone`); each is one argument `--flag=value`. Before the
+  dialog the app's own session must be a full device or the password: `GET /api/mux/devices` through its
+  cookie must answer 200 (403 `not_full`, 401 `signed_out`, 501 `signin_off`), and sign-in must be on
+  (`status`'s `auth`). Then a native dialog a page cannot click names the device (quoted, `%q`: the page
+  chose the name, which must not read as the dialog's own words), its access, how long it stays signed in and
+  the address; a full device's code adds a ⚠ line and makes Cancel the default. Only one
+  dialog of this feature is open per target at a time (else 409 `busy`), and at most 5 codes per 10 minutes
+  per target are made, counted after Yes and apart from automatic pairing's limits (past them 429 `limit`,
+  no dialog). The code is redeemed only when the answer parses, the code matches
+  `^[0-9A-Z]{5}-[0-9A-Z]{5}$`, `role` is the one asked and `target` is `native` (else `container`, no code).
+  The code, its link and QR go only to the page that asked; they are never logged, never in an argv, never
+  written. The bare address's QR code carries no secret. The page's "Turn on access from your network"
+  goes through Desktop start options (`lan` and `web` true) with its own dialog. The Settings group exists
+  only in the desktop build (`isDesktop()`); the pair sheet links to it in place of the link it hides there.
+- **Desktop password** (`desktop/internal/core/phone.go` `Password`, `phone_page.go`, `server/cli_menu.go`
+  `cmdShowPassword`): `POST /desktop/password` (token, Origin, body `{}` only, at most 1 KB, `no-store`) shows
+  the native server's username and password. The page's token never stands in for the password or the
+  user's consent: the app's session must pass the same full-session check as Desktop phone access, then a
+  native dialog (Cancel the default) must say yes, one dialog per target at a time, before Go runs the
+  target's `show-password --json` (`{user, native, container}`; a side with `--no-auth` or an unreadable
+  password is `""`). Only `native` and the username are answered (`no_password`, 404, when it is empty; a CLI
+  without `--json` answers 426 `old`); the container's is dropped. The password is never logged, never kept
+  after the answer, never in an argv or a file; the page asks only when the user presses "Show the password",
+  and forgets it on Hide or when the section closes, and recommends pairing instead.
+- **Desktop machines, logs and skills** (`desktop/internal/core/machines.go`, `logs.go`, `skills.go`,
+  `tools_page.go`, `desktop/tools.go`, `pwa/src/utils/desktop-tools.ts`, `pwa/src/components/machines-section.tsx`,
+  `logs-section.tsx`, `skills-section.tsx`): Settings > Machines, Logs and Skills run the target's own CLI, argv
+  only, each value one argument `--flag=value` after the subcommand's fixed words. Every route needs the token and
+  the Origin checks of `/api/*`, answers `no-store`, and a POST body is one JSON object of at most 4 KB with only
+  that route's fields (`alias`, `label`, `id`, `cancel`, `agent`, `action`; unknown fields, a second value: 400).
+  Each change holds the target in the operation gate (another change: 409 `busy`) and asks in a native dialog a
+  page cannot click. The page sends an alias, a label, a machine id or an agent, never a command, a flag or a host
+  key. _Add_: the alias must match the CLI's `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (never a leading `-`) before
+  the first dialog, which asks to connect before anything reaches the network; then `machine add <alias>
+  --scan-host-key --json`, every fingerprint checked against `SHA256:` and 43 base64 characters, and a second
+  dialog shows them (Cancel the default unless the user's known_hosts already hold the key). Only after its yes
+  does Go keep the alias and fingerprints itself, per target, at most 30 minutes; check and add read them from
+  there (`--host-key=` each), so a page can neither name another key nor skip the dialogs. The check
+  (`--dry-run --json`) and the add re-run the questions; only `allow-key` (no value), `allow-install` (`latest`
+  or a version) and `allow-update` (a version) are taken (else the check fails), each asked in its own dialog
+  whose words are the CLI's (one paragraph, control characters dropped, bounded), and only a yes adds its flag;
+  `--yes`, `--no-check`, `--print-key` and `--remote-exe` are never sent. A machine that takes only a password
+  is never sent a password: the app shows the user's own public key (`machine user-key --json`) with the steps
+  to add it themselves, and makes one (`--create`, no passphrase) only after a dialog that says so (Cancel the
+  default). _Remove_: the id must be one `machine status --json` lists; a dialog picks `--yes` (its key leaves
+  the machine) or `--keep-remote-key`, Cancel the default. The list shows ids, labels and status, never an
+  alias. _Logs_: `GET /desktop/logs?which=server|all&lines=50..2000` runs `logs <which> --lines=N
+  --max-bytes=262144` (each log read from its end), keeps the last 2 MiB of the answer, drops a cut first line,
+  ANSI sequences and invalid UTF-8; nothing of it is logged or written, only what the user saves through
+  Desktop save. The page reads again every 3 s only while following and visible, one read at a time, slowing
+  to 15 s while nothing changed. `POST /desktop/logs/clean` asks first, then `logs clean --json`, which empties
+  each log (truncate, never remove: the server keeps appending to its open file); any file it names as not
+  emptied fails it. _Skills_: `agent` is `claude` or `codex` and `action` `install` or `uninstall` (else 400),
+  then `skills <action> --agent=<agent>` and the status again; no dialog, since the skill goes only into a
+  directory Termote writes and marks as its own, and uninstall removes nothing else. A Termote without these
+  flags answers 426 `old`. The three groups exist only in the desktop build (`isDesktop()`); after an add or a
+  removal the sidebar's list (`use-machines.ts`) is read again at once.
+- **Desktop install** (`desktop/internal/core/install.go`, `install_page.go`, `installer/`,
+  `desktop/install.go`, `desktop/main.go`): the app installs Termote on a target whose offline state is
+  `Missing` by running the release installer it carries, never one fetched: `installer/install.sh` and
+  `install.ps1` are embedded copies of `scripts/`, which `TestCopiesMatchScripts` keeps equal byte for byte
+  (CI runs the desktop tests when either script changes). The script is written to a new file of the
+  user's temporary dir (`os.CreateTemp`, mode 0600) and removed once the run ended; it runs as `/bin/sh -s`
+  with that file on stdin (Linux, macOS), `wsl.exe -d <distro> --exec /bin/sh -s` likewise, or on Windows
+  `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <file>` (whose `throw` ends the
+  run with exit 1: a Windows test runs the copy so against a local server with a wrong sha256 and checks it
+  stops, with no `current.txt` and no version written). Its environment is the app's without any `TERMOTE_*`
+  (no pinned version, no skipped signature check) and without `GH_TOKEN` or `GITHUB_TOKEN`, names compared
+  without case, so it lists the releases itself and takes the newest stable one, checking its sha256 and
+  signature as the script always does; a machine where the signature cannot be checked is refused as the
+  script says, with no way around it from the app. No value of a page reaches the argv or the environment.
+  Nothing installed is ever killed; its output goes through a temporary file (not a pipe), so quitting the
+  app does not stop it. `GET /desktop/install?start=1&key=<k>` (no token: the offline page's Install, a
+  link) is taken only on GET while the offline page tells Termote is not installed (`Missing`, not reached,
+  a target named), with the one-time 128-bit key of the offline page Go served last (compared in constant
+  time, used up; serving the offline page in any state replaces or clears it), at most once per 2 s; it
+  only asks the app, which holds the target in the operation gate (kind `install`, 10 min while the dialog
+  waits) and asks in a native dialog a page cannot click, naming the script, what it downloads and where
+  it installs; after Yes the window goes to `/desktop/install`, after No back to `/desktop/offline`. One
+  install per target is asked or runs at a time. After the installer ended well the app checks the target
+  again (the link computes its command anew and finds the new install), then starts it as the offline
+  page's Start does (Desktop server control: `start --web=false` with the user's PATH when no service
+  exists), all under the same hold. `GET /desktop/install` is the progress page under `pagePolicy`: the
+  target's label and the installer's output HTML-escaped, the output kept as the update's (200 lines of
+  500 runes, escapes and control characters removed). A failure shows what the installer or the start
+  said; the app never retries on its own.
+- **Desktop update** (`desktop/internal/core/release.go`, `updater.go`, `update_page.go`,
+  `version_watch.go`, `opgate.go`, `desktop/main.go`, `pwa/src/hooks/use-update-check.ts`,
+  `pwa/src/utils/desktop-update.ts`): which release is newest the app never asks GitHub (its own update
+  downloads from fixed release addresses only, see Desktop self-update): `GET /desktop/update-check` (token) runs
+  the target's `termote update --check --json` (60 s; stdout kept to 1 MB while read, refused over 16 KB), at most once an hour per
+  target (10 min after a failure; `?force=1` at most every 30 s), one at a time; it keeps only versions
+  matching `X.Y.Z[-pre]`, a known install kind, and a command equal to `termote update` or
+  `brew upgrade termote && termote restart` (any other is dropped). A 2.38.x CLI's `flag provided but not
+  defined: -check` answers `tooOld`. The answer adds the app's own part (`app`: its version, whether it can
+  update itself and why not), computed at each answer and never kept with the target's. The app's own updater
+  runs only where the PWA's task cannot: the
+  old-termote page (`GET /desktop/update?start=1`, a link with no token, taken only on GET while the
+  target's offline state is `Old` from 1.10.0 on, whose `update` checks signatures, else back to the
+  old-termote page `/desktop/offline` while `Old`, `/` otherwise), and
+  `POST /desktop/update` (token) when the task answered `unsupported_shell` or `no_client` (body
+  `{"fallback":true}`), or Settings' button where the backend runs no tasks (psmux). The body is optional
+  JSON of at most 1 KB (400 otherwise), `{"task":true}` when the page can run the task itself; where the app
+  can update itself the same request asks in the dialog of Desktop self-update instead, and the answer adds
+  `choice` and `serverStep` (`task`: the page runs the task, `updater`: the app runs `termote update`,
+  `none`: only the app updates); a body names nothing that runs, only which of the user's choices the page
+  can carry out. The Updater holds the target in the operation gate (Desktop server control) from its
+  `Begin` until its run ended, and the update of the app holds it while it is asked or runs; while web
+  access or a server action holds the target, `Begin` refuses (409). Either only
+  asks: nothing runs before Yes in a native dialog a page cannot click; a pending dialog counts as a run
+  (one per target, compare-and-swap) for 10 min at most (a dialog never shown must not block the target),
+  starts are at least 2 s apart. Both answer only once the user did (`Updater.Answered`, bounded by those
+  10 min and the request's context): after Yes, `POST` is 202 `{"started":true}` and `start=1` goes on to
+  `/desktop/update`, whose own reload (`1;url=/desktop/update`) starts nothing; after Cancel, `POST` is 200
+  `{"started":false}` (the PWA stays where it was) and `start=1` goes back to `/desktop/offline`. `start=1`
+  and a reached `/desktop/retry` never answer a 3xx, which WebKitGTK does not follow from the
+  app's scheme handler: a 200 page under `pagePolicy` whose `0;url=` meta refresh names a fixed path of the
+  app (`writeGoTo`), so nothing of the request picks where it goes. The wait changes no state. It runs the target's
+  `termote update`; on its Homebrew refusal a second native dialog, then `brew upgrade termote` and
+  `termote restart` by absolute path from the prefix of the Termote it runs (`<prefix>/Cellar/termote/<v>/
+  bin/termote` or `<prefix>/opt/termote/bin/termote`, `<prefix>/bin/brew` must exist; inside WSL by name
+  through the login shell). It never kills what it runs (killing `update` after it switched `current`
+  would skip its rollback): past 10 min the page says it is still running. The run's stdout and stderr are
+  a temporary file the app reads as it grows, never a pipe the app holds, so quitting the app does not end
+  the run by SIGPIPE; a check in flight when the run ends is not kept. The page shows the run's last
+  200 lines, escape sequences and control characters removed, HTML-escaped, only for a run the app
+  started. After a successful run, and when the event feed connects again and the server reports another
+  version that holds for two reads 5 s apart (an update that rolls back changes it twice), the app starts
+  its link again under the link's start lock. A server whose `apiVersion` differs from the page's makes the
+  desktop page open `/desktop/app-old` (the app is older than Termote there; `?termote=older` when the
+  server's is the older API: Termote needs the update) instead of reloading the same embedded page. The app
+  adds no runner for the terminal backend: its update is the PWA's `mux-update` task on the target's
+  server (Mux backend update in [mux.md](mux.md)), and where no tab can run it (`unsupported_shell`,
+  `no_client`, psmux) Settings shows the command, never `POST /desktop/update`.
+- **Desktop self-update** (`desktop/internal/core/self_update.go`, `self_download.go`, `release_key.go`,
+  `self_swap.go`, `self_swap_<os>.go`, `instance_lock*.go`, `version_compare.go`, `desktop/main.go`,
+  `scripts/package-desktop.sh`): the app replaces itself only after the user's click in a native dialog a
+  page cannot click: "Update server and app" (the target's check says a newer release exists, or could not
+  tell), "App only" (the server already runs a release newer than the app, 1.10.0 or later), or Cancel, the
+  default. Each dialog answers only the update it was shown for (an id): once the request that asked gave up
+  (Cancel, its context, 10 min), that update is dropped and a later click of the dialog does nothing. The
+  server goes first (the PWA's task or the Updater above; a task the PWA could not make hands it to the
+  Updater, so the app never waits for a task that will not run); the app then moves to exactly the version
+  the server reports through its health, read twice 5 s apart (an update that rolls back changes it twice),
+  or, when the Updater ran it, as its run's end found it (its run already checks the new version holds; not
+  reached, the page offers to read it again), never past it and never back (`compareVersions`, the server's own, a test compares the bodies), and waits for it at most 15 min (a
+  Homebrew server updates by `brew`, the app waits for it the same way); a failed or rolled back server
+  update leaves the app as it is. `GET /desktop/app-old?start=app&key=<k>` (no token, a link) takes only a
+  one-time key: 32 hex digits Go made for the app-old page it served last (a new one each time, none when the
+  page offers no button), compared in constant time and used up, so content of the window that loads a
+  link (an image in a message) cannot raise the dialog. Nothing else of the request counts: it goes on only
+  when the app reads the target's health itself at that moment and finds a newer
+  server, the app is a release build, 2 s passed and no update runs, then asks the same dialog with "App
+  only" and Cancel; a 200 `writeGoTo` page, never a 3xx. A development build (version `dev`) never updates
+  itself. The version is stamped by `scripts/package-desktop.sh` (`-X main.versionStamp=termote-desktop-version=<v>`,
+  which the script checks in each binary it built). The app downloads only
+  `https://github.com/lamngockhuong/termote/releases/download/v<V>/` plus `checksums.txt`,
+  `checksums.txt.sig` and its own package's fixed name (`termote-desktop-<V>-<os>-<arch>.AppImage` or
+  `.zip`); `<V>` must match `X.Y.Z[-pre]` and be 1.10.0 or later. Redirects stay on HTTPS, at most four
+  (five requests), no cookie or credential is sent; the listing is capped at 64 KiB, its signature at 1 KiB,
+  the package at 200 MiB. The listing's Ed25519 signature is checked with the pinned `releasePublicKey`
+  (equal to the server's, a test compares) before anything is read from it, and the package's sha256 is
+  computed as it is written (a new file, `O_EXCL`, 0600) and must equal the signed listing's, else the file is
+  removed. Just before the swap the app reads the server's version again and stops when it is not that
+  version any more. Every path renamed or removed comes from `os.Executable` and its OS rule, never from the page, the
+  server or the marker (the one exception, the update's temporary directory named in the marker, is removed
+  only when it sits beside that path and its name starts with `.termote-desktop-update-`): Linux only when the exe is `$APPDIR/usr/bin/termote-desktop`, `$APPDIR` is a FUSE
+  mount and `$APPIMAGE` a regular file whose sha256 is the running version's in its signed listing (the
+  AppImage keeps its name); Windows only for an exe named `termote-desktop.exe` (WebView2 keeps the app's
+  data under that name) in a folder the user can write, and not while Smart App Control is on or
+  evaluating (the zip's one exe extracted with no `..`, absolute or backslash path, its size bounded);
+  macOS only outside App Translocation, in a writable folder, with the same bundle id and the new bundle's
+  version, `codesign --verify` and `ditto` (tried on a Mac with the release's bundles, in `/Applications`
+  too; `darwinSwapEnabled` stays as the switch); elsewhere the app only says a newer version exists. The running copy is renamed to
+  `<it>.old` and the new one, prepared beside it in a `.termote-desktop-update-*` directory, takes its name; a
+  failed second rename puts the old one back at once. Every running copy holds `running.lock` shared
+  (flock, `LockFileEx` on Windows); an update needs `self-update.lock` and `running.lock` exclusively
+  (another copy running refuses it: close the other windows first), lets go of `running.lock` only to start
+  the new copy, and keeps `self-update.lock` until it ends. Before the first rename it writes
+  `update-pending.json` (the paths, both versions, a random 128-bit nonce, a deadline) in the app's config
+  dir; the new copy gets the nonce (`TERMOTE_DESKTOP_UPDATE_NONCE`, on macOS `--termote-update-nonce=`) and
+  once its main window exists creates `update-<nonce>.result` with `ok`; the old copy, after 180 s or when
+  the new one exits, creates it with `abandoned`, renames the new copy to `<it>.failed`, puts itself back and
+  starts again, after killing a new copy that still runs (hung), so the two never share the data. On macOS,
+  where `open -n` gives no process, that copy is found by the nonce on its command line (`pgrep`/`pkill -f`,
+  this user's processes only; the nonce is hex), which also tells the old copy that it ended early. The result
+  file is created with `O_EXCL`: whichever side creates it decides, never both. A marker whose path is not
+  this copy's is never acted on, and kept (that copy may be handing over) unless its deadline passed and
+  its path no longer exists; the new copy removes the nonce's variable once read. A new copy that finds
+  `abandoned` ends while the old copy runs (it holds the update lock); alone, it puts the old version back
+  and starts it itself, or, with nothing to go back to, removes the marker and runs on, so the app never
+  ends at every start. Putting the old version back never leaves no file at `<it>`. A start after the deadline with no
+  result (the old copy died) tries the new version once more, then puts the old one back. The settings,
+  sign-ins and cookies stay: they live in the config dir, not beside the exe. Manual rollback: rename
+  `<it>.old` back over `<it>` (`termote-desktop.exe.old`, `Termote.app.old`, `<name>.AppImage.old`).
+- **Desktop installers** (`scripts/package-desktop-installer.sh`, `desktop/build/windows/installer.nsi`,
+  `desktop/build/linux/nfpm.yaml`, `desktop/internal/core/uninstall_entry*.go`, `self_swap_darwin.go`,
+  `self_swap_linux.go`): every installer is built from the release's own self-update package, checked
+  against its `.sha256` first, and the script checks each holds that package's binary byte for byte (the
+  DMG's bundle also passes `codesign --verify`); the app never updates itself from an installer. The
+  Windows setup is per user (`RequestExecutionLevel user`) into the fixed `%LOCALAPPDATA%\Programs\Termote`,
+  with no directory page, so its files never share a folder with another program's. Setup and uninstaller
+  refuse (Retry/Cancel, a silent run cancels) while any copy of the app, installed or portable, holds
+  `running.lock` or `self-update.lock` in `%LOCALAPPDATA%\termote-desktop` (opened with no sharing, which a
+  held lock fails; a missing file is free, any other error counts as held); setup also refuses while
+  `update-pending.json` is left. It never opens the exe to probe it. Each refuses another architecture (the
+  amd64 setup takes x64 and Arm Windows, the arm64 one Arm only). Inside `$INSTDIR` only, by exact name or
+  exact prefix, setup and uninstaller delete what self-update leaves (`termote-desktop.exe.old`, `.failed`,
+  `.termote-desktop-update-*` folders, `.termote-desktop-write-*` files); the uninstaller deletes only the
+  names it installed, its two shortcuts (the Desktop one only when it made it), its key
+  `HKCU\...\Uninstall\TermoteDesktop`, then `RMDir` (never `/r`) `$INSTDIR`, and the update marker and
+  results only when the marker's `cur` is this install's exe (they name files now gone; another copy's
+  marker is how that copy recovers, so it stays). The app's data, shared by every copy (`%LOCALAPPDATA%\termote-desktop`
+  and WebView2's `%AppData%\termote-desktop.exe`, fixed paths in the script), goes only on the user's tick
+  (unticked by default) or `/S /PURGE`, and only after the running check passed; the CLI's
+  `%LOCALAPPDATA%\termote` is never touched. Self-update replaces only `termote-desktop.exe`, so a file added
+  beside it in the zip needs an installer and uninstaller change in the same change: the script refuses a
+  zip entry the uninstaller does not delete. A release build writes its version into that key's
+  `DisplayVersion` only once its start is final (`ConfirmStart`: no update pending, or the update
+  confirmed), and only when the key's `InstallLocation` equals its own exe's folder (case-insensitive,
+  cleaned); errors are logged only. The `.deb`/`.rpm` run no maintainer script.
+  A copy whose exe is exactly `/usr/bin/termote-desktop` is the package's, decided before `$APPIMAGE` (which
+  may be inherited) and without running `dpkg` or `rpm`, and is told to download the new package; a macOS
+  bundle in an unwritable folder under `/Volumes/` (its mounted DMG) is told to drag it out. None of the
+  installers is signed (as the packages)
+- **Desktop release build** (`scripts/package-desktop.sh`, `desktop/devtools_release_test.go`): no window of
+  a release package can be inspected (no Web Inspector on macOS, so Safari's Develop menu does not list it;
+  no WebView2 DevTools on Windows; no WebKitGTK inspector on Linux). Wails 3.1.0 decides this by build tag,
+  not by window: without `production` it enables DevTools in every window on macOS and Windows whatever
+  `DevToolsEnabled` says, and on Linux whenever it runs in debug mode. So the script builds every platform
+  with `-tags production` and refuses a binary whose `go version -m` does not show `-tags=production`
+  (`check_build`, beside the version stamp check); one tag covers every window the app opens, the main
+  window and each one `POST /desktop/window` opens, with no per-window option to forget. The tag also drops
+  the "Open Developer Tools" menu item and Wails' `FRONTEND_DEVSERVER_URL` dev proxy (a debug build would
+  serve its pages from whatever URL that variable names) and makes Wails discard its own log, so the app
+  sends Wails errors to its own log (`ErrorHandler`). `TestReleaseBuildHasNoDevTools` (run with
+  `-tags production` by `make test-desktop` and CI's `desktop-test`) checks the linked Wails drops DevTools
+  under the tag, `TestDevBuildHasDevTools` that a development build keeps them; `make build-desktop` and
+  `go test` keep DevTools for development

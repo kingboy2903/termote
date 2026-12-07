@@ -266,7 +266,7 @@ func TestStatuslineHook(t *testing.T) {
 	if got := tc.stdout.String(); got != "mine:hello:1\n" {
 		t.Fatalf("stdout = %q", got)
 	}
-	// Run by itself (a status line pointing back at termote): an empty line.
+	// Run by itself (a status line pointing back at Termote): an empty line.
 	tc.stdout.Reset()
 	tc.env[statuslineEnvGuard] = "1"
 	if err := tc.cmdStatusline(nil); err != nil || tc.stdout.String() != "\n" {
@@ -384,5 +384,21 @@ func TestStatuslineRestoreRemovesTheCopy(t *testing.T) {
 	}
 	if !strings.Contains(readTestFile(t, path), `"a > b && c"`) {
 		t.Fatalf("restored %s", readTestFile(t, path))
+	}
+}
+
+// helperStatuslineHook is `termote statusline` with the real process
+// environment (HOME, XDG_*, CLAUDE_CONFIG_DIR set by the test).
+func helperStatuslineHook() {
+	c := &cli{
+		out:    os.Stdout,
+		errOut: os.Stderr,
+		in:     bufio.NewReader(os.Stdin),
+		home:   os.Getenv("HOME"),
+		goos:   runtime.GOOS,
+		getenv: os.Getenv,
+	}
+	if err := c.cmdStatusline(nil); err != nil {
+		os.Exit(1)
 	}
 }

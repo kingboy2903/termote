@@ -49,6 +49,7 @@ export default {
   'chat.image.ofCount': 'Ảnh {index}/{count}',
   'chat.image.openTab': 'Mở trong tab mới',
   'chat.image.download': 'Tải về',
+  'chat.image.saveFailed': 'Không lưu được ảnh.',
   'chat.image.failed':
     'Không tải được ảnh: có thể nó không còn trong transcript, hoặc phiên agent đã đổi.',
   'chat.message.copyCode': 'Sao chép code',
@@ -70,6 +71,7 @@ export default {
   'chat.tool.showLast': 'Chỉ hiện {count} dòng cuối',
   'chat.tool.orphan': 'Lệnh gọi tool này nằm ở đoạn trước của cuộc trò chuyện.',
   'chat.tool.hiddenEdit': 'Ẩn phần sửa vì đây là file nhạy cảm.',
+  'chat.tool.answer': 'Trả lời: {answer}',
   'chat.tool.artifactCreated': 'Đã tạo',
   'chat.tool.artifactUpdated': 'Đã cập nhật',
   'chat.tool.artifactVersion': 'Phiên bản {version}',
@@ -101,6 +103,7 @@ export default {
   'chat.run.worked': 'Đã làm việc',
   'chat.step.ran': 'Đã chạy {command}',
   'chat.step.failed': 'lỗi',
+  'chat.step.declined': 'đã từ chối',
 
   'chat.subagent.running': 'đang chạy',
   'chat.subagent.done': 'xong',
@@ -129,7 +132,7 @@ export default {
   'chat.subagent.gone':
     'Hội thoại của subagent này không còn nữa. Phần đã đọc vẫn được giữ lại.',
   'chat.subagent.unsupported':
-    'Server này chưa hiện được hội thoại của subagent. Hãy cập nhật termote trên máy đó.',
+    'Server này chưa hiện được hội thoại của subagent. Hãy cập nhật Termote trên máy đó.',
 
   'chat.slash.noSkill': 'Không có skill nào khớp',
   'chat.slash.noCommand': 'Không có lệnh nào khớp',

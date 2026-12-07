@@ -17,13 +17,13 @@ import (
 	"time"
 )
 
-// `termote machine` adds the machines this termote reaches over SSH, lists,
+// `termote machine` adds the machines this Termote reaches over SSH, lists,
 // checks and removes them. Only this CLI changes the list: the PWA picks a
 // machine by its id and never sees its alias. See machine_store.go.
 
 func (c *cli) machinesFile() string { return filepath.Join(c.configDir(), "machines.json") }
 
-// machineSSHDir holds termote's own key and known_hosts, under the config
+// machineSSHDir holds Termote's own key and known_hosts, under the config
 // dir that uninstall --purge removes.
 func (c *cli) machineSSHDir() string { return filepath.Join(c.configDir(), "ssh") }
 
@@ -56,14 +56,24 @@ func (c *cli) cmdMachine(args []string) error {
 		return c.machineImport(args[1:])
 	case "whereami":
 		return c.machineWhereami()
+	case "user-key":
+		return c.machineUserKey(args[1:])
 	}
-	return usageError("unknown machine command: %s (use: add, list, remove, status, import --herdr)", args[0])
+	return usageError("unknown machine command: %s (use: add, list, remove, status, import --herdr, user-key)", args[0])
 }
 
 // machineAddOpts are the flags of machine add.
 type machineAddOpts struct {
 	label, remoteExe, remoteSocketDir string
 	printKey, noCheck, yes            bool
+	// scan only reads the host's keys (--scan-host-key), dryRun only checks
+	// (--dry-run), asJSON prints either as JSON (cli_machine_consent.go).
+	scan, dryRun, asJSON bool
+	// hostKeys are the fingerprints the user accepted (--host-key): the add
+	// then asks nothing, and does only what the --allow-* flags agree to.
+	hostKeys                  stringList
+	allowKey                  bool
+	allowInstall, allowUpdate string
 }
 
 func (c *cli) machineAdd(args []string) error {
@@ -75,41 +85,81 @@ func (c *cli) machineAdd(args []string) error {
 	fs.BoolVar(&o.printKey, "print-key", false, "")
 	fs.BoolVar(&o.noCheck, "no-check", false, "")
 	fs.BoolVar(&o.yes, "yes", false, "")
+	fs.BoolVar(&o.scan, "scan-host-key", false, "")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "")
+	fs.BoolVar(&o.asJSON, "json", false, "")
+	fs.Var(&o.hostKeys, "host-key", "")
+	fs.BoolVar(&o.allowKey, "allow-key", false, "")
+	fs.StringVar(&o.allowInstall, "allow-install", "", "")
+	fs.StringVar(&o.allowUpdate, "allow-update", "", "")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usageError("usage: termote machine add <ssh alias> [--label <name>] [--print-key] [--no-check]")
+		return usageError("usage: termote machine add <ssh alias> [--label <name>] [--print-key] [--no-check]\n" +
+			"       termote machine add <ssh alias> --scan-host-key [--json]\n" +
+			"       termote machine add <ssh alias> --host-key <fingerprint> [--dry-run [--json]] [--allow-key] [--allow-install <version>] [--allow-update <version>]")
+	}
+	if err := o.checkFlags(); err != nil {
+		return usageError("%v", err)
+	}
+	switch {
+	case o.scan:
+		return c.machineScan(pos[0], o)
+	case o.dryRun:
+		return c.machineAddDryRun(pos[0], o)
 	}
 	return c.addMachine(pos[0], o)
 }
 
-func (c *cli) addMachine(alias string, o machineAddOpts) (err error) {
+// machineAddCheck checks what machine add can check without the network:
+// the alias and label (o.label defaults to the alias), the list's room, the
+// OpenSSH tools. It returns the list.
+func (c *cli) machineAddCheck(alias string, o *machineAddOpts) ([]machineRecord, error) {
 	if err := validAlias(alias); err != nil {
-		return usageError("%v", err)
+		return nil, usageError("%v", err)
 	}
 	if o.label == "" {
 		o.label = alias
 	}
 	if err := validLabel(o.label); err != nil {
-		return usageError("%v", err)
+		return nil, usageError("%v", err)
+	}
+	// termote agents names a machine's pane or job as <machine>::<pane>.
+	if strings.Contains(o.label, machineSep) {
+		return nil, usageError("invalid label %q: %q separates a machine from a pane in termote agents; choose another (--label)", o.label, machineSep)
 	}
 	list, err := loadMachines(c.machinesFile())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, m := range list {
 		if m.Alias == alias || m.Label == o.label {
-			return fmt.Errorf("a machine named %q is already added (remove it first: termote machine remove %s)", o.label, m.Label)
+			return nil, fmt.Errorf("a machine named %q is already added (remove it first: termote machine remove %s)", o.label, m.Label)
 		}
 	}
 	if len(list) >= maxMachines {
-		return fmt.Errorf("at most %d machines can be added", maxMachines)
+		return nil, fmt.Errorf("at most %d machines can be added", maxMachines)
 	}
 	for _, tool := range []string{"ssh", "ssh-keygen"} {
 		if _, err := c.run.LookPath(tool); err != nil {
-			return fmt.Errorf("%s was not found: install the OpenSSH client", tool)
+			return nil, fmt.Errorf("%s was not found: install the OpenSSH client", tool)
+		}
+	}
+	return list, nil
+}
+
+func (c *cli) addMachine(alias string, o machineAddOpts) (err error) {
+	list, err := c.machineAddCheck(alias, &o)
+	if err != nil {
+		return err
+	}
+	var pinned scannedKey
+	if o.pinned() {
+		// The key the machine offers now, before anything is written.
+		if pinned, err = c.pinHostKey(alias, o.hostKeys); err != nil {
+			return err
 		}
 	}
 	pub, err := c.ensureMachineKey()
@@ -124,16 +174,22 @@ func (c *cli) addMachine(alias string, o machineAddOpts) (err error) {
 	paths := c.machineSSHPaths()
 	sshCfg := c.sshConfigOf(alias)
 	c.warnProxy(alias, sshCfg)
-	c.seedHostKeys(alias, sshCfg, paths.KnownHosts, rec.ID)
 	defer func() {
-		// Not added: the host's lines, copied or learnt, go with it.
+		// Not added: the host's lines, copied, learnt or pinned, go with it.
 		if err != nil {
 			c.forgetMachineHost(paths.KnownHosts, rec.ID)
 		}
 	}()
+	if o.pinned() {
+		if err := writePinnedHostKey(paths.KnownHosts, rec.ID, pinned); err != nil {
+			return err
+		}
+	} else {
+		c.seedHostKeys(alias, sshCfg, paths.KnownHosts, rec.ID)
+	}
 
 	// The user's own ssh: OpenSSH asks about the host key (saved in
-	// termote's known_hosts), then termote there says where it lives.
+	// Termote's known_hosts), then Termote there says where it lives.
 	if o.remoteExe != "" {
 		rec.RemoteExe = strings.ReplaceAll(o.remoteExe, `\`, "/")
 		rec.SocketDir = o.remoteSocketDir
@@ -149,30 +205,35 @@ func (c *cli) addMachine(alias string, o machineAddOpts) (err error) {
 			return fmt.Errorf("ssh %s failed: %v", alias, err)
 		}
 	} else {
-		w, err := c.findRemoteTermote(alias, rec, paths, o.yes)
+		w, err := c.findRemoteTermote(alias, rec, paths, o)
 		if err != nil {
 			return err
 		}
 		rec.RemoteExe, rec.SocketDir, rec.RemoteOS = w.Exe, w.SocketDir, w.OS
 		if !w.Native {
-			c.warnf("termote on %s has no saved config: run 'termote start' there (container mode cannot be reached)", alias)
+			c.warnf("Termote on %s has no saved config: run 'termote start' there (container mode cannot be reached)", alias)
 		}
 		if w.APIVersion != 0 && w.APIVersion != apiVersion {
-			c.warnf("termote on %s speaks API %d, this one %d: update the older one", alias, w.APIVersion, apiVersion)
+			c.warnf("Termote on %s speaks API %d, this one %d: update the older one", alias, w.APIVersion, apiVersion)
 		}
 	}
 
 	line := authorizedKeyLine(rec, pub)
-	switch {
-	case o.printKey || rec.RemoteOS == "windows":
+	if o.printKey || rec.RemoteOS == "windows" {
+		if o.pinned() {
+			return errWindowsPinned
+		}
 		c.printKeyLine(alias, rec, line)
-	case o.yes || c.confirm(fmt.Sprintf("Install a key on %s that can only run 'termote bridge'?", alias)):
+	} else {
+		if err := c.agree(o, keyQuestion(alias)); errors.Is(err, errDeclined) {
+			return errors.New("not added: the key was not installed (use --print-key to install it yourself)")
+		} else if err != nil {
+			return err
+		}
 		c.stepf("ssh", "Installing the key on %s", alias)
-		if _, err := c.interact(line+"\n", sshUserArgv(paths.KnownHosts, rec, installKeyScript)); err != nil {
+		if _, err := c.userSSH(o, line+"\n", paths.KnownHosts, rec, installKeyScript); err != nil {
 			return fmt.Errorf("installing the key on %s failed: %v", alias, err)
 		}
-	default:
-		return errors.New("not added: the key was not installed (use --print-key to install it yourself)")
 	}
 
 	if !o.noCheck {
@@ -189,11 +250,20 @@ func (c *cli) addMachine(alias string, o machineAddOpts) (err error) {
 	return nil
 }
 
-// whereamiOn asks termote on the machine where it lives (whereamiScript).
-func (c *cli) whereamiOn(alias string, rec machineRecord, paths sshPaths) (whereami, error) {
-	out, err := c.interact("", sshUserArgv(paths.KnownHosts, rec, whereamiScript))
+// userSSH runs command on the machine with the user's own ssh: at the
+// terminal, or for a pinned add without any prompt.
+func (c *cli) userSSH(o machineAddOpts, input, kh string, rec machineRecord, command string) ([]byte, error) {
+	if o.pinned() {
+		return c.interact(input, sshPinnedUserArgv(kh, rec, command))
+	}
+	return c.interact(input, sshUserArgv(kh, rec, command))
+}
+
+// whereamiOn asks Termote on the machine where it lives (whereamiScript).
+func (c *cli) whereamiOn(alias string, rec machineRecord, paths sshPaths, o machineAddOpts) (whereami, error) {
+	out, err := c.userSSH(o, "", paths.KnownHosts, rec, whereamiScript)
 	w, perr := parseWhereami(out)
-	// The script exits 3 or 4 after saying termote is missing or too old:
+	// The script exits 3 or 4 after saying Termote is missing or too old:
 	// that answer came from the machine, so it wins over ssh's exit status.
 	if errors.Is(perr, errTermoteNotFound) || errors.Is(perr, errTermoteTooOld) {
 		return w, perr
@@ -204,41 +274,42 @@ func (c *cli) whereamiOn(alias string, rec machineRecord, paths sshPaths) (where
 	return w, perr
 }
 
-// findRemoteTermote finds termote on a Unix machine. Where it is missing,
+// findRemoteTermote finds Termote on a Unix machine. Where it is missing,
 // it offers to install this release there and start it; where it is older
 // than this one, to update it. Both run the machine's own installer or
-// termote, over the user's ssh, after a yes (or --yes).
-func (c *cli) findRemoteTermote(alias string, rec machineRecord, paths sshPaths, yes bool) (whereami, error) {
-	c.stepf("ssh", "Connecting to %s to find termote there", alias)
-	w, err := c.whereamiOn(alias, rec, paths)
-	pin := c.version
-	if !versionRe.MatchString(pin) {
-		pin = ""
-	}
+// Termote, over the user's ssh, after a yes (--yes, or for a pinned add the
+// flag that agrees to that question).
+func (c *cli) findRemoteTermote(alias string, rec machineRecord, paths sshPaths, o machineAddOpts) (whereami, error) {
+	c.stepf("ssh", "Connecting to %s to find Termote there", alias)
+	w, err := c.whereamiOn(alias, rec, paths, o)
+	pin := c.pinVersion()
 	switch {
 	case errors.Is(err, errTermoteNotFound):
+		q := installQuestion(alias, pin)
+		if aerr := c.agree(o, q); errors.Is(aerr, errDeclined) {
+			return w, fmt.Errorf("%s: %w", alias, err)
+		} else if aerr != nil {
+			return w, aerr
+		}
 		what := "the latest Termote"
 		if pin != "" {
 			what = "Termote " + pin
 		}
-		if !yes && !c.confirm(fmt.Sprintf("termote was not found on %s. Install %s there and start it?", alias, what)) {
-			return w, fmt.Errorf("%s: %w", alias, err)
-		}
 		c.stepf("ssh", "Installing %s on %s", what, alias)
-		if _, err := c.interact("", sshUserArgv(paths.KnownHosts, rec, remoteInstallScript(pin))); err != nil {
-			return w, fmt.Errorf("installing termote on %s failed: %v", alias, err)
+		if _, err := c.userSSH(o, "", paths.KnownHosts, rec, remoteInstallScript(pin)); err != nil {
+			return w, fmt.Errorf("installing Termote on %s failed: %v", alias, err)
 		}
-		if w, err = c.whereamiOn(alias, rec, paths); err != nil {
+		if w, err = c.whereamiOn(alias, rec, paths, o); err != nil {
 			return w, fmt.Errorf("%s: %w", alias, err)
 		}
 		// Started even when a saved config is there: one left by an
-		// uninstall without --purge says nothing runs, and a termote
+		// uninstall without --purge says nothing runs, and a Termote
 		// just installed cannot be running yet. start keeps its options.
-		c.stepf("ssh", "Starting termote on %s", alias)
-		if _, err := c.interact("", sshUserArgv(paths.KnownHosts, rec, remoteExeScript(w.Exe, "start"))); err != nil {
-			return w, fmt.Errorf("starting termote on %s failed: %v (run 'termote start' there)", alias, err)
+		c.stepf("ssh", "Starting Termote on %s", alias)
+		if _, err := c.userSSH(o, "", paths.KnownHosts, rec, remoteExeScript(w.Exe, "start")); err != nil {
+			return w, fmt.Errorf("starting Termote on %s failed: %v (run 'termote start' there)", alias, err)
 		}
-		return c.whereamiOn(alias, rec, paths)
+		return c.whereamiOn(alias, rec, paths, o)
 	case errors.Is(err, errTermoteTooOld):
 		// Too old for whereami, so too old for the bridge: it has to be
 		// updated before it can be added.
@@ -247,16 +318,18 @@ func (c *cli) findRemoteTermote(alias string, rec machineRecord, paths sshPaths,
 			old = w.Version
 		}
 		if pin == "" || w.Exe == "" {
-			return w, fmt.Errorf("%s: termote there is %s, too old to be reached: update it there (termote update), then add it again", alias, old)
+			return w, errTooOldNoUpdate(alias, old)
 		}
-		if !yes && !c.confirm(fmt.Sprintf("termote on %s is %s, too old to be reached. Update it there to %s (its server restarts)?", alias, old, pin)) {
-			return w, fmt.Errorf("%s: termote there is %s, too old to be reached: update it there (termote update), then add it again", alias, old)
+		if aerr := c.agree(o, tooOldQuestion(alias, old, pin)); errors.Is(aerr, errDeclined) {
+			return w, errTooOldNoUpdate(alias, old)
+		} else if aerr != nil {
+			return w, aerr
 		}
-		c.stepf("ssh", "Updating termote on %s to %s", alias, pin)
-		if _, err := c.interact("", sshUserArgv(paths.KnownHosts, rec, remoteExeScript(w.Exe, "update", "--version", pin))); err != nil {
-			return w, fmt.Errorf("updating termote on %s failed: %v (update it there, then add it again)", alias, err)
+		c.stepf("ssh", "Updating Termote on %s to %s", alias, pin)
+		if _, err := c.userSSH(o, "", paths.KnownHosts, rec, remoteExeScript(w.Exe, "update", "--version", pin)); err != nil {
+			return w, fmt.Errorf("updating Termote on %s failed: %v (update it there, then add it again)", alias, err)
 		}
-		if w, err = c.whereamiOn(alias, rec, paths); err != nil {
+		if w, err = c.whereamiOn(alias, rec, paths, o); err != nil {
 			return w, fmt.Errorf("%s: %w", alias, err)
 		}
 		return w, nil
@@ -266,19 +339,23 @@ func (c *cli) findRemoteTermote(alias string, rec machineRecord, paths sshPaths,
 	older := pin != "" && versionRe.MatchString(w.Version) && compareVersions(w.Version, pin) < 0
 	if older && w.NoUpdate {
 		// A checkout or a Homebrew install there: termote update refuses it.
-		c.infof("termote on %s is %s, this one %s (update it there)", alias, w.Version, pin)
+		c.infof("Termote on %s is %s, this one %s (update it there)", alias, w.Version, pin)
 		return w, nil
 	}
-	if older &&
-		(yes || c.confirm(fmt.Sprintf("termote on %s is %s, this one %s. Update it there (its server restarts)?", alias, w.Version, pin))) {
-		c.stepf("ssh", "Updating termote on %s to %s", alias, pin)
-		if _, err := c.interact("", sshUserArgv(paths.KnownHosts, rec, remoteExeScript(w.Exe, "update", "--version", pin))); err != nil {
-			c.warnf("updating termote on %s failed: %v", alias, err)
-			return w, nil
-		}
-		return c.whereamiOn(alias, rec, paths)
+	if !older {
+		return w, nil
 	}
-	return w, nil
+	if aerr := c.agree(o, olderQuestion(alias, w.Version, pin)); errors.Is(aerr, errDeclined) {
+		return w, nil
+	} else if aerr != nil {
+		return w, aerr
+	}
+	c.stepf("ssh", "Updating Termote on %s to %s", alias, pin)
+	if _, err := c.userSSH(o, "", paths.KnownHosts, rec, remoteExeScript(w.Exe, "update", "--version", pin)); err != nil {
+		c.warnf("updating Termote on %s failed: %v", alias, err)
+		return w, nil
+	}
+	return c.whereamiOn(alias, rec, paths, o)
 }
 
 // printKeyLine prints the line to install by hand.
@@ -293,7 +370,7 @@ func (c *cli) printKeyLine(alias string, rec machineRecord, line string) {
 	fmt.Fprintf(c.out, "\n%s\n\n", line)
 }
 
-// ensureMachineKey makes termote's key the first time and returns its
+// ensureMachineKey makes Termote's key the first time and returns its
 // public half. The private key is never printed.
 func (c *cli) ensureMachineKey() (string, error) {
 	p := c.machineSSHPaths()
@@ -341,25 +418,26 @@ func (c *cli) sshConfigOf(alias string) map[string][]string {
 }
 
 // warnProxy warns when the alias reaches its machine through a
-// ProxyCommand or ProxyJump: termote's key would have to open the jump
+// ProxyCommand or ProxyJump: Termote's key would have to open the jump
 // host too.
 func (c *cli) warnProxy(alias string, cfg map[string][]string) {
 	for _, k := range []string{"proxycommand", "proxyjump"} {
 		if v := cfg[k]; len(v) > 0 && v[0] != "none" {
-			c.warnf("%s goes through a %s, which termote does not support: it may not connect", alias, k)
+			c.warnf("%s goes through a %s, which Termote does not support: it may not connect", alias, k)
 			return
 		}
 	}
 }
 
-// seedHostKeys copies the keys the user's own known_hosts files hold for
-// alias's host (as their ssh names it: HostKeyAlias, or host and port)
-// into termote's known_hosts kh under the machine's name, revoked ones
-// marked so. The first connection then checks the key the user already
-// trusts, and refuses a changed one, instead of asking about it as a new
-// host. A host they never connected to, or trust only through a CA (a
-// certificate never names the machine's name), is still asked about.
-func (c *cli) seedHostKeys(alias string, cfg map[string][]string, kh, id string) {
+// hostKeyLine is one key line of the user's own known_hosts for a host:
+// marker "" or "@revoked", the key's type and base64 blob.
+type hostKeyLine struct{ marker, typ, blob string }
+
+// userHostKeyLines are the keys the user's own known_hosts files hold for
+// alias's host as their ssh names it (cfg, ssh -G: HostKeyAlias, or host and
+// port): trusted ones and revoked ones. A certificate authority's line never
+// names the host, so it is not among them.
+func (c *cli) userHostKeyLines(cfg map[string][]string) []hostKeyLine {
 	name := ""
 	if v := cfg["hostkeyalias"]; len(v) > 0 && v[0] != "none" {
 		name = v[0]
@@ -370,11 +448,10 @@ func (c *cli) seedHostKeys(alias string, cfg map[string][]string, kh, id string)
 		}
 	}
 	if name == "" {
-		return
+		return nil
 	}
 	home, _ := os.UserHomeDir()
-	var lines []string
-	trusted := false
+	var lines []hostKeyLine
 	for _, file := range append(slices.Clone(cfg["userknownhostsfile"]), cfg["globalknownhostsfile"]...) {
 		if rest, ok := strings.CutPrefix(file, "~/"); ok && home != "" {
 			file = filepath.Join(home, rest)
@@ -393,16 +470,36 @@ func (c *cli) seedHostKeys(alias string, cfg map[string][]string, kh, id string)
 			f := strings.Fields(l)
 			marker := ""
 			if len(f) > 0 && strings.HasPrefix(f[0], "@") {
-				marker, f = f[0]+" ", f[1:]
+				marker, f = f[0], f[1:]
 			}
-			if len(f) < 3 || strings.HasPrefix(f[0], "#") || marker != "" && marker != "@revoked " {
+			if len(f) < 3 || strings.HasPrefix(f[0], "#") || marker != "" && marker != "@revoked" {
 				continue
 			}
-			trusted = trusted || marker == ""
-			if line := marker + "termote-" + id + " " + f[1] + " " + f[2]; !slices.Contains(lines, line) {
-				lines = append(lines, line)
+			if k := (hostKeyLine{marker, f[1], f[2]}); !slices.Contains(lines, k) {
+				lines = append(lines, k)
 			}
 		}
+	}
+	return lines
+}
+
+// seedHostKeys copies the keys the user's own known_hosts files hold for
+// alias's host (userHostKeyLines) into Termote's known_hosts kh under the
+// machine's name, revoked ones marked so. The first connection then checks
+// the key the user already trusts, and refuses a changed one, instead of
+// asking about it as a new host. A host they never connected to, or trust
+// only through a CA (a certificate never names the machine's name), is
+// still asked about.
+func (c *cli) seedHostKeys(alias string, cfg map[string][]string, kh, id string) {
+	var lines []string
+	trusted := false
+	for _, k := range c.userHostKeyLines(cfg) {
+		marker := ""
+		if k.marker != "" {
+			marker = k.marker + " "
+		}
+		trusted = trusted || k.marker == ""
+		lines = append(lines, marker+"termote-"+id+" "+k.typ+" "+k.blob)
 	}
 	if len(lines) == 0 {
 		return
@@ -430,7 +527,7 @@ var machineDial = func(ctx context.Context, p sshPaths, m machineRecord) (net.Co
 	return dialMachineSSH(ctx, sshBridgeArgv(p, m, ""))
 }
 
-// checkMachine connects as the service will (termote's key, no prompt),
+// checkMachine connects as the service will (Termote's key, no prompt),
 // reads the bridge's greeting and its health.
 func (c *cli) checkMachine(m machineRecord) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -483,9 +580,9 @@ func machineCheckHint(err error) string {
 	case errors.Is(err, errMachineHostKey):
 		return "host key changed: if that is expected, remove the machine and the old key from your own known_hosts, then add it again"
 	case errors.Is(err, errMachineIncompatible):
-		return "incompatible: update termote on both machines to the same release"
+		return "incompatible: update Termote on both machines to the same release"
 	case errors.Is(err, errMachineNoServer):
-		return "no termote server: run 'termote start' on the machine"
+		return "no Termote server: run 'termote start' on the machine"
 	}
 	return "offline: the machine did not answer over SSH"
 }
@@ -552,7 +649,7 @@ func (c *cli) machineRemove(args []string) error {
 	c.infof("Removed %s", m.Label)
 	c.reloadMachines()
 	paths := c.machineSSHPaths()
-	if !keepKey && m.RemoteOS != "windows" && (yes || c.confirm(fmt.Sprintf("Remove termote's key from %s too (over your ssh)?", m.Alias))) {
+	if !keepKey && m.RemoteOS != "windows" && (yes || c.confirm(fmt.Sprintf("Remove Termote's key from %s too (over your ssh)?", m.Alias))) {
 		if pub, err := os.ReadFile(paths.Key + ".pub"); err == nil && publicKeyBlob(string(pub)) != "" {
 			if _, err := c.interact(publicKeyBlob(string(pub))+"\n", sshUserArgv(paths.KnownHosts, m, removeKeyScript)); err != nil {
 				c.warnf("the key could not be removed from %s: %v", m.Alias, err)
@@ -563,7 +660,7 @@ func (c *cli) machineRemove(args []string) error {
 	return nil
 }
 
-// forgetMachineHost drops machine id's host key lines from termote's
+// forgetMachineHost drops machine id's host key lines from Termote's
 // known_hosts kh: ssh-keygen -R (which also finds a hashed one), then the
 // @revoked and @cert-authority lines it keeps.
 func (c *cli) forgetMachineHost(kh, id string) {
@@ -706,7 +803,7 @@ func (c *cli) machineImport(args []string) error {
 	var failed int
 	for _, a := range aliases {
 		if validAlias(a) != nil {
-			c.warnf("skipped %q: not an ssh alias termote takes", a)
+			c.warnf("skipped %q: not an ssh alias Termote takes", a)
 			continue
 		}
 		if !c.confirm(fmt.Sprintf("Add %s?", a)) {
@@ -759,7 +856,7 @@ func parseHerdrMachines(out []byte) ([]string, error) {
 	return aliases, nil
 }
 
-// machineWhereami prints where this termote lives, for another termote's
+// machineWhereami prints where this Termote lives, for another Termote's
 // machine add: the path its forced command runs (a path that survives
 // update; on Windows termote.exe itself, since cmd.exe would mangle the
 // bridge's bytes) and the socket dir of the bridge.

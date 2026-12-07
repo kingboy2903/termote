@@ -1,18 +1,24 @@
-import { Check, Copy, Play, RefreshCw } from 'lucide-react'
+import { Check, Copy, Download, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { InstallKind } from '../hooks/use-mux-api'
-import { availableUpdate, useUpdateCheck } from '../hooks/use-update-check'
+import {
+  availableUpdate,
+  compareVersions,
+  useUpdateCheck,
+} from '../hooks/use-update-check'
 import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
 import { APP_INFO } from '../utils/app-info'
 import type { ServerInfo } from '../utils/app-update'
 import { writeClipboard } from '../utils/copy-text'
+import { isDesktop } from '../utils/desktop'
 import { formatAgo } from '../utils/format-ago'
+import { MuxUpdateBlock } from './mux-update-block'
 import { StarPromptCard } from './star-prompt-card'
 import { Button, FOCUS_RING } from './ui/button'
 
 // How to update each kind of install. The container's image comes from the
-// host's termote, so it is updated there and the container made again. A
+// host's Termote, so it is updated there and the container made again. A
 // checkout's commands differ by OS (make, termote.sh or termote.ps1), and an
 // unknown install has none: those get a hint and the release notes only.
 // A kind this page does not know (a newer server) reads as unknown.
@@ -38,6 +44,9 @@ const UPDATE_HOW: Record<InstallKind, { where: MessageKey; command?: string }> =
     },
   }
 
+// A release's page, for the desktop app that cannot update itself
+const RELEASES = 'https://github.com/lamngockhuong/termote/releases/tag/v'
+
 interface Props {
   // What the server reported; null until its health was read
   server: ServerInfo | null
@@ -50,6 +59,16 @@ interface Props {
   // install that updates itself, a backend that runs tasks); settles when
   // the tab is open (Settings then closes) or with why it was refused
   onRunUpdate?: () => Promise<string | undefined>
+  // onRunUpdate asks the desktop app to update its Termote (its native
+  // dialog first) rather than opening a tab
+  runInApp?: boolean
+  // Asks the desktop app to update itself to the server's version (its
+  // native dialog first); settles with why it was refused
+  onUpdateApp?: () => Promise<string | undefined>
+  // The terminal backend's block (a full client of a server that reads its
+  // backend's install); onRun runs its update in a new tab, where a tab can
+  // run tasks
+  backend?: { onRun?: (name: string) => Promise<string | undefined> }
 }
 
 export function UpdatesSection({
@@ -58,9 +77,12 @@ export function UpdatesSection({
   reloading = false,
   onReload,
   onRunUpdate,
+  runInApp = false,
+  onUpdateApp,
+  backend,
 }: Props) {
   const { t } = useT()
-  const { latest, checking, failed, check } = useUpdateCheck()
+  const { latest, checking, failed, tooOld, app, check } = useUpdateCheck()
   const [copied, setCopied] = useState(false)
   const [starting, setStarting] = useState(false)
   const [runError, setRunError] = useState('')
@@ -109,8 +131,27 @@ export function UpdatesSection({
     }
   }
 
+  // A Termote too old for the desktop app's check is still updated: the
+  // update itself says when it is already on the newest release
+  const showHow = hasUpdate || tooOld
+  // The desktop app is a release older than its server, which is on the
+  // newest release: the app alone follows (with an update of the server,
+  // the server's button updates both)
+  const desktopApp = isDesktop() ? app : null
+  const appOlder =
+    !!desktopApp &&
+    !!server &&
+    desktopApp.version !== 'dev' &&
+    compareVersions(desktopApp.version, server.version) < 0 &&
+    !showHow
+  const withApp = runInApp && !!desktopApp?.canUpdate
+
   let status: string
-  if (failed) status = t('settings.updates.failed')
+  if (failed)
+    status = isDesktop()
+      ? t('settings.updates.failedDesktop')
+      : t('settings.updates.failed')
+  else if (tooOld) status = t('settings.updates.tooOld')
   else if (!latest) status = checking ? t('settings.updates.checkingFor') : ''
   else if (hasUpdate)
     status = t('settings.updates.available', { version: latest.version })
@@ -121,7 +162,12 @@ export function UpdatesSection({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-40">
           <p className="m-0 text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]">
-            {t('settings.updates.running', { version: running })}
+            {desktopApp
+              ? t('settings.updates.versions', {
+                  app: desktopApp.version,
+                  server: running,
+                })
+              : t('settings.updates.running', { version: running })}
           </p>
           <p className="m-0 text-[12px] text-fg-muted">
             {latest
@@ -179,7 +225,7 @@ export function UpdatesSection({
         {status}
       </p>
 
-      {hasUpdate && latest && (
+      {showHow && (
         <div className="flex flex-col gap-2">
           <p className="m-0 text-[12px] text-fg-muted">{t(how.where)}</p>
           {command && (
@@ -210,8 +256,18 @@ export function UpdatesSection({
                 >
                   <Play size={16} aria-hidden="true" />
                   {starting
-                    ? t('settings.updates.startingRun')
-                    : t('settings.updates.runInTab')}
+                    ? t(
+                        runInApp
+                          ? 'settings.updates.startingApp'
+                          : 'settings.updates.startingRun',
+                      )
+                    : t(
+                        withApp
+                          ? 'settings.updates.runWithApp'
+                          : runInApp
+                            ? 'settings.updates.runInApp'
+                            : 'settings.updates.runInTab',
+                      )}
                 </Button>
               )}
               {runError && (
@@ -221,15 +277,77 @@ export function UpdatesSection({
               )}
             </>
           )}
-          <a
-            href={latest.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`self-start text-[13px] text-accent hover:underline ${FOCUS_RING}`}
-          >
-            {t('settings.updates.notes', { version: latest.version })}
-          </a>
+          {hasUpdate && latest && (
+            <a
+              href={latest.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`self-start text-[13px] text-accent hover:underline ${FOCUS_RING}`}
+            >
+              {t('settings.updates.notes', { version: latest.version })}
+            </a>
+          )}
         </div>
+      )}
+
+      {appOlder && desktopApp && server && (
+        <div className="flex flex-col gap-2">
+          <p className="m-0 text-[13px] text-fg">
+            {t('settings.updates.appOlder', {
+              app: desktopApp.version,
+              server: server.version,
+            })}
+          </p>
+          {desktopApp.canUpdate && onUpdateApp ? (
+            <Button
+              variant="primary"
+              size="sm"
+              className="self-start"
+              disabled={starting}
+              onClick={() => void runUpdate(onUpdateApp)}
+            >
+              <Download size={16} aria-hidden="true" />
+              {starting
+                ? t('settings.updates.startingApp')
+                : t('settings.updates.updateApp', { version: server.version })}
+            </Button>
+          ) : (
+            <>
+              <p className="m-0 text-[12px] text-fg-muted">
+                {t('settings.updates.appManual')}
+                {desktopApp.reason ? ` ${desktopApp.reason}` : ''}
+              </p>
+              <a
+                href={RELEASES + server.version}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`self-start text-[13px] text-accent hover:underline ${FOCUS_RING}`}
+              >
+                {t('settings.updates.notes', { version: server.version })}
+              </a>
+            </>
+          )}
+          {runError && (
+            <p role="alert" className="m-0 text-[13px] text-danger">
+              {runError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {backend && (
+        <section
+          aria-labelledby="updates-backend-title"
+          className="flex flex-col gap-2 border-t border-border pt-3"
+        >
+          <h3
+            id="updates-backend-title"
+            className="m-0 text-[12px] font-medium text-fg-muted uppercase tracking-wide"
+          >
+            {t('settings.backend.title')}
+          </h3>
+          <MuxUpdateBlock onRun={backend.onRun} />
+        </section>
       )}
     </div>
   )

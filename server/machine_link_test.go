@@ -117,7 +117,7 @@ func TestMachineLinkStatusAndBackoff(t *testing.T) {
 		t.Errorf("backoff %v, %v, %v", first, second, l.backoff)
 	}
 
-	// Back online once retried; an older termote there is incompatible.
+	// Back online once retried; an older Termote there is incompatible.
 	d.set(nil, apiVersion+1)
 	l.retryNow()
 	if _, err := l.dial(context.Background()); !errors.Is(err, errMachineIncompatible) {
@@ -345,6 +345,11 @@ func TestMachineResponseHeaderWaitBound(t *testing.T) {
 	}
 	if machineResponseHeaderWait <= agentRequestMost+muxTimeout || machineResponseHeaderWait <= worktreeLockWait+worktreeTimeout {
 		t.Errorf("machineResponseHeaderWait %v, an agent write takes up to %v", machineResponseHeaderWait, agentRequestMost+muxTimeout)
+	}
+	// A finish runs the repository's teardown, then the finish itself: the
+	// CLI waits for both (agentsFinishTimeout plus the teardown's).
+	if teardown := time.Duration(maxTeardownTimeout) * time.Minute; machineFinishWait <= teardown+agentsFinishTimeout || machineFinishWait <= machineResponseHeaderWait {
+		t.Errorf("machineFinishWait %v, a finish takes up to %v", machineFinishWait, teardown+agentsFinishTimeout)
 	}
 }
 

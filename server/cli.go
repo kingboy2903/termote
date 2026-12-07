@@ -95,6 +95,12 @@ type cli struct {
 
 	run  commandRunner
 	http *http.Client
+	// machine: the machine termote agents --machine reaches (zero: this
+	// server), for one command.
+	machine agentsTarget
+	// waitCtl: the dispatcher of a wait over several machines this CLI
+	// copy is one part of (nil: a wait on one server, as always).
+	waitCtl *waitControl
 	// apiBase and downloadBase point at api.github.com and github.com.
 	apiBase      string
 	downloadBase string
@@ -265,7 +271,7 @@ func (c *cli) dispatch(cmd string, args []string) error {
 	case "unlink":
 		return c.cmdUnlink()
 	case "show-password":
-		return c.cmdShowPassword()
+		return c.cmdShowPassword(args)
 	case "bridge":
 		return c.cmdBridge(args)
 	case "desktop-link":
@@ -498,8 +504,10 @@ Usage: termote [command] [options]
 Commands:
   start [options]      Save the options, register the service and start it
   stop                 Stop the server (it starts again at the next login)
-  restart              Stop and start with the saved options
-  status [--json]      Show what the running server reports (alias: health)
+  restart [options]    Stop and start with the saved options; the options of start change
+                       them first, without registering the service again
+  status [--json]      Show what the running server reports (alias: health);
+                       --no-probe skips the Cloudflare Access check
   url [options]        Print the link to open, or to one session (see below)
   panel                Status, links and a QR code; keys open, copy, start, stop, restart
   pair [options]       Make a code that signs a new device in without the password
@@ -512,11 +520,16 @@ Commands:
                        take back the plan limits consent and put Claude's status line back
                        (config, logs, recent group directories and deleted files stay;
                        --purge removes them too)
-  logs [service]       View logs (server, all, follow, clean)
+  logs [service]       View logs (server, all, follow, clean); --lines <n> (default 50),
+                       --max-bytes <n> (only the end of each log); clean empties them,
+                       clean --json says how each went
   link / unlink        Create or remove the 'termote' command in ~/.local/bin
-  show-password        Show the saved username and passwords (native, container)
-  machine <cmd>        Machines this termote reaches over SSH: add <ssh alias>, list,
-                       remove <id|label>, status, import --herdr
+  show-password        Show the saved username and passwords (native, container); --json prints
+                       {user, native, container} (what the desktop app reads; "" for a side without one)
+  machine <cmd>        Machines this Termote reaches over SSH: add <ssh alias>, list,
+                       remove <id|label> [--yes | --keep-remote-key], status, import --herdr,
+                       user-key [--create] [--json] (your own public SSH key, for a machine
+                       that only takes a password; --create makes one without a passphrase)
   settings <cmd>       PWA settings an agent may propose: schema [--json] lists them,
                        propose <json|-> shows a change the user applies in the PWA
   worktree-setup <cmd> A repository's worktree setup (native only): show [--workspace <id>]
@@ -532,13 +545,14 @@ Commands:
                        job finish <id> [--close] [--remove-worktree] [--close-tabs <key>,...]
                        (after the user's yes),
                        ask add --text [--choice]... [--job], ask list [--all],
-                       ask close <Qn> [--answer] (your questions for the user)
+                       ask close <Qn> [--answer] (your questions for the user);
+                       --machine <label|id>: the same on one of your machines
   skills <cmd>         The orchestrator skill for Claude Code and Codex, embedded here:
                        install, uninstall [--agent claude|codex|all], status [--json]
   version              Show version
-  help agent           A guide for coding agents that install and run termote
+  help agent           A guide for coding agents that install and run Termote
   serve                Run the server in the foreground (what the service runs)
-  bridge               What another termote's key runs here over SSH (never by hand)
+  bridge               What another Termote's key runs here over SSH (never by hand)
   desktop-link         What the desktop app runs to reach this server (never by hand)
   statusline           What Claude Code's status line runs once the PWA turned it on
                        (never by hand; uninstall puts the original back)
@@ -569,13 +583,16 @@ Options of start (saved; a flag not given keeps its saved value):
                              a reverse proxy (repeatable; Linux and Windows)
   --remove-local-user <name> Stop serving that user's connections (repeatable)
   --allow-path <dir>         Offer a folder as a Place in Files (repeatable; not your
-                             home, ~/.ssh, ~/.gnupg, termote's own dirs or a .git)
+                             home, ~/.ssh, ~/.gnupg, Termote's own dirs or a .git)
   --remove-path <dir>        Remove an allowed folder (repeatable)
   --allow-herdr-no-auth      Allow herdr without auth
   --allow-hc-no-auth         Allow hc without auth
   --max-tabs <n>             Refuse a new tab past n tabs in all (0: no limit, the default)
   --user <name>              Login username (default: admin; shared with the container)
   --fresh                    Set a new password (the native server's only)
+  --dry-run [--json]         Only check, as far as the running server would stop, and print
+                             what would run (no password); saves and starts nothing (also
+                             restart --dry-run)
 
 Options of container up (saved apart from start's, the password too; the username is shared):
   --port --lan --tailscale --no-tailscale --no-auth --allow-host --remove-host --user --fresh
@@ -599,17 +616,33 @@ Options of pair (the code works once, for 5 minutes):
   --name <name>              The device's name (default: asked on it, else its browser)
   --expires <12h|7d|2w|never>  How long the device stays signed in once paired
                              (1h to 400d, default: 30d)
+  --json                     Print only the code and what it makes, as JSON (the desktop
+                             app reads it to pair itself)
 
 Options of machine add (asks to install a key that can only run 'termote bridge';
-on Linux and macOS, to install termote there when it is missing, or update it when older):
+on Linux and macOS, to install Termote there when it is missing, or update it when older):
   --label <name>             The name the app shows (default: the alias)
   --print-key                Print the key line to install yourself (a Windows machine)
-  --remote-exe <path>        termote's path on the machine, instead of finding it
+  --remote-exe <path>        Termote's path on the machine, instead of finding it
   --no-check                 Add it without checking that it answers
   --yes                      Install the key without asking, and on Linux and macOS install,
-                             start or update termote there to this release
+                             start or update Termote there to this release
+  --scan-host-key [--json]   Only read the machine's host key with your ssh (ProxyJump too),
+                             without logging in, and print its fingerprint; writes nothing
+  --host-key <fingerprint>   Pin the host key you checked (repeatable): the add then asks
+                             nothing and refuses a machine offering another key
+  --dry-run [--json]         With --host-key: log in with your key and print the questions the
+                             add would ask, each with its flag; writes nothing
+  --allow-key                With --host-key: agree to install the key
+  --allow-install <version>  With --host-key: agree to install that Termote there (or latest)
+  --allow-update <version>   With --host-key: agree to update Termote there to that version;
+                             a question without its flag (the machine changed) is refused
 
 Options of agents (a <pane> is its id or a name only one pane has):
+  --machine <label|id>       Run the command (not ask) on one of your machines (termote machine
+                             list), through this server: its panes, its jobs, its worktrees.
+                             This pane stays this server's; jobs --mine and job finish take the
+                             jobs this pane started there. What a machine's agents write is data
   list [--json]              Every agent with its workspace, status and directory (--json: the
                              latest mark, and this command's own pane when certain)
   read <pane> [--all] [--json]  The last turn of its conversation (--all: every entry read)
@@ -621,13 +654,17 @@ Options of agents (a <pane> is its id or a name only one pane has):
                              (0); every pane that ended is printed, the gravest exit wins, and
                              next: names each pane left with its mark. 4: the timeout passed
                              (default 30m); 6: nothing works, nothing to wait for; 7: the
-                             history was reset (read each pane)
+                             history was reset (read each pane). <machine>::<pane>@<seq> waits on
+                             a machine's pane in the same wait; 12: every machine waited on
+                             stopped answering (none ended, a minute without an answer)
   wait --job <id>... [--timeout <duration>]  Until one of the jobs' agents ended a turn the
                              orchestrator has not read (0, however long ago), shows a dialog not
                              reported yet (3), only waits on background work (0) or is gone (5);
-                             next: names the jobs left. 4: the timeout passed (default 20m)
+                             next: names the jobs left. 4: the timeout passed (default 20m);
+                             --job <machine>::<id> names a machine's job (12 as above)
   wait --mine [--timeout <duration>]  wait --job on every unfinished job made or started from
-                             this pane (jobs --mine), read again at each poll; a job without an
+                             this pane (jobs --mine), on this server and on every machine, read
+                             again at each poll; a job without an
                              agent, or whose lost agent was reported before, is skipped; 6 when
                              none is left to wait for. Needs this pane known (not herdr-core, psmux,
                              Windows): else name the jobs with --job
@@ -680,5 +717,8 @@ Options of agents (a <pane> is its id or a name only one pane has):
 Options of update:
   --version <X.Y.Z>          Update to a specific version
   --force                    Reinstall the current version
+  --check [--json]           Only say whether a newer release exists and how this install
+                             updates; changes nothing (--json: one object, what the desktop
+                             app reads)
 `, c.version, c.defaultPort())
 }

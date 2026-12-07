@@ -199,9 +199,9 @@ func (c *cli) serverCall(t deviceTarget, method, path string, body, out any, err
 		}
 		return nil
 	case code == 0 && t.webOff:
-		return fmt.Errorf("termote did not answer on its local socket for port %d (the web port is off, so nothing else reaches it); start it: termote start", t.port)
+		return fmt.Errorf("Termote did not answer on its local socket for port %d (the web port is off, so nothing else reaches it); start it: termote start", t.port)
 	case code == 0:
-		return fmt.Errorf("termote is not running on port %d; start it: termote start", t.port)
+		return fmt.Errorf("Termote is not running on port %d; start it: termote start", t.port)
 	case code == healthUntrusted:
 		return errors.New(untrustedListenerMsg)
 	case code == healthUnverified:
@@ -235,14 +235,29 @@ func roleLabel(r role) string {
 	return "view only"
 }
 
+// pairJSON is what `termote pair --json` prints: the desktop app reads it to
+// pair itself. target says which server minted the code (native or
+// container): a code works only on the server that made it.
+type pairJSON struct {
+	Code      string    `json:"code"`
+	Role      string    `json:"role"`
+	Name      string    `json:"name"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	ValidFor  int64     `json:"validFor"`
+	Target    string    `json:"target"`
+}
+
 // cmdPair makes a pairing code on the running server and shows it with a
-// link and a QR code that pair the new device.
+// link and a QR code that pair the new device; with --json, only the code
+// and what it makes, as one JSON object on stdout.
 func (c *cli) cmdPair(args []string) error {
 	var r, name, expires string
+	var asJSON bool
 	fs := c.newFlagSet("pair")
 	fs.StringVar(&r, "role", string(roleView), "")
 	fs.StringVar(&name, "name", "", "")
 	fs.StringVar(&expires, "expires", defaultPairValidity, "")
+	fs.BoolVar(&asJSON, "json", false, "")
 	if pos, err := parseArgs(fs, args); err != nil {
 		return flagErr(err)
 	} else if len(pos) > 0 {
@@ -273,6 +288,14 @@ func (c *cli) cmdPair(args []string) error {
 	}
 	if !shownPairCodeRe.MatchString(res.Code) {
 		return errors.New("unexpected answer from the server: no pairing code")
+	}
+	if asJSON {
+		target := "native"
+		if t.container {
+			target = "container"
+		}
+		return json.NewEncoder(c.out).Encode(pairJSON{Code: res.Code, Role: r, Name: name, ExpiresAt: res.ExpiresAt.UTC(),
+			ValidFor: res.ValidFor, Target: target})
 	}
 	c.heading("Pair a device")
 	fmt.Fprintf(c.out, "  Code: %s (%s, works once, until %s)\n", c.paint(ansiBold, res.Code), roleLabel(role(r)), res.ExpiresAt.Local().Format("15:04"))

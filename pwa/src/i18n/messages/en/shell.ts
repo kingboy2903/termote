@@ -167,7 +167,7 @@ export default {
   'shell.usage.label': 'Agent usage: {usage}',
   'shell.usage.openLabel': 'Agent usage: {usage}. Open the agent overview',
   'shell.usage.openTitle': 'Agent usage: open the overview',
-  // The machine running termote (components/host-chip.tsx, host-sheet.tsx)
+  // The machine running Termote (components/host-chip.tsx, host-sheet.tsx)
   'shell.host.min': '{m} min',
   'shell.host.h': '{h} h',
   'shell.host.hMin': '{h} h {m} min',
@@ -268,7 +268,8 @@ export default {
   'shell.menu.light': 'Light',
   'shell.menu.dark': 'Dark',
   'shell.menu.system': 'System',
-  'shell.menu.help': 'Help & gestures',
+  'shell.menu.help': 'Help',
+  'shell.menu.helpGestures': 'Help & gestures',
   'shell.menu.about': 'About',
   'shell.menu.copyLink': 'Copy link',
   'shell.menu.popupHint': 'Shift: a popup',
@@ -386,6 +387,8 @@ export default {
   'shell.logoutFailed': 'Could not log out. Try again',
   'shell.tabChanged': 'The tab changed; try again',
   'shell.popupBlocked': 'Pop-up blocked',
+  'shell.tooManyWindows': 'Too many windows are open. Close one and try again.',
+  'shell.windowFailed': 'Could not open the window. Try again.',
   'shell.packetLoss':
     'This network seems to drop large replies, so the terminal cannot load. Lowering the Tailscale MTU on the server fixes it',
   'shell.packetLoss.fix': 'How to fix',
@@ -480,6 +483,6 @@ export default {
   'shell.planLimits.confirm': 'Confirm',
   'shell.planLimits.confirmDir.title': 'Read the sign-in in {name}?',
   'shell.planLimits.confirmDir.body':
-    "An agent in a pane runs with this directory, and any program in a pane can name one. Confirm only a directory you know: termote then reads the sign-in in it as it reads your default one's.",
+    "An agent in a pane runs with this directory, and any program in a pane can name one. Confirm only a directory you know: Termote then reads the sign-in in it as it reads your default one's.",
   'shell.planLimits.confirmDir.confirm': 'Read this directory',
 } as const

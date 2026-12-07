@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,63 @@ func realZellij(t *testing.T) *zellijMux {
 		resetZellijVersion()
 	})
 	return m
+}
+
+// shellEnvReadable reports whether this process can read the environment
+// of shell running as another process, as zellijPaneShell must to find a
+// pane's shell by its ZELLIJ_PANE_ID. macOS 27 hides it for Apple's own
+// binaries (/bin/zsh, /bin/bash), even from the user who started them.
+func shellEnvReadable(t *testing.T, shell string) bool {
+	t.Helper()
+	cmd := exec.Command(shell, "-c", "sleep 5; :")
+	cmd.Env = append(os.Environ(), "TERMOTE_TEST_ENV_PROBE=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	pid := cmd.Process.Pid
+	// Until the child has exec'd the shell, it is still a copy of this process.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if args := procArgs(pid); len(args) > 0 && args[0] == shell {
+			env, ok := procEnviron(pid)
+			return ok && zellijEnvValue(env, "TERMOTE_TEST_ENV_PROBE") == "1"
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s did not start", shell)
+	return false
+}
+
+// useDefaultShell sets the shell Zellij starts in a new pane to the
+// platform's default and returns it: /bin/zsh on macOS (whose environment
+// macOS 27 hides, so the pane's shell is found by spawn order there), else
+// /bin/bash, else /bin/sh.
+func useDefaultShell(t *testing.T) string {
+	t.Helper()
+	shell := "/bin/sh"
+	if runtime.GOOS == "darwin" {
+		shell = "/bin/zsh"
+	} else if _, err := os.Stat("/bin/bash"); err == nil {
+		shell = "/bin/bash"
+	}
+	t.Setenv("SHELL", shell)
+	return shell
+}
+
+// testProcCwd is pid's working directory, or "".
+func testProcCwd(pid int) string {
+	if runtime.GOOS == "linux" {
+		cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
+		return cwd
+	}
+	out, _ := exec.Command("lsof", "-w", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok {
+			return name
+		}
+	}
+	return ""
 }
 
 // userClient attaches a plain zellij client in a PTY, like the user's own
@@ -265,8 +324,9 @@ func TestZellijRealBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Groups.
-	dir := t.TempDir()
+	// Groups. Zellij reports a pane's directory with its symlinks resolved
+	// (as resolveGroupCwd hands it over); t.TempDir has one on macOS.
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	gid, err := m.NewGroup(ctx, "other one", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +528,7 @@ func TestZellijRealViewStream(t *testing.T) {
 	}
 }
 
-// A real Zellij: a pane named through termote shows its name in the
+// A real Zellij: a pane named through Termote shows its name in the
 // snapshot, its title is that name, and clearing gives the title back.
 func TestZellijRealRenamePane(t *testing.T) {
 	m := realZellij(t)
@@ -521,5 +581,85 @@ func TestZellijRealWorktreeRoundTrip(t *testing.T) {
 	worktreeRoundTrip(t, m, worktreeRepo(t), true, func(what string, cond func() bool) {
 		t.Helper()
 		zellijWaitFor(t, what, cond)
+	})
+}
+
+// A real Zellij with the default shell (/bin/zsh on macOS, where its
+// environment is hidden): the shell found for each pane, two of them in the
+// same directory, is the one that pane's own shell reports as $$. A running
+// command pane makes the spawn order lookup refuse.
+func TestZellijRealPaneShells(t *testing.T) {
+	useDefaultShell(t)
+	m := realZellij(t)
+	ctx := t.Context()
+	snap, err := m.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := zellijGroupNamed(t, snap, "main")
+	userClient(t, "main")
+	first := g.Tabs[0].Panes[0].ID
+	targets := []string{first}
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	for _, d := range []string{"a", "b"} {
+		dir := filepath.Join(tmp, d)
+		os.Mkdir(dir, 0o755)
+		tab, err := m.NewTaskTab(ctx, g.ID, "", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, tab.Target)
+	}
+	split, err := m.SplitPane(ctx, first, SplitRight, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets = append(targets, split)
+
+	seen := map[int]string{}
+	for i, target := range targets {
+		_, n, _ := parseZellijPaneID(target)
+		var pid int
+		zellijWaitFor(t, "the shell of "+target, func() bool {
+			p, ok := zellijPaneShell(ctx, "main", n, true)
+			pid = p
+			return ok
+		})
+		if other, dup := seen[pid]; dup {
+			t.Fatalf("%s and %s got the same shell %d", other, target, pid)
+		}
+		seen[pid] = target
+		marker := fmt.Sprintf("pane%d-pid=", i)
+		if err := m.TypeLine(ctx, target, "echo "+marker+"$$"); err != nil {
+			t.Fatal(err)
+		}
+		want := marker + strconv.Itoa(pid)
+		zellijWaitFor(t, target+" printing "+want, func() bool {
+			text, _ := m.ReadTaskText(ctx, target, taskReadLines)
+			return strings.Contains(text, want)
+		})
+	}
+	// The cached lookup the Chat view uses finds the same shells.
+	children, err := procChildrenFunc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pid, target := range seen {
+		_, n, _ := parseZellijPaneID(target)
+		if got, ok := zellijPaneShellIn(ctx, "main", n, false, children); !ok || got != pid {
+			t.Errorf("cached shell of %s = %d %v, want %d", target, got, ok, pid)
+		}
+	}
+
+	if !zellijPaneOrderLookup || shellEnvReadable(t, "/bin/zsh") {
+		return
+	}
+	if _, err := zellijRun(ctx, "--session", "main", "run", "--", "sleep", "60"); err != nil {
+		t.Fatal(err)
+	}
+	_, n, _ := parseZellijPaneID(first)
+	zellijWaitFor(t, "no shell found while a command pane runs", func() bool {
+		_, ok := zellijPaneShell(ctx, "main", n, true)
+		return !ok
 	})
 }

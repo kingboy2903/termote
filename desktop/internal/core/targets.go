@@ -4,56 +4,96 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"unicode/utf16"
 )
 
-// A target is the termote the app talks to: the one on this computer, or on
+// A target is the Termote the app talks to: the one on this computer, or on
 // Windows the one inside a WSL distro, reached through wsl.exe. The choice
 // and each target's cookies are kept apart in the app's config dir.
 
-// LocalTarget is the id of this computer's termote.
+// LocalTarget is the id of this computer's Termote.
 const LocalTarget = "local"
 
-// Target is one termote the app can reach.
+// Target is one Termote the app can reach.
 type Target struct {
 	ID     string // LocalTarget or "wsl:<distro>"
 	Label  string
 	Distro string // the WSL distro, "" for this computer
-	// bin is the termote of this computer (Command finds it when "").
+	// bin is the Termote of this computer (Command finds it when "").
 	bin string
 }
 
-// WSLTarget is the target of termote inside distro.
+// WSLTarget is the target of Termote inside distro.
 func WSLTarget(distro string) Target {
 	return Target{ID: "wsl:" + distro, Label: "WSL: " + distro, Distro: distro}
 }
 
-// NativeTarget is this computer's termote, run as bin ("" finds it).
+// NativeTarget is this computer's Termote, run as bin ("" finds it).
 func NativeTarget(bin string) Target {
-	return Target{ID: LocalTarget, Label: "This computer", bin: bin}
+	return Target{ID: LocalTarget, Label: localLabel, bin: bin}
 }
 
-// Command is the argv that runs termote with args on the target. Inside
-// WSL a login shell runs it, so ~/.local/bin and Homebrew are on its PATH;
-// the arguments go to it as "$@", never through the shell's parsing.
-func (t Target) Command(args ...string) []string {
-	if t.Distro != "" {
-		return append([]string{"wsl.exe", "-d", t.Distro, "--exec", "/bin/sh", "-lc", `exec termote "$@"`, "termote"}, args...)
+// Command is the argv that runs Termote with args on the target.
+func (t Target) Command(args ...string) []string { return t.Tool("termote", args...) }
+
+// toolNames are the commands Tool runs: termote, and brew to update a
+// Homebrew install of it.
+var toolNames = map[string]bool{"termote": true, "brew": true}
+
+// toolScript is the code of the shell Tool runs inside WSL: the command is
+// its $0 and the arguments its "$@", so neither is ever parsed as code. A
+// termote not on the login shell's PATH (the installer's ~/.local/bin is
+// not on every distro's) is run from the install's current version; with
+// neither, exec fails with 127, which the link reads as not installed.
+const toolScript = `c=$0
+if [ "$c" = termote ] && ! command -v termote >/dev/null 2>&1; then
+  f=${XDG_DATA_HOME:-$HOME/.local/share}/termote/current/bin/termote
+  [ -x "$f" ] && c=$f
+fi
+exec "$c" "$@"`
+
+// Tool is the argv that runs the command name with args on the target. name
+// is one of toolNames, or an absolute path to one of them (a Homebrew
+// prefix's bin); anything else is refused (nil, which runs nothing). Inside
+// WSL a login shell runs it, so ~/.local/bin and Homebrew are on its PATH.
+// On this computer a bare termote is found by findTermote.
+func (t Target) Tool(name string, args ...string) []string {
+	if !validTool(name) {
+		return nil
 	}
-	bin := t.bin
-	if bin == "" {
-		bin = findTermote(exec.LookPath, os.Getenv, runtime.GOOS)
+	if t.Distro != "" {
+		return append([]string{"wsl.exe", "-d", t.Distro, "--exec", "/bin/sh", "-lc", toolScript, name}, args...)
+	}
+	bin := name
+	if name == "termote" {
+		if bin = t.bin; bin == "" {
+			bin = findTermote(exec.LookPath, os.Getenv, runtime.GOOS)
+		}
 	}
 	return append([]string{bin}, args...)
 }
 
-// findTermote is this computer's termote: the command on PATH, else where
+// validTool reports a name Tool runs: a bare name of toolNames, or a clean
+// absolute path ending in one.
+func validTool(name string) bool {
+	if toolNames[name] {
+		return true
+	}
+	slash := filepath.ToSlash(name)
+	return path.IsAbs(slash) && path.Clean(slash) == slash && toolNames[path.Base(slash)]
+}
+
+// findTermote is this computer's Termote: the command on PATH, else where
 // the installer or Homebrew puts it (an app started from a desktop menu may
-// not have the user's shell PATH), else "termote" (the start then fails as
-// not installed).
+// not have the user's shell PATH; the installer's current version when its
+// `termote link` did not run), else "termote" (the start then fails as not
+// installed).
 func findTermote(lookPath func(string) (string, error), getenv func(string) string, goos string) string {
 	if p, err := lookPath("termote"); err == nil && !strings.HasSuffix(strings.ToLower(p), ".cmd") {
 		return p
@@ -70,8 +110,13 @@ func findTermote(lookPath func(string) (string, error), getenv func(string) stri
 		}
 	} else {
 		home := getenv("HOME")
+		data := getenv("XDG_DATA_HOME")
+		if !filepath.IsAbs(data) {
+			data = filepath.Join(home, ".local", "share")
+		}
 		candidates = append(candidates,
 			filepath.Join(home, ".local", "bin", "termote"),
+			filepath.Join(data, "termote", "current", "bin", "termote"),
 			"/opt/homebrew/bin/termote",
 			"/usr/local/bin/termote",
 			"/home/linuxbrew/.linuxbrew/bin/termote",
@@ -120,9 +165,61 @@ func validDistro(name string) bool {
 	return true
 }
 
-// Settings is what the app keeps in its config dir: the chosen target.
+// Settings is what the app keeps in its config dir: the chosen target, and
+// the targets the app has signed in to once (automatic pairing runs on a
+// target's first run only, so a sign-out or a revoke keeps its effect).
 type Settings struct {
-	Target string `json:"target"`
+	Target   string   `json:"target"`
+	SignedIn []string `json:"signedIn,omitempty"`
+}
+
+// SettingsStore reads and writes the settings in dir, one change at a time.
+type SettingsStore struct {
+	mu  sync.Mutex
+	dir string
+}
+
+// NewSettingsStore returns the store of the settings in dir.
+func NewSettingsStore(dir string) *SettingsStore { return &SettingsStore{dir: dir} }
+
+// Load reads the settings.
+func (s *SettingsStore) Load() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return LoadSettings(s.dir)
+}
+
+// SetTarget saves id as the chosen target.
+func (s *SettingsStore) SetTarget(id string) error {
+	return s.change(func(st *Settings) { st.Target = id })
+}
+
+// MarkSignedIn keeps that the app signed in to t; it is never cleared.
+func (s *SettingsStore) MarkSignedIn(t Target) error {
+	return s.change(func(st *Settings) {
+		if !slices.Contains(st.SignedIn, t.ID) {
+			st.SignedIn = append(st.SignedIn, t.ID)
+		}
+	})
+}
+
+// SignedIn reports whether the app signed in to t before: kept in the
+// settings, or, from a version before they kept it, a cookie file of t's
+// (written only when the server set or cleared a cookie of a sign-in).
+func (s *SettingsStore) SignedIn(t Target) bool {
+	if slices.Contains(s.Load().SignedIn, t.ID) {
+		return true
+	}
+	_, err := os.Stat(CookiePath(s.dir, t))
+	return err == nil
+}
+
+func (s *SettingsStore) change(fn func(*Settings)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := LoadSettings(s.dir)
+	fn(&st)
+	return SaveSettings(s.dir, st)
 }
 
 // ConfigDir is the app's own dir: <user config dir>/termote-desktop, on
@@ -157,7 +254,7 @@ func LoadSettings(dir string) Settings {
 
 // SaveSettings writes s in dir.
 func SaveSettings(dir string, s Settings) error {
-	b, _ := json.Marshal(s) // a string: it cannot fail
+	b, _ := json.Marshal(s) // strings: it cannot fail
 	return writePrivate(filepath.Join(dir, "settings.json"), b)
 }
 

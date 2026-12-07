@@ -78,6 +78,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-update-check.ts`               | Newest stable release on GitHub (rule of `termote update`)     |
 | `pwa/src/utils/app-update.ts`                     | Server version vs this page, reload banner, SW skip waiting    |
 | `pwa/src/components/updates-section.tsx`          | Settings > Updates: running/newest version, update command     |
+| `pwa/src/components/mux-update-block.tsx`         | Settings > Updates: the terminal backend's version and update  |
 | `pwa/src/utils/star-prompt.ts`                    | Version this browser last ran; star prompt after an update     |
 | `pwa/src/components/star-prompt-card.tsx`         | Settings > Updates: the one-time Star on GitHub card           |
 | `pwa/src/hooks/use-gestures.ts`                   | Hammer.js gesture handling                                     |
@@ -93,8 +94,25 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/desktop-net.ts`                    | Desktop: proxy token on every request, links to the browser    |
 | `pwa/src/desktop-init.ts`                         | main.tsx's first import: installs desktop-net.ts in that build |
 | `pwa/src/utils/desktop-save.ts`                   | Desktop: downloads saved through the app's save dialog         |
+| `pwa/src/utils/desktop-windows.ts`                | Desktop: Open in new / main window through the app's Go side   |
 | `desktop/main.go`                                 | Desktop app: Wails window, menu, dialogs, notifications        |
+| `desktop/windows.go`                              | Desktop: windows Go opens for the page, their titles           |
+| `desktop/internal/core/windows.go`                | Desktop: window and title routes, link grammar, title filter   |
+| `desktop/internal/core/runtime_filter.go`         | Desktop: the Wails runtime calls the page may make             |
 | `desktop/internal/core/proxy.go`                  | Desktop: token and Origin checks, `/api/*` to the server       |
+| `desktop/internal/core/opgate.go`                 | Desktop: one change per target (web, update, server)           |
+| `desktop/internal/core/server_control.go`         | Desktop: Start, Stop, Restart through the target's CLI         |
+| `desktop/internal/core/server_page.go`            | Desktop: `/desktop/server*` routes, offline Start, its page    |
+| `desktop/internal/core/userpath.go`               | Desktop: the user's shell PATH read before the first start     |
+| `pwa/src/components/server-section.tsx`           | Settings > Termote on this computer (desktop app only)         |
+| `desktop/internal/core/machines.go`               | Desktop: add and remove machines through the target's CLI      |
+| `desktop/internal/core/logs.go`                   | Desktop: the target's logs read from their end, emptied        |
+| `desktop/internal/core/skills.go`                 | Desktop: the orchestrator skill installed per agent            |
+| `desktop/internal/core/tools_page.go`             | Desktop: `/desktop/machines*`, `/logs*`, `/skills` routes      |
+| `pwa/src/components/machines-section.tsx`         | Settings > Machines: the add, step by step (desktop only)      |
+| `pwa/src/components/logs-section.tsx`             | Settings > Logs: read, follow, save, empty (desktop only)      |
+| `pwa/src/components/skills-section.tsx`           | Settings > Skills: install for Claude Code, Codex (desktop)    |
+| `server/cli_machine_consent.go`                   | `machine add` without a terminal: scan, pinned key, user-key   |
 | `desktop/internal/core/transport.go`              | Desktop: the `termote desktop-link` process and its yamux      |
 | `desktop/internal/core/streams.go`                | Desktop: the terminal over Wails Streams                       |
 | `scripts/package-desktop.sh`                      | Desktop: build and package one platform as a release ships it  |
@@ -108,7 +126,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/chat-file-link.tsx`           | A file path in the Chat view, opened in Files on a click       |
 | `pwa/src/components/chat-image-viewer.tsx`        | A transcript image, full screen from its thumbnail in the Chat |
 | `pwa/src/components/chat-image-thumb.tsx`         | A transcript image shown small in its message, read when near  |
-| `pwa/src/utils/image-load-queue.ts`               | Thumbnail reads one at a time, retried on 429, held for viewer |
+| `pwa/src/utils/image-load-queue.ts`               | Thumbnail reads one at a time, retried on 429; viewer's read   |
 | `pwa/src/utils/chat-file-links.ts`                | Which inline code is a path, its line, the path under the root |
 | `pwa/src/utils/file-position.ts`                  | `:line[:col]`, `:start-end` or `:a,b` after a name; find query |
 | `pwa/src/utils/line-diff.ts`                      | Line diff of an edit's old and new text, its summary           |
@@ -173,7 +191,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/usage-cost.ts`                     | Folds buckets into local days; token and cost formats          |
 | `pwa/src/components/usage-meter.tsx`              | Thin usage bar (`role="meter"`), coloured by level             |
 | `pwa/src/components/usage-chip.tsx`               | Header chip: the open pane's context share and Codex limit     |
-| `pwa/src/components/host-chip.tsx`                | Header chip: CPU, RAM, battery of termote's machine            |
+| `pwa/src/components/host-chip.tsx`                | Header chip: CPU, RAM, battery of Termote's machine            |
 | `pwa/src/components/host-sheet.tsx`               | Host sheet: scope, CPU/RAM lines, load, meters                 |
 | `pwa/src/components/sparkline.tsx`                | Inline SVG line of the last values, gaps for nulls             |
 | `pwa/src/hooks/use-host-stats.ts`                 | Polls `/api/mux/system` (10 s) while visible and on            |
@@ -316,7 +334,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/mux_zellij_layout.go`                     | Zellij pane layout: split (hidden client), zoom, move, resize  |
 | `server/zellij_client.go`                         | Termote's Zellij clients: placed on a pane, input, stream      |
 | `server/zellij_view.go`                           | Zellij view-only stream: `subscribe` renders, size frames      |
-| `server/zellij_pane_pid*.go`                      | A pane's shell: socket owner (sock_diag / lsof), PANE_ID       |
+| `server/zellij_pane_pid*.go`                      | A pane's shell: socket owner, PANE_ID or spawn order (macOS)   |
 | `server/hc_frame.go`, `server/hc_conn.go`         | herdr-core: frames, typed RPC allowlist, channels, events      |
 | `server/hc_autostart.go`, `server/hc_os_*.go`     | `hc connect` client, core-running check, autostart policy      |
 | `server/mux_hc.go`                                | hc backend: follows events, reads herdr-app's document         |
@@ -451,7 +469,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/cloudflare.go`                            | `--cloudflare`/`--proxy-client-header` flags, Access probe     |
 | `server/release_tags.go`                          | Picks the newest published stable release (1.0 or later)       |
 | `server/cli_start.go`                             | `start`/`stop`/`restart`: options, service registration        |
-| `server/cli_allow_path.go`                        | `--allow-path` checks: deny lists, home, termote's dirs, git   |
+| `server/cli_allow_path.go`                        | `--allow-path` checks: deny lists, home, Termote's dirs, git   |
 | `server/cli_service*.go`                          | OS supervisor registration (systemd/launchd/Scheduled Task)    |
 | `server/cli_container.go`                         | `container up/down/logs/status`                                |
 | `server/cli_url.go`                               | `status --json`, `url` (deep link, open, copy, QR), Host line  |
@@ -461,7 +479,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/peer_user_listener.go`                    | Refuses connections from other local OS users (`peer_user_*`)  |
 | `server/local_socket*.go`                         | CLI ↔ native server over a Unix socket / named pipe            |
 | `server/bridge_socket.go`                         | Machine bridge socket, `bridgeAuth` (`authMachine`)            |
-| `server/cli_bridge.go`                            | `bridge`: the forced command another termote's key runs        |
+| `server/cli_bridge.go`                            | `bridge`: the forced command another Termote's key runs        |
 | `server/cli_machine.go`                           | `machine add/list/remove/status/import/whereami`               |
 | `server/machine_store.go`                         | `machines.json`: records, checks, atomic save                  |
 | `server/machine_ssh_args.go`                      | Every ssh/ssh-keygen argv, forced command, key line            |
@@ -522,6 +540,9 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/tasks_tools.go`                           | Other tools' tasks (Gradle, Cargo, just, ...) and their runner |
 | `server/tasks_tools_toml.go`                      | TOML size cap, pre-scan, typed decode, decode slots            |
 | `server/tasks_run.go`                             | `.../tasks/run`: per-task lock, tab reuse, the typed line      |
+| `server/mux_update.go`                            | The backend binary's install kind, its update argv or command  |
+| `server/mux_update_latest.go`                     | The backend's newer version (manifests, GitHub, brew), cached  |
+| `server/mux_update_route.go`                      | `GET /api/mux/mux-update`, guards, the `mux-update` task line  |
 | `server/tasks_run_state.go`                       | `/api/mux/tasks/runs/{id}`: running, exited, ended, gone       |
 | `server/tasks_shell.go`                           | `taskMux`, shells, quoting, the run's markers                  |
 | `server/mux_{tmux,herdr,zellij}_tasks.go`         | Each backend's task tab, idle shell, typing, text              |
@@ -551,7 +572,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/delegate_programs.json`                   | The programs and commands a bash grant may name                |
 | `server/task_routes.go`                           | `/api/mux/tasks*`: list, save, delete                          |
 | `pwa/src/components/tasks-view.tsx`               | Tasks view: list, Run, Send to agent                           |
-| `pwa/src/components/task-row.tsx`                 | One task: command, hooks, last run, buttons                    |
+| `pwa/src/components/task-row.tsx`                 | One task: command, hooks, last run, buttons, its menu          |
 | `pwa/src/components/agent-pane-picker.tsx`        | Which agent pane gets a run's output (kept per group)          |
 | `pwa/src/hooks/use-tasks.ts`                      | A pane's tasks, Run, the runs polled                           |
 | `pwa/src/hooks/use-task-groups-collapsed.ts`      | Folded Tasks sections, kept per device                         |
@@ -571,6 +592,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/user-tasks.ts`                     | User task checks and error texts                               |
 | `pwa/src/components/user-tasks-section.tsx`       | Settings > Tasks: list, delete                                 |
 | `pwa/src/components/user-task-editor.tsx`         | Make or change a user task                                     |
+| `pwa/src/components/user-task-delete.tsx`         | Delete a user task after asking (Settings, Tasks view)         |
 | `server/push_routes.go`                           | `/api/mux/push/key`, `/api/mux/push/subscribe`                 |
 | `server/push_store.go`                            | VAPID key + subscriptions (`<stateDir>/push`, allowlist)       |
 | `server/instance_id.go`                           | The snapshot's `instanceId` (`<stateDir>/instance-id`)         |
@@ -591,6 +613,11 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/demo/state.ts`                           | Demo state in memory, from `pwa/src/demo/fixtures/`            |
 | `pwa/src/demo/fake-stream.ts`                     | Demo terminal: recorded Claude Code screens replayed           |
 | `pwa/demo-csp.json`                               | Demo page's meta CSP: the server's, a Go test keeps it equal   |
-| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, GitHub)        |
+| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, app, GitHub)   |
+| `website/src/pages/download.astro`                | `/download/` (`vi/` too): the desktop app's download page      |
+| `website/src/components/DesktopDownload.astro`    | Its buttons per system and table of every file                 |
+| `website/src/desktop-release.mjs`                 | Its links: each file from the newest release that has it       |
+| `website/src/detect-platform.mjs`                 | Its first choice: the visitor's system and architecture        |
+| `website/src/download-commands.mjs`               | Its commands (a Go test holds the release key to install.sh)   |
 | `Dockerfile`                                      | Docker mode container                                          |
 | `entrypoint.sh`                                   | Container entrypoint                                           |

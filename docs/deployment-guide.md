@@ -13,7 +13,7 @@
 | git 2.36+     | For Files and Changes                             | For Files and Changes     | In the image   |
 
 Native mode needs one terminal backend, not both: tmux (psmux on Windows), or
-[Herdr](https://herdr.dev/#install). Herdr need not be running: termote starts its server when a page opens (see [Herdr backend issues](#herdr-backend-issues)). The first `termote start` detects which one is there (a Herdr that answers, or tmux/psmux installed), and asks when it finds both. On Linux and
+[Herdr](https://herdr.dev/#install). Herdr need not be running: Termote starts its server when a page opens (see [Herdr backend issues](#herdr-backend-issues)). The first `termote start` detects which one is there (a Herdr that answers, or tmux/psmux installed), and asks when it finds both. On Linux and
 macOS, [Zellij](https://zellij.dev/documentation/installation) 0.45.0 or later (tested with
 0.45.1) is a third choice; it is never detected: pick it with `--mux zellij` or the menu
 (`termote` with no command). `start --mux zellij` checks that `zellij` is on `PATH` and its
@@ -28,7 +28,7 @@ and the server logs it once.
 > **Windows Support**: native mode requires psmux, Herdr or herdr-core; container mode
 > requires Docker Desktop or Podman Desktop. Report any issues on GitHub.
 
-ttyd is not used anywhere in 1.0: termote streams the terminal itself (PTY on Unix, ConPTY on
+ttyd is not used anywhere in 1.0: Termote streams the terminal itself (PTY on Unix, ConPTY on
 Windows) into xterm.js in the PWA. See [`system-architecture.md`](system-architecture.md) for
 the request/stream design.
 
@@ -139,9 +139,9 @@ the last two), never from the build.
 
 ### Native
 
-All services run natively (no container): termote on port 7680 (7690 on Windows) serving the
+All services run natively (no container): Termote on port 7680 (7690 on Windows) serving the
 PWA, the terminal stream and the API. There is nothing else to install for the terminal
-transport — termote opens it itself. A Homebrew install updates with brew, not `termote update`
+transport — Termote opens it itself. A Homebrew install updates with brew, not `termote update`
 (see Installing).
 
 **Linux:**
@@ -181,7 +181,9 @@ termote start --mux hc      # the herdr app's terminals, through herdr-core
 `start` registers the server with the OS supervisor so it survives logins: a systemd user unit
 on Linux (falls back to a detached process + PID file where there is no user systemd, e.g.
 WSL2), a launchd agent on macOS, a Scheduled Task on Windows (no admin needed). `stop` keeps
-the registration — it starts again at the next login; `uninstall` removes it.
+the registration — it starts again at the next login; `uninstall` removes it. Each user has one
+registration, shared by every install (a second install, a checkout's dev shim): `start` from
+another install takes it over and warns with the binary it ran before.
 
 **When to use:** need host tool access (claude, git, node), no container overhead, or the
 Herdr, Zellij or herdr-core backend.
@@ -201,7 +203,7 @@ termote container up --no-auth      # localhost without auth
 termote container up --lan          # LAN accessible
 ```
 
-Single container with termote + tmux, Herdr or Zellij (no ttyd), published at `-p <bind>:<port>:7680`. Runs
+Single container with Termote + tmux, Herdr or Zellij (no ttyd), published at `-p <bind>:<port>:7680`. Runs
 `ghcr.io/lamngockhuong/termote:<version of the installed binary>` with podman (preferred) or
 docker (from 1.10.0 by the digest the release's signed `image-digest.txt` names, never by the
 tag, which can be moved); from a git checkout (or `--build`) it builds `termote:local` from the `Dockerfile`
@@ -329,6 +331,14 @@ deleted permanently.
   `termote show-password` instead
 - The username is kept unless `--user <name>` is given: 1 to 64 letters, digits, `.`, `_`, `-`
   or `@`, starting with a letter or digit (no `:`, which separates it from the password)
+- `termote restart` takes the same options as `start` (`termote restart --lan --port 7700`) and
+  saves them after the same checks, but starts the registered service again without registering
+  it: the service keeps the `PATH` of the shell that ran `start`. It refuses without a service
+  ("not set up yet": run `start`)
+- `termote start --dry-run --json` (or `restart --dry-run --json`) runs every check up to where the
+  running server would stop and prints the options it would run with as one JSON object, with
+  `hasService` and `devicesWillSignOut` (a new username or password makes every paired device pair
+  again); it saves nothing, publishes nothing on Tailscale and never prints the password
 
 ```bash
 # First start (saves config)
@@ -389,8 +399,8 @@ under its address. `--cloudflare` is refused with
 the way the proxy does).
 
 `start`, `container up`, `status` and `panel` check from outside whether Cloudflare Access is in
-front of the hostname (`status --json`: `cloudflareAccess` is `on`, `off` or `unknown`) and
-warn when it is not: without Access anyone on the Internet reaches the sign-in page. Turn
+front of the hostname (`status --json`: `cloudflareAccess` is `on`, `off` or `unknown`; `status
+--no-probe` skips that check, as the desktop app does, and leaves it `""`) and warn when it is not: without Access anyone on the Internet reaches the sign-in page. Turn
 Access on for the hostname. Other proxies: `--proxy-client-header X-Forwarded-For` for ngrok
 (Termote takes the last entry); Dev Tunnels hides the client's address, so use a private tunnel
 there instead. Step by step: [Cloudflare Tunnel](https://termote.ohnice.app/installation/cloudflare/).
@@ -535,8 +545,8 @@ and a config saved before 2.38.0 keeps the port on.
   another server on the same port), the server exits instead of running unreachable; `termote logs`
   says why.
 - With web off nothing holds the port. On a machine with several users, another user can listen on it
-  and serve a page that looks like termote's sign-in to an old bookmark or an installed PWA: while web
-  is off, that address is not termote. When you turn web on again on a shared machine, make a new
+  and serve a page that looks like Termote's sign-in to an old bookmark or an installed PWA: while web
+  is off, that address is not Termote. When you turn web on again on a shared machine, make a new
   password with it: `termote start --web --fresh`.
 - `termote status` prints `Web: off`, and `status --json` has `"web": false` with `urls.local` as `""`.
   `termote url` (and `--open`, `--copy`, `--qr`), the Herdr plugin's open action and sign-in links exit
@@ -547,22 +557,52 @@ and a config saved before 2.38.0 keeps the port on.
 
 ### The desktop app
 
-The desktop app (Windows, macOS, Linux) shows termote in a window of its own and reaches the server
+The desktop app (Windows, macOS, Linux) shows Termote in a window of its own and reaches the server
 through `termote desktop-link` over the desktop socket, so it works with the port on or off; with
 `--web=false` it is the only way in besides the CLI. It is a separate download from the release page
-(`termote-desktop-<version>-<os>-<arch>`: a Linux AppImage, a macOS zip of `Termote.app`, a Windows zip),
-listed in the signed `checksums.txt`; the installers and `termote update` do not install or update it.
+(`termote-desktop-<version>-<os>-<arch>`: a Linux AppImage, `.deb` and `.rpm`, a macOS DMG and zip of
+`Termote.app`, a Windows setup and zip), listed in the signed `checksums.txt`; the installers and `termote update` do not install or update it.
 
 ```bash
 termote start --web=false                                  # optional: no TCP port
-termote pair --role full --name Desktop --expires never    # type the code into the app
 ```
+
+- On its first run against a server, the app pairs itself as a full device: it runs that server's
+  `termote pair --json --role full --name "Desktop (<computer>)" --expires never` (one JSON object on
+  stdout: `code`, `role`, `name`, `expiresAt`, `validFor`, `target`) and redeems the code. The device is
+  named after the computer the app runs on (plain `Desktop` when its name gives nothing usable, or a
+  Termote refuses it), so `termote devices` tells one computer's app from another's; a second copy of the
+  app on the same computer has the same name, and its PAIRED and LAST USED dates (Settings > Devices also
+  marks the current device) tell the stale one to revoke. After a sign-out or a revoke it waits for its
+  "Pair automatically" button, with the manual form (a code from `termote pair --role full --expires never`,
+  named the same way when the app redeems it, or the password) behind a "Sign in another way" link; when
+  pairing by itself fails, the page says why and shows that form at once.
+- A Termote older than 2.38.0 has no `desktop-link`: the app names it as too old, with its version, and
+  offers to update it (`termote update` run by the app after a native dialog; below 1.10.0 only the
+  installer line).
+- Settings > Updates reads the target's `termote update --check --json` through the app (at most once an
+  hour; the app never asks GitHub) and runs the update as a task in a new tab, as in a browser; where the
+  task cannot type (`unsupported_shell`, `no_client`) the app runs `termote update` itself after a native
+  dialog (a Homebrew install: `brew upgrade termote` then `termote restart`), never killing it. A 2.38.x
+  Termote has no `--check`: Settings says so and still offers the update. After the server comes back on
+  another version, the app starts its link again. A server whose API is newer than the app's page shows a
+  page asking to update the app.
 
 - It runs the `termote` on `PATH` (then where the installer or Homebrew puts it); `TERMOTE_DESKTOP_TERMOTE`
   names another. On Windows its target picker also lists WSL distros (`wsl.exe -d <distro>`, in a login shell), each paired on its own.
-- Its "Web access" menu item runs the target's `termote start --web` or `--web=false`.
+- Its "Web access" menu item runs the target's `termote restart --web` or `--web=false`, which keeps the
+  registered service and its `PATH` (never `start`, which would register it again with the app's environment).
+- Settings > Termote on this computer also changes the start options (port, web, LAN, Tailscale, Cloudflare,
+  proxy header, sign-in, backend, folders, hosts, username, local users, a new password). Apply has the
+  target's CLI check the change (`--dry-run --json`), asks in a native dialog what it lets in (Cancel is the
+  default for sign-in off and every change that opens Termote to more people, or signs the devices out), then
+  runs `termote restart <options>` (`start <options>` with the user's `PATH` when no service is registered).
+  When Termote does not come back, the app runs `restart` with the options it had, never with `--fresh`.
+  After a change that signs every device out, the app pairs itself again. A Termote without `--dry-run`
+  asks to be updated first.
 - The builds are not code signed: macOS Gatekeeper and Windows SmartScreen warn at first launch. Linux needs
-  GTK 4 and WebKitGTK 6.0 from the system (Ubuntu 24.04+, Debian 13+, Fedora 40+).
+  GTK 4 and WebKitGTK 6.0 from the system (Ubuntu 24.04+, Debian 13+, a supported Fedora; CI tests Fedora 45),
+  which the `.deb` and `.rpm` install as dependencies. A `.deb`/`.rpm` install does not update itself.
 
 Install steps and the first-launch warnings: [Desktop app](https://termote.ohnice.app/installation/desktop/).
 Building it from a checkout: [`desktop/README.md`](../desktop/README.md).
@@ -611,6 +651,7 @@ make health
 # Or manually:
 termote status
 termote status --json   # one JSON object for scripts (no password); exit 1 when not running
+                        # ("configured": start saved options here)
 curl http://127.0.0.1:7680/api/mux/health
 curl http://127.0.0.1:7680/api/mux/system   # host stats: CPU, load, memory, swap, disks, battery
 ```
@@ -707,7 +748,7 @@ termote container up --port 7690
 ```bash
 docker exec -it termote /bin/sh
 # Inside container:
-ps aux                      # Check processes (termote, tmux)
+ps aux                      # Check processes (Termote, tmux)
 curl 127.0.0.1:7680/api/mux/health  # Test API
 ```
 
@@ -740,7 +781,7 @@ termote logs clean      # Delete log files
 ```
 
 Logs and the PID file live in `~/.local/state/termote/` (`$XDG_STATE_HOME`) on Unix,
-`%LOCALAPPDATA%\termote\state` on Windows. The output of a Herdr that termote started goes to
+`%LOCALAPPDATA%\termote\state` on Windows. The output of a Herdr that Termote started goes to
 `herdr-autostart.log` there: `logs all` and `follow` show it, `logs server` does not, `logs clean` removes it. Running the server binary directly in the
 foreground prints to stdout/stderr instead:
 
@@ -785,10 +826,10 @@ tmux new-session -d -s main
 
 #### Herdr backend issues
 
-With `--mux herdr` in native mode, termote starts `herdr server` itself, detached, when a full PWA tab
+With `--mux herdr` in native mode, Termote starts `herdr server` itself, detached, when a full PWA tab
 opens and nothing answers on Herdr's socket (in a container the entrypoint starts Herdr; serve never
 does). It does not start it earlier than 15 s after the server starts, and after a failed start (or a
-Herdr that dies within a minute) waits 30 s, doubling to 10 minutes. Herdr outlives `termote
+Herdr that dies within a minute) waits 30 s, doubling to 10 minutes. Herdr outlives `Termote
 stop`, `restart` and `update` (as tmux does), so `termote stop` does not stop it; a Herdr stopped with
 `herdr server stop` comes back while a full PWA tab is open. View-only devices never start it. There is
 no opt-out flag. Rules: [`security-invariants/mux.md`](security-invariants/mux.md), Herdr autostart.
@@ -802,7 +843,7 @@ Known gap: the first `termote start` on a machine with Herdr installed but not r
 tmux or psmux, still reports that no backend was found; run `termote start --mux herdr`.
 
 ```bash
-# herdr must be on PATH (termote starts `herdr server` itself when a full PWA tab opens
+# herdr must be on PATH (Termote starts `herdr server` itself when a full PWA tab opens
 # and nothing answers; its output is in herdr-autostart.log, see `termote logs`)
 which herdr
 
@@ -812,7 +853,7 @@ curl http://127.0.0.1:7680/api/mux/health   # {"backend":"herdr",...}
 
 #### herdr-core backend
 
-`--mux hc` makes termote one more client of [herdr-core](https://herdr.dev/core/), the core the herdr
+`--mux hc` makes Termote one more client of [herdr-core](https://herdr.dev/core/), the core the herdr
 app talks to: it shows the spaces, tabs and panes the app shows on this machine. `start` checks that
 `hc` 0.1.16 or later is on `PATH`, saves its path, and saves `HC_SESSION` and `HC_SOCKET` from the
 shell that ran it (a later `start` from a shell without them keeps the saved values). The core is
@@ -939,6 +980,9 @@ termote update                   # Update to the latest stable release (1.0 or l
 termote update --version 1.0.1   # Pin to a specific version
 termote update --version 1.13.0-rc.1  # A pre-release (never picked without --version)
 termote update --force           # Force reinstall current version
+termote update --check           # Only say whether a newer release exists (changes nothing)
+termote update --check --json    # The same as one JSON object: current, latest, install,
+                                 # updateAvailable, command, reason
 ```
 
 `update` downloads the archive and its checksum (mandatory) and, for 1.10.0 and later, the
@@ -950,8 +994,36 @@ can publish a release on GitHub decides which one is newest. It then unpacks it 
 `versions/<v>`, switches the `current` pointer atomically, restarts the service and waits for
 health to report the new version. It refuses in a git checkout, for a binary not installed
 by the installer, and when the service runs another binary (registered from a checkout with
-`./scripts/termote.sh start`: run `termote start` from the install first); the saved config and service registration are untouched, and only the
+`./scripts/termote.sh start`, or on Windows by another install: the Scheduled Task is named
+`Termote` for the whole machine, and only a task of the current user, whose launcher names the
+binary it runs, is checked; run
+`termote start` from the install first); the saved config and service registration are untouched, and only the
 current and previous version are kept on disk.
+
+### Updating the terminal backend
+
+Settings > Updates also shows the terminal backend the server runs (tmux, psmux, Herdr, Zellij or
+herdr-core): its version, a newer one when it can be known, and how to update it. The server finds
+the binary it runs and tells how it was installed from its path; the newer version is read only when
+Settings asks, at most once an hour (Herdr's and herdr-core's own manifests, GitHub's latest release for
+Zellij from cargo or by hand and for psmux, `brew outdated` for Homebrew).
+
+| Backend    | Update in a new tab (one click)                                                         | Command shown, run it yourself                                               |
+| ---------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| tmux       | Homebrew (`brew upgrade --formula tmux`)                                                | apt, dnf, zypper, pacman, apk, MacPorts, snap, Nix, mise                     |
+| Zellij     | Homebrew; cargo (`cargo-binstall` or `cargo install --locked zellij` beside the binary) | distro packages, MacPorts, Nix, mise; a copy by hand links the release page  |
+| Herdr      | Herdr's installer (`herdr update`, never `--handoff`); Homebrew                         | mise, Nix                                                                    |
+| herdr-core | its installer (`hc update --version <newer> --json`)                                    | anything else (`hc update`)                                                  |
+| psmux      | never                                                                                   | winget, Scoop, cargo, Chocolatey (stop psmux first: this ends every session) |
+
+The button runs as a task in a new tab, like Termote's own update, and only one of the two runs at a
+time. It shows only for an install this user can update without admin rights (Homebrew when its
+`Cellar` is this user's to write and the server is not root), and only for a newer release Termote
+can drive: at or above its minimum (Zellij 0.45.0, herdr-core 0.1.16), Herdr's protocol and
+herdr-core's generation equal to Termote's. Termote never restarts a backend server: a tmux or Herdr
+server keeps running its old binary until you restart it (Settings says so), and `hc update` restarts
+its core itself, keeping its terminals. Where the tab's shell cannot run the task (Windows PowerShell
+5.1, Zellij with no client), run the command shown instead.
 
 ## Uninstall
 
@@ -964,7 +1036,7 @@ Removes the service registration, Termote's Tailscale mapping, the `termote` com
 install root and the images uploaded from the PWA (a cache: `~/.cache/termote/uploads`,
 `~/Library/Caches/termote/uploads` on macOS, inside the install root on Windows), the prompt files
 `agents start` left next to them (`~/.cache/termote/start-prompts`) and the orchestrator skill that
-`termote skills install` wrote for Claude Code and Codex (a folder of that name termote did not
+`termote skills install` wrote for Claude Code and Codex (a folder of that name Termote did not
 write stays; one it wrote that now holds other files stays and is named). The saved
 config (`~/.config/termote/`) and logs (`~/.local/state/termote/`) stay, so a reinstall keeps the
 passwords, the native server's and the container's (signed-in devices stay signed in); the command prints

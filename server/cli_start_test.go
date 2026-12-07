@@ -607,6 +607,114 @@ func TestLaunchdStartBootstrapsOrKickstarts(t *testing.T) {
 	}
 }
 
+// launchdBootingOut answers print for a loaded job and, once bootout ran,
+// for `left` more prints: bootout returns at once, while launchd keeps the
+// job until its process has exited. kickstart and bootstrap fail while it
+// is going (exit 37 and 5 from launchctl).
+func launchdBootingOut(tc *testCLI, l *launchdSupervisor, left int) {
+	launchdJob(tc, l, true, left, nil, nil)
+}
+
+// launchdJob is a fake launchctl for one job. bootstrap runs start and
+// bootout runs stop (the job's process ends, its port closes), but launchd
+// keeps answering print for the next `left` prints; kickstart and bootstrap
+// fail meanwhile, as they do for real (exit 37 and 5).
+func launchdJob(tc *testCLI, l *launchdSupervisor, loaded bool, left int, start, stop func() error) {
+	svc := l.service()
+	booting := false
+	run := func(f func() error) bool { return f == nil || f() == nil }
+	tc.runner.onOutput = func(argv, _ []string) (string, bool) {
+		switch strings.Join(argv, " ") {
+		case "launchctl print " + svc:
+			if booting {
+				if left == 0 {
+					loaded, booting = false, false
+				}
+				left--
+			}
+			return "state = running\npid = 5\n", loaded
+		case "launchctl bootout " + svc:
+			booting = true
+			return "", run(stop)
+		case "launchctl kickstart -k " + svc:
+			if booting || !loaded {
+				return "", false
+			}
+			return "", run(stop) && run(start)
+		case "launchctl bootstrap " + l.domain() + " " + l.plistPath():
+			if booting || loaded {
+				return "", false
+			}
+			loaded = true
+			return "", run(start)
+		}
+		return "", false
+	}
+}
+
+// Stop returns only once launchd has removed the job, so the restart that
+// follows loads it again instead of kickstarting a job on its way out.
+func TestLaunchdStopWaitsUntilUnloaded(t *testing.T) {
+	tc := newTestCLI(t, "darwin")
+	tc.runner.paths["launchctl"] = true
+	l := &launchdSupervisor{c: tc.cli}
+	if err := l.Install(tc.exe, tc.serviceEnv()); err != nil {
+		t.Fatal(err)
+	}
+	poll := launchdUnloadPoll
+	launchdUnloadPoll = time.Millisecond
+	t.Cleanup(func() { launchdUnloadPoll = poll })
+	launchdBootingOut(tc, l, 3)
+	tc.runner.calls = nil
+	if err := l.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if l.loaded() {
+		t.Fatal("Stop returned while launchd still had the job")
+	}
+	if err := l.Start(); err != nil {
+		t.Fatalf("start after stop: %v %v", err, tc.runner.calls)
+	}
+	if tc.runner.called("launchctl kickstart -k " + l.service()) {
+		t.Fatalf("kickstarted after stop: %v", tc.runner.calls)
+	}
+
+	// A job that never goes is an error, not a silent pass.
+	wait := launchdUnloadWait
+	launchdUnloadWait = 20 * time.Millisecond
+	t.Cleanup(func() { launchdUnloadWait = wait })
+	launchdBootingOut(tc, l, 1<<30)
+	if err := l.Stop(); err == nil || !strings.Contains(err.Error(), "still has") {
+		t.Fatalf("stuck job: %v", err)
+	}
+}
+
+// Start on a job launchd is still booting out (bootout by another command,
+// or a Stop from a release before this one) waits for it to go and loads
+// it again, rather than failing at kickstart and leaving it unloaded.
+func TestLaunchdStartLoadsAJobBeingBootedOut(t *testing.T) {
+	tc := newTestCLI(t, "darwin")
+	tc.runner.paths["launchctl"] = true
+	l := &launchdSupervisor{c: tc.cli}
+	if err := l.Install(tc.exe, tc.serviceEnv()); err != nil {
+		t.Fatal(err)
+	}
+	poll := launchdUnloadPoll
+	launchdUnloadPoll = time.Millisecond
+	t.Cleanup(func() { launchdUnloadPoll = poll })
+	launchdBootingOut(tc, l, 3)
+	if _, err := l.launchctl("bootout", l.service()); err != nil {
+		t.Fatal(err)
+	}
+	tc.runner.calls = nil
+	if err := l.Start(); err != nil {
+		t.Fatalf("start: %v %v", err, tc.runner.calls)
+	}
+	if !tc.runner.called("launchctl kickstart -k "+l.service()) || !tc.runner.called("launchctl bootstrap "+l.domain()+" "+l.plistPath()) || !l.loaded() {
+		t.Fatalf("calls %v", tc.runner.calls)
+	}
+}
+
 func TestWindowsTaskAndStartupFallback(t *testing.T) {
 	xml := windowsTaskXML(`BOX\u`, `C:\Users\u\AppData\Local\termote\state\termote-task.vbs`)
 	for _, want := range []string{"<LogonTrigger>", `<UserId>BOX\u</UserId>`, "<LogonType>InteractiveToken</LogonType>",
@@ -895,7 +1003,7 @@ func TestStartEndToEnd(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("TERMOTE_NO_AUTH", "true") // must be ignored: the config decides
 	// Keep the server off the user's tmux server.
-	t.Setenv("TMUX_SOCKET", filepath.Join(t.TempDir(), "tmux.sock"))
+	t.Setenv("TMUX_SOCKET", filepath.Join(shortTempDir(t), "tmux.sock"))
 	tc.env["PATH"] = os.Getenv("PATH")
 	tc.runner.paths["tmux"] = true
 	tc.procs = listProcesses
@@ -1081,10 +1189,94 @@ func TestWaitForServerDegraded(t *testing.T) {
 	if err := tc.waitForServer(port, "", "", "1.0.0", 400*time.Millisecond, nil); err != nil {
 		t.Fatalf("degraded server, short wait: %v", err)
 	}
-	if out := tc.stderr.String() + tc.stdout.String(); strings.Count(out, "herdr does not answer yet; termote starts it") != 1 {
+	if out := tc.stderr.String() + tc.stdout.String(); strings.Count(out, "herdr does not answer yet; Termote starts it") != 1 {
 		t.Errorf("want one warning about the backend: %q", out)
 	}
 	if err := tc.waitForServer(port, "", "", "2.0.0", time.Second, nil); err == nil {
 		t.Error("a degraded server of another version was taken for the new one")
+	}
+}
+
+// takeOverWarning is what start prints when it takes the registration from
+// another binary.
+func takeOverWarning(other string) string { return "The service ran " + other + ", another install" }
+
+// Every install of a Windows user shares the task named Termote: start from
+// another install still registers it, and says whose it was. The same
+// install, no task, or a task it cannot read says nothing.
+func TestStartTakesTheTaskOfAnotherInstall(t *testing.T) {
+	other := `C:\Users\u\AppData\Local\termote\bin\termote.cmd`
+	for _, owner := range []string{"other", "this", "unreadable", "none"} {
+		tc := newTestCLI(t, "windows")
+		tc.runner.paths["schtasks"] = true
+		created := false
+		tc.runner.onOutput = func(argv, _ []string) (string, bool) {
+			if len(argv) > 1 && argv[0] == "schtasks" && argv[1] == "/Create" {
+				created = true
+				return "SUCCESS", true
+			}
+			return "", false
+		}
+		switch owner {
+		case "other":
+			writeTask(t, tc, other, true)
+		case "this":
+			writeTask(t, tc, tc.stableExe(), true)
+		case "unreadable":
+			tc.runner.outputs["schtasks /Query /TN Termote"] = "Termote"
+		}
+		sup, err := tc.registerService()
+		if err != nil || sup.Name() != "scheduled task" || !created {
+			t.Fatalf("%s: %v %v created %v", owner, sup, err, created)
+		}
+		launcher := string(mustRead(t, (&taskSupervisor{c: tc.cli}).launcherPath()))
+		if got, _ := launcherExe(launcher); got != tc.stableExe() {
+			t.Fatalf("%s: launcher runs %q", owner, got)
+		}
+		warned := strings.Contains(tc.stdout.String(), takeOverWarning(other)+"; it runs this install ("+tc.stableExe()+")")
+		if warned != (owner == "other") {
+			t.Errorf("%s: warned %v:\n%s", owner, warned, tc.stdout.String())
+		}
+	}
+}
+
+// systemd and launchd keep one unit or plist per user too: start takes it
+// from another binary the same way.
+func TestStartTakesTheServiceOfAnotherInstall(t *testing.T) {
+	other := "/opt/other/termote"
+	for _, goos := range []string{"linux", "darwin"} {
+		for _, fromOther := range []bool{true, false} {
+			var tc *testCLI
+			var path string
+			if goos == "linux" {
+				tc = newSystemdCLI(t)
+				path = (&systemdSupervisor{c: tc.cli}).unitPath()
+			} else {
+				tc = newTestCLI(t, "darwin")
+				tc.runner.paths["launchctl"] = true
+				path = (&launchdSupervisor{c: tc.cli}).plistPath()
+			}
+			tc.exe = "/opt/termote/bin/termote"
+			registered := tc.exe
+			if fromOther {
+				registered = other
+			}
+			if goos == "linux" {
+				writeFile(t, path, systemdUnitFile(registered, "/l.log", nil))
+			} else {
+				writeFile(t, path, launchdPlist(registered, "/l.log", nil))
+			}
+			if _, err := tc.registerService(); err != nil {
+				t.Fatalf("%s: %v", goos, err)
+			}
+			if sup, ok := tc.installedSupervisor().(exeRegistrar); !ok {
+				t.Fatalf("%s: not registered", goos)
+			} else if got, _ := sup.RegisteredExe(); got != tc.exe {
+				t.Fatalf("%s: registered %q", goos, got)
+			}
+			if warned := strings.Contains(tc.stdout.String(), takeOverWarning(other)); warned != fromOther {
+				t.Errorf("%s from other %v: warned %v:\n%s", goos, fromOther, warned, tc.stdout.String())
+			}
+		}
 	}
 }

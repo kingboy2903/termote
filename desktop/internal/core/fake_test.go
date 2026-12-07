@@ -47,13 +47,33 @@ func runFakeLink(mode string) {
 	switch mode {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "[ERROR] the termote server is not running here: dial unix: no such file")
+		fmt.Fprintln(os.Stderr, "[ERROR] the Termote server is not running here: dial unix: no such file")
 		os.Exit(1)
 	case "nogreet":
 		fmt.Println("hello")
 		os.Exit(0)
 	case "quiet-fail":
 		os.Exit(3)
+	case "hold":
+		// A running copy of the app, whose file the update renames.
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	case "self-app":
+		// A new copy of the app that comes up: its word, then it stays.
+		decide(os.Getenv("CORE_FAKE_APP_DIR"), os.Getenv(NonceEnv), resultOK)
+		time.Sleep(2 * time.Second)
+		os.Exit(0)
+	case "old", "old-newer":
+		// A Termote without desktop-link: its whole help on stdout (about
+		// 11 KB, more than a Windows pipe holds), then the refusal on
+		// stderr, as server/cli.go does.
+		v := map[string]string{"old": "2.37.0", "old-newer": "2.39.0"}[mode]
+		fmt.Println("Termote v" + v + " - Terminal + Remote")
+		for range 200 {
+			fmt.Println("  start [options]      Save the options, register the service and start it")
+		}
+		fmt.Fprintln(os.Stderr, "[ERROR] unknown command: desktop-link")
+		os.Exit(2)
 	case "hang":
 		// Serves, and does not end when its session does.
 		fmt.Print(linkGreeting + "9.9.9\n")
@@ -69,7 +89,11 @@ func runFakeLink(mode string) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
-	fmt.Print(linkGreeting + "9.9.9\n")
+	version := "9.9.9"
+	if mode == "v2.38" {
+		version = "2.38.0"
+	}
+	fmt.Print(linkGreeting + version + "\n")
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
 	sess, err := yamux.Server(stdio{}, cfg)
@@ -163,6 +187,22 @@ func fakeServer() http.Handler {
 	mux.HandleFunc("/api/machines/0123456789abcdef/mux/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, fakeSnapshot)
 	})
+	// The device list answers only a full session: the role the app's
+	// cookie stands for.
+	mux.HandleFunc("/api/mux/devices", func(w http.ResponseWriter, r *http.Request) {
+		switch cookie := r.Header.Get("Cookie"); {
+		case strings.Contains(cookie, "termote_dev=view"):
+			http.Error(w, "view only", http.StatusForbidden)
+		case strings.Contains(cookie, "termote_dev=noauth"):
+			http.Error(w, "unsupported", http.StatusNotImplemented)
+		case strings.Contains(cookie, "termote_dev=teapot"):
+			http.Error(w, "teapot", http.StatusTeapot)
+		case strings.Contains(cookie, "termote_dev="):
+			_, _ = io.WriteString(w, `{"devices":[]}`)
+		default:
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+	})
 	mux.HandleFunc("/api/mux/jobs", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"jobs":[{"id":"aaaaaaaaaaaaaaaa","title":"Fix the\u200b login"}]}`)
 	})
@@ -192,12 +232,25 @@ func fakeServer() http.Handler {
 		}
 		switch r.PostForm.Get("code") {
 		case "GOOD":
-			if r.PostForm.Get("name") == "" {
+			// A typed code names the device as automatic pairing does
+			// (fakePairNameEnv: the name the test stubbed in the app's
+			// process; else this process's, the same computer), unless
+			// the page named it.
+			want := os.Getenv(fakePairNameEnv)
+			if want == "" {
+				want = appDeviceName()
+			}
+			if n := r.PostForm.Get("name"); n != want && n != "Laptop" {
 				http.Error(w, "no name", http.StatusBadRequest)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: "termote_dev", Value: "dev1", Path: "/", MaxAge: 3600, HttpOnly: true})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
+		case "AAAAA-11111":
+			http.SetCookie(w, &http.Cookie{Name: "termote_dev", Value: "auto1", Path: "/", MaxAge: 3600, HttpOnly: true})
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+		case "CCCCC-11111":
+			w.WriteHeader(http.StatusConflict)
 		case "BUSY":
 			w.WriteHeader(http.StatusTooManyRequests)
 		case "CONFLICT":
@@ -262,6 +315,10 @@ func fakeLinkArgv(t *testing.T) []string {
 	}
 	return []string{exe, "-test.run=^$"}
 }
+
+// fakePairNameEnv tells the fake the device name a typed code must come
+// with, when the test stubbed the app's hostname.
+const fakePairNameEnv = "TERMOTE_FAKE_PAIR_NAME"
 
 func fakeLinkEnvFor(mode string) []string {
 	return append(os.Environ(), fakeLinkEnv+"="+mode)

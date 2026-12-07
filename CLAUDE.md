@@ -14,7 +14,7 @@ A PWA for remotely controlling CLI tools (Claude Code, GitHub Copilot, any termi
 | --------------- | ------------------------------------------------------------------------ |
 | Frontend        | React 19 + TypeScript + Vite + TailwindCSS                               |
 | PWA             | vite-plugin-pwa + Workbox                                                |
-| Terminal        | xterm.js over WebSocket (termote streams the PTY/ConPTY itself, no ttyd) |
+| Terminal        | xterm.js over WebSocket (Termote streams the PTY/ConPTY itself, no ttyd) |
 | Server          | Go (termote serve mode)                                                  |
 | Sessions        | tmux/psmux, Herdr workspaces, Zellij sessions or herdr-core (native)     |
 | Package Manager | pnpm                                                                     |
@@ -52,16 +52,19 @@ termote start --mux zellij                 # native, Zellij backend (Linux, macO
 termote start --mux hc                     # native, herdr-core: the terminals herdr-app shows
 termote start --allow-host box.local       # native, add a Host allowlist entry
 termote start --allow-path ~/notes         # native, offer a folder as a Place in Files
+termote restart --lan --port 7700          # change saved options without registering the service again
+termote start --dry-run --json             # only check; print the options it would run with (no password)
 termote container up                       # container mode (podman/docker)
 termote container up --lan --port 7681     # container, LAN + custom port
 termote container up --mux herdr           # container, Herdr inside it instead of tmux
 termote container up --mux zellij          # container, Zellij inside it (any host)
 termote start --user alice                 # native, log in as alice instead of admin
 termote show-password                      # print the saved username and password
-termote machine add pi                     # reach another termote over SSH (Machines in the sidebar)
+termote machine add pi                     # reach another Termote over SSH (Machines in the sidebar)
 termote link / unlink                      # create/remove the 'termote' global command
 termote update                             # update to the latest release
 termote update --version 1.0.0 --force     # pin/reinstall a specific version
+termote update --check [--json]            # only say whether a newer release exists
 ```
 
 ```powershell
@@ -88,7 +91,7 @@ root — no need to `cd` into each package.
 
 ```bash
 # Using Makefile (recommended)
-make build          # Build PWA + termote
+make build          # Build PWA + Termote
 make test           # Run all tests
 make start          # Start the server as a native service (through the dev shim)
 make container-up   # Run the server in a container (podman/docker, through the dev shim)
@@ -124,7 +127,7 @@ cd server && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o 
 
 ## Architecture
 
-termote is the single server in every mode (PWA + terminal stream + API + auth). It opens the terminal itself
+Termote is the single server in every mode (PWA + terminal stream + API + auth). It opens the terminal itself
 (PTY on Unix, ConPTY on Windows) and streams it to xterm.js over `/api/mux/stream`; there is no ttyd or proxy.
 Default port 7680 (Windows 7690). Mux backend: tmux (psmux on Windows), Herdr (`--mux herdr`; a named pipe on
 Windows), Zellij (`--mux zellij`; Linux and macOS natively, any host in the container) or herdr-core
@@ -134,6 +137,9 @@ stream-token checks: [`docs/system-architecture.md`](docs/system-architecture.md
 ## Code Conventions
 
 - **File naming**: kebab-case for all files (e.g., `keyboard-toolbar.tsx`)
+- **Product name**: write **Termote** (capitalized) wherever it names the product: UI and CLI messages, logs,
+  docs, comments and tests. Keep `termote` lowercase only where it is the command (`termote start`), a path,
+  file, package, container or identifier, or test data that stands for one
 - **Components**: Function components with TypeScript
 - **Hooks**: Prefix with `use-` (e.g., `use-session.ts`)
 - **State**: React hooks (useState, useCallback, useMemo)
@@ -166,18 +172,23 @@ from a checkout):
 ```
 start [options]      Save the options, register the service and start it
 stop                 Stop the server (it starts again at the next login)
-restart              Stop and start with the saved options
-status [--json]      Show what the running server reports (alias: health)
+restart [options]    Stop and start with the saved options; start's options (--fresh too) change them
+                     first, without registering the service again (the service keeps its PATH)
+status [--json]      Show what the running server reports (alias: health; --no-probe skips the Cloudflare Access check)
 url [options]        Print the link to open, or a deep link to one session
 panel                Status, links and a QR code, with keys to open, copy, start, stop
 container <cmd>      Run the server in a container: up, down, logs [-f], status
-update               Update to the latest release
+update               Update to the latest release (--check [--json]: only say whether one exists)
 uninstall [--purge]  Remove the service, the command, the install, caches and the skill, take back the plan limits consent and
                      put Claude's status line back (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
-logs [service]       View logs (server, all, follow, clean)
+logs [service]       View logs (server, all, follow, clean [--json]: empties them); --lines, --max-bytes read each log's end
 link / unlink        Create or remove the 'termote' command in ~/.local/bin
-show-password        Show the saved username and passwords (native, container)
-machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove, status, import --herdr
+show-password        Show the saved username and passwords (native, container); --json: {user, native, container},
+                     what the desktop app reads after its own dialog
+machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove [--yes |
+                     --keep-remote-key], status [--json], import --herdr, user-key [--create] [--json] (the user's own public key);
+                     without a terminal (the desktop app): add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
+                     with --allow-key, --allow-install=<v>, --allow-update=<v>, one flag per question (server/cli_machine_consent.go)
 bridge               The forced command another termote's key runs here (never by hand)
 desktop-link         What the desktop app runs to reach the desktop socket (never by hand; one long-lived process,
                      a yamux session over stdio, server/cli_desktop_link.go)
@@ -187,7 +198,8 @@ settings <cmd>       PWA settings an agent may propose: schema [--json], propose
 worktree-setup <cmd> A repository's worktree setup an agent may read or propose: show [--workspace <id>] [--json],
                      propose [--workspace <id>] <json|-> (native only; the user applies it in the PWA, server/worktree_setup_*.go)
 agents <cmd>         The agents in the panes, for an orchestrator agent (native only, local socket): list, read, send,
-                     wait <pane>@<seq>... | --job <id>... | --mine, answer [--delegated], stop --cursor, diff [--stat] [--base],
+                     wait <pane>@<seq>... | --job <id>... | --mine (<machine>::<pane>@<seq>, --job <machine>::<id>: a
+                     machine's, in the same wait; 12: the machines stopped answering), answer [--delegated], stop --cursor, diff [--stat] [--base],
                      start --workspace <id> --kind <kind> [--worktree <branch> [--base <ref>]] [--title | --job <id>],
                      jobs [--mine] [--ready], jobs prune [--older-than] [--dry-run], job add|show|set [--pr <n>]|remove
                      (the job ledger, server/job_store.go; remove and prune: finished jobs only),
@@ -198,14 +210,17 @@ agents <cmd>         The agents in the panes, for an orchestrator agent (native 
                      job ci <id> [--refresh] [--send] (its pull requests via the user's gh, server/job_ci.go),
                      job finish <id> [--close] [--remove-worktree] (after the user's yes, server/job_finish.go)
                      ask add --text [--choice]... [--job <id>], ask list [--all], ask close <Qn> [--answer]
-                     (its questions for the user, answered or dismissed in the PWA, server/ask_store.go)
-skills <cmd>         The embedded orchestrator skill for Claude Code and Codex: install, uninstall [--agent], status
+                     (its questions for the user, answered or dismissed in the PWA, server/ask_store.go);
+                     --machine <label|id> <cmd>: any but ask on one of the machines, through this server
+                     (server/cli_agents_machine.go; its jobs' owners here: server/remote_jobs.go)
+skills <cmd>         The embedded orchestrator skill for Claude Code and Codex: install, uninstall [--agent], status [--json]
                      (the same skill ships as the termote-plugins marketplace, scripts/termote-plugins.sh)
-pair [options]       Make a one-time code (5 min) that signs a new device in; --role <view|full> (default view), --name <name>, --expires <12h|7d|2w|never> (default 30d)
+pair [options]       Make a one-time code (5 min) that signs a new device in; --role <view|full> (default view), --name <name>, --expires <12h|7d|2w|never> (default 30d),
+                     --json (one JSON object, what the desktop app runs to pair itself; never by hand)
 devices              List the paired devices; `devices revoke <id>` signs one out with every device it paired
 signins              List the browsers signed in with the password; `signins revoke <id>|--all` signs them out
 version              Show version
-help agent           A guide for coding agents that install and run termote (server/agent-guide.md)
+help agent           A guide for coding agents that install and run Termote (server/agent-guide.md)
 serve                Run the server in the foreground (what the service runs)
 (no command)         Interactive menu
 ```
@@ -229,10 +244,14 @@ runs; refused with `--no-auth`, and in `container up` with `--lan`),
 `--allow-host <name>` (repeatable), `--remove-host <name>` (repeatable),
 `--allow-local-user <name>`/`--remove-local-user <name>` (repeatable; native Linux and Windows),
 `--allow-path <dir>`/`--remove-path <dir>` (repeatable; a Place in Files, refused at or above home,
-`~/.ssh`, `~/.gnupg`, termote's dirs or a git dir; `container up` keeps its own list and mounts it),
+`~/.ssh`, `~/.gnupg`, Termote's dirs or a git dir; `container up` keeps its own list and mounts it),
 `--allow-herdr-no-auth`, `--allow-hc-no-auth`, `--max-tabs <n>` (0, the default: no limit; a tab past it is
 refused with 409 `too_many_tabs`), `--user <name>` (default `admin`, shared with the container; the
-password is not: each has its own), `--fresh` (a new password for that side only). `update` takes `--version <X.Y.Z>` and `--force`.
+password is not: each has its own), `--fresh` (a new password for that side only), `--dry-run [--json]` (every check up to where
+the running server would stop, Tailscale's without publishing; prints the options, `hasService` and `devicesWillSignOut`, never a
+password, saves nothing; `restart --dry-run` too). `restart` takes the same options and saves them the same way, but never registers
+the service again (`planStart`/`stopAndSave` in `server/cli_start.go`); the desktop app changes options only through it.
+`update` takes `--version <X.Y.Z>` and `--force`.
 `container up` additionally takes `--workspace <dir>` and `--build`. `url` prints `http://127.0.0.1:<port>` for this machine (never `localhost`, whose `::1` another
 user could hold), and takes `--herdr` (ids from
 the Herdr plugin context) or `--group/--tab/--pane`, `--view`, and `--open`/`--copy`/`--qr`; only
@@ -241,6 +260,9 @@ and no PowerShell `-Flag` variants in 1.0.
 
 The `update` command:
 
+- `--check [--json]` only reports: the version, the newest release update would take without a pin, the
+  install kind and its command, or a reason (`server/cli_update_check.go`); it changes nothing and takes no lock
+- Holds `<dataDir>/update.lock` while it runs: a second `update` refuses
 - Fetches the newest published stable release (1.0 or later) from GitHub (the releases list, never the
   tags: a draft waiting for approval already has its tag), or uses `--version` to pin
 - Downloads the archive + its checksum (mandatory) into `versions/<v>`, switches `current` atomically;

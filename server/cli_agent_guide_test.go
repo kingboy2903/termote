@@ -70,6 +70,14 @@ func TestAgentGuideKeepsPasswordRule(t *testing.T) {
 	}
 }
 
+// The guide never gives an agent the command that mints a full,
+// never-expiring code it can read: pair --json is what the desktop app runs.
+func TestAgentGuideHasNoPairJSON(t *testing.T) {
+	if regexp.MustCompile(`pair\b[^\n]*--json`).MatchString(agentGuide) {
+		t.Fatal("the agent guide shows termote pair --json, which only the desktop app runs")
+	}
+}
+
 var (
 	codeFenceRe  = regexp.MustCompile("(?s)```[a-z]*\n(.*?)```")
 	inlineCodeRe = regexp.MustCompile("`([^`\n]+)`")
@@ -142,7 +150,7 @@ func checkTermoteInvocations(t *testing.T, source string, found map[string][]str
 func TestAgentGuideCommandsAndFlagsExist(t *testing.T) {
 	found := guideInvocations(agentGuide)
 	if len(found) < 5 {
-		t.Fatalf("found too few termote commands in the guide: %v", found)
+		t.Fatalf("found too few Termote commands in the guide: %v", found)
 	}
 	checkTermoteInvocations(t, "the guide", found)
 }

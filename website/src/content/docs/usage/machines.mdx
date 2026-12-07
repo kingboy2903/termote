@@ -53,6 +53,25 @@ works. `--yes` installs, updates and installs the key without asking, `--no-chec
 Import the machines Herdr knows with `termote machine import --herdr`: it asks about each one, then runs
 `add` for it.
 
+### Without a terminal
+
+The [desktop app](/installation/desktop/#machines-logs-and-skills) adds a machine with these, and so can a script
+that wants to see every question before anything changes:
+
+```bash
+termote machine add pi --scan-host-key --json      # the host key it offers; logs in nowhere, writes nothing
+termote machine add pi --host-key=SHA256:... --dry-run --json   # logs in, lists the questions; writes nothing
+termote machine add pi --host-key=SHA256:... --allow-install=2.40.0 --allow-key
+termote machine user-key [--create] [--json]       # your own public key, for a machine that takes a password
+```
+
+With `--host-key`, the key the machine offers must be that one (it is read again), every ssh of the add runs
+without a prompt, and nothing is asked: each question needs its own flag (`--allow-key`,
+`--allow-install=<version>`, `--allow-update=<version>`, as `--dry-run` names them). A question reached without its
+flag, or with another version, stops the add. `--yes` is refused with it. Your key must already log in:
+`machine user-key` prints it (or makes one, without a passphrase, with `--create`) to add to
+`~/.ssh/authorized_keys` there.
+
 ## Use a machine
 
 In the sidebar, **Machines** lists **This machine** first, then each machine with a coloured dot and the
@@ -68,9 +87,14 @@ middle click it. Hold Shift for a popup window instead of a tab.
 
 The Plan tab of the [Overview](/usage/overview/#plan) shows the open machine's jobs and the questions its
 orchestrator asked you: add, change and remove jobs there, and answer a question, as on that machine. A
-grant for a permission dialog is given on the machine's own Termote, signed in there; here its grants are
-only shown. When the machine runs a Termote too old to keep jobs or questions, the Plan tab says to run
-`termote update` there.
+[grant](/usage/orchestrator/#grants-for-permission-dialogs) for a permission dialog of a machine's job, and
+the confirm of its `.env` files when the job is cleaned up, are given here too, from a browser signed in
+here with the password or a paired device with full access: a machine run with `--web=false` has no page of
+its own. A view-only device, an agent and Basic auth never give one. When the machine runs a Termote too
+old to keep jobs or questions, the Plan tab says to run `termote update` there.
+
+An [orchestrator](/usage/orchestrator/#agents-on-your-machines) on this computer can drive the agents of
+your machines too, with `termote agents --machine <machine>`; a machine never drives this computer.
 
 [Plan limits](/usage/overview/#plan-limits) (in Settings and the chip), the token totals of the
 Overview and a repository's [worktree setup](/usage/sessions/#setup-and-teardown) are the open
@@ -100,7 +124,7 @@ termote machine status                  # what the running server sees: online, 
 | Host key changed | The computer's host key is not the one saved | If you expected it, `remove`, remove the old key from your own `known_hosts` (`ssh-keygen -R <host>`), and `add` again |
 | Another Termote release | The two Termotes speak different API versions | Update both to the same release |
 
-After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `termote
+After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `Termote
 machine status` and the sidebar show why.
 
 ## Remove a machine
@@ -110,7 +134,7 @@ termote machine remove pi               # by label or id
 ```
 
 It forgets the machine and its host key, and asks whether to remove Termote's key line from that
-computer too (over your SSH login). `termote uninstall --purge` removes the machine list and Termote's key
+computer too (over your SSH login); `--yes` removes it, `--keep-remote-key` leaves it there, without asking. `termote uninstall --purge` removes the machine list and Termote's key
 from this computer; the key lines on the other computers stay until you remove them.
 
 ## A Windows machine

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +267,7 @@ func TestZellijPaneLayoutRefusals(t *testing.T) {
 // A real Zellij: a split runs on the pane asked for and leaves the user's
 // client where it is; zoom, swap and resize change what the listing says.
 func TestZellijRealPaneLayout(t *testing.T) {
+	useDefaultShell(t)
 	m := realZellij(t)
 	ctx := t.Context()
 	snap, err := m.Snapshot(ctx)
@@ -304,12 +304,8 @@ func TestZellijRealPaneLayout(t *testing.T) {
 		t.Fatalf("new pane %s = %+v %v", second, p2, err)
 	}
 	waitUntil(t, "the new pane's shell in the first pane's directory", func() bool {
-		pid, ok := zellijPaneShell("main", n2, true)
-		if !ok {
-			return false
-		}
-		cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
-		return cwd == src.Cwd
+		pid, ok := zellijPaneShell(ctx, "main", n2, true)
+		return ok && testProcCwd(pid) == src.Cwd
 	})
 	if _, err := m.SplitPane(ctx, first, SplitDown, src.Cwd); err != nil {
 		t.Errorf("split in the pane's own directory = %v", err)

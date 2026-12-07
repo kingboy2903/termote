@@ -68,6 +68,8 @@ build-api: build-pwa
 
 # Not part of `make build`: needs the system libraries in desktop/README.md.
 # The PWA's desktop build is embedded (desktop/frontend/pwa), replaced whole.
+# Its version stays "dev" (no -X main.versionStamp): a build from source
+# never updates itself; scripts/package-desktop.sh sets the release's.
 build-desktop:
 	@echo "Building the desktop app..."
 	pnpm install --frozen-lockfile --filter termote...
@@ -106,10 +108,12 @@ test-go:
 	cd server && go test ./...
 
 # Not part of `make test`: the app's package needs the desktop app's system
-# libraries. TERMOTE_DESKTOP_TEST_BIN=<a termote binary> adds the test against
-# a real server, started in temporary dirs of its own.
+# libraries. TERMOTE_DESKTOP_TEST_BIN=<a Termote binary> adds the test against
+# a real server, started in temporary dirs of its own. The second run checks
+# that a release build (-tags production) links Wails without DevTools.
 test-desktop:
 	cd desktop && go test ./...
+	cd desktop && go test -tags production -run 'TestReleaseBuild' .
 
 # Not part of `make test`: needs hc on PATH. Each test starts a core of its
 # own in a temporary directory and stops it; your own core is never reached.

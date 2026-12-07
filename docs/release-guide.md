@@ -130,7 +130,9 @@ Before releasing a version that changes `desktop/go.mod`'s Wails version, or at 
 release, check that no Wails advisory affects the pinned version:
 `gh api /repos/wailsapp/wails/security-advisories --jq '.[] | [.ghsa_id, .state, (.vulnerabilities | map(.package.name + " " + .vulnerable_version_range) | join("; "))] | @tsv'`
 (GHSA-2p5f-2gx8-mh8m, the Linux child-frame issue fixed in v3.0.0, was still unpublished on
-2026-12-03). CI's `desktop-test` also runs `govulncheck` on `desktop/`.
+2026-12-03). CI's `desktop-test` also runs `govulncheck` on `desktop/`. A new Wails version must still drop
+DevTools under the `production` tag the packages are built with: `TestReleaseBuildHasNoDevTools` checks it, and
+the checklist's release package item checks it on each OS.
 
 The `homebrew` job downloads the release's `checksums.txt` and `checksums.txt.sig`, checks the
 signature with the key `install.sh` pins (brew itself only checks the hash a formula names), writes
@@ -197,15 +199,28 @@ Each release produces, per platform (`linux`/`darwin` × `amd64`/`arm64`, plus
 | `checksums.txt.sig`                     | Ed25519 signature of `checksums.txt` (1.10.0+)    |
 | `checksums.txt.sshsig`                  | Same key, SSHSIG for `ssh-keygen -Y` (2.14.0+)    |
 
-The desktop app, one format per OS, each with its `.sha256` and listed in `checksums.txt`; the
-installers and `termote update` never download it (it is a separate download, see
-[Desktop app](https://termote.ohnice.app/installation/desktop/)):
+The desktop app, each file with its `.sha256` and listed in `checksums.txt`; the installers and
+`termote update` never download it (it is a separate download, see
+[Desktop app](https://termote.ohnice.app/installation/desktop/)). Two groups, each shipped whole or not at
+all: the packages the app updates itself from,
 
 | Artifact                                    | Holds                                                                  |
 | ------------------------------------------- | ---------------------------------------------------------------------- |
 | `termote-desktop-<v>-linux-<arch>.AppImage` | The app; GTK 4 and WebKitGTK 6.0 come from the system                  |
 | `termote-desktop-<v>-darwin-<arch>.zip`     | `Termote.app`, signed ad hoc only (not notarized)                      |
 | `termote-desktop-<v>-windows-<arch>.zip`    | `termote-desktop-<v>-windows-<arch>/termote-desktop.exe` and `LICENSE` |
+
+and the installers, built from those packages (`scripts/package-desktop-installer.sh`), shipped only beside
+the whole first group:
+
+| Artifact                                       | Holds                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------ |
+| `termote-desktop-<v>-darwin-<arch>.dmg`        | The zip's `Termote.app` and an `Applications` link                 |
+| `termote-desktop-<v>-windows-<arch>-setup.exe` | Per-user NSIS setup of the zip's exe, with its uninstaller         |
+| `termote-desktop-<v>-linux-<arch>.deb`/`.rpm`  | The AppImage's binary in `/usr/bin`, depending on GTK 4, WebKitGTK |
+
+A missing installer only leaves the installers out (a warning); the release then removes every
+`termote-desktop-*` asset of the draft it does not ship, and checks the exact asset count.
 
 `scripts/install.sh`/`install.ps1` verify the per-archive `.sha256`; there is no separate
 "full tarball" or PWA-only zip artifact in 1.0.
@@ -233,7 +248,7 @@ installers and `termote update` never download it (it is a separate download, se
 
 | Image     | Description                          |
 | --------- | ------------------------------------ |
-| `termote` | All-in-one (termote + tmux, no ttyd) |
+| `termote` | All-in-one (Termote + tmux, no ttyd) |
 
 ## Website Deploys
 
@@ -254,8 +269,15 @@ The deploy also builds the tag's PWA in its demo mode (`pnpm --filter termote bu
 code under `pwa/src/demo/`) and publishes it at `https://termote.ohnice.app/demo/`: the real
 app with no server, answering its own requests from fixtures. A PWA that fails to build
 therefore blocks the docs deploy too. The site counts page views and the `demo-open`,
-`install-copy` and `github-click` events with GoatCounter (site `termote`, no cookies; never on
-localhost nor inside `/demo/`).
+`install-copy`, `desktop-download` and `github-click` events with GoatCounter (site `termote`, no
+cookies; never on localhost nor inside `/demo/`).
+
+The download page (`/download/`) links the desktop app of the tag's release. Before anything else runs,
+the deploy reads the latest 30 releases and passes the build, per stable release up to the tag, which of
+the 14 desktop files it has; the page takes each file from the newest of them that has it and shows its
+version when that is an older one. The tag's own release must have none, the 6 portable files or all 14
+(what `release.yml` publishes), or the deploy stops. A pull request's build links every file of the
+version in `server/cli_version.go`.
 
 ## Maintaining 0.x
 

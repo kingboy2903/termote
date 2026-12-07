@@ -133,6 +133,7 @@ import {
   onViewOnlyRefusal,
   RequestError,
   type ResumeWhere,
+  runMuxUpdate,
   runTermoteUpdate,
   type SetupRunRef,
   selectTab,
@@ -157,7 +158,7 @@ import type { Translate } from './i18n/translate'
 import type { Session, SessionPane } from './types/session'
 import { applyUiAccent, applyUiStyle, syncThemeColor } from './ui-style'
 import { canResumeHere, resumeHereAgent } from './utils/agent-start'
-import { currentMachine, switchMachine } from './utils/api-base'
+import { currentMachine, machineURL, switchMachine } from './utils/api-base'
 import { badgeCount } from './utils/app-badge'
 import { buildAppCommands, type PaletteMode } from './utils/app-commands'
 import { APP_INFO } from './utils/app-info'
@@ -179,6 +180,16 @@ import {
   parseScreenLink,
 } from './utils/deep-link'
 import { isDesktop } from './utils/desktop'
+import {
+  APP_UPDATE_CODES,
+  askAppUpdate,
+  openAppUpdatePage,
+  startAppUpdate,
+} from './utils/desktop-update'
+import {
+  type DesktopWindowResult,
+  openInMainDesktop,
+} from './utils/desktop-windows'
 import { signOutPage } from './utils/files-persist'
 import { isFocusWindow } from './utils/focus-mode'
 import { visibleGroups, visibleSessions } from './utils/hidden-workspaces'
@@ -307,16 +318,20 @@ function showOverviewAddress() {
 type FocusFile = Required<Pick<DeepLink, 'view' | 'file'>> &
   Pick<DeepLink, 'staged' | 'orig' | 'place'>
 
-// The address of the main window for link: the same target, without solo
-function mainWindowURL(link: string | null) {
-  const { origin, pathname, search } = window.location
+// The hash of the main window for link: the same target, without solo
+function mainWindowHash(link: string | null) {
   const parsed = link && parseDeepLink(link)
-  const hash = parsed
+  return parsed
     ? formatDeepLink({ ...parsed, solo: undefined })
     : link
       ? OVERVIEW_HASH
       : ''
-  return `${origin}${pathname}${search}${hash}`
+}
+
+// The address of the main window for link
+function mainWindowURL(link: string | null) {
+  const { origin, pathname, search } = window.location
+  return `${origin}${pathname}${search}${mainWindowHash(link)}`
 }
 
 // The window that opened this one, when it is this app's
@@ -422,16 +437,25 @@ export default function App({
   // Desktop only: the command palette, app shortcuts and other windows
   const finePointer = useMediaQuery('(pointer: fine)')
   const desktop = finePointer && !isMobile
-  // Windows of their own: the desktop app opens none
-  const otherWindows = desktop && !isDesktop()
+  // Windows of their own (the desktop app's Go side opens them there)
+  const otherWindows = desktop
+  // What the desktop app said of a window it was asked to open: a double
+  // click's second ask says nothing, the first window is opening
+  const reportWindow = useCallback(
+    (r: DesktopWindowResult) => {
+      if (r === 'too_many') showToast(t('shell.tooManyWindows'), 'warning')
+      else if (r === 'failed') showToast(t('shell.windowFailed'), 'danger')
+    },
+    [showToast, t],
+  )
   // Desktop: a machine also opens in a window of its own, so the one open
   // here stays on screen; a phone has no second window to open
   const openMachineWindow = useCallback(
     (id: string, e: OpenWindowEvent) => {
-      if (!openMachineInWindow(id, e.shiftKey))
+      if (!openMachineInWindow(id, e.shiftKey, reportWindow))
         showToast(t('shell.popupBlocked'), 'warning')
     },
-    [showToast, t],
+    [showToast, t, reportWindow],
   )
   const machinesSection = (
     <>
@@ -1082,10 +1106,10 @@ export default function App({
   // own; a phone has no second window to open
   const openLinkWindow = useCallback(
     (hash: string, popup: boolean) => {
-      if (!openInWindow(hash, popup))
+      if (!openInWindow(hash, popup, reportWindow))
         showToast(t('shell.popupBlocked'), 'warning')
     },
-    [showToast, t],
+    [showToast, t, reportWindow],
   )
   // The link of a tab (and pane) of this server, in a focus window
   const soloLink = useCallback(
@@ -1318,7 +1342,11 @@ export default function App({
   // The newest release on GitHub (asked at most once an hour), named in About
   // while the server runs an older one. The header's menu marks it only for
   // whoever can act on it: not a viewer, nor a checkout (pulled by hand).
-  const { latest: latestRelease, check: checkRelease } = useUpdateCheck()
+  const {
+    latest: latestRelease,
+    check: checkRelease,
+    app: desktopApp,
+  } = useUpdateCheck()
   const updateVersion = availableUpdate(
     appUpdate.server?.version ?? APP_INFO.version,
     latestRelease,
@@ -2115,7 +2143,16 @@ export default function App({
   }, [title])
   // A focus window hands its target (its file too) to the window that opened
   // it, or a new one when that is gone, without solo, then closes.
+  // In the desktop app, Go sends its main window there and closes this one.
   const openInMain = useCallback(() => {
+    if (isDesktop()) {
+      openInMainDesktop(
+        machineURL(currentMachine(), mainWindowHash(shownLink)),
+      ).then((ok) => {
+        if (!ok) showToast(t('shell.windowFailed'), 'danger')
+      })
+      return
+    }
     const url = mainWindowURL(shownLink)
     const main = openerWindow()
     if (main) {
@@ -2530,16 +2567,35 @@ export default function App({
   // Settings' Run in a new tab: this server's own update typed into a new
   // tab of the open pane's group, then that tab shown. Only on this server
   // (a machine's update is its own), for a full client, an install that
-  // updates itself and a backend that runs tasks.
+  // updates itself and a backend that runs tasks. In the desktop app, where
+  // no tab can run it (psmux runs no tasks), the app updates it itself; a
+  // desktop app that updates itself asks first (its native dialog), then
+  // follows the server to its new version.
   const updatePaneId = activeSession.paneId
   const install = appUpdate.server?.install
+  const canTask = !!(mux.caps.tasks && updatePaneId)
+  const appFollows = isDesktop() && !!desktopApp?.canUpdate
+  const updateInApp = isDesktop() && (!canTask || appFollows)
+  const appRefused = () =>
+    t('settings.updates.runFailed', {
+      message: t('settings.updates.appRefused'),
+    })
   const runUpdate =
     !readOnly &&
-    mux.caps.tasks &&
     !currentMachine() &&
-    updatePaneId &&
+    (updateInApp || canTask) &&
     (install === 'release' || install === 'homebrew')
       ? async (): Promise<string | undefined> => {
+          if (appFollows) {
+            const answer = await askAppUpdate({ task: canTask })
+            if (!answer) return appRefused()
+            if (!answer.started) return undefined
+            if (answer.serverStep !== 'task' || !updatePaneId) {
+              openAppUpdatePage()
+              return undefined
+            }
+          } else if (updateInApp || !updatePaneId)
+            return (await startAppUpdate()) ? undefined : appRefused()
           let tabId: string | undefined
           let paneId: string | undefined
           let message: string
@@ -2549,8 +2605,26 @@ export default function App({
               name: 'task:termote:update',
             })
           } catch (err) {
+            // The desktop app runs it itself where no tab can type it (an
+            // update it just asked for moves on without asking again). An
+            // update of the server and the app the user said yes to goes on
+            // the same way whatever kept the tab from running it: the app
+            // would otherwise wait for a task that never runs. One already
+            // running is that task.
+            const running =
+              err instanceof RequestError && err.code === 'task_running'
+            if (
+              ((err instanceof RequestError &&
+                APP_UPDATE_CODES.has(err.code)) ||
+                (appFollows && !running)) &&
+              (await startAppUpdate(
+                undefined,
+                appFollows ? { fallback: true } : undefined,
+              ))
+            )
+              return undefined
             // The update already runs: its tab, as a new one would be
-            if (!(err instanceof RequestError && err.code === 'task_running'))
+            if (!running || !(err instanceof RequestError))
               // Said in Settings, over which a toast would not show
               return t('settings.updates.runFailed', {
                 message:
@@ -2566,6 +2640,60 @@ export default function App({
           void refreshSessions()
           notify(message, { variant: 'success' })
           return undefined
+        }
+      : undefined
+
+  // Settings' terminal backend: read by a full client of this server (a
+  // machine's backend is that machine's), and its update run like Termote's
+  // in a new tab where a tab runs tasks. A shell the task cannot type into
+  // leaves the command shown above the button to run by hand: the desktop
+  // app has no updater of its own for a backend.
+  const backendUpdate =
+    !readOnly && !currentMachine() && mux.caps.muxUpdate
+      ? {
+          onRun:
+            mux.caps.tasks && updatePaneId
+              ? async (name: string): Promise<string | undefined> => {
+                  let tabId: string | undefined
+                  let paneId: string | undefined
+                  let message: string
+                  try {
+                    ;({ tabId, paneId } = await runMuxUpdate(updatePaneId))
+                    message = t('settings.backend.runStarted', {
+                      name,
+                      tab: 'task:termote:mux-update',
+                    })
+                  } catch (err) {
+                    if (
+                      err instanceof RequestError &&
+                      APP_UPDATE_CODES.has(err.code)
+                    )
+                      return t('settings.backend.shellCannot')
+                    // An update (the backend's or Termote's) already runs:
+                    // its tab
+                    if (
+                      !(
+                        err instanceof RequestError &&
+                        err.code === 'task_running'
+                      )
+                    )
+                      return t('settings.updates.runFailed', {
+                        message:
+                          err instanceof RequestError
+                            ? serverErrorText(err, t)
+                            : t('tasks.runFailed'),
+                      })
+                    tabId = err.tabId
+                    message = t('settings.updates.runAlready')
+                  }
+                  setSettingsOpen(false)
+                  if (tabId)
+                    setUpdateTab({ tabId, paneId: paneId || undefined })
+                  void refreshSessions()
+                  notify(message, { variant: 'success' })
+                  return undefined
+                }
+              : undefined,
         }
       : undefined
 
@@ -3386,6 +3514,7 @@ export default function App({
         isOpen={helpOpen}
         onClose={() => setHelpOpen(false)}
         copyModeSupported={copyModeSupported}
+        gesturesSupported={isMobile}
       />
       <SettingsModal
         isOpen={settingsOpen}
@@ -3421,6 +3550,13 @@ export default function App({
           reloading: appUpdate.reloading,
           onReload: () => reloadToNewVersion(),
           onRunUpdate: runUpdate,
+          runInApp: updateInApp,
+          onUpdateApp:
+            !readOnly && !currentMachine() && desktopApp?.canUpdate
+              ? async () =>
+                  (await startAppUpdate()) ? undefined : appRefused()
+              : undefined,
+          backend: backendUpdate,
         }}
         onClearHistory={clearHistory}
         historyCount={history.length}

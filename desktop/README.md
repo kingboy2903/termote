@@ -1,16 +1,55 @@
 # Termote desktop app
 
-A window onto a termote server that needs no web port: the app reaches the server through
+A window onto a Termote server that needs no web port: the app reaches the server through
 `termote desktop-link` (the server's desktop socket, over the CLI's stdio), shows the PWA's desktop build
-in a system webview (Wails v3), and shows native notifications. On Windows it can also reach a termote
+in a system webview (Wails v3), and shows native notifications and the count of agents waiting on its icon
+(the dock on macOS, the taskbar button on Windows, the launcher on Linux docks that read a Unity
+LauncherEntry, such as KDE Plasma's and Ubuntu's). Its dialogs, menu and own pages (offline, install, update) follow the language chosen in the page. On Windows it can also reach a Termote
 inside a WSL distro.
 
 The server runs as usual, best without a TCP port at all:
 
 ```sh
 termote start --web=false
-termote pair --role full --name Desktop --expires never   # type the code into the app
 ```
+
+On its first run against a server the app pairs itself as a full device: it runs that server's own
+`termote pair --json --role full --name "Desktop (<computer>)" --expires never` and redeems the code, so no
+code is typed. The device is named after the computer the app runs on (`internal/core/device_name.go`: its
+host name up to the first dot, cleaned to what `--name` accepts, plain `Desktop` when nothing usable is left
+or a Termote refuses the name), so `termote devices` and Settings > Devices tell one computer's app from
+another's. After a sign-out or a revoke it does not pair again on its own: its sign-in page offers "Pair
+automatically", with the manual form (a code from `termote pair --role full --expires never`, which the app
+names the same way when it redeems it, or the password) behind a "Sign in another way" link; when pairing by
+itself fails, the page says why and shows that form at once. A Termote older than 2.38.0 has no `desktop-link`: the app names it as too old and offers to
+update it.
+
+Settings > Updates learns of a newer Termote from the target's own `termote update --check --json`
+(`internal/core/release.go`; the app never asks GitHub) and updates it as the browser does, a task in a new
+tab. Where no PWA loads (the old-termote page), no tab runs tasks (psmux) or the task cannot type, the app runs
+`termote update` itself
+(`internal/core/updater.go`) after a native dialog, never kills it, and shows its progress on
+`/desktop/update` (after Cancel the page stays where it was); a Homebrew install updates with brew by absolute path. When the server comes back on
+another version, the link starts again (`version_watch.go`).
+
+The app updates itself with its server (`internal/core/self_update.go`): one native dialog offers "Update server
+and app", "App only" (the server already runs a newer release) or Cancel. The server goes first, then the app
+downloads exactly the server's version from the release (`self_download.go`: fixed addresses, `checksums.txt`
+checked with the pinned Ed25519 key in `release_key.go`, the package's sha256 checked as it is written), renames
+itself to `<it>.old`, puts the new one in its place, quits and lets the new copy start (`self_swap*.go`). If the
+new copy does not come up within 180 s the old one puts itself back. Only one copy of the app may run during it
+(`instance_lock*.go`). Where it can: an AppImage run as one (Linux), `termote-desktop.exe` in a folder the user
+can write without Smart App Control (Windows), `Termote.app` in a folder the user can write and not run from App
+Translocation (macOS: `ditto` unpacks it, `codesign --verify` checks it is whole, `open -n` starts it, and the new
+copy is found by its nonce with `pgrep`). The new bundle is written by the app, so it carries no quarantine and
+opens without a Gatekeeper prompt. A copy run from its mounted DMG (`/Volumes/`) is told to drag it out, and the
+`.deb`/`.rpm` install (exactly `/usr/bin/termote-desktop`) to download the new package; the Windows installer's
+copy updates itself like the zip's, then writes its version into its Apps & features entry
+(`uninstall_entry_windows.go`) once its start is final. `TestSelfSwapDarwinReal` runs the whole macOS update on a copy of a real
+release when asked (its comment lists the variables).
+Elsewhere, and in a development build, Settings names the version to download. A release build gets its version
+from `scripts/package-desktop.sh` (`-X main.versionStamp=termote-desktop-version=<v>`); `make build-desktop`
+builds `dev`, which never updates itself.
 
 ## System libraries
 
@@ -41,10 +80,39 @@ make desktop-syso    # after changing winres/ or the icon: regenerate rsrc_windo
 | macOS    | `termote-desktop-<v>-darwin-<arch>.zip`     | macOS (cgo, both arches), signed ad hoc     |
 | Windows  | `termote-desktop-<v>-windows-<arch>.zip`    | any OS (no cgo), `-H windowsgui`, needs zip |
 
+Every package is built with `-tags production`, and the script refuses a binary without it: Wails 3.1.0
+enables DevTools (the Web Inspector on macOS, WebView2's DevTools on Windows, WebKitGTK's inspector on Linux)
+in every window of a build without that tag, whatever the window's options say, so a release window cannot be
+inspected while `make build-desktop` and `go test` keep DevTools for development. The tag also makes Wails
+discard its own log; the app writes Wails errors to its own log instead.
+
 The AppImage holds the binary, its `.desktop` entry and icon; GTK 4 and WebKitGTK 6.0 come from the
 system. appimagetool and its runtime are downloaded at a pinned version and sha256. CI builds every
 package on a pull request that touches `desktop/` (`.github/workflows/desktop.yml`); the release signs
 them into `checksums.txt`.
+
+### Installers
+
+`scripts/package-desktop-installer.sh <goos> <goarch> <version> <package> <out-dir>` builds the first-install
+packages from a package above (checked by its `.sha256`), so both hold the same binary, and checks each one:
+
+| Platform | Installer                                         | Built on                                                     |
+| -------- | ------------------------------------------------- | ------------------------------------------------------------ |
+| macOS    | `termote-desktop-<v>-darwin-<arch>.dmg`           | macOS: `Termote.app` and an `Applications` link (`hdiutil`)  |
+| Windows  | `termote-desktop-<v>-windows-<arch>-setup.exe`    | x86_64 Linux: NSIS 3.09 (Ubuntu 24.04's, pinned), needs 7z   |
+| Linux    | `termote-desktop-<v>-linux-<arch>.deb` and `.rpm` | Linux of that arch: nfpm (pinned), needs dpkg-deb, rpm, cpio |
+
+The Windows setup ([`build/windows/installer.nsi`](build/windows/installer.nsi), English and Vietnamese)
+installs per user into `%LOCALAPPDATA%\Programs\Termote` with no directory page, adds a Start Menu shortcut,
+an optional Desktop one (`/DESKTOPSHORTCUT` when silent) and the Apps & features entry `TermoteDesktop`, and
+refuses while a copy of the app holds `running.lock` or `self-update.lock` (or an update marker is left). Its
+uninstaller keeps `%LOCALAPPDATA%\termote-desktop` and `%AppData%\termote-desktop.exe` unless asked
+(`/S /PURGE` when silent). Self-update replaces only the exe: a file added to the Windows zip must be added to
+the installer and its uninstaller, or the script refuses the zip. The `.deb`/`.rpm`
+([`build/linux/nfpm.yaml`](build/linux/nfpm.yaml)) install `/usr/bin/termote-desktop`, the same desktop entry
+and the icon, and depend on GTK 4 and WebKitGTK 6.0. CI uploads them as a second artifact per leg
+(`termote-desktop-installers-<os>-<arch>`), installs the Windows setup and the Linux packages on a pull request,
+and the release ships them only when every leg made them, beside the packages above.
 
 Before a release that ships a new Wails version, check its advisories (see `docs/release-guide.md`).
 
@@ -54,30 +122,83 @@ The Windows resources (icon, manifest, version) are committed as `rsrc_windows_a
 `rsrc_windows_arm64.syso`, so a plain `go build` for Windows links them. The manifest asks for Common Controls
 6: without it, Windows shows Yes and No on the app's dialogs instead of their own buttons.
 
-`make test-desktop` runs the test against a real server when `TERMOTE_DESKTOP_TEST_BIN` names a termote
+`make test-desktop` runs the test against a real server when `TERMOTE_DESKTOP_TEST_BIN` names a Termote
 binary: it starts that binary with `--web=false` in temporary HOME, XDG and tmux dirs of its own, pairs, and
-stops it. Your own termote is never reached.
+stops it. Your own Termote is never reached.
 
-`TERMOTE_DESKTOP_TERMOTE=<path>` makes the app run that termote instead of the one it finds (on PATH, then
+`TERMOTE_DESKTOP_TERMOTE=<path>` makes the app run that Termote instead of the one it finds (on PATH, then
 where the installer or Homebrew puts it).
+
+Settings > Termote on this computer (`pwa/src/components/server-section.tsx`, the desktop build only) and the
+offline page's "Start Termote" start, stop and restart the target's server through its own CLI
+(`internal/core/server_control.go`, routes in `server_page.go`): stop and restart after a native dialog; start
+runs `restart` when a service is registered, else `start --web=false` (or `start` with the saved options) with
+the `PATH` read once from the user's own shell (`userpath.go`), so the service keeps the user's tools. One
+change of a target runs at a time (`opgate.go`: web access, updates, server actions), and the CLI's `start`,
+`stop` and `restart` refuse while `termote update` holds `update.lock`.
+
+Where Termote is not installed (for a WSL distro, its shell's exit 127), the offline page's "Install Termote"
+runs the release installer the app carries after a native dialog (`internal/core/install.go`, routes in
+`install_page.go`): `internal/core/installer/` holds copies of `scripts/install.sh` and `install.ps1`, which a
+test keeps equal byte for byte, so after changing either script copy it there too. The app runs it with
+`/bin/sh -s` (inside WSL through `wsl.exe`) or PowerShell's `-File`, without `TERMOTE_*`, `GH_TOKEN` or
+`GITHUB_TOKEN` in its environment, then starts the new install as "Start Termote" does.
+
+Settings > Devices > Pair a device (`pwa/src/components/phone-section.tsx`) lists where a phone reaches the target
+(`internal/core/phone.go`, routes in `phone_page.go`): the addresses come from the target's own `status --json
+--no-probe`, without loopback and virtual interfaces; a WSL target counts as NAT, which no phone reaches, unless
+`.wslconfig` sets mirrored mode. A pairing code (`pair --json --role=<r> --name=<n> --expires=<e>`) and the
+password (`show-password --json`) each need the app's own session to be a full device and a native dialog;
+the app draws the QR code itself (`rsc.io/qr`).
+
+Settings > Machines, Logs and Skills (`pwa/src/components/machines-section.tsx`, `logs-section.tsx`,
+`skills-section.tsx`; routes in `internal/core/tools_page.go`) run the target's CLI too. Adding a machine asks
+before it connects, then `machine add <alias> --scan-host-key --json` reads its host key with the user's ssh,
+which a second dialog shows; Go keeps the accepted fingerprints itself and passes them as `--host-key=` to the
+check (`--dry-run --json`) and the add, which asks each question in a dialog of its own and agrees with its flag
+(`--allow-key`, `--allow-install=<v>`, `--allow-update=<v>`), never `--yes` (`internal/core/machines.go`). A
+machine that takes only a password gets the user's own public key (`machine user-key --json`, `--create` after a
+dialog) with the steps to add it; the app never types an SSH password. Windows machines, `--remote-exe` and
+`--print-key` stay in a terminal. Logs reads `logs <server|all> --lines=N --max-bytes=262144` and empties them
+with `logs clean --json` after a dialog (`internal/core/logs.go`); Skills runs `skills status --json` and
+`skills install|uninstall --agent=<claude|codex>` (`internal/core/skills.go`).
 
 ## Layout
 
-| Path                         | What                                                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `main.go`                    | Wails wiring: window, menu (target, web access, server version), dialogs, notifications              |
-| `internal/core/transport.go` | The `desktop-link` process and its yamux session                                                     |
-| `internal/core/proxy.go`     | The asset middleware: token, Origin checks, forwarding, offline page                                 |
-| `internal/core/pairing.go`   | Sign-in through the server's `/pair` and `/login`, the app's own cookie store                        |
-| `internal/core/streams.go`   | The terminal over Wails Streams, relayed to the server's WebSocket                                   |
-| `internal/core/csp.go`       | The server's security headers on the files the app serves                                            |
-| `internal/core/save.go`      | Downloads written where the save dialog says                                                         |
-| `internal/core/prefs.go`     | The page's notification choices                                                                      |
-| `internal/core/notify.go`    | The server's event feed turned into native notifications                                             |
-| `internal/core/targets*.go`  | This computer and WSL distros                                                                        |
-| `internal/core/webtoggle.go` | Web access on or off through `termote start --web[=false]`                                           |
-| `build/`                     | The app icon, macOS `Info.plist` and `icons.icns` (bundle id `app.ohnice.termote`), Linux `.desktop` |
-| `winres/`                    | The Windows manifest and version info, built into `rsrc_windows_*.syso`                              |
+| Path                              | What                                                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `main.go`                         | Wails wiring: main window, tray or menu bar (target, web access, server version), dialogs, notifications |
+| `windows.go`                      | The windows Go opens for the page, their shared options, token, titles, closing                          |
+| `internal/core/transport.go`      | The `desktop-link` process and its yamux session                                                         |
+| `internal/core/proxy.go`          | The asset middleware: token, Origin checks, forwarding, offline page                                     |
+| `internal/core/windows.go`        | `/desktop/window`, `/desktop/window/main`, `/desktop/title`: the link grammar, the title filter          |
+| `internal/core/runtime_filter.go` | The Wails runtime calls the page may make (clipboard, browser), split calls joined first                 |
+| `internal/core/pairing.go`        | Sign-in through the server's `/pair` and `/login`, the app's own cookie store                            |
+| `internal/core/streams.go`        | The terminal over Wails Streams, relayed to the server's WebSocket                                       |
+| `internal/core/csp.go`            | The server's security headers on the files the app serves                                                |
+| `internal/core/save.go`           | Downloads written where the save dialog says                                                             |
+| `internal/core/prefs.go`          | The page's language and notification choices                                                             |
+| `internal/core/native_text.go`    | The words of the native dialogs and menu, in English and Vietnamese, as the page's language says         |
+| `internal/core/page_text.go`      | The words of the app's own pages and of the messages they show, joined to the native ones                |
+| `internal/core/badge.go`          | The icon's count the page posts to `/desktop/badge`; `launcher_entry.go` shows it on Linux               |
+| `badge.go`                        | That count on the dock (macOS) or the taskbar button (Windows), through Wails' dock service              |
+| `internal/core/notify.go`         | The server's event feed turned into native notifications                                                 |
+| `internal/core/targets*.go`       | This computer and WSL distros                                                                            |
+| `internal/core/webtoggle.go`      | Web access on or off through `termote restart --web[=false]`                                             |
+| `internal/core/opgate.go`         | One change of a target at a time: web access, updates, server actions, machines, logs, skills            |
+| `internal/core/server_control.go` | Start, stop, restart and the status read (`server_page.go`: its routes and pages)                        |
+| `internal/core/userpath.go`       | The user's shell `PATH`, read before the first `termote start`                                           |
+| `internal/core/install.go`        | Installing Termote with the installer the app carries (`installer/`; `install_page.go`: routes, page)    |
+| `internal/core/phone.go`          | Pairing a phone: addresses, pairing codes and their QR codes, the password (`phone_page.go`: routes)     |
+| `internal/core/machines.go`       | Machines: the add step by step with its dialogs, the removal, the user's public key                      |
+| `internal/core/logs.go`           | Logs: their end read with the target's CLI, emptied after a dialog                                       |
+| `internal/core/skills.go`         | Skills: the orchestrator skill's status, installed or removed per agent                                  |
+| `internal/core/tools_page.go`     | The routes of Machines, Logs and Skills                                                                  |
+| `tools.go`                        | Their native dialogs and the operation gate                                                              |
+| `server.go`                       | Server control's native dialogs and what the window shows after an action                                |
+| `install.go`                      | The install's dialog, then the new install's first start                                                 |
+| `build/`                          | The app icon, macOS `Info.plist` and `icons.icns` (bundle id `app.ohnice.termote`), Linux `.desktop`     |
+| `winres/`                         | The Windows manifest and version info, built into `rsrc_windows_*.syso`                                  |
 
 What each part must keep true: [Desktop app](../docs/security-invariants/desktop.md) in the security
 invariants.

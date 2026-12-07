@@ -7,8 +7,9 @@ import starlight from "@astrojs/starlight";
 import starlightLlmsTxt from "starlight-llms-txt";
 import starlightVersions from "starlight-versions";
 import { ARCHIVED, MOVED } from "./src/archived.mjs";
+import { desktopDownloads, parseDesktopReleases } from "./src/desktop-release.mjs";
 
-// Page views and three events (src/scripts/track-events.js), counted by
+// Page views and four events (src/scripts/track-events.js), counted by
 // GoatCounter: no cookie, nothing personal, never on localhost. Not in the
 // demo (/demo/), which is the PWA's own page. The script is pinned by its
 // hash: a new version of count.js is a change here.
@@ -18,6 +19,17 @@ const GOATCOUNTER_SRI = "sha384-nRw6qfbWyJha9LhsOtSb2YJDyZdKvvCFh0fJYlkquSFjUxp9
 const trackEvents = readFileSync(new URL("./src/scripts/track-events.js", import.meta.url), "utf8");
 
 const SITE = "https://termote.ohnice.app";
+
+// The download page's links (src/pages/download.astro): the desktop app of
+// the version the site is built from, each file from the newest stable
+// release that has it. The deploy reads the releases and sets
+// TERMOTE_DESKTOP_RELEASES (deploy-website.yml); unset, every file is this
+// version's. Read here, not in the page: Vite bundles the page.
+const cliVersion = /var cliVersion = "(\d+\.\d+\.\d+)"/.exec(
+  readFileSync(new URL("../server/cli_version.go", import.meta.url), "utf8"),
+)?.[1];
+if (!cliVersion) throw new Error("no version in server/cli_version.go");
+const DESKTOP = desktopDownloads(cliVersion, parseDesktopReleases(process.env.TERMOTE_DESKTOP_RELEASES));
 
 // The date of the last commit to a page's source, for the sitemap's lastmod:
 // a build date would mark every page changed on every release. Needs the
@@ -34,6 +46,7 @@ function lastCommitDate(pathname) {
 
 export default defineConfig({
   site: SITE,
+  vite: { define: { __TERMOTE_DESKTOP__: JSON.stringify(DESKTOP) } },
   integrations: [
     // Starlight adds no sitemap of its own when one is here; the i18n block
     // keeps its hreflang alternates (en, vi)
@@ -147,9 +160,11 @@ export default defineConfig({
         vi: { label: "Tiếng Việt", lang: "vi" },
       },
       sidebar: [
-        { label: "Getting Started", link: "/getting-started/" },
+        { label: "Getting Started", link: "/getting-started/", translations: { vi: "Bắt đầu" } },
+        { label: "Download", link: "/download/", translations: { vi: "Tải về" } },
         {
           label: "Installation",
+          translations: { vi: "Cách cài đặt" },
           items: [
             { label: "Container", link: "/installation/docker/" },
             { label: "Native", link: "/installation/native/" },
@@ -177,16 +192,17 @@ export default defineConfig({
         },
         {
           label: "Usage",
+          translations: { vi: "Sử dụng" },
           items: [
-            { label: "Agent Chat", link: "/usage/agent-chat/" },
+            { label: "Agent Chat", link: "/usage/agent-chat/", translations: { vi: "Chat với agent" } },
             { label: "Agent Overview", link: "/usage/overview/", translations: { vi: "Tổng quan agent" } },
-            { label: "Files", link: "/usage/files/" },
+            { label: "Files", link: "/usage/files/", translations: { vi: "File" } },
             { label: "Editing Files", link: "/usage/file-editing/", translations: { vi: "Sửa file" } },
             { label: "File Previews", link: "/usage/file-previews/", translations: { vi: "Xem trước file" } },
-            { label: "Changes", link: "/usage/changes/" },
-            { label: "Gestures", link: "/usage/gestures/" },
-            { label: "Herdr Plugin", link: "/usage/herdr-plugin/" },
-            { label: "Keyboard", link: "/usage/keyboard/" },
+            { label: "Changes", link: "/usage/changes/", translations: { vi: "Thay đổi" } },
+            { label: "Gestures", link: "/usage/gestures/", translations: { vi: "Cử chỉ" } },
+            { label: "Herdr Plugin", link: "/usage/herdr-plugin/", translations: { vi: "Plugin Herdr" } },
+            { label: "Keyboard", link: "/usage/keyboard/", translations: { vi: "Bàn phím" } },
             {
               label: "Keyboard Shortcuts",
               link: "/usage/keyboard-shortcuts/",
@@ -194,11 +210,11 @@ export default defineConfig({
             },
             { label: "Machines", link: "/usage/machines/", translations: { vi: "Máy" } },
             { label: "Orchestrator", link: "/usage/orchestrator/" },
-            { label: "Pair a Device", link: "/usage/devices/" },
+            { label: "Pair a Device", link: "/usage/devices/", translations: { vi: "Ghép cặp thiết bị" } },
             { label: "Prompt Templates", link: "/usage/prompt-templates/", translations: { vi: "Mẫu prompt" } },
             { label: "Security Model", link: "/usage/security/", translations: { vi: "Mô hình bảo mật" } },
-            { label: "Sessions", link: "/usage/sessions/" },
-            { label: "Settings", link: "/usage/settings/" },
+            { label: "Sessions", link: "/usage/sessions/", translations: { vi: "Phiên" } },
+            { label: "Settings", link: "/usage/settings/", translations: { vi: "Cài đặt" } },
             { label: "Tasks", link: "/usage/tasks/", translations: { vi: "Task" } },
           ],
         },

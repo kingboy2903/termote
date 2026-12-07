@@ -45,7 +45,10 @@ function renderSheet(
     validFor: number | null,
   ) => Promise<PairingCode> = vi.fn(async () => made()),
   onClose = vi.fn(),
-  extra: { canPairFull?: boolean; validityLeft?: number } = {},
+  extra: {
+    canPairFull?: boolean
+    validityLeft?: number
+  } = {},
 ) {
   const view = render(
     <PairDeviceSheet isOpen onClose={onClose} onPair={onPair} {...extra} />,

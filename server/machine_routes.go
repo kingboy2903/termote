@@ -220,7 +220,7 @@ func registerMachineRoutes(mux *http.ServeMux, agent *agentAPI, poller *machineP
 		// The CLI over the local socket only: with or without sign-in,
 		// nobody else changes which machines this server reaches.
 		if !isLocalSocket(r.Context()) {
-			jsonErrorCode(w, "cli_only", "only the termote CLI on this machine can reload machines", http.StatusForbidden)
+			jsonErrorCode(w, "cli_only", "only the Termote CLI on this machine can reload machines", http.StatusForbidden)
 			return
 		}
 		if agent.machines == nil {
@@ -232,7 +232,17 @@ func registerMachineRoutes(mux *http.ServeMux, agent *agentAPI, poller *machineP
 			jsonErrorCode(w, "machines_unreadable", "the machines file cannot be read", http.StatusInternalServerError)
 			return
 		}
-		jsonOK(w, map[string]any{"machines": len(agent.machines.all())})
+		// The jobs and the open asks of a machine removed go with it.
+		keep := map[string]bool{}
+		for _, l := range agent.machines.all() {
+			keep[l.rec.ID] = true
+		}
+		if agent.jobs != nil {
+			if err := agent.jobs.forgetMachines(keep); err != nil {
+				log.Printf("machines reload: the jobs of removed machines: %v", err)
+			}
+		}
+		jsonOK(w, map[string]any{"machines": len(keep)})
 	})
 	registerMachineProxy(mux, agent, fwd, allowed, proxyHeader)
 }

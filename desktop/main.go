@@ -1,5 +1,5 @@
 // Command termote-desktop is the Termote desktop app: the PWA in a Wails
-// webview, reaching the termote server of this computer (or, on Windows, of
+// webview, reaching the Termote server of this computer (or, on Windows, of
 // a WSL distro) through `termote desktop-link`, so it needs no TCP port. It
 // serves the PWA's desktop build itself, forwards the page's /api requests
 // over the link with the cookie of its paired device, carries the terminal
@@ -12,15 +12,19 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/lamngockhuong/termote/desktop/internal/core"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -36,9 +40,26 @@ var assets embed.FS
 //go:embed build/appicon.png
 var appIcon []byte
 
-// binEnv names a termote binary to run instead of the one installed (a
+// binEnv names a Termote binary to run instead of the one installed (a
 // checkout's build, for development).
 const binEnv = "TERMOTE_DESKTOP_TERMOTE"
+
+// versionStamp is set only by a release build (scripts/package-desktop.sh,
+// -X main.versionStamp=termote-desktop-version=<v>): the script finds the
+// whole string in the binary, which -trimpath keeps out of go version -m.
+var versionStamp = ""
+
+// appVersion is the app's own version, from versionStamp. A build from
+// source stays "dev", which never updates itself.
+var appVersion = versionOf(versionStamp)
+
+// versionOf is the version a stamp names; "dev" for none.
+func versionOf(stamp string) string {
+	if v, ok := strings.CutPrefix(stamp, "termote-desktop-version="); ok && v != "" {
+		return v
+	}
+	return core.DevVersion
+}
 
 func main() {
 	files, err := fs.Sub(assets, "frontend/pwa")
@@ -52,13 +73,30 @@ func main() {
 	if err != nil {
 		log.Fatalf("no config dir: %v", err)
 	}
+	// Before any window: what an update of the app left, and this copy's
+	// hold on the instance lock.
+	lock, err := core.OpenInstanceLock(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	installer := core.NewSelfInstaller(dir, appVersion, lock)
+	start := installer.AtStart(core.UpdateNonce())
+	if start.Exit {
+		lock.Close()
+		return
+	}
 	origin := core.AppOrigin()
 	d := &desktop{
-		dir:     dir,
-		targets: core.ListTargets(os.Getenv(binEnv)),
-		proxy:   core.NewProxy(core.NewToken(), origin, core.NewPolicies(files, origin)),
+		dir:       dir,
+		settings:  core.NewSettingsStore(dir),
+		targets:   core.ListTargets(os.Getenv(binEnv)),
+		proxy:     core.NewProxy(core.NewToken(), origin, core.NewPolicies(files, origin)),
+		installer: installer,
+		confirm:   start.Confirm,
 	}
+	installer.BeforeSwap = d.serverRuns
 	d.run(files)
+	lock.Close()
 }
 
 type desktop struct {
@@ -67,35 +105,120 @@ type desktop struct {
 	proxy    *core.Proxy
 	feed     *core.Feed
 	notifier *notifications.NotificationService
+	icon     *iconBadge
+	badge    *core.Badge
+	toasts   *osThread
 	dir      string
+	settings *core.SettingsStore
 	targets  []core.Target
+	releases *core.ReleaseChecker
+	updater  *core.Updater
+	watch    *core.VersionWatch
+	// gate keeps each target's operations apart (web access, updates,
+	// server control); servers starts, stops and reads its server.
+	gate    *core.OpGate
+	servers *core.ServerControl
+	// startOpts reads and changes its start options.
+	startOpts *core.StartOptions
+	// phone opens it on a phone: addresses, pairing codes, the password.
+	phone *core.Phone
+	// machines, logs and skills: its machines, logs and skill (tools.go).
+	machines *core.Machines
+	logs     *core.Logs
+	skills   *core.Skills
+	// installs installs Termote on a target that has none.
+	installs *core.Installs
+	// self and installer update the app itself; confirm tells an update
+	// that this new copy came up (nil when it was not started by one), and
+	// handoff runs once the windows closed for the new copy.
+	self      *core.SelfUpdater
+	installer *core.SelfInstaller
+	confirm   func() bool
+	handoff   atomic.Pointer[core.Handoff]
 
 	mu      sync.Mutex
 	backend *core.Backend
 	offline core.OfflineInfo
 	version string
 
+	menuBar     *application.Menu
+	tray        *application.SystemTray
 	webItem     *application.MenuItem
 	versionItem *application.MenuItem
 	targetItems map[string]*application.MenuItem
+	// targetMenu, reloadItem and quitItem take the page's language again
+	// with the items above (relabelMenu); nil when the menu has none.
+	targetMenu *application.MenuItem
+	reloadItem *application.MenuItem
+	quitItem   *application.MenuItem
 
-	focused       atomic.Bool
+	// wins are the app's windows (windows.go); trayMode: the menu is on a
+	// tray icon.
+	wins      *windowSet
+	trayMode  bool
+	windowSeq atomic.Uint64
+
 	warnedNotify  atomic.Bool
-	togglingWeb   atomic.Bool
 	notifyStarted chan struct{}
 }
 
 func (d *desktop) run(files fs.FS) {
+	d.wins = newWindowSet()
+	d.wins.lang = d.lang
 	d.proxy.Save = d.askSavePath
+	d.proxy.OpenWindow, d.proxy.OpenInMain, d.proxy.SetTitle = d.openWindow, d.openInMain, d.setTitle
+	d.proxy.Settings = d.settings
+	d.proxy.AutoPair = core.NewAutoPairer(core.RunCommand)
 	d.proxy.OnSignedIn = func() {
 		d.feed.Wake()
 		go d.refresh()
 	}
 	d.proxy.Offline = d.offlineInfo
-	d.proxy.Retry = func(*http.Request) error { return d.check(context.Background()) }
+	d.proxy.Prefs.OnLocale = func() { go d.relabelMenu() }
+	d.gate = core.NewOpGate()
+	d.servers = core.NewServerControl()
+	d.proxy.ServerInfo, d.proxy.ServerAction = d.serverInfo, d.serverAction
+	d.proxy.StartServer, d.proxy.ServerOp = d.startServerFromPage, d.serverOp
+	d.startOpts = core.NewStartOptions()
+	d.proxy.StartOptions = &core.StartOptionsAPI{Read: d.readStartOptions, Preview: d.previewStartOptions, Apply: d.applyStartOptions}
+	d.phone = core.NewPhone()
+	d.proxy.Phone = &core.PhoneAPI{Addresses: d.phoneAddresses, Pair: d.phonePair, Password: d.phonePassword}
+	d.machines, d.logs, d.skills = core.NewMachines(), core.NewLogs(), core.NewSkills()
+	d.proxy.Tools = d.toolsAPI()
+	d.installs = core.NewInstalls()
+	d.proxy.StartInstall, d.proxy.InstallStatus = d.startInstallFromPage, d.installStatus
+	d.proxy.Retry = func(*http.Request) error {
+		err := d.check(context.Background())
+		if err == nil {
+			// /desktop/retry sends the window back to "/" itself.
+			d.wins.setOffline(false)
+			d.applyTitle(d.mainID())
+		}
+		return err
+	}
+	d.releases = core.NewReleaseChecker(core.RunCommand)
+	d.updater = core.NewUpdater(core.SpawnCommand, core.RunCommand)
+	d.updater.Confirm = d.confirmBrew
+	d.updater.Done = d.updateDone
+	d.updater.Gate = d.gate
+	d.proxy.Releases, d.proxy.Updates, d.proxy.StartUpdate = d.releases, d.updater, d.startUpdate
+	d.self = core.NewSelfUpdater(appVersion)
+	d.speakPageLanguage()
+	d.self.Apply = d.applySelf
+	d.self.OnApp = func() { d.showMainAt("/desktop/update") }
+	d.proxy.Self, d.proxy.AppInfo = d.self, d.appInfo
+	d.proxy.StartAppUpdate, d.proxy.RecheckUpdate = d.startAppUpdate, d.recheckUpdate
+	d.watch = core.NewVersionWatch(d.serverVersion)
 	d.notifier = notifications.New()
+	if runtime.GOOS == "windows" {
+		d.toasts = newOSThread()
+	}
 	d.notifyStarted = make(chan struct{})
+	d.icon = newIconBadge()
+	d.badge = core.NewBadge(d.icon.show)
+	d.proxy.Badge = d.badge
 	d.feed = core.NewFeed(d.proxy, d.notify, d.quiet)
+	d.feed.OnConnect = func() { go d.watchVersion() }
 
 	d.app = application.New(application.Options{
 		Name:        "Termote",
@@ -107,41 +230,49 @@ func (d *desktop) run(files fs.FS) {
 		},
 		Mac:   application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		Linux: application.LinuxOptions{ProgramName: "termote-desktop"},
+		// A release build (-tags production, no DevTools) gets a Wails logger
+		// that discards everything: its errors go to the app's own log, in
+		// every build alike.
+		ErrorHandler: func(err error) { log.Printf("wails: %v", err) },
+		// After the windows and the tray icon are gone: the app's own update
+		// starts its new copy there and waits for it (on macOS the process
+		// ends right after, Run never returns).
+		PostShutdown: d.afterShutdown,
 	})
 	d.app.HandleStream(core.StreamName, func(c *application.StreamConn) { d.proxy.ServeStream(c) })
 
-	saved := core.LoadSettings(d.dir)
+	saved := d.settings.Load()
 	pick := saved.Target == "" && len(d.targets) > 1
-	d.app.Menu.Set(d.menu())
-	d.win = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:              "Termote",
-		Width:              1280,
-		Height:             820,
-		MinWidth:           480,
-		MinHeight:          360,
-		URL:                "/",
-		Hidden:             pick,
-		UseApplicationMenu: true,
-		Permissions:        windowPermissions(),
-	})
-	// The token goes to the main frame only, each time a page has loaded
-	// the runtime: a sandboxed frame never gets it, nor a page of another
-	// origin (Wails reports the runtime ready for whatever document the main
-	// frame holds). Compared by scheme and host: the URL spec makes the
-	// origin of a custom scheme (wails://) opaque.
-	token := d.proxy.Token()
-	d.win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
-		d.win.ExecJS("if(location.protocol+'//'+location.host===" + jsString(core.AppOrigin()) + "){window.__termoteDesktopToken=" + jsString(token) +
-			";window.dispatchEvent(new Event('termote-desktop-token'))}")
-	})
-	d.win.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { d.focused.Store(true) })
-	d.win.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { d.focused.Store(false) })
+	d.trayMode = useTray(runtime.GOOS, statusNotifierHost)
+	d.menuBar = d.menu(d.trayMode)
+	if d.trayMode {
+		d.tray = d.app.SystemTray.New().SetIcon(appIcon).SetMenu(d.menuBar).OnClick(d.showWindow)
+		d.tray.SetTooltip("Termote")
+	} else {
+		d.app.Menu.Set(d.menuBar)
+	}
+	// Every window gets its token and closing hook before it runs, so a
+	// page that loads at once still finds them.
+	d.app.Window.OnCreate(d.onWindowCreated)
+	opts := d.windowOptions("/", false)
+	opts.Hidden = pick
+	d.win = d.app.Window.NewWithOptions(opts)
+	d.wins.setMain(d.win)
 
 	if !pick {
 		d.setTarget(core.PickTarget(d.targets, saved.Target), false)
 	}
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		// The main window exists: a new copy an update started says so,
+		// and ends when the old copy gave up on it meanwhile. A final start
+		// brings the Windows installer's entry to this version.
+		if !core.ConfirmStart(d.confirm, appVersion) {
+			log.Printf("update: the old version took over again")
+			go d.app.Quit()
+			return
+		}
 		go d.startNotifications()
+		go d.icon.start()
 		go d.feed.Run(context.Background())
 		if pick {
 			d.pickTarget(true)
@@ -166,15 +297,19 @@ func (d *desktop) current() *core.Backend {
 // setTarget makes t the target: its own link and cookies, saved as the
 // choice. reload sends the window to the app's start again.
 func (d *desktop) setTarget(t core.Target, reload bool) {
-	if err := core.SaveSettings(d.dir, core.Settings{Target: t.ID}); err != nil {
+	if err := d.settings.SetTarget(t.ID); err != nil {
 		log.Printf("cannot save the target: %v", err)
 	}
-	b := core.NewBackend(t, core.NewLink(t.Command("desktop-link"), nil), core.OpenCookieStore(core.CookiePath(d.dir, t)))
-	d.mu.Lock()
-	old := d.backend
-	d.backend, d.version = b, ""
-	d.mu.Unlock()
-	d.proxy.SetBackend(b)
+	// The command is computed at each start of the link: an update may
+	// move the install's current version (on Windows, its own exe).
+	link := core.NewLinkFunc(func() []string { return t.Command("desktop-link") }, nil)
+	// Inside WSL a shell runs termote: its 127 tells none is installed.
+	link.Shell = t.Distro != ""
+	b := core.NewBackend(t, link, core.OpenCookieStore(core.CookiePath(d.dir, t)))
+	if len(d.targets) > 1 {
+		d.wins.setLabel(t.Label)
+	}
+	old := d.useBackend(b, reload)
 	if old != nil {
 		old.Close()
 	}
@@ -186,25 +321,57 @@ func (d *desktop) setTarget(t core.Target, reload bool) {
 	}
 	d.feed.Wake()
 	if reload {
-		d.win.SetURL("/")
+		d.wins.setOffline(false)
+		d.applyTitle(d.mainID())
+		if w := d.mainWebview(); w != nil {
+			w.SetURL("/")
+		}
+		d.wins.endSwitch()
 		go d.refresh()
 	}
 }
 
-// pickTarget asks which termote to use: on the first run with WSL distros,
+// useBackend makes b the backend the app and its proxy reach: the old one.
+// With reload, the windows Go opened (they show the old target) close first,
+// so none sends the new one anything.
+func (d *desktop) useBackend(b *core.Backend, reload bool) *core.Backend {
+	if reload {
+		// Until setTarget has sent the main window to b, no window opens
+		// (endSwitch).
+		d.closeAll(d.wins.beginSwitch())
+		if !d.wins.waitClosed(closeWait) {
+			log.Printf("windows: some had not closed before the target changed")
+		}
+	}
+	d.mu.Lock()
+	old := d.backend
+	d.backend, d.version = b, ""
+	d.mu.Unlock()
+	d.watch.Set("")
+	d.proxy.SetBackend(b)
+	// An update of the app waits on one target's server only.
+	d.self.TargetChanged(b.Target.ID)
+	return old
+}
+
+// pickTarget asks which Termote to use: on the first run with WSL distros,
 // and from the menu.
 func (d *desktop) pickTarget(first bool) {
 	dlg := d.app.Dialog.Question().
-		SetTitle("Choose a termote").
-		SetMessage("Which termote should the app open? The choice is kept; change it later in the Termote menu.")
+		SetTitle(d.tr("pick.title")).
+		SetMessage(d.tr("pick.message"))
 	for _, t := range d.targets {
-		dlg.AddButton(t.Label).OnClick(func() {
-			if b := d.current(); b == nil || b.Target.ID != t.ID {
-				d.setTarget(t, true)
-			}
-			if first {
-				d.win.Show()
-			}
+		dlg.AddButton(core.TargetName(d.lang(), t.Label)).OnClick(func() {
+			// Off the main thread: changing the target waits for the
+			// windows Go opened to close.
+			go func() {
+				if b := d.current(); b == nil || b.Target.ID != t.ID {
+					d.setTarget(t, true)
+				}
+				if w := d.mainWebview(); first && w != nil {
+					w.Show()
+				}
+			}()
 		})
 	}
 	dlg.Show()
@@ -218,10 +385,10 @@ func (d *desktop) check(ctx context.Context) error {
 		return errors.New("no target")
 	}
 	err := b.Link.Check(ctx)
-	info := core.OfflineInfo{Target: b.Target.Label}
+	info := core.OfflineInfo{Target: b.Target.Label, Reached: err == nil}
 	var le *core.LinkError
 	if errors.As(err, &le) {
-		info.Missing, info.Message = le.Missing, le.Message
+		info.Missing, info.Old, info.Version, info.Message = le.Missing, le.Old, le.Version, le.Message
 	} else if err != nil {
 		info.Message = err.Error()
 	}
@@ -238,13 +405,22 @@ func (d *desktop) offlineInfo() core.OfflineInfo {
 }
 
 // refresh reaches the target: the offline page when it cannot, else the
-// server's version and its web mode in the menu.
-func (d *desktop) refresh() {
+// server's version and its web mode in the menu. It reports whether the
+// target was reached.
+func (d *desktop) refresh() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := d.check(ctx); err != nil {
-		d.win.SetURL("/desktop/offline")
-		return
+		// No page counts there: the count shown would be stale.
+		go d.badge.Set(0)
+		// The windows Go opened show what cannot be reached now.
+		d.closeWindows()
+		d.wins.setOffline(true)
+		d.applyTitle(d.mainID())
+		if w := d.mainWebview(); w != nil {
+			w.SetURL("/desktop/offline")
+		}
+		return false
 	}
 	b := d.current()
 	version := b.Link.Version()
@@ -257,17 +433,346 @@ func (d *desktop) refresh() {
 	d.mu.Lock()
 	d.version = version
 	d.mu.Unlock()
-	title := "Termote"
-	if len(d.targets) > 1 {
-		title += " — " + b.Target.Label
-	}
+	d.watch.Set(version)
+	d.self.SeenOnce(b.Target.ID, version, d.serverVersion)
+	// The title is the page's (windows.go); the server's version is in the
+	// menu only.
 	if version != "" {
-		title += " (server " + version + ")"
-		d.versionItem.SetLabel("Server version " + version)
+		d.versionItem.SetLabel(d.tr("menu.version", version))
 		d.updateMenu()
 	}
-	d.win.SetTitle(title)
+	d.wins.setOffline(false)
+	d.applyTitle(d.mainID())
 	d.refreshWeb(ctx)
+	return true
+}
+
+// serverVersion is the version the target's server reports now.
+func (d *desktop) serverVersion(ctx context.Context) (string, error) {
+	b := d.current()
+	if b == nil {
+		return "", errors.New("no target")
+	}
+	var health struct {
+		Version string `json:"version"`
+	}
+	code, err := b.GetJSON(ctx, "/api/mux/health", &health)
+	if err == nil && code != 200 {
+		err = errors.New("health answered " + strconv.Itoa(code))
+	}
+	return health.Version, err
+}
+
+// watchVersion runs when the event feed connected again: when the server
+// now runs another version for good (updated, from the PWA's task or by
+// hand), the link starts again, so the new install's desktop-link runs, and
+// the title and the menu show the new version.
+func (d *desktop) watchVersion() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	v, ok := d.watch.Changed(ctx)
+	if !ok {
+		return
+	}
+	b := d.current()
+	if b != nil {
+		b.Link.Restart()
+		d.releases.Forget(b.Target)
+	}
+	d.refresh()
+	if b != nil {
+		d.self.Seen(b.Target.ID, v)
+	}
+}
+
+// startUpdate asks the user, in a native dialog, to update the current
+// target, and with it the app when the app can update itself; it answers
+// once they did. The PWA runs the server's part as its task when it said
+// it can (req.Task), else the app's Updater does; req.Fallback moves an
+// answered update's server part from the task to the Updater without
+// asking again. False when one is asked or running, or was just asked.
+func (d *desktop) startUpdate(ctx context.Context, req core.UpdateRequest) (core.UpdateAnswer, bool) {
+	b := d.current()
+	if b == nil {
+		return core.UpdateAnswer{}, false
+	}
+	t := b.Target
+	d.mu.Lock()
+	from, old := d.version, d.offline.Old
+	if from == "" {
+		from = d.offline.Version
+	}
+	d.mu.Unlock()
+	info, kept := d.releases.Kept(t)
+	homebrew := info.Install == "homebrew"
+	if req.Fallback && d.self.UseUpdater(t.ID) {
+		if d.updater.Begin(t, from) {
+			d.updater.Start(t, homebrew)
+		} else {
+			d.self.Settled(t.ID, "", false)
+		}
+		return core.UpdateAnswer{Started: true, Choice: core.ChoiceBoth, ServerStep: core.StepUpdater}, true
+	}
+	behind := !kept || info.TooOld || info.Failed || info.UpdateAvailable
+	opts := core.SelfUpdatePlan(appVersion, from, behind)
+	canSelf, _ := d.installer.Supported()
+	if old || !canSelf || !opts.Any() || req.Fallback {
+		return d.startServerUpdate(ctx, t, from, homebrew, req.Task && !req.Fallback)
+	}
+	latest := ""
+	if kept && !info.Failed {
+		latest = info.Latest
+	}
+	// The update of the app holds the target while it is asked or runs
+	// (its server part, by the Updater, under the same kind of hold).
+	hold, err := d.gate.Hold(t.ID, core.OpUpdate, 0)
+	if err != nil {
+		return core.UpdateAnswer{}, false
+	}
+	if !d.self.Begin(t, from, latest) {
+		hold.Release()
+		return core.UpdateAnswer{}, false
+	}
+	hold.While(d.self.Busy)
+	id := d.self.Asking()
+	step := core.StepUpdater
+	if req.Task {
+		step = core.StepTask
+	}
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.title")).SetMessage(core.SelfConfirmText(d.lang(), t.Label, appVersion, from, opts))
+	if opts.Both {
+		dlg.AddButton(d.tr("update.yesBoth")).OnClick(func() {
+			// A click of a dialog nobody waits for any more does nothing.
+			if !d.self.AnswerRun(id, core.ChoiceBoth, step) || step != core.StepUpdater {
+				return
+			}
+			if d.updater.Begin(t, from) {
+				d.updater.Start(t, homebrew)
+			} else {
+				d.self.Settled(t.ID, "", false)
+			}
+		})
+	}
+	if opts.AppOnly {
+		dlg.AddButton(d.tr("update.yesAppOnly")).OnClick(func() { d.self.AnswerRun(id, core.ChoiceApp, "") })
+	}
+	no := dlg.AddButton(d.tr("cancel"))
+	no.OnClick(func() { d.self.AnswerRun(id, "", "") })
+	dlg.SetDefaultButton(no).SetCancelButton(no)
+	dlg.Show()
+	choice, serverStep, ok := d.self.Answered(ctx)
+	return core.UpdateAnswer{Started: ok, Choice: choice, ServerStep: serverStep}, true
+}
+
+// startServerUpdate asks to update the target's server alone (the app
+// cannot follow, or need not): its task when the page runs it, else the
+// app's Updater.
+func (d *desktop) startServerUpdate(ctx context.Context, t core.Target, from string, homebrew, task bool) (core.UpdateAnswer, bool) {
+	// The app's own update that ended before shows no more: this run's
+	// page does.
+	if d.self.Busy() {
+		return core.UpdateAnswer{}, false
+	}
+	d.self.Clear()
+	if task {
+		answer := make(chan bool, 1)
+		dlg := d.app.Dialog.Question().SetTitle(d.tr("update.title")).SetMessage(core.UpdateConfirmText(d.lang(), t.Label, from, homebrew))
+		yes := dlg.AddButton(d.tr("update.yes"))
+		no := dlg.AddButton(d.tr("cancel"))
+		dlg.SetDefaultButton(no).SetCancelButton(no)
+		yes.OnClick(func() { answer <- true })
+		no.OnClick(func() { answer <- false })
+		dlg.Show()
+		select {
+		case ok := <-answer:
+			if ok {
+				return core.UpdateAnswer{Started: true, Choice: core.ChoiceServer, ServerStep: core.StepTask}, true
+			}
+		case <-ctx.Done():
+		}
+		return core.UpdateAnswer{}, true
+	}
+	if !d.updater.Begin(t, from) {
+		return core.UpdateAnswer{}, false
+	}
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.title")).SetMessage(core.UpdateConfirmText(d.lang(), t.Label, from, homebrew))
+	yes := dlg.AddButton(d.tr("update.yes"))
+	no := dlg.AddButton(d.tr("cancel"))
+	dlg.SetDefaultButton(no).SetCancelButton(no)
+	yes.OnClick(func() { d.updater.Start(t, homebrew) })
+	no.OnClick(func() { d.updater.Cancel(t) })
+	dlg.Show()
+	if !d.updater.Answered(ctx, t) {
+		return core.UpdateAnswer{}, true
+	}
+	return core.UpdateAnswer{Started: true, Choice: core.ChoiceServer, ServerStep: core.StepUpdater}, true
+}
+
+// startAppUpdate asks to update the app alone to the current target's
+// version (the app-old page's link): only when the app reads the target's
+// health now and finds a server newer than itself, from a signed release,
+// and can update itself. True once the user said yes and it started.
+func (d *desktop) startAppUpdate(ctx context.Context) bool {
+	b := d.current()
+	if b == nil {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	v, err := d.serverVersion(rctx)
+	cancel()
+	if err != nil {
+		return false
+	}
+	opts := core.SelfUpdatePlan(appVersion, v, false)
+	if ok, _ := d.installer.Supported(); !ok || !opts.AppOnly {
+		return false
+	}
+	t := b.Target
+	if !d.self.Begin(t, v, "") {
+		return false
+	}
+	id := d.self.Asking()
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.titleApp")).SetMessage(core.SelfConfirmText(d.lang(), t.Label, appVersion, v, opts))
+	dlg.AddButton(d.tr("update.yesAppOnly")).OnClick(func() { d.self.AnswerRun(id, core.ChoiceApp, "") })
+	no := dlg.AddButton(d.tr("cancel"))
+	no.OnClick(func() { d.self.AnswerRun(id, "", "") })
+	dlg.SetDefaultButton(no).SetCancelButton(no)
+	dlg.Show()
+	_, _, ok := d.self.Answered(ctx)
+	return ok
+}
+
+// recheckUpdate reads the current target's version again for an update
+// whose wait for the server ran out (the page's "Check again").
+func (d *desktop) recheckUpdate() {
+	b := d.current()
+	if b == nil || !d.self.Recheck(b.Target.ID) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if v, err := d.serverVersion(ctx); err == nil {
+		d.self.SeenOnce(b.Target.ID, v, d.serverVersion)
+	}
+}
+
+// serverRuns refuses to put the app's version in place when the target's
+// server no longer runs that version (its update rolled back meanwhile):
+// the app follows the server, never goes past it.
+func (d *desktop) serverRuns(ctx context.Context, version string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	v, err := d.serverVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot read the server's version before replacing the app: %w", err)
+	}
+	if v != version {
+		return fmt.Errorf("the server now runs v%s, not v%s", v, version)
+	}
+	return nil
+}
+
+// appInfo is the app's part of the update check.
+func (d *desktop) appInfo() core.AppUpdateInfo {
+	ok, why := d.installer.Supported()
+	return core.AppUpdateInfo{Version: appVersion, CanUpdate: ok, Reason: why}
+}
+
+// applySelf updates the app to version: downloaded, checked and swapped in,
+// then the app quits, and its handoff starts the new copy.
+func (d *desktop) applySelf(ctx context.Context, version string, step func(string)) error {
+	h, err := d.installer.Apply(ctx, version, step)
+	if err != nil {
+		return err
+	}
+	d.handoff.Store(h)
+	go func() {
+		// The page shows the restart for a moment first.
+		time.Sleep(2 * time.Second)
+		d.quitForUpdate()
+	}()
+	return nil
+}
+
+// quitForUpdate stops what writes the app's data (the event feed's
+// backend, its cookie store), then quits: the windows and the tray icon
+// go, and afterShutdown starts the new copy.
+func (d *desktop) quitForUpdate() {
+	d.proxy.SetBackend(nil)
+	d.mu.Lock()
+	b := d.backend
+	d.backend = nil
+	d.mu.Unlock()
+	if b != nil {
+		b.Close()
+	}
+	d.app.Quit()
+}
+
+// afterShutdown runs once the app's windows and tray icon are gone: an
+// update's handoff starts the new copy and waits for it.
+func (d *desktop) afterShutdown() {
+	if h := d.handoff.Swap(nil); h != nil {
+		h.Run()
+	}
+}
+
+// brewAnswerWait bounds the wait for the brew dialog's answer: none counts
+// as no, so the run ends.
+const brewAnswerWait = 10 * time.Minute
+
+// confirmBrew asks to go on with brew once update said the install is
+// Homebrew's, which the first dialog did not name.
+func (d *desktop) confirmBrew(t core.Target) bool {
+	answer := make(chan bool, 1)
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.brewTitle")).SetMessage(core.BrewConfirmText(d.lang(), t.Label))
+	yes := dlg.AddButton(d.tr("update.brewYes"))
+	no := dlg.AddButton(d.tr("cancel"))
+	dlg.SetDefaultButton(no).SetCancelButton(no)
+	yes.OnClick(func() { answer <- true })
+	no.OnClick(func() { answer <- false })
+	dlg.Show()
+	select {
+	case ok := <-answer:
+		return ok
+	case <-time.After(brewAnswerWait):
+		return false
+	}
+}
+
+// updateDone runs after the app's own update: on success the link starts
+// again (the new version's desktop-link) and the window opens Termote.
+func (d *desktop) updateDone(t core.Target, ok bool) {
+	if !ok {
+		d.self.Settled(t.ID, "", false)
+		return
+	}
+	d.releases.Forget(t)
+	b := d.current()
+	if b == nil || b.Target.ID != t.ID {
+		return
+	}
+	b.Link.Restart()
+	d.watch.Set("")
+	reached := d.refresh()
+	d.mu.Lock()
+	v := d.version
+	d.mu.Unlock()
+	// The Updater's end is final (its run checked the new version holds):
+	// the app follows the version now run, or says why not, even when it
+	// did not change; its page stays shown. Not reached: the page offers to
+	// read the version again.
+	if reached {
+		d.self.Settled(t.ID, v, true)
+	} else {
+		d.self.Unreached(t.ID)
+	}
+	if reached && d.self.Status().State == core.SelfIdle {
+		d.closeWindows()
+		if w := d.mainWebview(); w != nil {
+			w.SetURL("/")
+		}
+	}
 }
 
 // refreshWeb shows the target's web mode on the menu item.
@@ -282,15 +787,20 @@ func (d *desktop) refreshWeb(ctx context.Context) {
 	d.updateMenu()
 }
 
-// updateMenu shows the menu's changes. Menu.Update rebuilds the native menu
-// on the goroutine that calls it (on Linux, GMenu changes that GTK applies to
-// the menu bar at once), and refresh calls this from a goroutine of its own:
-// GTK touched from another thread than the main loop's corrupts its state
-// and crashes the app, so the update runs on the main thread.
+// updateMenu shows the menu's changes, in the menu bar or on the tray icon.
+// Menu.Update rebuilds the native menu on the goroutine that calls it (on
+// Linux, GMenu changes that GTK applies to the menu bar at once), and refresh
+// calls this from a goroutine of its own: GTK touched from another thread
+// than the main loop's corrupts its state and crashes the app, so the update
+// runs on the main thread. A tray icon's menu is set again: on Linux,
+// Menu.Update rebuilds only the GTK menu, never the tray's D-Bus one.
 func (d *desktop) updateMenu() {
 	onMainThread(func() {
-		if m := d.app.Menu.GetApplicationMenu(); m != nil {
-			m.Update()
+		switch {
+		case d.tray != nil:
+			d.tray.SetMenu(d.menuBar)
+		case d.menuBar != nil:
+			d.menuBar.Update()
 		}
 	})
 }
@@ -303,73 +813,145 @@ var onMainThread = application.InvokeSync
 // what changes.
 func (d *desktop) toggleWeb() {
 	b := d.current()
-	if b == nil || !d.togglingWeb.CompareAndSwap(false, true) {
+	if b == nil {
+		return
+	}
+	// Held from the question to the end of the change; a dialog left
+	// unanswered lets go after askWait.
+	hold, err := d.gate.Hold(b.Target.ID, core.OpWeb, askWait)
+	if err != nil {
+		d.app.Dialog.Error().SetTitle(d.tr("web.title")).SetMessage(err.Error()).Show()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	release := func() {
 		cancel()
-		d.togglingWeb.Store(false)
+		hold.Release()
 	}
 	toggle := core.NewWebToggle(b.Target)
 	s, err := toggle.Status(ctx)
 	if err != nil || !s.Running {
 		release()
 		d.refreshWeb(context.Background())
-		d.app.Dialog.Error().SetTitle("Web access").SetMessage("The termote server is not running.").Show()
+		d.app.Dialog.Error().SetTitle(d.tr("web.title")).SetMessage(d.tr("web.notRunning")).Show()
 		return
 	}
 	on := !s.Web
-	dlg := d.app.Dialog.Question().SetTitle("Web access").SetMessage(core.WebConfirmText(s, on))
-	yes := dlg.AddButton(map[bool]string{true: "Turn on", false: "Turn off"}[on])
-	no := dlg.AddButton("Cancel")
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("web.title")).SetMessage(core.WebConfirmText(d.lang(), s, on))
+	yes := dlg.AddButton(d.tr(map[bool]string{true: "web.yes.on", false: "web.yes.off"}[on]))
+	no := dlg.AddButton(d.tr("cancel"))
 	dlg.SetDefaultButton(no).SetCancelButton(no)
 	no.OnClick(func() {
 		release()
 		d.refreshWeb(context.Background())
 	})
 	yes.OnClick(func() {
+		hold.Keep()
 		go func() {
 			defer release()
 			err := toggle.Set(ctx, on)
 			d.refreshWeb(context.Background())
 			if err != nil {
-				d.app.Dialog.Error().SetTitle("Web access").SetMessage(err.Error()).Show()
+				d.app.Dialog.Error().SetTitle(d.tr("web.title")).SetMessage(err.Error()).Show()
 			}
 		}()
 	})
 	dlg.Show()
 }
 
-func (d *desktop) menu() *application.Menu {
+// The shortcuts of Reload and Quit. Ctrl+R and Ctrl+Q belong to the
+// terminal (reverse search, XON), so they take Shift as well.
+const (
+	reloadShortcut = "CmdOrCtrl+Shift+R"
+	quitShortcut   = "CmdOrCtrl+Shift+Q"
+)
+
+// useTray reports whether the menu goes on a tray icon instead of the
+// window's menu bar: on Windows, and on Linux when a tray host runs (GNOME
+// shows none without an extension, and the menu bar stays there). macOS
+// keeps its menu in the system's menu bar.
+func useTray(goos string, hostRunning func() bool) bool {
+	switch goos {
+	case "windows":
+		return true
+	case "linux":
+		return hostRunning()
+	}
+	return false
+}
+
+// statusNotifierHost reports whether the session bus has a
+// StatusNotifierWatcher, the service a Linux tray icon registers with.
+func statusNotifierHost() bool {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var has bool
+	err = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&has)
+	return err == nil && has
+}
+
+// reload sends the main window to the app's start again.
+func (d *desktop) reload() {
+	if w := d.mainWebview(); w != nil {
+		// refresh shows the offline page again when the target is still
+		// unreachable.
+		d.wins.setOffline(false)
+		w.SetURL("/")
+	}
+	go d.refresh()
+}
+
+// showWindow brings the main window forward: a click on the tray icon.
+func (d *desktop) showWindow() {
+	w := d.mainWebview()
+	if w == nil {
+		return
+	}
+	if w.IsMinimised() {
+		w.UnMinimise()
+	}
+	w.Show().Focus()
+}
+
+// menu builds the Termote menu: the window's menu bar, or with tray the tray
+// icon's menu, whose items sit at its top level.
+func (d *desktop) menu(tray bool) *application.Menu {
 	m := d.app.NewMenu()
 	if runtime.GOOS == "darwin" {
 		m.AddRole(application.AppMenu)
 	}
-	t := m.AddSubmenu("Termote")
+	t := m
+	if !tray {
+		t = m.AddSubmenu("Termote")
+	}
 	if len(d.targets) > 1 {
 		d.targetItems = map[string]*application.MenuItem{}
-		sub := t.AddSubmenu("Target")
+		sub := t.AddSubmenu(d.tr("menu.target"))
+		d.targetMenu = t.FindByLabel(d.tr("menu.target"))
 		for _, tg := range d.targets {
-			d.targetItems[tg.ID] = sub.AddRadio(tg.Label, false).OnClick(func(*application.Context) {
+			d.targetItems[tg.ID] = sub.AddRadio(core.TargetName(d.lang(), tg.Label), false).OnClick(func(*application.Context) {
 				if b := d.current(); b == nil || b.Target.ID != tg.ID {
 					d.setTarget(tg, true)
 				}
 			})
 		}
 	}
-	d.webItem = t.AddCheckbox("Web access", false).OnClick(func(*application.Context) { go d.toggleWeb() })
+	d.webItem = t.AddCheckbox(d.tr("menu.web"), false).OnClick(func(*application.Context) { go d.toggleWeb() })
 	d.webItem.SetEnabled(false)
-	d.versionItem = t.Add("Server version unknown")
+	d.versionItem = t.Add(d.tr("menu.versionUnknown"))
 	d.versionItem.SetEnabled(false)
 	t.AddSeparator()
-	t.Add("Reload").SetAccelerator("CmdOrCtrl+R").OnClick(func(*application.Context) {
-		d.win.SetURL("/")
-		go d.refresh()
-	})
+	// The window in front reloads: the menu bar's accelerator works in any
+	// window.
+	d.reloadItem = t.Add(d.tr("menu.reload")).SetAccelerator(reloadShortcut).OnClick(func(*application.Context) { d.reloadWindow(d.app.Window.Current()) })
 	if runtime.GOOS != "darwin" {
 		t.AddSeparator()
-		t.Add("Quit").SetAccelerator("CmdOrCtrl+Q").OnClick(func(*application.Context) { d.app.Quit() })
+		d.quitItem = t.Add(d.tr("menu.quit")).SetAccelerator(quitShortcut).OnClick(func(*application.Context) { d.app.Quit() })
 	}
 	if runtime.GOOS == "darwin" {
 		m.AddRole(application.EditMenu)
@@ -378,21 +960,80 @@ func (d *desktop) menu() *application.Menu {
 	return m
 }
 
-// askSavePath asks where to save name with the system's save dialog: "" when
+// speakPageLanguage makes what the parts ask in a dialog and tell on a
+// page speak the page's language.
+func (d *desktop) speakPageLanguage() {
+	d.servers.Lang, d.phone.Lang, d.machines.Lang, d.logs.Lang = d.lang, d.lang, d.lang, d.lang
+	d.installs.Lang, d.updater.Lang, d.self.Lang, d.installer.Lang = d.lang, d.lang, d.lang, d.lang
+}
+
+// relabelMenu gives the menu's items the words of the page's language, once
+// the page changed it.
+func (d *desktop) relabelMenu() {
+	d.mu.Lock()
+	version := d.version
+	d.mu.Unlock()
+	versionLabel := d.tr("menu.versionUnknown")
+	if version != "" {
+		versionLabel = d.tr("menu.version", version)
+	}
+	labels := []struct {
+		item  *application.MenuItem
+		label string
+	}{
+		{d.targetMenu, d.tr("menu.target")},
+		{d.webItem, d.tr("menu.web")},
+		{d.versionItem, versionLabel},
+		{d.reloadItem, d.tr("menu.reload")},
+		{d.quitItem, d.tr("menu.quit")},
+	}
+	for _, tg := range d.targets {
+		labels = append(labels, struct {
+			item  *application.MenuItem
+			label string
+		}{d.targetItems[tg.ID], core.TargetName(d.lang(), tg.Label)})
+	}
+	// A native item's label is GTK's on Linux: set on the main thread, as
+	// updateMenu does.
+	onMainThread(func() {
+		for _, l := range labels {
+			if l.item != nil {
+				l.item.SetLabel(l.label)
+			}
+		}
+	})
+	d.updateMenu()
+	// The titles name this computer in the new language too.
+	for _, w := range d.wins.all() {
+		d.applyTitle(w.ID())
+	}
+}
+
+// askSavePath asks where to save name with the system's save dialog, on the
+// window that asked (the main one when it is not one of the app's): "" when
 // cancelled.
-func (d *desktop) askSavePath(name string) (string, error) {
-	return d.app.Dialog.SaveFile().
-		SetFilename(name).
-		CanCreateDirectories(true).
-		AttachToWindow(d.win).
-		PromptForSingleSelection()
+func (d *desktop) askSavePath(sender uint, name string) (string, error) {
+	dlg := d.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true)
+	var on application.Window
+	if d.wins.isSecondary(sender) {
+		on, _ = d.app.Window.GetByID(sender)
+	}
+	if on == nil {
+		if w := d.mainWebview(); w != nil {
+			on = w
+		}
+	}
+	if on != nil {
+		dlg.AttachToWindow(on)
+	}
+	return dlg.PromptForSingleSelection()
 }
 
 // startNotifications starts the notification service by hand: registered
-// as a service, it would be bound for the page to call. Its startup and each
-// notification run on the main thread, as a registered service's would: on
-// Windows the toast activator and WinRT need the COM apartment Wails sets up
-// there.
+// as a service, it would be bound for the page to call. Its startup runs on
+// the main thread, as a registered service's would: on Windows the toast
+// activator is registered in the COM apartment Wails sets up there, whose
+// message loop delivers a click on a toast.
 func (d *desktop) startNotifications() {
 	defer close(d.notifyStarted)
 	err := application.InvokeSyncWithError(func() error {
@@ -417,17 +1058,24 @@ func (d *desktop) startNotifications() {
 	}
 }
 
-// notify shows n natively.
+// notify shows n natively: on Windows on the toast thread (see osThread),
+// elsewhere on the main thread.
 func (d *desktop) notify(n core.Notification) error {
 	<-d.notifyStarted
-	err := application.InvokeSyncWithError(func() error {
+	send := func() error {
 		return d.notifier.SendNotification(notifications.NotificationOptions{
 			ID:    n.ID,
 			Title: n.Title,
 			Body:  n.Body,
 			Data:  map[string]any{"link": n.Link},
 		})
-	})
+	}
+	var err error
+	if d.toasts != nil {
+		err = d.toasts.run(send)
+	} else {
+		err = application.InvokeSyncWithError(send)
+	}
 	if err != nil {
 		d.warnNotify(err)
 	}
@@ -440,32 +1088,31 @@ func (d *desktop) warnNotify(err error) {
 	if !d.warnedNotify.CompareAndSwap(false, true) {
 		return
 	}
-	msg := "Termote cannot show notifications: " + err.Error()
+	msg := d.tr("notify.cannot", err.Error())
 	if runtime.GOOS == "linux" {
-		msg = "Termote cannot show notifications: no notification service answers on this desktop's session bus " +
-			"(org.freedesktop.Notifications). Start one (your desktop's, or dunst or mako), then restart the app."
+		msg = d.tr("notify.noService")
 	}
-	d.app.Dialog.Warning().SetTitle("Notifications").SetMessage(msg).Show()
+	d.app.Dialog.Warning().SetTitle(d.tr("notify.title")).SetMessage(msg).Show()
 }
 
-// quiet reports the window on screen and focused: the page shows its own
-// banner then.
-func (d *desktop) quiet() bool {
-	return d.focused.Load() && application.InvokeSyncWithResult(func() bool {
-		return d.win.IsVisible() && !d.win.IsMinimised()
-	})
-}
+// quiet reports a window of the app on screen and focused: the page shows
+// its own banner then.
+func (d *desktop) quiet() bool { return d.anyWindowInFront() }
 
-// open brings the window forward on link, a notification's.
+// open brings the main window forward on link, a notification's.
 func (d *desktop) open(link string) {
 	if !core.ValidLink(link) {
 		link = "/"
 	}
+	w := d.mainWebview()
+	if w == nil {
+		return
+	}
 	application.InvokeAsync(func() {
-		d.win.Show()
-		d.win.UnMinimise()
-		d.win.Focus()
-		d.win.ExecJS("location.assign(" + jsString(link) + ")")
+		w.Show()
+		w.UnMinimise()
+		w.Focus()
+		w.ExecJS("location.assign(" + jsString(link) + ")")
 	})
 }
 

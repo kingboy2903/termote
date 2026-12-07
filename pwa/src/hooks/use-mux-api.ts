@@ -5,7 +5,7 @@ import { clearBadge } from '../utils/app-badge'
 
 // /api/mux/* version this bundle speaks; must match apiVersion in
 // server/mux.go. A server reporting another version gets a reload.
-export const MUX_API_VERSION = 2
+export const MUX_API_VERSION = 3
 
 // A read the network swallows (a stalled connection, replies dropped on the
 // way) fails after this long, body included, instead of waiting forever.
@@ -29,7 +29,7 @@ export interface MuxProcess {
 }
 
 // A metadata token a Herdr plugin or tool reported for a pane or workspace:
-// plain text from outside termote, cleaned and capped by the server, never
+// plain text from outside Termote, cleaned and capped by the server, never
 // sent to a view-only client.
 export interface MuxMetaToken {
   key: string
@@ -169,6 +169,10 @@ export interface MuxSnapshot {
     tasks?: boolean
     // The user's tasks can be listed and changed (/api/mux/tasks*).
     userTasks?: boolean
+    // How the terminal backend is updated can be read
+    // (GET /api/mux/mux-update), and with tasks its update run in a tab: a
+    // full client.
+    muxUpdate?: boolean
     // View-only role: the backend can stream a pane to it (tmux 3.2 or
     // later, Herdr); off, the stream is refused.
     viewStream?: boolean
@@ -579,7 +583,7 @@ export async function fetchOverview(
   return res.json()
 }
 
-// The machine running termote (GET /api/mux/system). scope: whose numbers
+// The machine running Termote (GET /api/mux/system). scope: whose numbers
 // they are ('wsl': the WSL VM's, 'container': the container's). A value the
 // OS does not give is null. Bytes are bytes; percents 0 to 100.
 export type HostScope = 'host' | 'wsl' | 'container'
@@ -1018,7 +1022,7 @@ export async function removeWorktree(
 }
 
 // The worktree setup of a repository (/api/mux/worktree-setup*): files
-// copied from the main checkout into a worktree termote makes, symlinks made
+// copied from the main checkout into a worktree Termote makes, symlinks made
 // there, commands run there after it is made and before it is removed.
 // Minutes for the timeouts, as the server keeps them.
 export interface WorktreeSetupConfig {
@@ -1560,6 +1564,10 @@ export interface TranscriptPart {
   input?: string
   result?: string
   isError?: boolean
+  // The user declined the call in the agent's dialog: not an error
+  declined?: boolean
+  // What the user answered a question tool (Claude Code's AskUserQuestion)
+  answers?: ToolAnswer[]
   // A tool result whose call is not in this read; attached by toolId when
   // the call is known.
   orphan?: boolean
@@ -1580,6 +1588,20 @@ export interface ArtifactRef {
   version?: number
 }
 
+export interface ToolQuestion {
+  header?: string
+  question: string
+  multiSelect?: boolean
+  options?: { label: string; description?: string }[]
+}
+
+// The user's answer to one question, by the question's text; several
+// options picked are one answer, joined by ", "
+export interface ToolAnswer {
+  question: string
+  answer: string
+}
+
 export interface ToolDetail {
   // The description the model gave the call
   description?: string
@@ -1587,6 +1609,8 @@ export interface ToolDetail {
   command?: string
   // Replacements of an edit; a new file (Write) has only new
   edits?: { old?: string; new?: string }[]
+  // What a question tool (Claude Code's AskUserQuestion) asked
+  questions?: ToolQuestion[]
   clipped?: boolean
   // The edits of a sensitive file were left out
   hidden?: boolean
@@ -3595,6 +3619,73 @@ export function runTermoteUpdate(paneId: string): Promise<TaskRunStart> {
   return runTask(paneId, { kind: 'termote', name: 'update', root: '' })
 }
 
+// How the terminal backend is updated, as the server found it: its install
+// kind, its version and the newer one when known, and either a button (the
+// mux-update task runs command), the command or release page to use by
+// hand, or nothing. warnings are codes, each a sentence in Settings.
+export interface MuxUpdate {
+  backend: string
+  kind: string
+  version?: string
+  serverVersion?: string
+  latest?: string
+  newer: boolean
+  action: 'button' | 'command' | 'none'
+  command?: string
+  url?: string
+  warnings: string[]
+}
+
+// The server reads the backend's version and a newer one (each source with
+// its own 10 s limit) before it answers
+export const MUX_UPDATE_TIMEOUT_MS = 35_000
+
+const MUX_UPDATE_ACTIONS = new Set(['button', 'command', 'none'])
+
+// Reads how the terminal backend is updated, given up after
+// MUX_UPDATE_TIMEOUT_MS or when signal aborts. Throws RequestError.
+export async function fetchMuxUpdate(signal?: AbortSignal): Promise<MuxUpdate> {
+  const ac = new AbortController()
+  const stop = () => ac.abort()
+  const timer = setTimeout(stop, MUX_UPDATE_TIMEOUT_MS)
+  if (signal?.aborted) stop()
+  signal?.addEventListener('abort', stop)
+  let res: Response
+  try {
+    res = await fetch(`${apiBase()}/mux-update`, { signal: ac.signal })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
+  }
+  if (!res.ok) throw await requestError(res, true)
+  const b = await res.json()
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+  // Only an https link is offered: the server names fixed release pages
+  const url = text(b.url)
+  return {
+    backend: text(b.backend) ?? '',
+    kind: text(b.kind) ?? '',
+    version: text(b.version),
+    serverVersion: text(b.serverVersion),
+    latest: text(b.latest),
+    newer: b.newer === true,
+    action: MUX_UPDATE_ACTIONS.has(b.action) ? b.action : 'none',
+    command: text(b.command),
+    url: url?.startsWith('https://') ? url : undefined,
+    warnings: Array.isArray(b.warnings)
+      ? b.warnings.filter((w: unknown): w is string => typeof w === 'string')
+      : [],
+  }
+}
+
+// Runs the terminal backend's update in a new tab of the pane's group: the
+// server builds the line again from a fresh read, the client only names
+// it. Throws RequestError (update_unsupported, task_running with runId and
+// tabId, unsupported_shell, shell_busy, no_client).
+export function runMuxUpdate(paneId: string): Promise<TaskRunStart> {
+  return runTask(paneId, { kind: 'termote', name: 'mux-update', root: '' })
+}
+
 // A run's state now. Throws RequestError run_not_found once the server
 // forgot it (it restarted).
 export async function fetchTaskRun(
@@ -4252,6 +4343,10 @@ export interface Ask {
   // The job it is about, by id, and that job's title
   job?: string
   jobTitle?: string
+  // The machine that job is on, by id and label (termote agents ask add
+  // --job <machine>::<id>); absent for a job of this server
+  machine?: string
+  machineLabel?: string
   text?: string
   choices?: string[]
   createdBy?: string

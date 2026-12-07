@@ -1,6 +1,6 @@
 # Security invariants: Machines
 
-Part of the [security invariants](README.md): other termote servers reached over SSH.
+Part of the [security invariants](README.md): other Termote servers reached over SSH.
 
 - **Machine bridge** (`server/bridge_socket.go`, `server/cli_bridge.go`): beside the CLI's socket the
   native server opens `<stateDir>/run/<port>.bridge.sock` or the pipe `termote-<SID>-<port>-bridge`
@@ -10,33 +10,51 @@ Part of the [security invariants](README.md): other termote servers reached over
   `bridgeAuth` sits outside `basicAuth` (applies with `--no-auth` too) and signs every bridge request in
   as `authMachine` with the role of `X-Termote-Role` (`full|view`; missing → `view`; anything else
   400); the header is ignored on every other connection. `X-Termote-Origin-Auth` (`password|device|none|basic|socket`,
-  anything else dropped; the forwarding termote sends `socket` for its local socket whatever its sign-in,
+  anything else dropped; the forwarding Termote sends `socket` for its local socket whatever its sign-in,
   `none` for a client of a server without sign-in, `originAuth`) reaches the audit `via`
   (`machine:<origin>`), never a job's grant, and decides: an answer to a permission dialog from
   `password`, `device` or `none` (a browser there) may pick any option, every other origin (its CLI, or
-  an older termote that names none) is held to `cliMayChoose`; and a full role with `password` or
+  an older Termote that names none) is held to `cliMayChoose`; and a full role with `password` or
   `device` (a browser signed in there, `signedInBrowserOrigin`) passes `canGrant` (a repository's
   worktree setup, see Worktree setup), changes plan limits' consent and status line and gets the
-  accounts' emails in the overview (see Plan limits), never `none`, `basic`, `socket` or no origin. The forwarding termote already holds the
+  accounts' emails in the overview (see Plan limits), never `none`, `basic`, `socket` or no origin. The forwarding Termote already holds the
   role and can type any key into the pane, and so run whatever a worktree setup or plan limits would,
   so the header gives it nothing it lacks; the origin keeps those decisions with a person in a
   browser, not an agent there. `isCLI` is false for `authMachine`. On the bridge, sign-in and sign-out
   (`/login`, `/pair`, `/login/link`, `/api/mux/logout`), `login-links`, `devices*`, `signins*`, `push*`,
-  `settings*`, `worktree-setup/proposal*` (an agent's proposal is for the machine's own browsers; the
-  setup itself and its logs are a full client's) and a job's `grants*` and `finish*`
-  (`/api/mux/jobs/{id}/grants...`, `/api/mux/jobs/{id}/finish`, `/finish/env`, see Dialog delegation)
-  answer 403 `machine_forbidden` before any handler, whatever the role (cleaned path); their handlers
-  refuse an `authMachine` request too (`canGrantJob`), and the job list says `canGrant: false` to it.
+  `settings*` and `worktree-setup/proposal*` (an agent's proposal is for the machine's own browsers; the
+  setup itself and its logs are a full client's) answer 403 `machine_forbidden` before any handler,
+  whatever the role and origin (cleaned path, `machineForbidden(p, a)`, run after the role and origin are
+  read). Of a job (`/api/mux/jobs/{id}/...`, see Dialog delegation): `finish` only from the other
+  Termote's CLI (`originCLIAuth`: full role, origin `socket`), `finish/env` and `grants*` only from a
+  full browser signed in there (`signedInBrowserOrigin`: `password` or `device`), any other
+  `finish/*` never, else 403 `machine_forbidden` (`TestMachineForbiddenJobRoutesByOrigin`,
+  `TestBridgeAuthForbidsByOrigin`); their handlers check the same (`canGrant`, which is false for the
+  CLI's socket and every origin but a signed-in browser, `TestJobGrantsOverTheBridgeByHandler`), and
+  the job list's `canGrant` says it. A machine run with `--web=false` has no browser of its own, so its
+  user grants and confirms from the browser of the Termote that reaches it; an agent there never does.
   `plan-limits*` are reached (the report answers 404 off the local socket). The rest of the job ledger
-  is held as a browser's: a view role gets the brief, `PATCH` and `DELETE` need `updated`, `/event`
-  is 403 `socket_only`, a job it makes is `createdBy: "pwa"` from a browser origin and `"machine"`
-  from any other (`TestJobLedgerOverBridge`); adding, closing or reporting an orchestrator's question
+  is held as a browser's, except for that CLI (`originCLI`): a view role gets the brief, `PATCH` and
+  `DELETE` need `updated` (not from that CLI, which removes a finished job only, as the local CLI does,
+  `TestJobRemoveFromOriginCLI`), `/event` is 403 `socket_only` but from that CLI, which names its origin
+  key `origin:<instance-id>` in `by` and writes the history only of a job that key made or started
+  (403 `job_not_mine`, `TestJobEventFromOriginCLI`; a `PATCH` from it, like the local CLI's, takes
+  any job as it is and may set its `startedBy` to that key, as `start --job` does here); a finish from it names that key too and finishes only
+  such a job (`errFinishNotMine`, `TestJobFinishFromOriginCLI`), a worktree it names is taken, and an
+  answer under a grant (`answer --delegated`) is taken from it as from the local socket
+  (`TestDelegatedFromOriginTermote`). A job it makes is `createdBy: "pwa"` from a browser origin,
+  its origin key when that CLI sends one (`createdBy`/`startedBy` matching `originKeyRe` only), and
+  `"machine"` from any other; the local socket can never set a key starting `origin:`
+  (`checkOriginKeys`), so a pane here never owns another Termote's jobs (`TestJobLedgerOverBridge`,
+  `TestJobsFromOriginCLI`). Every such write is an `audit: machine_job` line. The owner key is not a
+  wall between Termotes that reach this machine (any full one can type into every pane, accepted);
+  it keeps their orchestrators' jobs apart; adding, closing or reporting an orchestrator's question
   is 403 `socket_only`, and an answer to one, or its dismissal, is taken from a browser origin only (403
   `ask_browser_only` otherwise, see Orchestrator asks); a snapshot read over the
   bridge carries no `settingsProposal` and `caps.settingsProposals` false, so a machine's settings
-  proposal never reaches a browser open on it through another termote. `hostGuard` takes
+  proposal never reaches a browser open on it through another Termote. `hostGuard` takes
   `termote.local-socket` on the bridge as on the CLI's socket; audit `ip=machine by=machine`. A
-  permission dialog answered over the bridge by another termote's CLI never takes an option that stops
+  permission dialog answered over the bridge by another Termote's CLI never takes an option that stops
   it asking (`answer_always_refused`), and every answer to one over the bridge is an `audit:
   dialog_answer` line.
   `termote bridge` (the forced command of the key `machine add` installs) takes only
@@ -46,7 +64,7 @@ Part of the [security invariants](README.md): other termote servers reached over
   the server, where the connection can, so its last answer still goes out); it never reads `SSH_ORIGINAL_COMMAND` or
   runs anything else. A process of the same user can open the bridge: it already has the CLI's
   socket (accepted). Every other route stays open on the bridge, the machine proxy
-  (`/api/machines/<id>/mux/*`) included: a termote that reaches this one over the bridge also reaches
+  (`/api/machines/<id>/mux/*`) included: a Termote that reaches this one over the bridge also reaches
   the machines this one added, with the role it was signed in with here, so a view role stays view
   (`server/machine_proxy.go`). A full role here can already run commands as this user and use this
   server's SSH key, so it gains no access it did not have (accepted)
@@ -73,24 +91,25 @@ Part of the [security invariants](README.md): other termote servers reached over
   alias's config block (`ClearAllForwardings`, `ForwardAgent=no`, `ForwardX11=no`,
   `PermitLocalCommand=no`, `RemoteCommand=none`, `RequestTTY=no`, `Tunnel=no`, `ControlMaster=no`,
   `ControlPath=none`, `UpdateHostKeys=no`, `CheckHostIP=no`) and keys the host as
-  `HostKeyAlias=termote-<id>` in termote's own `ssh/known_hosts`. termote's key (`ssh/id_ed25519`, dir
+  `HostKeyAlias=termote-<id>` in Termote's own `ssh/known_hosts`. Termote's key (`ssh/id_ed25519`, dir
   0700, no passphrase) is made by `ssh-keygen` and never printed. Before its first ssh, `add` copies
   what the user's own known_hosts files (`ssh -G`'s `userknownhostsfile` and `globalknownhostsfile`)
   hold for the host (`ssh-keygen -F` on its `HostKeyAlias`, else its host, `[host]:port` off port 22)
-  into termote's, as `termote-<id>`, a `@revoked` marker kept and `@cert-authority` lines left out (a
+  into Termote's, as `termote-<id>`, a `@revoked` marker kept and `@cert-authority` lines left out (a
   certificate never names `termote-<id>`) (`seedHostKeys`), so a host whose key the user already
   trusts is checked against that key and a changed one refused. `add` runs the user's ssh at the
   terminal (`StrictHostKeyChecking=ask`: the only TOFU, for a host none of those files knows), asks `termote machine whereami` there for its
   stable path (Windows: `termote.exe`, never the `.cmd` shim) and socket dir; whereami from a binary the registered
   service does not run (an install on PATH while a checkout's dev shim registered the service) runs the registered
-  one's `machine whereami` (no shell, fixed words) and passes on its JSON answer, its own only when that one gives
+  one's `machine whereami` (no shell, fixed words; on Windows only the binary of a `Termote` task whose principal
+  is this user, `taskSupervisor.RegisteredExe`, since task names are machine-wide) and passes on its JSON answer, its own only when that one gives
   none, and says `noUpdate` for a binary `update` refuses (a checkout, Homebrew), which is told, never offered an
   update. Where that Unix script says
   `TERMOTE-NOT-FOUND` (exit 3, reported as such, never as ssh failing), only after a yes (or `--yes`) it
   runs the online installer there over the same ssh, downloaded to a `mktemp` file first (a failed
   download fails the step) and pinned with `TERMOTE_VERSION` to this release when that matches
   `versionRe`, then `'<exe>' start` without stdin when it has no saved config; where whereami's version is older than this release,
-  or the script says `TERMOTE-OLD` (exit 4: a termote without `machine whereami`, its `exe=` path checked
+  or the script says `TERMOTE-OLD` (exit 4: a Termote without `machine whereami`, its `exe=` path checked
   by `validRemotePath` and its `Termote v<X>` line by `versionRe`; `add` stops unless it is updated),
   after a yes `'<exe>' update --version <this>`. `<exe>` is whereami's path, passed as `$0` to `sh -c`
   after `validRemotePath`, and the only arguments are fixed words and a `versionRe` version; their output,
@@ -105,7 +124,28 @@ Part of the [security invariants](README.md): other termote servers reached over
   never empties it) and drops the host key (`forgetMachineHost`: `ssh-keygen -R`, then the `@revoked` lines
   it keeps, the file rewritten from a whole copy), as a failed `add` does for the lines it copied or learnt. The running
   server is told over the local socket only (`machines/reload`). `uninstall --purge` removes the store
-  and key with the config dir; the lines on the machines stay
+  and key with the config dir; the lines on the machines stay. Without a terminal
+  (`server/cli_machine_consent.go`, what the desktop app runs): `add <alias> --scan-host-key [--json]` takes no
+  other flag and runs the user's ssh once with every way to authenticate off (`BatchMode`,
+  `StrictHostKeyChecking=accept-new`, publickey, password, keyboard-interactive, GSSAPI and hostbased off), the
+  hardening above and `HostKeyAlias=termote-scan` into an empty known_hosts of its own (a dir of its own, 0700,
+  `os.MkdirTemp`, removed after; `GlobalKnownHostsFile` and `UserKnownHostsFile` both point there), so it never logs in and writes
+  nothing of Termote's; one connection only, since OpenSSH 9.8+ penalises an address that connects without
+  authenticating. It prints the key's type and `SHA256:` fingerprint, whether the user's own known_hosts already
+  hold it, and refuses a key they mark `@revoked`. `--host-key=<SHA256:43 base64>` (repeatable, checked by
+  `fingerprintRe`) pins the add: the key the machine offers is read again and must be one of them, else nothing is
+  written (`errHostKeyChanged`); every later ssh of that add (`sshPinnedUserArgv`, the service's own included)
+  uses `BatchMode`, `StrictHostKeyChecking=yes` and a known_hosts holding only that key, under `termote-<id>`, which
+  is the only name written to Termote's known_hosts. A pinned add never asks: `--yes`, `--print-key`, `--no-check`,
+  `--remote-exe` are refused with it (a Windows machine is added at a terminal), and each question takes its own
+  flag: `--allow-key` (the key's line), `--allow-install=<version|latest>`, `--allow-update=<version>` (`versionRe`);
+  a question reached without its flag, or with another version (the machine changed since it was checked), stops
+  the add before that step. `--dry-run --json` with `--host-key` pins the same way, logs in with the user's key and
+  asks whereami, then prints `{hostKey, login, version, os, questions[{flag, value, text}], message}` and writes
+  nothing (`login:false` for a refused login, never a password prompt). `machine user-key [--create] [--json]`
+  prints the user's own public key (`~/.ssh/id_ed25519.pub`, then `id_ecdsa`, `id_rsa`), never a private one;
+  `--create` runs `ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519` only when no key is found and that path
+  is free (a private key without its `.pub` is refused, never overwritten)
 - **Machine transport** (`server/machine_link.go`, `server/machine_conn.go`, `server/machine_serve.go`,
   `server/machine_proc_*.go`): the server reads `machines.json` only with a saved config (never in the
   container). Each machine gets one master `ssh -M -N -S <ctl> -o ControlPersist=no` (Unix) at
@@ -133,7 +173,7 @@ Part of the [security invariants](README.md): other termote servers reached over
   (counted while each runs), unless a device has a Web Push subscription the watcher would send to
   (`pushStore.anySendable`: not one of an ended sign-in or device; every machine is then polled).
   Removing a machine closes every connection open to it, a forwarded stream too, then stops its master.
-  stdout is read from a pipe of termote's own, so `Wait` never drops what ssh wrote last; `WaitDelay`
+  stdout is read from a pipe of Termote's own, so `Wait` never drops what ssh wrote last; `WaitDelay`
   bounds a child holding stderr, and an exited ssh's pid is never signalled again. `TERMOTE_E2E_MACHINE_BRIDGE` (`<label>=<port>@<dir>`, comma-separated)
   joins bridge sockets of this machine instead of ssh: read only without a saved config, like every
   `TERMOTE_*`, and scrubbed from the environment
@@ -144,19 +184,23 @@ Part of the [security invariants](README.md): other termote servers reached over
   match the allowlist (`snapshot`, `overview`, `activity`, `system`, `stream-token`, `stream`,
   `health`, `uploads`, `files/places`, `tabs*`, `panes*`, `groups*`, `worktrees*`, `tasks*`,
   `templates*`, `recent-groups*`, `usage` (every session's token totals), of the job ledger `jobs`,
-  `jobs/{id}` and `jobs/{id}/ci` only, of
+  `jobs/{id}`, `jobs/{id}/ci`, `jobs/{id}/event`, `jobs/{id}/finish`, `jobs/{id}/finish/env` and
+  `jobs/{id}/grants*` (the machine decides each by origin on the bridge, Machine bridge), of
   the orchestrator's questions `asks` with `GET`/`HEAD`, `asks/{id}/answer` and `asks/{id}/dismiss` only: the one
   method check of the allowlist, `machineAsksAdd`; `plan-limits` and its `refresh`, `consent` and
   `statusline`, never `report`; `worktree-setup` and its `suggest`, `rerun`, `runs/{id}` and
   `runs/{id}/log`, never `proposal*`),
   hold no `.`/`..` segment, empty segment, `%2F` or `%5C`, else 404
   `machine_route_forbidden` (so never `devices*`, `signins*`, `push*`, `login-links`, `logout`,
-  `machines*`, a job's history `jobs/{id}/event` or its grants `jobs/{id}/grants*`, which the machine
-  refuses on the bridge too: the edge is a second wall, `TestMachineProxyJobs`; nor plan limits'
-  `report` or a worktree setup `proposal*`, `TestMachineProxySetupLimitsUsage`). Before forwarding it runs `crossSiteRejection` on every method, refuses
+  `machines*`, `remote-jobs` (this server's index, Remote jobs index), a job's other routes; nor plan
+  limits' `report` or a worktree setup `proposal*`, `TestMachineProxyJobs`,
+  `TestMachineProxySetupLimitsUsage`). A `POST jobs/{id}/finish` while this server holds an open
+  question to the user about that job of that machine (`ask.Machine`, Orchestrator asks) is 409
+  `finish_open_ask` before anything is forwarded (`TestMachineProxyFinishOpenAsk`). Before forwarding it runs `crossSiteRejection` on every method, refuses
   `stream-token` as a navigation, checks a stream's Origin, refuses a view role's writes, caps the
   body (100 MiB for `files/upload`, else the largest other route limit; the machine applies its
-  own) and extends the read deadline for a write. It removes `Cookie`, `Authorization`, `Origin`,
+  own) and extends the read deadline for a write (a finish's, and the wait for its answer's header,
+  to `machineFinishWait`: the repository's teardown runs there first). It removes `Cookie`, `Authorization`, `Origin`,
   `Referer`, `Forwarded`, every `Sec-Fetch-*`, `X-Termote-*`, `X-Forwarded-*`, `CF-Connecting-IP`,
   `X-Real-IP` and the configured proxy client header, sets `X-Termote-Role` from `requestRole` and
   `X-Termote-Origin-Auth`, sends the escaped path to `termote.local-socket`, and passes on only the
@@ -169,7 +213,7 @@ Part of the [security invariants](README.md): other termote servers reached over
   deny list kept missing could act on this origin (`Set-Cookie`, `Service-Worker-Allowed`,
   `Clear-Site-Data`, `NEL`/`Report-To` sending later requests' URLs to the machine's collector,
   `WWW-Authenticate` asking for a password in this origin's name) or navigate the tab (`Refresh`,
-  `Location`: termote redirects on no route a machine serves); no trailer either (`resp.Trailer`
+  `Location`: Termote redirects on no route a machine serves); no trailer either (`resp.Trailer`
   emptied before `ReverseProxy` announces it and again when the body closes,
   `machineTrailerDrop`: a proxy in front may pass a trailer on as a header); no interim answer (a 1xx but 101, such as 103 Early
   Hints) is passed on (`machineInterimDrop`: `httputil.ReverseProxy` would send one with every header
@@ -179,8 +223,23 @@ Part of the [security invariants](README.md): other termote servers reached over
   `data:` images) and `nosniff`, so nothing a machine serves runs as a page of this origin. A client asks
   one machine for at most 16 stream tokens per 30 s (4 for the view role; else 429 `busy`): on the machine
   every forwarded token has the same empty device. A machine that cannot be reached answers 502 `machine_offline|machine_unauthorized|
-  machine_incompatible` (a changed host key is `machine_unauthorized`); transport errors are logged
-  only. Writes are logged `audit: machine-request id method path=<first segment> by`
+  machine_incompatible` (a changed host key is `machine_unauthorized`); a write the machine took whole
+  whose answer never came is 502 `machine_maybe_sent` instead (it may have taken effect: the CLI says
+  so and checks before sending again, `TestMachineProxyHeaderWaitAndMaybeSent`); transport errors are
+  logged only. Writes are logged `audit: machine-request id method path=<first segment> by`
+- **Remote jobs index** (`server/remote_jobs.go`, `GET|POST|DELETE /api/mux/remote-jobs`): which pane of
+  this server made or started each job its orchestrator owns on a machine (`termote agents --machine`),
+  kept in `jobs.json` (`jobFile.Remote`) under the ledger's lock and file rules, at most `maxJobs` rows
+  (the oldest goes). The route is the local socket's only (403 `socket_only` elsewhere), a write needs
+  the full role, the machine is a stored one (else `machine_unknown`), the job id `validTemplateID`, and
+  the owner a pane's activity key here, never one starting `origin:`; the proxy never forwards it
+  (`localMuxPaths` keeps it on this server for the CLI, `machineRouteRe` has no such route). It is the
+  only source of `jobs --mine`, `wait --mine` and `ask add --job <machine>::<id>` for a machine's jobs:
+  what a machine says of a job (`createdBy`, `startedBy`) never adds it to an orchestrator's round
+  (`TestRemoteJobsRoute`, `TestWaitMultiMine`). A machine removed (machines reload) takes its rows and
+  dismisses the open asks about its jobs (`forgetMachines`); a Zellij group renamed renames the owners
+  (`TestRemoteJobsRenameAndForget`). The machine keeps only `origin:<instance-id>` for those jobs, never
+  a pane of this server
 - **Machines list** (`server/machine_routes.go`): `GET /api/mux/machines` (same-site read, every role)
   → `{machines: [{id, label, status, groups?}]}`, groups cut to group/tab/pane ids and names and the
   agent's name, status and since (no title, process, metadata or path); never an alias, user or

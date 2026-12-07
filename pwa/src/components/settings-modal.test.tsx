@@ -20,6 +20,27 @@ const notify = vi.hoisted(() => ({
   requestNotify: vi.fn(() => Promise.resolve('granted')),
 }))
 vi.mock('../utils/notify-permission', () => notify)
+const desktop = vi.hoisted(() => ({ isDesktop: vi.fn(() => false) }))
+vi.mock('../utils/desktop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/desktop')>()),
+  isDesktop: desktop.isDesktop,
+}))
+// The Server group's own behaviour is tested in server-section.test.tsx.
+vi.mock('./server-section', () => ({
+  ServerSection: () => <div data-testid="server-section" />,
+}))
+// So is its options form, in start-options-section.test.tsx.
+vi.mock('./start-options-section', () => ({
+  StartOptionsSection: (p: { onOpenUpdates?: () => void }) => (
+    <div data-testid="start-options-section">
+      {p.onOpenUpdates && (
+        <button type="button" onClick={p.onOpenUpdates}>
+          Go to Updates
+        </button>
+      )}
+    </div>
+  ),
+}))
 
 // The Updates group's own behaviour is tested in updates-section.test.tsx.
 vi.mock('./updates-section', () => ({
@@ -39,7 +60,25 @@ vi.mock('./updates-section', () => ({
 
 // The Devices group's own behaviour is tested in devices-section.test.tsx.
 vi.mock('./devices-section', () => ({
-  DevicesSection: () => <div data-testid="devices-section" />,
+  DevicesSection: (p: { onOpenOptions?: () => void }) => (
+    <div data-testid="devices-section">
+      {p.onOpenOptions && (
+        <button type="button" onClick={p.onOpenOptions}>
+          Go to the options
+        </button>
+      )}
+    </div>
+  ),
+}))
+// And Machines', Logs' and Skills' in their own tests.
+vi.mock('./machines-section', () => ({
+  MachinesSection: () => <div data-testid="machines-section" />,
+}))
+vi.mock('./logs-section', () => ({
+  LogsSection: () => <div data-testid="logs-section" />,
+}))
+vi.mock('./skills-section', () => ({
+  SkillsSection: () => <div data-testid="skills-section" />,
 }))
 // And Prompt templates' in prompt-templates-section.test.tsx.
 vi.mock('./prompt-templates-section', () => ({
@@ -611,6 +650,26 @@ describe('SettingsModal', () => {
     ).toBeNull()
   })
 
+  it('scrolls the rail and the open group apart on desktop', () => {
+    renderModal()
+    const nav = screen.getByRole('navigation', { name: 'Settings groups' })
+    const groups = document.querySelector('[data-group="appearance"]')!
+      .parentElement!
+    // Each column scrolls itself: a long rail never moves with the group
+    expect(nav).toHaveClass('overflow-y-auto')
+    expect(nav).not.toHaveClass('sticky')
+    expect(groups).toHaveClass('md:overflow-y-auto')
+    // Their scrollbars show only under the pointer
+    expect(nav).toHaveClass('scrollbar-hover')
+    expect(groups).toHaveClass('scrollbar-hover')
+    // A group picked in the rail opens at its top
+    groups.scrollTop = 300
+    nav.scrollTop = 120
+    fireEvent.click(within(nav).getByRole('button', { name: 'Sessions' }))
+    expect(groups.scrollTop).toBe(0)
+    expect(nav.scrollTop).toBe(120)
+  })
+
   it('names each group for a screen reader only: the rail shows it', () => {
     renderModal()
     const appearance = screen.getByRole('region', { name: 'Appearance' })
@@ -873,6 +932,54 @@ describe('SettingsModal', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'Reload' }))
     expect(onReload).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Updates' })).toBeInTheDocument()
+  })
+
+  it('shows the Server group only in the desktop app', () => {
+    renderModal()
+    expect(screen.queryByTestId('server-section')).not.toBeInTheDocument()
+    cleanup()
+    desktop.isDesktop.mockReturnValue(true)
+    try {
+      renderModal()
+      expect(
+        screen.getByRole('button', { name: 'Termote on this computer' }),
+      ).toBeInTheDocument()
+      for (const [name, id] of [
+        ['Machines', 'machines-section'],
+        ['Logs', 'logs-section'],
+        ['Skills', 'skills-section'],
+      ]) {
+        fireEvent.click(screen.getByRole('button', { name }))
+        expect(screen.getByTestId(id)).toBeInTheDocument()
+      }
+    } finally {
+      desktop.isDesktop.mockReturnValue(false)
+    }
+  })
+
+  it("the options form's update button opens the Updates group", () => {
+    desktop.isDesktop.mockReturnValue(true)
+    try {
+      renderModal({ initialGroup: 'server' })
+      expect(screen.getByTestId('start-options-section')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Go to Updates' }),
+      ).not.toBeInTheDocument()
+      cleanup()
+      renderModal({
+        initialGroup: 'server',
+        updates: {
+          server: null,
+          stale: false,
+          reloading: false,
+          onReload: vi.fn(),
+        },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Go to Updates' }))
+      expect(screen.getByTestId('updates-section')).toBeInTheDocument()
+    } finally {
+      desktop.isDesktop.mockReturnValue(false)
+    }
   })
 
   it('opens at the group it is given, picked in the rail', () => {
@@ -1288,6 +1395,27 @@ describe('SettingsModal for a view-only device or with devices', () => {
     renderWith({ devices: true })
     fireEvent.click(screen.getByRole('button', { name: 'Devices' }))
     expect(screen.getByTestId('devices-section')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Go to the options' }),
+    ).toBeNull()
+  })
+
+  it('in the desktop app, pairing points to Termote on this computer', () => {
+    desktop.isDesktop.mockReturnValue(true)
+    try {
+      renderWith({ devices: true })
+      // Pairing a phone lives in Devices: no group of its own
+      expect(
+        screen.queryByRole('button', { name: 'Open on your phone' }),
+      ).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Devices' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Go to the options' }))
+      expect(
+        screen.getByRole('button', { name: 'Termote on this computer' }),
+      ).toHaveAttribute('aria-current', 'true')
+    } finally {
+      desktop.isDesktop.mockReturnValue(false)
+    }
   })
 
   it('shows the Signed-in browsers group only when the server offers it', () => {

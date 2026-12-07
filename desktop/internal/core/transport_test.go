@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -72,11 +74,11 @@ func TestLinkErrors(t *testing.T) {
 		missing    bool
 		want       string
 	}{
-		{name: "server not running", mode: "fail", want: "the termote server is not running here"},
+		{name: "server not running", mode: "fail", want: "the Termote server is not running here"},
 		{name: "no greeting", mode: "nogreet", want: "termote desktop-link did not start"},
 		{name: "silent failure", mode: "quiet-fail", want: "termote desktop-link did not start"},
 		{name: "missing", argv: []string{filepath.Join(t.TempDir(), "no-termote")}, missing: true},
-		{name: "no command", argv: []string{}, missing: true, want: "no termote command"},
+		{name: "no command", argv: []string{}, missing: true, want: "no Termote command"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			argv := tc.argv
@@ -93,7 +95,7 @@ func TestLinkErrors(t *testing.T) {
 			if le.Missing != tc.missing || !strings.Contains(le.Message, tc.want) {
 				t.Fatalf("got %+v", le)
 			}
-			if tc.missing && !strings.HasPrefix(le.Error(), "termote is not installed: ") {
+			if tc.missing && !strings.HasPrefix(le.Error(), "Termote is not installed: ") {
 				t.Fatalf("Error() %q", le.Error())
 			}
 			if !tc.missing && le.Error() != le.Message {
@@ -112,7 +114,7 @@ func TestLinkRetryAfterFailure(t *testing.T) {
 		t.Fatal("no error")
 	}
 	// A dial within retryAfter gives the same error without a new start.
-	link.argv = []string{"/nonexistent/termote"}
+	link.argv = func() []string { return []string{"/nonexistent/termote"} }
 	if _, err := link.DialContext(context.Background(), "", ""); err != first {
 		t.Fatalf("dial within retryAfter: %v", err)
 	}
@@ -212,4 +214,115 @@ func TestLinkKillsAProcessThatStays(t *testing.T) {
 		t.Fatal("slow close")
 	}
 	time.Sleep(300 * time.Millisecond)
+}
+
+// A Termote without desktop-link prints its help on stdout, then refuses:
+// the link names it as too old, with its version, and lets it end.
+func TestLinkOldTermote(t *testing.T) {
+	link := NewLink(fakeLinkArgv(t), fakeLinkEnvFor("old"))
+	defer link.Close()
+	err := link.Check(context.Background())
+	var le *LinkError
+	if !errors.As(err, &le) || !le.Old || le.Version != "2.37.0" || le.Missing {
+		t.Fatalf("old: %v %+v", err, le)
+	}
+	if !strings.Contains(le.Error(), "2.37.0 is older than 2.38.0") {
+		t.Fatalf("Error() %q", le.Error())
+	}
+	// A newer Termote whose link did not start is not called old (its
+	// stderr may come after the kill, so the message is not checked).
+	link2 := NewLink(fakeLinkArgv(t), fakeLinkEnvFor("old-newer"))
+	defer link2.Close()
+	if err := link2.Check(context.Background()); !errors.As(err, &le) || le.Old {
+		t.Fatalf("newer: %v %+v", err, le)
+	}
+}
+
+// letEnd kills a process that does not end on its own.
+func TestLinkLetEndKills(t *testing.T) {
+	cmd := exec.Command(fakeLinkArgv(t)[0], fakeLinkArgv(t)[1:]...)
+	cmd.Env = fakeLinkEnvFor("silent")
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	l := &Link{stopWait: 50 * time.Millisecond}
+	start := time.Now()
+	l.letEnd(cmd, out, out)
+	if cmd.ProcessState == nil || time.Since(start) > 10*time.Second {
+		t.Fatal("not ended")
+	}
+}
+
+func TestOldTermote(t *testing.T) {
+	for line, want := range map[string]string{
+		"Termote v2.37.0 - Terminal + Remote\n":    "2.37.0",
+		"Termote v1.0.0 - Terminal + Remote":       "1.0.0",
+		"Termote v2.38.0-rc.1 - Terminal + Remote": "2.38.0-rc.1",
+		"Termote v2.38.0 - Terminal + Remote":      "",
+		"Termote v10.0.0 - Terminal + Remote":      "",
+		"Termote v2.3 - Terminal + Remote":         "",
+		"termote v2.0.0 - x":                       "",
+		"hello":                                    "",
+	} {
+		got, ok := oldTermote(line)
+		if got != want || ok != (want != "") {
+			t.Errorf("oldTermote(%q) = %q %v", line, got, ok)
+		}
+	}
+	if !versionBefore("1.9.9", "1.10.0") || versionBefore("1.10.0", "1.10.0") || !versionBefore("1.10.0-beta", "1.10.0") || versionBefore("2.0.0", "1.10.0") {
+		t.Fatal("versionBefore")
+	}
+}
+
+// The command is computed at each start, so an update that moved the
+// install's current version is run on the next start; Restart ends the
+// running process so the next connection starts it again.
+func TestLinkArgvPerStartAndRestart(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	argv := []string{"/nonexistent/old/termote"}
+	link := NewLinkFunc(func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		return argv
+	}, fakeLinkEnvFor("serve"))
+	defer link.Close()
+	if err := link.Check(context.Background()); err == nil {
+		t.Fatal("the old path started")
+	}
+	mu.Lock()
+	argv = fakeLinkArgv(t)
+	mu.Unlock()
+	if err := link.Check(context.Background()); err != nil {
+		t.Fatalf("the new path: %v", err)
+	}
+	if link.Version() != "9.9.9" {
+		t.Fatalf("version %q", link.Version())
+	}
+	// Running: no new start.
+	if err := link.Check(context.Background()); err != nil || calls != 2 {
+		t.Fatalf("running: %v, %d starts", err, calls)
+	}
+	link.Restart()
+	if link.Version() != "" {
+		t.Fatalf("version after restart %q", link.Version())
+	}
+	c, err := link.DialContext(context.Background(), "", "")
+	if err != nil {
+		t.Fatalf("dial after restart: %v", err)
+	}
+	c.Close()
+	if calls != 3 || link.Version() != "9.9.9" {
+		t.Fatalf("after restart: %d starts, version %q", calls, link.Version())
+	}
+	// Restart of a link that never started, and after Close, is harmless.
+	idle := NewLink([]string{"/nonexistent/termote"}, nil)
+	idle.Restart()
+	link.Close()
+	link.Restart()
+	if err := link.Check(context.Background()); !errors.Is(err, ErrLinkClosed) {
+		t.Fatalf("closed: %v", err)
+	}
 }

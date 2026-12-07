@@ -18,6 +18,147 @@ export default {
   'settings.group.signins': 'Signed-in browsers',
   'settings.group.templates': 'Prompt templates',
   'settings.group.updates': 'Updates',
+  'settings.group.server': 'Termote on this computer',
+  // Settings > Termote on this computer (components/server-section.tsx),
+  // the desktop app only
+  'settings.server.intro':
+    'The Termote this app reaches. Stop and Restart ask first: every device connected to it loses its terminals for a moment.',
+  'settings.server.running': 'Running · v{version} · {backend}',
+  'settings.server.notRunning': 'Not running',
+  'settings.server.unknown': 'The app cannot read the state of this Termote.',
+  'settings.server.webOn': 'Web access on, port {port}',
+  'settings.server.webOff': 'Web access off: no TCP port',
+  'settings.server.start': 'Start',
+  'settings.server.stop': 'Stop',
+  'settings.server.restart': 'Restart',
+  'settings.server.working': 'Working…',
+  'settings.server.busy':
+    'Another change of this Termote is in progress. Try again once it ends.',
+  'settings.server.failed': 'It did not work: {message}',
+  'settings.server.failedPlain': 'It did not work.',
+  'settings.server.done.start': 'Termote started.',
+  'settings.server.done.stop': 'Termote stopped.',
+  'settings.server.done.restart': 'Termote restarted.',
+  // Settings > Termote on this computer, its options
+  // (components/start-options-section.tsx), the desktop app only
+  'settings.options.intro':
+    'The options this Termote runs with. Changes apply together, with one restart; if Termote does not come back up, the app puts the old options back.',
+  'settings.options.access': 'Access',
+  'settings.options.port': 'Port',
+  'settings.options.web': 'Web access (a TCP port)',
+  'settings.options.lan': 'Reachable from your network (LAN)',
+  'settings.options.tailscale': 'Tailscale name',
+  'settings.options.tailscaleHint':
+    'Publish over Tailscale HTTPS, such as box.tailnet.ts.net; empty stops it.',
+  'settings.options.cloudflare': 'Cloudflare Tunnel hostname',
+  'settings.options.cloudflareHint':
+    'The public name of a tunnel you run, such as term.example.com; empty forgets it.',
+  'settings.options.proxyHeader': 'Client address header',
+  'settings.options.proxyHeaderHint':
+    'Only behind a proxy that sets it, such as X-Forwarded-For; empty stops reading it.',
+  'settings.options.noAuth': 'Turn sign-in off',
+  'settings.options.noAuthWarn':
+    'Anyone who can reach this port controls your terminals without a password.',
+  'settings.options.backend': 'Backend',
+  'settings.options.mux': 'Terminal backend',
+  'settings.options.herdrNoAuth': 'Allow herdr without sign-in',
+  'settings.options.hcNoAuth': 'Allow herdr-core without sign-in',
+  'settings.options.places': 'Places',
+  'settings.options.paths': 'Folders offered in Files',
+  'settings.options.onePerLine': 'One per line.',
+  'settings.options.hosts': 'Allowed hosts',
+  'settings.options.hostsLabel': 'Other names browsers open Termote as',
+  'settings.options.account': 'Account',
+  'settings.options.user': 'Username',
+  'settings.options.localUsers': 'Other accounts of this computer',
+  'settings.options.localUsersHint':
+    'Their programs may connect from this computer, such as a reverse proxy. One per line.',
+  'settings.options.fresh': 'Set a new password',
+  'settings.options.apply': 'Apply and restart',
+  'settings.options.pending_one': '{count} change not applied yet',
+  'settings.options.pending_other': '{count} changes not applied yet',
+  'settings.options.revert': 'Put back: {label}',
+  'settings.options.webHeld':
+    'Turn off the LAN, Tailscale, Cloudflare and the client address header first.',
+  'settings.options.webOff':
+    'Off: only this computer reaches Termote, so the LAN, Tailscale and Cloudflare cannot be turned on.',
+  'settings.options.cloudflareHeld': 'Not available while sign-in is off.',
+  'settings.options.noAuthHeld': 'Remove the Cloudflare Tunnel hostname first.',
+  'settings.options.herdrNoAuthNeeded':
+    'Turn this on to run herdr with sign-in off.',
+  'settings.options.hcNoAuthNeeded':
+    'Turn this on to run herdr-core with sign-in off.',
+  'settings.options.reset': 'Reset',
+  'settings.options.badPort': 'The port must be a number from 1 to 65535.',
+  'settings.options.applied': 'Termote runs with the new options.',
+  'settings.options.appliedPaired':
+    'Termote runs with the new options. Paired devices have to pair again; this app paired itself again.',
+  'settings.options.appliedNotPaired':
+    'Termote runs with the new options, but this app could not pair itself again ({code}): pair it from the sign-in screen.',
+  'settings.options.old':
+    'This Termote is too old to change its options from the app. Update it first.',
+  'settings.options.openUpdates': 'Open Updates',
+  // Settings > Devices > Pair a device in the desktop app
+  // (components/phone-section.tsx)
+  'settings.phone.intro':
+    'Pick an address the other device reaches, then scan a QR code that pairs it. The app asks before it makes a code or shows the password.',
+  'settings.phone.notRunning': 'Termote is not running: start it first.',
+  'settings.phone.noAddress':
+    'No other device can reach this Termote yet: it answers only on this computer. Publish it with Tailscale, or a Cloudflare Tunnel, in Termote on this computer.',
+  'settings.phone.openOptions': 'Open Termote on this computer',
+  'settings.phone.wslNat':
+    'Termote runs in WSL in NAT mode, which no phone reaches. Set WSL to mirrored mode (networkingMode=mirrored in .wslconfig), restart WSL, then come back.',
+  'settings.phone.wslNatLink': 'How to turn on mirrored mode',
+  'settings.phone.wslNatSome':
+    'Its network addresses are left out: WSL runs in NAT mode, which no phone reaches.',
+  'settings.phone.hidden_one':
+    '{count} address of a virtual network (Docker, a VM, a VPN) is left out.',
+  'settings.phone.hidden_other':
+    '{count} addresses of virtual networks (Docker, a VM, a VPN) are left out.',
+  'settings.phone.address': 'Address',
+  'settings.phone.firewall':
+    'The phone has to be on the same network. If it cannot open it, the firewall of this computer may block the port.',
+  'settings.phone.kind.lan': 'Your network',
+  'settings.phone.kind.lanOn': 'Your network · {iface}',
+  'settings.phone.kind.tailnet': 'Tailscale address',
+  'settings.phone.kind.tailnetOn': 'Tailscale address · {iface}',
+  'settings.phone.kind.tailscale': 'Tailscale',
+  'settings.phone.kind.cloudflare': 'Cloudflare Tunnel',
+  'settings.phone.how': 'How the phone signs in',
+  'settings.phone.howPair': 'Pair it',
+  'settings.phone.howPlain': 'Link only',
+  'settings.phone.noAuth':
+    'Sign-in is off: the link opens Termote without a password.',
+  'settings.phone.plainQr': 'QR code of the address',
+  'settings.phone.plainHint':
+    'The phone then signs in with the password. Pairing is safer: a paired device can be signed out alone.',
+  'settings.phone.scan': 'Scan it with the phone, or open the link there.',
+  'settings.phone.fullWarn':
+    'Whoever scans it can type in every terminal and change your files, as you can. Show it only to your own phone.',
+  'settings.phone.namePlaceholder': 'Phone',
+  'settings.phone.make': 'Make the QR code',
+  'settings.phone.password': 'Password',
+  'settings.phone.passwordHint':
+    'To sign in without pairing. It stays on screen until you hide it or leave this section.',
+  'settings.phone.user': 'Username:',
+  'settings.phone.passwordLabel': 'Password:',
+  'settings.phone.show': 'Show the password',
+  'settings.phone.hide': 'Hide',
+  'settings.phone.error.not_full':
+    'This app is signed in as a view-only device, which may not make codes or see the password. Pair it with full access first.',
+  'settings.phone.error.signed_out':
+    'This app is not signed in to Termote. Sign in first.',
+  'settings.phone.error.signin_off':
+    'Sign-in is off: there is no code to make nor password to show.',
+  'settings.phone.error.busy':
+    'The app is already asking. Answer its dialog first.',
+  'settings.phone.error.limit':
+    'Too many codes were made just now. Wait a few minutes and try again.',
+  'settings.phone.error.container':
+    'Termote runs in a container there: make the code in a terminal with termote pair.',
+  'settings.phone.error.no_password': 'No password is saved for this Termote.',
+  'settings.phone.error.old':
+    'This Termote is too old to show its password to the app. Update it first.',
   'settings.group.data': 'Data & help',
   // Appearance
   'settings.style': 'Interface style',
@@ -150,7 +291,7 @@ export default {
   'settings.planLimitsWindow.session': 'Session',
   'settings.planLimitsRead': 'Read the sign-ins for plan limits',
   'settings.planLimitsReadDesc':
-    "termote reads the sign-in tokens of Claude Code and Codex on the server's machine and asks each provider's usage API. Off until you turn it on.",
+    "Termote reads the sign-in tokens of Claude Code and Codex on the server's machine and asks each provider's usage API. Off until you turn it on.",
   'settings.planLimitsFullOnly':
     'Only a device with full access can change this',
   'settings.planLimitsSignInOnly':
@@ -163,27 +304,27 @@ export default {
     'The plan limits of {machine}, the machine open now: a change here is made there',
   'settings.planLimitsStatusline': "Read Claude's limits from its status line",
   'settings.planLimitsStatuslineDesc':
-    "No sign-in is read: termote becomes Claude Code's status line, runs yours as before and takes the limits Claude Code passes it.",
+    "No sign-in is read: Termote becomes Claude Code's status line, runs yours as before and takes the limits Claude Code passes it.",
   'settings.planLimitsStatusline.native_only':
     'Only a native server can take the status line, not the container',
   'settings.planLimitsStatusline.unstable_install':
-    'Only termote installed with the installer or Homebrew can be the status line, not a checkout',
+    'Only Termote installed with the installer or Homebrew can be the status line, not a checkout',
   'settings.planLimitsStatusline.unavailable': 'Not available on this server',
   'settings.planLimitsStatusline.changed':
-    'Not put back in {name}: the status line was changed after termote set it',
+    'Not put back in {name}: the status line was changed after Termote set it',
   'settings.planLimitsStatusline.lastAt': 'Last report {ago}',
   'settings.planLimitsDocs': 'What is read, and the risks',
   'settings.planLimitsConsent.title':
     'Read the sign-ins of Claude Code and Codex?',
   'settings.planLimitsConsent.intro':
-    'termote will read the sign-in tokens on the machine that runs the server ({os}), here and nowhere else:',
+    'Termote will read the sign-in tokens on the machine that runs the server ({os}), here and nowhere else:',
   'settings.planLimitsConsent.introMachine':
-    'termote will read the sign-in tokens on {machine} ({os}), the machine open now, here and nowhere else:',
+    'Termote will read the sign-in tokens on {machine} ({os}), the machine open now, here and nowhere else:',
   'settings.planLimitsConsent.send':
-    "The tokens go only to each provider's own usage API (api.anthropic.com, chatgpt.com). termote does not save, log or renew them, and writes no sign-in file.",
+    "The tokens go only to each provider's own usage API (api.anthropic.com, chatgpt.com). Termote does not save, log or renew them, and writes no sign-in file.",
   'settings.planLimitsConsent.risks': 'Risks:',
   'settings.planLimitsConsent.risk.server':
-    'Whoever takes over the termote server, or the account that runs it, can use the tokens too.',
+    'Whoever takes over the Termote server, or the account that runs it, can use the tokens too.',
   'settings.planLimitsConsent.risk.api':
     "These APIs are not public: they can change at any time, or go against the provider's terms.",
   'settings.planLimitsConsent.risk.keychain':
@@ -192,9 +333,9 @@ export default {
     'A directory an agent in a pane names is read only after you confirm it on its own.',
   'settings.planLimitsConsent.confirm': 'Read the sign-ins',
   'settings.planLimitsStatuslineConfirm.title':
-    "Make termote Claude Code's status line?",
+    "Make Termote Claude Code's status line?",
   'settings.planLimitsStatuslineConfirm.body':
-    "termote will change statusLine in Claude Code's settings.json in {dirs}, keeping a copy as settings.json.termote-bak. Your status line still shows as before. termote uninstall puts it back; before brew uninstall, turn this off.",
+    "Termote will change statusLine in Claude Code's settings.json in {dirs}, keeping a copy as settings.json.termote-bak. Your status line still shows as before. termote uninstall puts it back; before brew uninstall, turn this off.",
   'settings.planLimitsStatuslineConfirm.machine':
     'This changes the files on {machine}, the machine open now.',
   'settings.planLimitsStatuslineConfirm.confirm': 'Change settings.json',
@@ -348,6 +489,10 @@ export default {
     'This server runs from a git checkout: pull, rebuild and restart it there.',
   'settings.updates.howUnknown': 'Update it the way it was installed.',
   'settings.updates.failed': 'Could not reach GitHub to check for updates.',
+  'settings.updates.failedDesktop':
+    'Termote could not check for updates. Check again later.',
+  'settings.updates.tooOld':
+    'This Termote is too old to check for updates from the app. Update it: the update says when it is already on the newest release.',
   'settings.updates.checkingFor': 'Checking for updates…',
   'settings.updates.available': 'Version {version} is available.',
   'settings.updates.newest': 'You are on the newest version.',
@@ -363,11 +508,73 @@ export default {
   'settings.updates.commandCopied': 'Command copied',
   'settings.updates.runInTab': 'Run in a new tab',
   'settings.updates.startingRun': 'Opening a tab…',
+  'settings.updates.runInApp': 'Update Termote',
+  'settings.updates.startingApp': 'Asking the app…',
+  'settings.updates.appRefused': 'the desktop app could not start it',
+  'settings.updates.versions': 'App v{app} · Server v{server}',
+  'settings.updates.runWithApp': 'Update Termote and the app',
+  'settings.updates.appOlder':
+    'This app (v{app}) is older than Termote (v{server}).',
+  'settings.updates.updateApp': 'Update the app to v{version}',
+  'settings.updates.appManual': 'Download the new app from its release page.',
   'settings.updates.runStarted':
     'Updating in tab {name}. The connection drops while the server restarts.',
   'settings.updates.runAlready': 'An update is already running',
   'settings.updates.runFailed': 'Could not start the update: {message}',
   'settings.updates.notes': 'Release notes for v{version}',
+  // The terminal backend's update (components/mux-update-block.tsx)
+  'settings.backend.title': 'Terminal backend',
+  'settings.backend.version': '{name} {version}',
+  'settings.backend.noVersion': '{name}, version unknown',
+  'settings.backend.checking': 'Reading the terminal backend…',
+  'settings.backend.failed': 'Could not read the terminal backend.',
+  'settings.backend.newer': 'Version {version} is available.',
+  'settings.backend.current': 'This is the newest version.',
+  'settings.backend.how': 'Run in a terminal on the host:',
+  'settings.backend.release': 'Release page',
+  'settings.backend.run': 'Update {name} in a new tab',
+  'settings.backend.runStarted': 'Updating {name} in tab {tab}.',
+  'settings.backend.shellCannot':
+    "This tab's shell cannot run it: run the command above in a terminal.",
+  'settings.backend.kind.homebrew': 'Installed with Homebrew.',
+  'settings.backend.kind.herdr-installer': "Installed with Herdr's installer.",
+  'settings.backend.kind.hc-installer':
+    "Installed with herdr-core's installer.",
+  'settings.backend.kind.cargo': 'Installed with cargo.',
+  'settings.backend.kind.winget': 'Installed with winget.',
+  'settings.backend.kind.winget-machine':
+    'Installed with winget for every user.',
+  'settings.backend.kind.scoop': 'Installed with Scoop.',
+  'settings.backend.kind.scoop-global': 'Installed with Scoop for every user.',
+  'settings.backend.kind.choco': 'Installed with Chocolatey.',
+  'settings.backend.kind.psmux-setup': "Installed with psmux's setup.",
+  'settings.backend.kind.nix': 'Installed with Nix.',
+  'settings.backend.kind.mise': 'Installed with mise.',
+  'settings.backend.kind.snap': 'Installed as a snap.',
+  'settings.backend.kind.macports': 'Installed with MacPorts.',
+  'settings.backend.kind.apt': 'Installed with apt.',
+  'settings.backend.kind.dnf': 'Installed with dnf.',
+  'settings.backend.kind.zypper': 'Installed with zypper.',
+  'settings.backend.kind.pacman': 'Installed with pacman.',
+  'settings.backend.kind.apk': 'Installed with apk.',
+  'settings.backend.kind.container':
+    "It comes with the container's image: updating Termote and making the container again updates it.",
+  'settings.backend.kind.manual': 'Installed by hand.',
+  'settings.backend.kind.not-found': 'Not found on this machine.',
+  'settings.backend.warn.below_minimum':
+    'The newer release is older than Termote supports: keep this one.',
+  'settings.backend.warn.protocol_mismatch':
+    'Termote cannot reach the newer release yet: update Termote first.',
+  'settings.backend.warn.check_failed': 'Could not check for a newer version.',
+  'settings.backend.warn.pinned':
+    'Homebrew keeps this formula pinned: unpin it to update.',
+  'settings.backend.warn.brew_not_writable':
+    "Homebrew's folder is not this user's to change: run the command as its owner.",
+  'settings.backend.warn.elevated': "Run it in an administrator's terminal.",
+  'settings.backend.warn.ends_sessions':
+    "Stop psmux first: this ends every session, Termote's too.",
+  'settings.backend.warn.restart_backend':
+    'The running server is still {version}: it uses the new version once you restart it, which ends its sessions. Termote never restarts it.',
   'settings.star.prompt':
     'Updated to v{version}. If Termote helps you, a star on GitHub helps others find it.',
   'settings.star.link': 'Star on GitHub',
@@ -476,6 +683,8 @@ export default {
   // utils/user-tasks.ts)
   'settings.tasks.intro':
     "Saved on this server, shared by every device. Each runs from a pane's Tasks view, in a tab at the pane's folder.",
+  'settings.tasks.editorIntro':
+    'Shared by every repository on this server, not only this one: it runs in a tab at the root of the pane you run it from.',
   'settings.tasks.newer':
     'Saved by a newer Termote; update it to change tasks.',
   'settings.tasks.readFailed': 'Could not read the tasks',
@@ -528,7 +737,7 @@ export default {
   // The desktop app shows no link or QR code: its server's address opens
   // nowhere else
   'settings.pair.howToDesktop':
-    'On the new device, open termote’s sign-in page and use “Have a pairing code?” with this code.',
+    'On the new device, open Termote’s sign-in page and use “Have a pairing code?” with this code.',
   'settings.pair.code': 'Pairing code',
   'settings.pair.qr': 'QR code of the pairing link',
   'settings.pair.expires': 'Expires in {left} · works once',
@@ -574,7 +783,7 @@ export default {
   'settings.transfer.error.json': 'This is not JSON',
   'settings.transfer.error.format': 'This is not an export of termote settings',
   'settings.transfer.error.version':
-    'These settings come from a newer termote: update this one first',
+    'These settings come from a newer Termote: update this one first',
   'settings.transfer.error.tooLarge': 'This is larger than {size} KB',
   'settings.transfer.applied_one': 'Applied {count} change',
   'settings.transfer.applied_other': 'Applied {count} changes',
@@ -617,4 +826,104 @@ export default {
   'settings.diff.skip.invalid': 'Skipped: not a value it can take',
   'settings.diff.skip.device': 'Skipped: not usable on this device',
   'settings.diff.skip.deviceOnly': 'Skipped: set on each device',
+  // Settings > Machines, Logs and Skills (components/machines-section.tsx,
+  // logs-section.tsx, skills-section.tsx), the desktop app only
+  'settings.tools.error.unreachable': 'The app cannot reach this Termote.',
+  'settings.group.machines': 'Machines',
+  'settings.machines.intro':
+    'Other computers this Termote reaches over SSH, listed in the sidebar. Adding one runs your own ssh (your ~/.ssh/config, a jump host too); the app asks before it connects, shows the host key the machine offers, and asks again before it installs anything there.',
+  'settings.machines.none': 'No machine yet.',
+  'settings.machines.remove': 'Remove',
+  'settings.machines.removeNamed': 'Remove {name}',
+  'settings.machines.removed': '{name} removed, and Termote’s key with it.',
+  'settings.machines.removedKeyKept':
+    '{name} removed. Termote’s key stays on that machine.',
+  'settings.machines.add': 'Add a machine',
+  'settings.machines.alias': 'SSH alias or host name',
+  'settings.machines.aliasPlaceholder': 'pi',
+  'settings.machines.aliasHint':
+    'A Host of your ~/.ssh/config, or a host name: letters, digits, dots, dashes and underscores.',
+  'settings.machines.connect': 'Connect',
+  'settings.machines.pending':
+    'Adding {alias} was left halfway: go on from its check, or cancel it.',
+  'settings.machines.continue': 'Go on',
+  'settings.machines.checked': 'Checked {alias}.',
+  'settings.machines.found': 'Termote {version} runs there.',
+  'settings.machines.notFound': 'Termote is not on that machine yet.',
+  'settings.machines.questions':
+    'Adding it asks each of these in a dialog of the app:',
+  'settings.machines.label': 'Name in the sidebar (optional)',
+  'settings.machines.addIt': 'Add it',
+  'settings.machines.added': '{name} added: it shows in the sidebar.',
+  'settings.machines.noLogin':
+    'Your ssh cannot log in to that machine without a password. The app never types an SSH password: put your own public key on the machine, then try again.',
+  'settings.machines.showKey': 'Show my public key',
+  'settings.machines.noKey':
+    'You have no SSH key yet. The app can make one (ed25519) in ~/.ssh, after it asks you.',
+  'settings.machines.makeKey': 'Make a key',
+  'settings.machines.keyCreated': 'Key made: {path}',
+  'settings.machines.keyIs': 'Your public key ({path}, {fingerprint}):',
+  'settings.machines.copyKey': 'Copy the key',
+  'settings.machines.step.login':
+    'Log in to the machine as you always do (with its password).',
+  'settings.machines.step.unix':
+    'On Linux or macOS, run this there: it adds the key to ~/.ssh/authorized_keys.',
+  'settings.machines.step.unixByHand':
+    'On Linux or macOS, add the key as one line at the end of ~/.ssh/authorized_keys (chmod 700 ~/.ssh, chmod 600 the file).',
+  'settings.machines.step.windows':
+    'On Windows (OpenSSH), the same file is %USERPROFILE%\\.ssh\\authorized_keys; for an administrator account it is C:\\ProgramData\\ssh\\administrators_authorized_keys.',
+  'settings.machines.step.again': 'Then press Try again.',
+  'settings.machines.tryAgain': 'Try again',
+  'settings.machines.error.bad_alias':
+    'Not an alias: use a Host of ~/.ssh/config or a host name (letters, digits, ., _, -), at most 64 characters.',
+  'settings.machines.error.bad_label':
+    'The name is 1 to 64 characters, without spaces around it.',
+  'settings.machines.error.no_pending':
+    'No machine is being added any more: start again.',
+  'settings.machines.error.no_login':
+    'Your ssh still cannot log in to that machine without a password.',
+  'settings.machines.error.no_host_key': 'The machine offered no host key.',
+  'settings.machines.error.not_found':
+    'That machine is not in the list any more.',
+  'settings.machines.error.old':
+    'This Termote is too old to add machines from the app. Update it first.',
+  'settings.group.logs': 'Logs',
+  'settings.logs.intro':
+    'The end of the logs of this Termote. They stay in the app unless you save them.',
+  'settings.logs.which': 'Which logs',
+  'settings.logs.server': 'Server',
+  'settings.logs.all': 'All',
+  'settings.logs.lines': 'Lines',
+  'settings.logs.lastLines': 'Last {n} lines',
+  'settings.logs.follow': 'Follow',
+  'settings.logs.text': 'Logs',
+  'settings.logs.empty': 'The logs are empty.',
+  'settings.logs.cut': 'Only their end is shown.',
+  'settings.logs.refresh': 'Read again',
+  'settings.logs.save': 'Save as a file',
+  'settings.logs.saved': 'Logs saved.',
+  'settings.logs.saveFailed': 'The logs could not be saved.',
+  'settings.logs.clean': 'Empty the logs',
+  'settings.logs.cleaned': 'Logs emptied.',
+  'settings.logs.old':
+    'This Termote is too old to empty its logs from the app. Update it first.',
+  'settings.group.skills': 'Skills',
+  'settings.skills.intro':
+    'The orchestrator skill Termote carries lets Claude Code and Codex follow and drive the agents in your other panes. It goes only into a folder of its own; removing it removes nothing else.',
+  'settings.skills.installed': 'Installed · v{version}',
+  'settings.skills.outdated': 'Installed, an older version · v{version}',
+  'settings.skills.notInstalled': 'Not installed',
+  'settings.skills.notConfigured':
+    'Not set up on this computer: install the agent first.',
+  'settings.skills.foreign':
+    'A skill of that name Termote did not write is there: Termote leaves it alone.',
+  'settings.skills.plugin':
+    'The Termote plugin, which carries the same skill, is installed too.',
+  'settings.skills.install': 'Install',
+  'settings.skills.installFor': 'Install for {name}',
+  'settings.skills.update': 'Update',
+  'settings.skills.uninstall': 'Remove',
+  'settings.skills.uninstallFor': 'Remove for {name}',
+  'settings.skills.old':
+    'This Termote is too old to install its skill from the app. Update it first.',
 } as const
