@@ -60,8 +60,8 @@ React SPA with:
 - **Session Tabs**: Browser-like tabs in the header row for tab switching (hidden/shown via setting), add/remove via UI
 - **Session Chip** (mobile): Header chip that opens the sessions list as a bottom sheet; there is no bottom navigation
 - **Pane Strip**: Second-level switcher shown only when a tab has more than one pane (split panes; on tmux it moves the shared focus, not the stream)
-- **Pane Menu**: Header menu (`pane-layout-menu.tsx`) and palette category `Panes` to split, zoom, swap, resize and close the pane shown, and to pick the previous or next pane (no default key); hidden on a view-only device and without `caps.paneLayout` (the palette keeps the commands, disabled with the reason); with `caps.paneStream` (Herdr, whose stream is one pane) it offers split and close alone in the pane strip, since zoom, swap and resize would change only the desktop, and all of them in the layout view. While the tab is zoomed, Zoom ends the zoom on the zoomed pane
-- **Herdr layout view** (`terminal-stack.tsx`, `utils/layout-view.ts`): on a desktop with full rights, a Herdr tab of 2 to 4 panes (`MAX_LAYOUT_PANES`) shows as the desktop arranges them, from the snapshot's `tab.layout` (`{cols, rows, zoomed, zoomedPaneId?, panes:[{id,x,y,cols,rows}]}`, cells from the top left of the tab's area): a terminal per pane, each its own `observe` stream, placed at its rect, all at the font the area fits at (measured from the terminal font's cell, rows rounded up as xterm.js draws them). Picking a pane (a click, the strip, the palette) changes only the page's pane, never Herdr's focus. No pane drives the size. A zoom on the desktop shows the zoomed pane alone and the page works on it. The pane strip stays in use on a phone, view-only, with more than 4 panes (a toast says so once per tab and page load, also on opening a tab already past it, and again after the tab has been back under the limit, a snapshot without its layout aside; `layoutPanesOverLimit`), without `caps.paneLayout`/`caps.paneStream`, with the setting off (`herdrLayoutView`, on by default), or when the font would fall below `MIN_FONT_SIZE` (it comes back a pixel above it). Strip and layout are one React tree, so picking a pane, a zoom, or switching between them opens no stream for the active pane
+- **Pane Menu**: Header menu (`pane-layout-menu.tsx`) and palette category `Panes` to split, zoom, swap, resize and close the pane shown, and to pick the previous or next pane (no default key); hidden on a view-only device and without `caps.paneLayout` (the palette keeps the commands, disabled with the reason); with `caps.paneStream` (Herdr, whose stream is one pane) it offers split and close alone in the pane strip, since zoom, swap and resize would change only the desktop, and all of them in the layout view; zoom, swap and resize also need `caps.paneArrange` where the backend sends it (herdr-core: only in its own layout). While the tab is zoomed, Zoom ends the zoom on the zoomed pane
+- **Herdr layout view** (`terminal-stack.tsx`, `utils/layout-view.ts`): on a desktop with full rights, a Herdr tab of 2 to 4 panes (`MAX_LAYOUT_PANES`) shows as the desktop arranges them, from the snapshot's `tab.layout` (`{cols, rows, zoomed, zoomedPaneId?, panes:[{id,x,y,cols,rows}]}`, cells from the top left of the tab's area): a terminal per pane, each its own `observe` stream, placed at its rect, all at the font the area fits at (measured from the terminal font's cell, rows rounded up as xterm.js draws them). Picking a pane (a click, the strip, the palette) changes only the page's pane, never Herdr's focus. No pane drives the size, except on herdr-core in Termote's own layout, where each pane is driven to its box (`drivePanes`) and the page that last had a key, a focus or a click takes the driving back. A zoom on the desktop shows the zoomed pane alone and the page works on it. The pane strip stays in use on a phone, view-only, with more than 4 panes (a toast says so once per tab and page load, also on opening a tab already past it, and again after the tab has been back under the limit, a snapshot without its layout aside; `layoutPanesOverLimit`), without `caps.paneLayout`/`caps.paneStream`, with the setting off (`herdrLayoutView`, on by default), or when the font would fall below `MIN_FONT_SIZE` (it comes back a pixel above it). Strip and layout are one React tree, so picking a pane, a zoom, or switching between them opens no stream for the active pane
 - **Agent Status Badge**: Per-pane coding-agent status (idle/working/blocked/done) shown next to the pane. Herdr and hc report it; tmux and Zellij read it from the agent's session file (`claudeStatus`, Codex) as idle, working or blocked, and the activity tracker shows a turn no one saw as done (see Agent notifications)
 - **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium). In the desktop app the page posts the count to `/desktop/badge` instead (see Desktop app)
 - **Keyboard Toolbar**: Virtual keys, Ctrl combos, scroll controls (respects default expanded setting)
@@ -203,21 +203,38 @@ attach a terminal, health) with three implementations:
   `ZELLIJ`, `ZELLIJ_SESSION_NAME` and `ZELLIJ_PANE_ID` (keeping `ZELLIJ_SOCKET_DIR`).
 - **`mux_hc*.go`** (`TERMOTE_MUX=hc`, native on Linux, macOS and Windows, never in a container;
   hc 0.1.16 or later; never auto-detected): Termote is one more client of herdr-core, the core
-  herdr-app talks to, and shows the spaces, tabs and panes herdr-app shows. `hc_conn.go` runs one
+  herdr-app talks to, and shows this machine's terminals in herdr-app's spaces, tabs and panes. `hc_conn.go` runs one
   `hc connect` child in framed mode (hc finds the core's socket or named pipe itself): typed RPCs,
   the events stream and each attach share it on credit-counted channels. `hc_autostart.go` starts
   the core only for a full client's page snapshot, as Herdr's autostart does. `mux_hc.go` follows
-  the events and reads herdr-app's layout document (`doc.get`); `mux_hc_doc.go` writes back only
-  space and tab names and their order (`doc.set` over the version read); `mux_hc_model.go`
-  builds the snapshot from both: a terminal with a `herdr.space` label is a pane, grouped by
-  `herdr.space` and `herdr.tab` as herdr-app places them, without the document by label alone;
-  terminals of other apps stay hidden. A space is named as herdr-app names it (its name, else
-  the git checkout or folder of its first terminal); a tab without a name is its position. New
-  tabs, splits and closes are `terminal.run` with labels (herdr-app picks them up) and
-  `terminal.kill`; zoom, swap, resize and pane names answer `unsupported`. Agent status comes from
-  the program's own OSC 7501 report; `herdr.seen` is shared with every Herdr client
+  the events and reads both layout documents (`doc.get`): herdr-app's and Termote's own
+  `termote-layout`, whose `source` field says who keeps the layout, one choice per core
+  (`hc_layout_source.go`, Settings; Termote unless it is `herdr-app`, known only once
+  `termote-layout` was read on the current connection). `mux_hc_model.go` builds the snapshot: a
+  terminal with a `herdr.space` label is a pane, grouped by `herdr.space` and `herdr.tab`. In
+  Termote's mode (the default, whether or not herdr-app's document exists) Termote keeps the layout
+  in `termote-layout` (`mux_hc_layout.go`, `mux_hc_layout_ops.go`): a split tree per tab (right or
+  down, ratios, zoom) and the order of spaces and tabs, brought in line with the terminals on every
+  read; names go to `termote.*` labels. The first read of a `termote-layout` never `seeded` makes it
+  once from herdr-app's document (`mux_hc_layout_seed.go`: names, order, splits from the measured
+  sizes), and herdr-app's document is never written. In herdr-app's mode Termote follows herdr-app's
+  document (`Caps.PaneArrange` off); `mux_hc_doc.go` writes back only space and tab names and their
+  order (`doc.set` over the version read, the source checked again after each write), and a new tab
+  herdr-app has not adopted after `nameWait` (15 s) is placed in its space in herdr-app's shape, only
+  while the document's version is the one read before the wait. Switching the source takes effect at
+  once (snapshot, caps, each stream's layout key). A terminal without a `herdr.space` (`mux_hc_unlabeled.go`) shows
+  in a tab of one pane: a helper right after its parent's tab, the rest in the group of other
+  terminals (`~other`). A space is named as herdr-app names it (its name, else the git checkout
+  or folder of its first terminal); a tab without a name is its position. New tabs, splits and
+  closes are `terminal.run` with labels (herdr-app picks them up) and `terminal.kill`; in
+  herdr-app's mode, zoom, swap, resize and pane names answer `unsupported`. Agent status, a
+  blocked agent's kind and reason and its progress come from the program's own OSC 7501 report;
+  `herdr.seen` is shared with every Herdr client
   (`mux_hc_seen.go`). `hc_stream.go` attaches a full client as a viewer that may type at the
-  terminal's size, a view-only one with `observe`, and attaches again after the core restarts.
+  terminal's size, a view-only one with `observe`, and attaches again after the core restarts; in
+  Termote's own layout the layout view drives each pane to its box, one driver per terminal (the
+  last client to interact). `hc_restore_screen.go` reads and writes `restore_screen` in the core's
+  `config.toml` for Settings.
 
 **Pane layout** (`server/mux_pane_layout.go`, `caps.paneLayout`): `POST
 /api/mux/panes/{id}/split|zoom|swap|resize` call the `Mux` methods `SplitPane`, `ZoomPane`,
@@ -870,7 +887,10 @@ the Chat view shows it waiting (OpenCode, whose queue is not read: the composer 
 messages waiting in the agent's queue, read off its screen (`server/agent_queued.go`: Claude Code's
 `❯` blocks on a background above the "… to send now" row, Codex's rows under "Queued follow-up
 inputs"), which the Chat view shows at the end of the conversation until the transcript has them
-(`pwa/src/components/chat-queued.tsx`). A `blocked` agent is still refused. On psmux `paste-buffer -b` finds no buffer (3.3.8), so `Paste` types the
+(`pwa/src/components/chat-queued.tsx`). A message (no command or `!` line) leaves the composer's box, its images too,
+the moment it is sent and shows at the end of the conversation at once, its images from the composer's previews ("Sending…" only if the send takes over 0.6s),
+then the agent's working row, until the transcript has a user message after the one last when it was sent; a refused
+send puts the box and its images back, a queued one moves to the queue (`pwa/src/utils/chat-outgoing.ts`). A `blocked` agent is still refused. On psmux `paste-buffer -b` finds no buffer (3.3.8), so `Paste` types the
 bracketed paste (`ESC[200~` … `ESC[201~`, LF sent as CR) as hex bytes through `send-keys -H -t
 <exact target>`, in chunks of at most 4096 bytes cut at rune starts (`send-keys -l` turns a line
 break into the text `\n`); a chunk failing after the first, or the first cut short by the
@@ -1596,7 +1616,17 @@ the `--model` of its argv decides (read on Linux, macOS and Windows; an alias su
 nothing), then the model of the request's own row, which never carries the `[1m]` of an opt-in and
 so only proves a 1M model of its own. Otherwise it is assumed 200k (`exact: false`, shown with `~`),
 unless the tokens already exceed 200k, which only the 1M window
-holds. `CLAUDE_CODE_DISABLE_1M_CONTEXT` in the agent's environment is not read. Codex writes an `event_msg`/`token_count` row
+holds. `CLAUDE_CODE_DISABLE_1M_CONTEXT` in the agent's environment is not read.
+Claude Code (from 2.1.3xx) compacts at an auto-compact window that can be smaller than the model's,
+and measures its own percentage against it, so the share is taken of that window when it is smaller
+(`server/agent_claude_compact.go`): `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (the `env` of its settings, else
+the process's environment, read with the process during the walk), else `autoCompactWindow` of
+`<claudeDir>/settings.json`, then `<cwd>/.claude/settings.json` and `settings.local.json` (the cwd of
+the transcript row), per model (`modelSettings.<model>`, where `/autocompact` saves it) or for every
+model; `auto` keeps the model's window. A window Anthropic's server picks for `auto` is in no file:
+when Termote's status line is on, `termote statusline` reports the session's tokens and
+`used_percentage`, and the window is the configured one if that percentage allows it, else the
+roundest number it allows (kept 10 minutes per session). Managed settings are not read. Codex writes an `event_msg`/`token_count` row
 after each request: `last_token_usage.total_tokens` in `model_context_window`; the share leaves out
 Codex's 12k baseline on both sides, as Codex's own "% context left" does
 (`TokenUsage::percent_of_context_window_remaining`, checked against 0.162.1). The parser puts that

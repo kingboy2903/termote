@@ -429,6 +429,295 @@ describe('SettingsModal', () => {
     ).toBeNull()
   })
 
+  describe('herdr-core restore_screen', () => {
+    const answer = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    const name = 'Restore screen after a lost terminal'
+    // Only the restore_screen route answers; any other read fails.
+    const onRoute =
+      (reply: (init?: RequestInit) => Promise<Response>) =>
+      (url: string, init?: RequestInit) =>
+        String(url).endsWith('/hc/restore-screen')
+          ? reply(init)
+          : Promise.reject(new Error('offline'))
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('shows where the core reads it and writes the choice', async () => {
+      const fetchMock = vi.fn(
+        onRoute((init) =>
+          init?.method === 'PUT'
+            ? answer({ supported: true, readable: true, on: true })
+            : answer({
+                supported: true,
+                readable: true,
+                on: false,
+                path: '~/.config/herdr-core/config.toml',
+              }),
+        ),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcRestoreScreen: true })
+      const sw = await screen.findByRole('switch', { name })
+      expect(
+        screen.getByText(/~\/\.config\/herdr-core\/config\.toml/),
+      ).toBeInTheDocument()
+      expect(sw).toHaveAttribute('aria-checked', 'false')
+      fireEvent.click(sw)
+      await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
+      const put = fetchMock.mock.calls.find((c) => c[1]?.method === 'PUT')
+      expect(put?.[0]).toMatch(/\/hc\/restore-screen$/)
+      expect(JSON.parse(String(put?.[1]?.body))).toEqual({ on: true })
+    })
+
+    it('shows the sentence of a refusal and keeps the value', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute((init) =>
+            init?.method === 'PUT'
+              ? answer({ code: 'hc_config_changed', error: 'server text' }, 409)
+              : answer({ supported: true, readable: true, on: false }),
+          ),
+        ),
+      )
+      renderModal({ hcRestoreScreen: true })
+      const sw = await screen.findByRole('switch', { name })
+      fireEvent.click(sw)
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        "herdr-core's config.toml changed meanwhile",
+      )
+      expect(screen.queryByText('server text')).toBeNull()
+      expect(sw).toHaveAttribute('aria-checked', 'false')
+    })
+
+    it('says an unknown error when the write does not reach the server', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute((init) =>
+            init?.method === 'PUT'
+              ? Promise.reject(new TypeError('network'))
+              : answer({ supported: true, readable: true, on: false }),
+          ),
+        ),
+      )
+      renderModal({ hcRestoreScreen: true })
+      fireEvent.click(await screen.findByRole('switch', { name }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The server could not finish this',
+      )
+    })
+
+    it('cannot be changed while the file does not read', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute(() =>
+            answer({ supported: true, readable: false, on: false }),
+          ),
+        ),
+      )
+      renderModal({ hcRestoreScreen: true })
+      expect(await screen.findByRole('switch', { name })).toBeDisabled()
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        "herdr-core's config.toml cannot be read",
+      )
+    })
+
+    it('hides it when the server cannot say', async () => {
+      const fetchMock = vi.fn(onRoute(() => answer({ error: 'x' }, 500)))
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcRestoreScreen: true })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      expect(screen.queryByRole('switch', { name })).toBeNull()
+    })
+
+    it('hides it where the core does not read it, or elsewhere', async () => {
+      const fetchMock = vi.fn(
+        onRoute(() => answer({ supported: false, readable: false, on: false })),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcRestoreScreen: true })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      expect(screen.queryByRole('switch', { name })).toBeNull()
+      cleanup()
+      fetchMock.mockClear()
+      renderModal()
+      expect(screen.queryByRole('switch', { name })).toBeNull()
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String((c as unknown[])[0]).includes('restore-screen'),
+        ),
+      ).toBe(false)
+    })
+  })
+
+  describe('herdr-core layout source', () => {
+    const answer = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    const group = 'Layout source'
+    const onRoute =
+      (reply: (init?: RequestInit) => Promise<Response>) =>
+      (url: string, init?: RequestInit) =>
+        String(url).endsWith('/hc/layout-source')
+          ? reply(init)
+          : Promise.reject(new Error('offline'))
+    const state = (over: Record<string, unknown> = {}) => ({
+      supported: true,
+      source: 'termote',
+      readable: true,
+      changeable: true,
+      ...over,
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('shows the source and writes a new one', async () => {
+      const fetchMock = vi.fn(
+        onRoute((init) =>
+          answer(
+            init?.method === 'PUT' ? state({ source: 'herdr-app' }) : state(),
+          ),
+        ),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const onHcLayoutSourceChange = vi.fn()
+      renderModal({ hcLayoutSource: true, onHcLayoutSourceChange })
+      const radios = await screen.findByRole('radiogroup', { name: group })
+      const termote = within(radios).getByRole('radio', { name: 'Termote' })
+      const app = within(radios).getByRole('radio', { name: 'herdr-app' })
+      expect(termote).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(app)
+      await waitFor(() => expect(app).toHaveAttribute('aria-checked', 'true'))
+      const put = fetchMock.mock.calls.find(
+        (c) =>
+          ((c as unknown[])[1] as RequestInit | undefined)?.method === 'PUT',
+      ) as [string, RequestInit] | undefined
+      expect(put?.[0]).toMatch(/\/hc\/layout-source$/)
+      expect(JSON.parse(String(put?.[1].body))).toEqual({
+        source: 'herdr-app',
+      })
+      expect(onHcLayoutSourceChange).toHaveBeenCalledOnce()
+    })
+
+    it('shows the refusal and keeps the source', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute((init) =>
+            init?.method === 'PUT'
+              ? answer({ error: 'x', code: 'layout_busy' }, 503)
+              : answer(state()),
+          ),
+        ),
+      )
+      const onHcLayoutSourceChange = vi.fn()
+      renderModal({ hcLayoutSource: true, onHcLayoutSourceChange })
+      const radios = await screen.findByRole('radiogroup', { name: group })
+      fireEvent.click(within(radios).getByRole('radio', { name: 'herdr-app' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The layout changed meanwhile',
+      )
+      expect(
+        within(radios).getByRole('radio', { name: 'Termote' }),
+      ).toHaveAttribute('aria-checked', 'true')
+      expect(onHcLayoutSourceChange).not.toHaveBeenCalled()
+    })
+
+    it('is off, with why, where this browser may not change it', async () => {
+      const fetchMock = vi.fn(
+        onRoute(() => answer(state({ changeable: false }))),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcLayoutSource: true })
+      const radios = await screen.findByRole('radiogroup', { name: group })
+      expect(
+        within(radios).getByRole('radio', { name: 'herdr-app' }),
+      ).toBeDisabled()
+      expect(screen.getByRole('alert')).toHaveTextContent(/--no-auth/)
+      fireEvent.click(within(radios).getByRole('radio', { name: 'herdr-app' }))
+      expect(
+        fetchMock.mock.calls.some(
+          (c) =>
+            ((c as unknown[])[1] as RequestInit | undefined)?.method === 'PUT',
+        ),
+      ).toBe(false)
+    })
+
+    it('is off where the layout is not one Termote reads', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute(() => answer(state({ readable: false, source: undefined }))),
+        ),
+      )
+      renderModal({ hcLayoutSource: true })
+      const radios = await screen.findByRole('radiogroup', { name: group })
+      expect(
+        within(radios).getByRole('radio', { name: 'Termote' }),
+      ).toBeDisabled()
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
+
+    it('says the write failed when the server cannot be reached', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          onRoute((init) =>
+            init?.method === 'PUT'
+              ? Promise.reject(new TypeError('offline'))
+              : answer(state()),
+          ),
+        ),
+      )
+      renderModal({ hcLayoutSource: true })
+      const radios = await screen.findByRole('radiogroup', { name: group })
+      fireEvent.click(within(radios).getByRole('radio', { name: 'herdr-app' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The server could not finish this',
+      )
+    })
+
+    it('hides it when the source cannot be read', async () => {
+      const fetchMock = vi.fn(onRoute(() => answer({ error: 'x' }, 500)))
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcLayoutSource: true })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      await act(async () => {})
+      expect(screen.queryByRole('radiogroup', { name: group })).toBeNull()
+    })
+
+    it('hides it on a view-only device or another backend', async () => {
+      const fetchMock = vi.fn(
+        onRoute(() =>
+          answer({ supported: false, readable: false, changeable: false }),
+        ),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      renderModal({ hcLayoutSource: true })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      expect(screen.queryByRole('radiogroup', { name: group })).toBeNull()
+      cleanup()
+      fetchMock.mockClear()
+      renderModal()
+      expect(screen.queryByRole('radiogroup', { name: group })).toBeNull()
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String((c as unknown[])[0]).includes('layout-source'),
+        ),
+      ).toBe(false)
+    })
+  })
+
   it('toggles showSessionTabs', () => {
     const { onUpdateSetting } = renderModal()
     fireEvent.click(screen.getByRole('switch', { name: 'Show session tabs' }))

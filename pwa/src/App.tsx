@@ -36,6 +36,7 @@ import { AppHeader } from './components/app-header'
 import { CommandHistoryDropdown } from './components/command-history-dropdown'
 import type { CommandPaletteProps } from './components/command-palette'
 import { type ConnectionState, isDown } from './components/connection-indicator'
+import { EmptyMachine } from './components/empty-machine'
 import {
   GroupDialog,
   type GroupKind,
@@ -678,10 +679,18 @@ export default function App({
   const [pendingPaneId, setPendingPaneId] = useState<string | null>(null)
   // The pane layout actions, on the pane shown: offered where the backend
   // has them, never to a view-only device. A refusal shows as a toast.
-  const paneLayoutOn = !!mux.caps.paneLayout && !readOnly
+  // A terminal without herdr's labels (herdr-core) shows alone in its tab.
+  const paneLayoutOn =
+    !!mux.caps.paneLayout && !readOnly && !activeSession.unlabeled
+  // Zoom, swap and resize: herdr-core has them only while Termote keeps its
+  // own layout; an older server (on Machines) sends no paneArrange and has
+  // them with the rest.
+  const paneArrange = mux.caps.paneArrange ?? !!mux.caps.paneLayout
   // Naming the pane shown: its own cap (Herdr on Windows names panes
   // without the layout actions; tmux before 3.0 has them but no names)
-  const paneRenameOn = !!mux.caps.renamePane && !readOnly
+  // (herdr-core names a terminal without herdr's labels in any layout).
+  const paneRenameOn =
+    (!!mux.caps.renamePane || !!activeSession.unlabeled) && !readOnly
   const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
   const shownPanes = activeSession.panes ?? []
   const shownPaneIndex = shownPanes.findIndex(
@@ -862,7 +871,10 @@ export default function App({
             hidden.rename(old, name)
           },
           onClose: setPendingGroupCloseId,
-          canRename: (id) => namedGroups && !isDefaultGroup(id),
+          canRename: (id) =>
+            namedGroups &&
+            !isDefaultGroup(id) &&
+            !groups.find((g) => g.id === id)?.other,
           ...worktreeActions,
           // On the pane of the tab the group opens on; no resume there, the
           // page stands on no pane of it
@@ -1258,6 +1270,29 @@ export default function App({
     },
     [showView, notify, t],
   )
+  // Its address is set and its hash change not yet in: the address bar
+  // must not follow the pane meanwhile, or the overview never opens
+  const overviewComingRef = useRef(false)
+  // Opening and closing go through the address, so each is a history entry.
+  // The usage chip opens it on its pane's card.
+  const [overviewFocus, setOverviewFocus] = useState<{ paneId: string }>()
+  // An orchestrator's mark opens it on the Plan, filtered to that pane
+  const [overviewPlanOwner, setOverviewPlanOwner] = useState<{
+    paneId: string
+  }>()
+  const showOverview = useCallback(() => {
+    if (showOverviewAddress()) overviewComingRef.current = true
+  }, [])
+  // An orchestrator's mark or chip opens it on the Plan, filtered to that
+  // pane (declared before the views, whose Chat header has the chip)
+  const openOverviewPlanFor = useCallback(
+    (paneId: string) => {
+      setOverviewFocus(undefined)
+      setOverviewPlanOwner({ paneId })
+      showOverview()
+    },
+    [showOverview],
+  )
   const viewProps = {
     ...viewContext,
     isMobile,
@@ -1273,6 +1308,7 @@ export default function App({
     insertText: readOnly ? undefined : insertText,
     openHistory: mux.caps.files ? openHistory : undefined,
     onSessionResumed,
+    openOrchestratorPlan: openOverviewPlanFor,
   }
   // A view fading out keeps what it showed: another pane picked meanwhile
   // (on the terminal) must not draw, or load, that pane's view under it
@@ -1940,9 +1976,6 @@ export default function App({
   const [overviewOpen, setOverviewOpen] = useState(
     () => parseScreenLink(window.location.hash) === 'overview',
   )
-  // Its address is set and its hash change not yet in: the address bar
-  // must not follow the pane meanwhile, or the overview never opens
-  const overviewComingRef = useRef(false)
   useEffect(() => {
     // The link navigated to, from the event: the address may already hold
     // another, the pane on screen written back by a render that landed
@@ -2165,20 +2198,18 @@ export default function App({
     window.close()
   }, [shownLink, showToast, t])
 
-  // Opening and closing go through the address, so each is a history entry.
-  // The usage chip opens it on its pane's card.
-  const [overviewFocus, setOverviewFocus] = useState<{ paneId: string }>()
   // Closed, it forgets the card: Back to it again opens on the title.
   const [focusWhileOpen, setFocusWhileOpen] = useState(overviewOpen)
   if (focusWhileOpen !== overviewOpen) {
     setFocusWhileOpen(overviewOpen)
-    if (!overviewOpen) setOverviewFocus(undefined)
+    if (!overviewOpen) {
+      setOverviewFocus(undefined)
+      setOverviewPlanOwner(undefined)
+    }
   }
-  const showOverview = useCallback(() => {
-    if (showOverviewAddress()) overviewComingRef.current = true
-  }, [])
   const openOverview = useCallback(() => {
     setOverviewFocus(undefined)
+    setOverviewPlanOwner(undefined)
     showOverview()
   }, [showOverview])
   const openOverviewOn = useCallback(
@@ -2379,7 +2410,8 @@ export default function App({
           pickPane(id)
           requestAnimationFrame(() => focusTerminal(getTerminal()))
         },
-        paneLayout: !!mux.caps.paneLayout,
+        paneLayout: !!mux.caps.paneLayout && !activeSession.unlabeled,
+        paneArrange,
         paneStream: !!mux.caps.paneStream && !layoutShown,
         canSwapNext,
         desktop: !isMobile,
@@ -2457,6 +2489,8 @@ export default function App({
       nextPane,
       pickPane,
       mux.caps.paneLayout,
+      activeSession.unlabeled,
+      paneArrange,
       mux.caps.paneStream,
       layoutShown,
       shownZoomed,
@@ -2547,7 +2581,7 @@ export default function App({
       desktop={!isMobile}
       // Zoom, swap and resize change what the page shows only
       // where it shows the tab's layout
-      arrange={!mux.caps.paneStream || layoutShown}
+      arrange={paneArrange && (!mux.caps.paneStream || layoutShown)}
       canSwapNext={canSwapNext}
       canClose={shownPanes.length > 1}
       onSplit={(d) => runPaneAction(() => splitPane(d))}
@@ -2747,6 +2781,7 @@ export default function App({
             layout={compactSidebar ? 'compact' : 'detailed'}
             onSelectGroup={selectGroup}
             onOpenAgent={openAgentFromSidebar}
+            onOpenOrchestrator={openOverviewPlanFor}
             activePaneId={activeSession.paneId}
             clockOffset={clockOffset}
             footer={
@@ -3042,6 +3077,8 @@ export default function App({
                   mux.caps.clientSideSelect || !readOnly ? pickPane : undefined
                 }
                 onClose={readOnly ? undefined : setPendingPaneId}
+                onOpenOrchestrator={openOverviewPlanFor}
+                hiddenGroupIds={shownIds}
               />
             )}
           {/* The views and side panel, with the right bar beside them (not
@@ -3082,6 +3119,9 @@ export default function App({
                         activePaneId={activeSession.paneId}
                         layout={tabLayout}
                         layoutWanted={layoutWanted}
+                        // herdr-core while Termote keeps the layout: each pane
+                        // of the layout view sizes its terminal to its box
+                        drivePanes={mux.backend === 'hc' && paneArrange}
                         perPane={panesOneByOne}
                         agentPaste={paneStream || isZellij}
                         onSelect={
@@ -3166,6 +3206,17 @@ export default function App({
                         ref={setGestureEl}
                         data-testid="gesture-overlay"
                         className="absolute inset-0 touch-none"
+                      />
+                    )}
+                    {/* No session at all: an empty terminal with only its
+                      cursor reads as broken */}
+                    {isReady && isServerReachable && sessions.length === 0 && (
+                      <EmptyMachine
+                        noun={groupNoun}
+                        onNewGroup={groupActions?.onNew}
+                        onNewSession={
+                          readOnly || focus ? undefined : () => void addTab('')
+                        }
                       />
                     )}
                   </div>
@@ -3300,6 +3351,7 @@ export default function App({
                       !readOnly && chatOffered ? startFromOverview : undefined
                     }
                     focusPane={overviewFocus}
+                    planOwner={overviewPlanOwner}
                     notify={notify}
                   />
                 </div>
@@ -3531,6 +3583,9 @@ export default function App({
         }
         driveSizeSupported={!!mux.caps.driveSize && !readOnly}
         layoutViewSupported={panesOneByOne && !readOnly && !isMobile}
+        hcRestoreScreen={mux.backend === 'hc' && !readOnly}
+        hcLayoutSource={mux.backend === 'hc' && !readOnly}
+        onHcLayoutSourceChange={() => void refreshSessions()}
         pushAvailable={!!mux.caps.push}
         readOnly={readOnly}
         devices={!!mux.caps.devices && !readOnly}

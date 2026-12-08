@@ -69,7 +69,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   limits' accounts (Claude and Codex, see Plan limits), whose `email` a view-only client never gets.
   A Claude pane gets the `accountKey` of its config dir's account (`claudeAccountKey`, prefix
   `claude-dir`) only when that account is in `accounts`. The panes' summaries read no file beyond
-  the transcript, and nothing is written; the logins plan limits read are read only after the
+  the transcript and, for a Claude pane, the settings that set its auto-compact window
+  (`claudeSettingsLayers`: `<claudeDir>/settings.json`, `<cwd>/.claude/settings.json` and
+  `settings.local.json`, absolute paths only, the cwd from the transcript row, opened nonblocking,
+  regular files of at most 1 MiB; only the window is kept, nothing of them is returned or logged) and
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the process's environment, read with the process during the
+  walk (only that value is kept), and nothing is written; the logins plan limits read are read only after the
   consent, outside this request, and only for a request with `?limits=1`. `?pane=<id>` (the header's usage chip) reads
   that pane alone and queues no changes for it; `sessionUsage` (a session's token total, its
   subagents' share and the estimated cost) comes only from a background worker that reads one
@@ -126,7 +131,10 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (`show-password`) or pair a device and sign in as a browser, as with job grants; such a process can
   read the sign-in files directly anyway. The CLI never needs these routes: `start --fresh` and `uninstall` remove the consent file
   (`revokePlanLimitsConsent`) and `uninstall` puts the status lines back (`restoreStatuslines`) on
-  disk, and `termote statusline` only posts the report. The GET's `full` is `planMayChange`;
+  disk, and `termote statusline` only posts the report. The report may carry a session's context
+  (`context`: a session id, its tokens, `used_percentage` and model window, all range checked, else
+  the whole report is 400), kept in memory for 10 minutes per session, at most 256 sessions; it only
+  changes the context share the overview shows for that session, never an account. The GET's `full` is `planMayChange`;
   `browserOnly` marks a full client that is not a signed-in browser (a server without sign-in, the CLI,
   or through another Termote one of those there): the PWA lets it turn things off only, and says why. The paths, and the overview's emails, go to a full client here (the CLI
   included) and through another Termote to a browser signed in there only (`planMaySee`); a refresh is
@@ -719,8 +727,10 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   ash, ksh, mksh, yash, fish and pwsh are typed into; any other shell (PowerShell 5.1, cmd, nu,
   csh) is 409 `unsupported_shell` with nothing typed. The root goes to the backend as the new
   tab's directory, never into the line (tmux `new-window -d -c` and `-n` through `tmuxLiteral`,
-  Herdr `tab.create` `cwd`, Zellij `new-tab --cwd=`, hc `run` `cwd`; hc's tab name, a task's or a resumed session's, is written into
-  herdr-app's document by `doc.set` once it holds the tab, and a name `validHcName` refuses leaves the
+  Herdr `tab.create` `cwd`, Zellij `new-tab --cwd=`, hc `run` `cwd`; hc's tab name, a task's or a resumed session's, goes
+  to the `termote.tab` label at once with Termote's own layout, or, with herdr-app as the layout source, is
+  written into herdr-app's document by `doc.set` once it holds the tab (Termote never places a task's tab
+  in that document itself, only a tab the PWA opens), and a name `validHcName` refuses leaves the
   tab its number); one holding a control, invisible or invalid
   character is 400 `invalid_root`. The line is typed as keystrokes, never pasted (tmux `send-keys
   -l` then `Enter`, Herdr `pane.send_text`, Zellij through a Termote client), into the pane by its
@@ -970,7 +980,15 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (the worst pull request's colour, the count and the numbers, never a check name, link, repo or
   error), and nothing of it where the branch is hidden; see Job pull requests. Every role also gets
   `finishedKeepSeconds` and `jobsMax`, the two server constants above and no job's data, except over a
-  newer-format ledger, which is never written and so never pruned (`TestJobListKeepAndMax`). A job's worktree is its branch and folder
+  newer-format ledger, which is never written and so never pruned (`TestJobListKeepAndMax`). A full
+  client also gets each job's `owners` (`server/job_owner.go`: the panes here whose activity key is
+  `startedBy`, then `createdBy` when it differs, at most 2, a key `pwa`, `machine`, `cli` or `origin:`
+  skipped; `running` with the pane's id and ref when that pane runs an agent in the tracker's last
+  snapshot, else `gone` with no pane) and a top-level `remoteOwned` (Remote jobs index in machines.md),
+  both read from the snapshot after the store call returns; a view-only client gets neither
+  (`TestJobListOwnersViewOnly`). The ledger keeps only the owner's key, never its agent's pid or start
+  time, so after a tmux restart reuses `%N` an owner reads as whichever agent runs there, as an ask's
+  `createdBy` would without its agent record; the PWA only marks that pane, it grants nothing. A job's worktree is its branch and folder
   (a view-only client's `branch`) only while its agent's pane is in it (`dirInTree`, through
   symlinks, names compared as `underDir` does: without case on macOS and Windows) or the agent has
   no pane; otherwise `live.outsideWorktree` (full clients only) is set

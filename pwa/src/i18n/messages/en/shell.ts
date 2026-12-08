@@ -67,6 +67,18 @@ export default {
   'shell.tabGroups.add': 'New tab group',
   // The pane strip (components/pane-strip.tsx)
   'shell.panes.close': 'Close pane {name}',
+  // The mark beside the status of an agent that orchestrates others: owns
+  // a job not finished or a question waiting (components/orchestrator-icon.tsx)
+  'shell.orchestrator.label': 'Orchestrator',
+  'shell.orchestrator.jobs_one': '{count} job',
+  'shell.orchestrator.jobs_other': '{count} jobs',
+  'shell.orchestrator.asks_one': '{count} question waiting',
+  'shell.orchestrator.asks_other': '{count} questions waiting',
+  // Jobs it made or started on machines: this server cannot tell whether
+  // they are finished
+  'shell.orchestrator.remote_one': '{count} job on other machines',
+  'shell.orchestrator.remote_other': '{count} jobs on other machines',
+  'shell.orchestrator.open': 'Show its jobs in the Plan',
   // The layout view (components/terminal-stack.tsx): one pane of it
   'shell.layout.pane': 'Pane {name}',
   'shell.layout.overLimit':
@@ -82,6 +94,15 @@ export default {
   'shell.agent.working': 'Agent working',
   'shell.agent.done': 'Agent done',
   'shell.agent.idle': 'Agent idle',
+  // The badge's label with the progress the agent reported
+  'shell.agent.progress': '{status}, {percent}%',
+  // What a blocked agent says it waits for, and the reason it gave in its
+  // own words, shown as a quote (components/agent-report.tsx)
+  'shell.agent.kind.permission': 'Needs permission',
+  'shell.agent.kind.question': 'Has a question',
+  'shell.agent.kind.auth': 'Needs sign-in',
+  'shell.agent.kind.other': 'Waiting',
+  'shell.agent.reports': 'The agent says:',
   'shell.openTerminal': 'Open terminal',
   // The banner on a page opened through localhost (components/localhost-notice.tsx)
   'shell.localhost.dismiss': 'Dismiss',
@@ -219,6 +240,8 @@ export default {
   'shell.accounts.updated': 'updated {ago}',
   // A group of sessions and its New box (components/group-dialog.tsx)
   'shell.group.workspace': 'workspace',
+  // herdr-core's terminals of other programs (no workspace of their own)
+  'shell.group.other': 'Other terminals',
   'shell.group.tmux': 'tmux session',
   'shell.group.zellij': 'Zellij session',
   'shell.group.invalidName': "This name can't be used",
@@ -405,6 +428,11 @@ export default {
     'This workspace has worktrees; remove them first, or close it in Herdr',
   'shell.group.closeFailed': 'Could not close the {noun}',
   'shell.addTabFailed': 'Could not add a tab',
+  // The terminal area while the machine has no session (components/empty-machine.tsx)
+  'shell.empty.title': 'No {noun} yet',
+  'shell.empty.desc': 'Create a {noun} to open a terminal.',
+  'shell.empty.descView': 'Sessions started on the server show up here.',
+  'shell.empty.newSession': 'New session',
   'shell.link.fileMissing': 'File not found or not allowed',
   'shell.link.noChanges': 'No changes for this file',
   'shell.link.noSession': 'Session in link not found',

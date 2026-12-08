@@ -57,6 +57,11 @@ import {
   messageWithImages,
   removeImageToken,
 } from '../utils/chat-image-tokens'
+import {
+  addOutgoing,
+  removeOutgoing,
+  settleOutgoing,
+} from '../utils/chat-outgoing'
 import { quoteBlock } from '../utils/chat-quote'
 import {
   chatSelection,
@@ -451,6 +456,28 @@ export function ChatComposer({
     setNotice(null)
     // Before the send: the agent can take the message before it answers
     const queuedAfter = userIdRef.current
+    // A message goes to the conversation at once, with its images, the box
+    // and its images empty, as if already sent; a command or a shell line
+    // waits for the send. The box as it was, and its images, go back on a
+    // failure.
+    const attached = plain ? latest.current.images.items : []
+    const draft = textRef.current
+    const shown =
+      plain || (!cmd && !/^\s*[/!]/.test(message))
+        ? addOutgoing(
+            paneId,
+            message,
+            queuedAfter,
+            attached.map((a) => ({ n: a.n, thumb: a.thumb })),
+          )
+        : undefined
+    if (shown !== undefined) {
+      textRef.current = ''
+      setText('')
+      setCaret(0)
+      saveDraft(paneId, '')
+      if (plain) latest.current.images.clear()
+    }
     try {
       const { queued } = await sendAgentMessage(
         paneId,
@@ -460,6 +487,12 @@ export function ChatComposer({
         imageAt,
         replaceDraft,
       )
+      if (shown !== undefined) {
+        // A queue the Chat view does not show: the notice below says it
+        if (queued && !queueShownAgent(session.agentName)) {
+          removeOutgoing(shown)
+        } else settleOutgoing(shown, queued ? 'queued' : 'sent')
+      }
       // Taken already while the send came back: nothing left to say. An
       // agent whose queue the Chat view shows needs no word of it here.
       if (
@@ -476,7 +509,6 @@ export function ChatComposer({
       setText('')
       setCaret(0)
       saveDraft(latest.current.paneId, '')
-      if (imageIds.length > 0) latest.current.images.clear()
       t.refresh()
       // A queued command opens its screen only after the turn: stay here
       if (!queued && cmd?.terminal && message.trim() === `/${cmd.name}`) {
@@ -484,6 +516,18 @@ export function ChatComposer({
       }
     } catch (err) {
       setNotice(noticeFor(err, translate))
+      if (shown !== undefined) {
+        // Not sent: out of the conversation, back in the box
+        removeOutgoing(shown)
+        const id = latest.current.paneId
+        restoreChatAttachments(id, attached)
+        const now = textRef.current
+        const back = now ? `${draft}\n\n${now}` : draft
+        textRef.current = back
+        setText(back)
+        saveDraft(id, back)
+        setCaret(back.length)
+      }
       if (err instanceof AgentRequestError && err.code === 'session_changed') {
         t.refresh()
       }

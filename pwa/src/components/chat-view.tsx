@@ -25,6 +25,7 @@ import {
   followPathInFiles,
   openOutsideInFiles,
 } from '../hooks/use-files'
+import { useOrchestrators } from '../hooks/use-jobs'
 import type {
   ResumeWhere,
   StartAgentKind,
@@ -36,6 +37,11 @@ import { startUnderWay } from '../hooks/use-start-agent'
 import { useT } from '../i18n/i18n-context'
 import { toAgentStatus } from '../types/session'
 import { canResumeHere, canStartAgent, paneCommand } from '../utils/agent-start'
+import {
+  matchOutgoing,
+  removeOutgoing,
+  useOutgoing,
+} from '../utils/chat-outgoing'
 import { selectionText } from '../utils/chat-quote'
 import { setChatSelection } from '../utils/chat-selection'
 import type { LineMark } from '../utils/file-position'
@@ -43,11 +49,16 @@ import { tabName } from '../utils/tab-auto-name'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { FILES_VIEW_ID } from '../view-ids'
 import { AgentStatusBadge } from './agent-status-badge'
-import { ChatActivity, ChatBackground } from './chat-activity-row'
+import {
+  ChatActivity,
+  ChatActivityRow,
+  ChatBackground,
+} from './chat-activity-row'
 import { ChatAsks } from './chat-asks'
 import { ChatFileLinkContext } from './chat-file-link'
 import { ChatImageViewer } from './chat-image-viewer'
 import { ChatCommandsContext, ChatMarkdownContext } from './chat-message'
+import { ChatOutgoing } from './chat-outgoing'
 import { ChatPendingFirst } from './chat-pending-first'
 import { ChatQueued } from './chat-queued'
 import { ChatSubagents } from './chat-subagents'
@@ -59,6 +70,7 @@ import {
 } from './chat-tool-run'
 import { ChatTranscriptList, useChatMarkdown } from './chat-transcript-list'
 import { OpenTerminalButton } from './open-terminal-button'
+import { OrchestratorChip, orchestratorSummary } from './orchestrator-icon'
 import { PromptCard } from './prompt-card'
 import { RecentSessions } from './recent-sessions'
 import { StartComposer } from './start-composer'
@@ -238,6 +250,7 @@ function AgentChat({
   clockOffset,
   openHistory,
   hiddenGroupIds,
+  openOrchestratorPlan,
 }: ViewProps) {
   const t = useAgentTranscript(session.paneId)
   // Whether this pane's agent had a session on screen: kept across the
@@ -259,6 +272,29 @@ function AgentChat({
     session.paneId,
   )
   const firstKnown = t.entries.findIndex((e) => !isNew(e.id))
+  // The messages just sent from the composer: drawn at once, each until the
+  // transcript has it. The transcript's message that takes one's place does
+  // not fade in again.
+  const outgoing = useOutgoing(session.paneId)
+  const sent = useMemo(
+    () => matchOutgoing(outgoing, t.entries),
+    [outgoing, t.entries],
+  )
+  const tookPlace = useRef({ pane: session.paneId, ids: new Set<string>() })
+  if (tookPlace.current.pane !== session.paneId) {
+    tookPlace.current = { pane: session.paneId, ids: new Set() }
+  }
+  for (const id of sent.shownAs) tookPlace.current.ids.add(id)
+  useEffect(() => {
+    for (const o of sent.arrived) removeOutgoing(o.key)
+  }, [sent.arrived])
+  const queueShown = queueShownAgent(session.agentName)
+  const sentHere = sent.waiting.filter(
+    (o) => o.state !== 'queued' || !queueShown,
+  )
+  const sentQueued = queueShown
+    ? sent.waiting.filter((o) => o.state === 'queued')
+    : []
   const status = toAgentStatus(t.status)
   // View-only has no composer: the dialog is shown here, without buttons.
   // An agent without input has no dialog reader on the server. One with no
@@ -428,6 +464,17 @@ function AgentChat({
     else if (same) setUnseen(true)
   }, [lastId, placeKey])
 
+  // A message just sent: the conversation goes to its end to show it, from
+  // wherever the reader was
+  const lastSent = outgoing[outgoing.length - 1]?.key
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el || lastSent === undefined) return
+    el.scrollTop = el.scrollHeight
+    setAtBottom(true)
+    setUnseen(false)
+  }, [lastSent])
+
   // Older entries above: show the ones loadOlder brought, then put the
   // scroll position back by the height they added.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list grows or loading ends
@@ -596,14 +643,23 @@ function AgentChat({
       : shownPane?.name
   return (
     <div className="relative flex h-full flex-col">
-      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-[12px]">
+      <header className="@container flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-[12px]">
         <AgentStatusBadge status={status} />
-        <span className="min-w-0 flex-1 truncate font-medium">
-          {/* The session's tab names it on a desktop; a phone has no tabs */}
-          {[agent, isMobile ? tabName(session) : undefined, paneLabel]
-            .filter((part): part is string => !!part)
-            .map((part) => visibleUnsafe(part))
-            .join(' · ')}
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 truncate font-medium">
+            {/* The session's tab names it on a desktop; a phone has no tabs */}
+            {[agent, isMobile ? tabName(session) : undefined, paneLabel]
+              .filter((part): part is string => !!part)
+              .map((part) => visibleUnsafe(part))
+              .join(' · ')}
+          </span>
+          {paneId && (
+            <ChatOrchestratorChip
+              paneId={paneId}
+              hidden={hiddenGroupIds}
+              onOpen={openOrchestratorPlan}
+            />
+          )}
         </span>
         {t.error && (
           <span className="text-warning">
@@ -661,7 +717,7 @@ function AgentChat({
                         </Button>
                       </div>
                     )}
-                    {visible.length === 0 && (
+                    {visible.length === 0 && sent.waiting.length === 0 && (
                       <p className="text-center text-fg-muted">
                         {translate('chat.view.empty')}
                       </p>
@@ -673,16 +729,22 @@ function AgentChat({
                       working={status === 'working'}
                       waiting={status === 'blocked'}
                       settled={settled}
-                      enters={(id, index) => isNew(id) && index > firstKnown}
+                      enters={(id, index) =>
+                        isNew(id) &&
+                        index > firstKnown &&
+                        !tookPlace.current.ids.has(id)
+                      }
                     />
+                    <ChatOutgoing list={sentHere} />
                     {/* The messages waiting in its queue, as the terminal
                         shows them above the working line */}
-                    {queueShownAgent(session.agentName) && session.paneId && (
+                    {queueShown && session.paneId && (
                       <ChatQueued
                         paneId={session.paneId}
                         status={status}
                         agent={agent}
                         entries={t.entries}
+                        sent={sentQueued}
                       />
                     )}
                     {status === 'working' ? (
@@ -695,6 +757,10 @@ function AgentChat({
                         status={status}
                         agent={agent}
                       />
+                    ) : sentHere.some((o) => o.state === 'sent') ? (
+                      // Sent, the agent not working yet: it starts reading
+                      // it, so its working row shows at once
+                      <ChatActivityRow activity={null} agent={agent} />
                     ) : (
                       chatInputAgent(session.agentName) &&
                       session.paneId && (
@@ -783,3 +849,34 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 export default ChatView
+
+// The Chat header's chip while its pane orchestrates (owns a job not
+// finished, a question waiting or a machine's job): what it holds, in full
+// where the header has room (28rem), else the number of its jobs. It opens
+// the Plan filtered to the pane, as the pane's mark in the sidebar does.
+function ChatOrchestratorChip({
+  paneId,
+  hidden,
+  onOpen,
+}: {
+  paneId: string
+  hidden?: ReadonlySet<string>
+  onOpen?: (paneId: string) => void
+}) {
+  const { t } = useT()
+  const o = useOrchestrators(hidden).get(paneId)
+  if (!o) return null
+  const summary = orchestratorSummary(o, t)
+  const jobs = o.jobs.length + o.remote
+  return (
+    <OrchestratorChip
+      testId="chat-orchestrator-chip"
+      label={onOpen ? `${summary}. ${t('shell.orchestrator.open')}` : summary}
+      onOpen={onOpen ? () => onOpen(paneId) : undefined}
+      className="shrink-0"
+    >
+      <span className="hidden truncate @md:inline">{summary}</span>
+      {jobs > 0 && <span className="@md:hidden">{jobs}</span>}
+    </OrchestratorChip>
+  )
+}

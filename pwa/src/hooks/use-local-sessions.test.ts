@@ -1433,6 +1433,68 @@ describe('useLocalSessions group actions on tmux', () => {
     expect(meta['tmux:name:$3\u0000build']).toBeUndefined()
     expect(meta['tmux:name:shell']).toBeDefined()
   })
+
+  // herdr-core's other terminals: named here, their tabs flagged, closed tab
+  // by tab (only those shown), and a new tab from there goes to a workspace
+  const other = {
+    id: '~other',
+    name: 'Other terminals',
+    other: true,
+    tabs: [
+      { ...tab('to-t5', 't5', true), key: 'to-t5', unlabeled: true },
+      { ...tab('to-t6', 't6', false), key: 'to-t6', unlabeled: true },
+    ],
+  }
+
+  it("herdr-core's other terminals", async () => {
+    mockSnapshot.extra = { groups: [main, other] }
+    mockCloseTab.mockImplementation(async (id: string) => {
+      if (id === 'to-t6') throw new Error('gone')
+      return true
+    })
+    mockCreateTab.mockResolvedValue('1')
+    const { result } = renderHook(() => useLocalSessions(1))
+    await act(async () => {})
+    const g = result.current.groups[1]
+    expect(g).toMatchObject({
+      id: '~other',
+      name: 'Other terminals',
+      other: true,
+    })
+    expect(
+      result.current.sessions.find((s) => s.id === 'to-t5')?.unlabeled,
+    ).toBe(true)
+    expect(
+      result.current.sessions.find((s) => s.id === '0')?.unlabeled,
+    ).toBeUndefined()
+
+    await act(async () => {
+      await result.current.switchSession('to-t5')
+    })
+    await act(async () => {
+      await result.current.addSession('')
+    })
+    expect(mockCreateTab).toHaveBeenLastCalledWith(expect.anything(), 'main')
+
+    let failed: unknown
+    await act(async () => {
+      await result.current.closeGroup('~other').catch((err) => {
+        failed = err
+      })
+    })
+    expect(mockCloseGroup).not.toHaveBeenCalled()
+    expect(mockCloseTab.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+      ['to-t5', 'to-t5'],
+      ['to-t6', 'to-t6'],
+    ])
+    expect(failed).toBeInstanceOf(Error)
+
+    // Every tab closes: nothing to report
+    mockCloseTab.mockResolvedValue(true)
+    await act(async () => {
+      await expect(result.current.closeGroup('~other')).resolves.toBeUndefined()
+    })
+  })
 })
 
 describe('useLocalSessions — worktrees', () => {
@@ -1864,6 +1926,36 @@ describe('useLocalSessions with herdr', () => {
     )
     const { result } = await render()
     expect(result.current.activeSession.paneId).toBe('w1:p4')
+  })
+
+  it('keeps the pick of each machine apart', async () => {
+    localStorage.setItem(
+      'termote-selection-herdr',
+      JSON.stringify({ tabId: 'w1:t1', paneId: 'w1:p4' }),
+    )
+    localStorage.setItem(
+      'termote-selection-0123456789abcdef-herdr',
+      JSON.stringify({ tabId: 'w1:t2' }),
+    )
+    setCurrentMachineForTest('0123456789abcdef')
+    try {
+      const { result } = await render()
+      expect(result.current.activeSession.id).toBe('w1:t2')
+      await act(async () => {
+        await result.current.switchSession('w2:t1')
+      })
+      expect(
+        JSON.parse(
+          localStorage.getItem('termote-selection-0123456789abcdef-herdr')!,
+        ).tabId,
+      ).toBe('w2:t1')
+      // This server's pick is left as it was
+      expect(
+        JSON.parse(localStorage.getItem('termote-selection-herdr')!),
+      ).toEqual({ tabId: 'w1:t1', paneId: 'w1:p4' })
+    } finally {
+      setCurrentMachineForTest('')
+    }
   })
 
   it('falls back to the tab active pane when the saved pane is gone', async () => {

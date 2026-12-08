@@ -19,6 +19,12 @@ export interface MuxAgent {
   // server.
   since?: string
   sinceFirstSeen?: boolean
+  // herdr-core: what a blocked agent waits for (permission, question, auth,
+  // other), the reason it gave in its own words (not sent to a view-only
+  // device) and its 0-100 progress while working or blocked.
+  kind?: string
+  message?: string
+  progress?: number
 }
 
 // A pane's foreground process: the first word of its name (never its
@@ -64,6 +70,10 @@ export interface MuxTab {
   processes?: MuxProcess[]
   // Herdr: where each pane sits on the desktop.
   layout?: TabLayout
+  // herdr-core: the tab of one terminal without herdr's labels (a helper a
+  // pane started, or another program's). Named and closed, never split,
+  // arranged or moved.
+  unlabeled?: boolean
 }
 
 // A group's place in a Herdr worktree group: a linked worktree, or the
@@ -82,6 +92,9 @@ export interface MuxGroup {
   tabs: MuxTab[]
   worktree?: MuxGroupWorktree
   meta?: MuxMetaToken[]
+  // herdr-core's group of other programs' terminals: no new tab, rename or
+  // move; closing it closes the tabs it showed, one by one.
+  other?: boolean
 }
 
 export interface MuxSnapshot {
@@ -140,6 +153,11 @@ export interface MuxSnapshot {
     // A pane can be split, zoomed, swapped and resized (/panes/{id}/split,
     // zoom, swap, resize)
     paneLayout?: boolean
+    // Zoom, swap and resize are offered too (paneLayout alone: split and
+    // close): herdr-core only while Termote keeps its own layout. A server
+    // that does not send it (an older one, on Machines) offers what
+    // paneLayout says.
+    paneArrange?: boolean
     // A pane can be named (PATCH /panes/{id}): tmux 3.0 or later, Herdr
     // 0.9.3 or later, Zellij 0.45.1 or later; never to a view-only client.
     renamePane?: boolean
@@ -461,6 +479,82 @@ export interface PlanLimitsStatus {
 
 export async function fetchPlanLimits(): Promise<PlanLimitsStatus> {
   const res = await fetch(`${apiBase()}/plan-limits`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res)
+  return res.json()
+}
+
+// herdr-core's restore_screen (Settings, hc only): whether the core
+// answering reads it, whether its config.toml reads, the value and the
+// file's path (~ for home). A view-only device or another backend gets
+// supported false.
+export interface HcRestoreScreen {
+  supported: boolean
+  readable: boolean
+  on: boolean
+  path?: string
+}
+
+const hcRestoreScreenPath = '/hc/restore-screen'
+
+export async function fetchHcRestoreScreen(): Promise<HcRestoreScreen> {
+  const res = await fetch(`${apiBase()}${hcRestoreScreenPath}`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  return res.json()
+}
+
+// Writes the choice into herdr-core's config.toml; a refusal throws a
+// RequestError with its code (errors.<code>).
+export async function setHcRestoreScreen(
+  on: boolean,
+): Promise<HcRestoreScreen> {
+  const res = await fetch(`${apiBase()}${hcRestoreScreenPath}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ on }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res)
+  return res.json()
+}
+
+// herdr-core's layout source (Settings, hc only): who keeps the spaces, tabs
+// and panes, Termote or herdr-app, the same for every client of the core.
+// readable: the core's termote-layout is one Termote reads; changeable:
+// this browser may change it (signed in, or a paired device). A view-only
+// device or another backend gets supported false; source is absent when
+// the core names one Termote does not know.
+export type HcLayoutSourceName = 'termote' | 'herdr-app'
+
+export interface HcLayoutSource {
+  supported: boolean
+  source?: HcLayoutSourceName
+  readable: boolean
+  changeable: boolean
+}
+
+const hcLayoutSourcePath = '/hc/layout-source'
+
+export async function fetchHcLayoutSource(): Promise<HcLayoutSource> {
+  const res = await fetch(`${apiBase()}${hcLayoutSourcePath}`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) throw await requestError(res, true)
+  return res.json()
+}
+
+// Sets the layout source; a refusal throws a RequestError with its code
+// (errors.<code>).
+export async function setHcLayoutSource(
+  source: HcLayoutSourceName,
+): Promise<HcLayoutSource> {
+  const res = await fetch(`${apiBase()}${hcLayoutSourcePath}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   if (!res.ok) throw await requestError(res)
@@ -3980,7 +4074,13 @@ export interface Job {
   branch?: string
   prompt?: string
   note?: string
+  // Who made the job and who started it last: a pane's activity key, pwa,
+  // machine, cli or another Termote's origin:<instance id> (full clients)
   createdBy?: string
+  startedBy?: string
+  // The panes here that started (first) and made it, as the server found
+  // them now (full clients; none from an older server)
+  owners?: JobOwner[]
   // The workspace (group id) the job belongs to; workspaceNow: the one it
   // is in now when the server found it again under another id
   workspace?: string
@@ -4023,6 +4123,24 @@ export interface Job {
   setup?: SetupRunRef
 }
 
+// A pane that started or made a job: running while that pane runs an
+// agent, else gone (no pane)
+export interface JobOwner {
+  role: 'started' | 'created'
+  status: 'running' | 'gone'
+  paneId?: string
+  ref?: string
+}
+
+// A job on a machine that a pane here made or started, from this server's
+// index; the server asks the machine nothing, so the job may be finished
+export interface RemoteOwned {
+  machine: string
+  machineLabel: string
+  job: string
+  owner: JobOwner
+}
+
 export interface JobEnvConfirm {
   files: string[]
   // Absent from a server before the tabs' confirm
@@ -4057,6 +4175,9 @@ export interface JobList {
   // wrote, which is never pruned here
   finishedKeepMs: number | null
   jobsMax: number | null
+  // The machines' jobs the panes here own (full clients; none from an
+  // older server or a view-only read)
+  remoteOwned: RemoteOwned[]
 }
 
 // A count the server sent, when it is one: finite and above zero
@@ -4079,10 +4200,51 @@ function isJob(v: unknown): v is Job {
   )
 }
 
+// The owner the server sent, when it is one; through Machines the list is
+// the machine's JSON, so anything else is dropped
+function jobOwner(v: unknown): JobOwner | null {
+  if (typeof v !== 'object' || v === null) return null
+  const o = v as Record<string, unknown>
+  if (o.role !== 'started' && o.role !== 'created') return null
+  if (o.status !== 'running' && o.status !== 'gone') return null
+  const owner: JobOwner = { role: o.role, status: o.status }
+  if (typeof o.paneId === 'string' && o.paneId) owner.paneId = o.paneId
+  if (typeof o.ref === 'string' && o.ref) owner.ref = o.ref
+  return owner
+}
+
+// j with only the owners that are ones
+function withOwners(j: Job): Job {
+  if (j.owners === undefined) return j
+  const owners = Array.isArray(j.owners)
+    ? j.owners.map(jobOwner).filter((o): o is JobOwner => o !== null)
+    : []
+  return { ...j, owners }
+}
+
+function remoteOwnedRow(v: unknown): RemoteOwned | null {
+  if (typeof v !== 'object' || v === null) return null
+  const r = v as Record<string, unknown>
+  const owner = jobOwner(r.owner)
+  if (
+    !owner ||
+    typeof r.machine !== 'string' ||
+    typeof r.job !== 'string' ||
+    !JOB_ID.test(r.job)
+  )
+    return null
+  return {
+    machine: r.machine,
+    machineLabel: typeof r.machineLabel === 'string' ? r.machineLabel : '',
+    job: r.job,
+    owner,
+  }
+}
+
 // The job a reply carries; throws when it is not one
 function replyJob(v: unknown): Job {
   if (!isJob(v)) throw new Error('job reply without a valid job')
-  return v
+  return withOwners(v)
 }
 
 async function jobRequest(
@@ -4102,7 +4264,9 @@ export async function fetchJobs(): Promise<JobList> {
   if (!res.ok) throw await requestError(res, true)
   const body = await res.json()
   return {
-    jobs: Array.isArray(body.jobs) ? body.jobs.filter(isJob) : [],
+    jobs: Array.isArray(body.jobs)
+      ? body.jobs.filter(isJob).map(withOwners)
+      : [],
     readOnly: body.readOnly === true,
     serverNow: typeof body.serverNow === 'string' ? body.serverNow : '',
     canGrant: body.canGrant === true,
@@ -4118,6 +4282,11 @@ export async function fetchJobs(): Promise<JobList> {
         ? null
         : body.finishedKeepSeconds * 1000,
     jobsMax: positive(body.jobsMax),
+    remoteOwned: Array.isArray(body.remoteOwned)
+      ? body.remoteOwned
+          .map(remoteOwnedRow)
+          .filter((r: RemoteOwned | null): r is RemoteOwned => r !== null)
+      : [],
   }
 }
 

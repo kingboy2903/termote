@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ViewProps } from '../app-views'
 import { ThemeProvider } from '../contexts/theme-context'
@@ -12,6 +19,12 @@ import type {
 } from '../hooks/use-mux-api'
 import type { StartRecord } from '../hooks/use-start-agent'
 import type { MessageKey } from '../i18n/messages/en'
+import {
+  addOutgoing,
+  resetOutgoing,
+  settleOutgoing,
+  useOutgoing,
+} from '../utils/chat-outgoing'
 import {
   chatSelection,
   hasChatSelection,
@@ -87,6 +100,13 @@ const subagents = {
   tree: undefined as Subagents | undefined,
   panes: [] as string[],
 }
+const orch = vi.hoisted(() => ({
+  map: new Map<string, { jobs: string[]; asks: string[]; remote: number }>(),
+}))
+vi.mock('../hooks/use-jobs', async (orig) => ({
+  ...(await orig<typeof import('../hooks/use-jobs')>()),
+  useOrchestrators: () => orch.map,
+}))
 vi.mock('../hooks/use-subagents', () => ({
   // The panes whose tree is read (a closed reader reads none)
   useSubagents: (pane: string, open: boolean) => {
@@ -175,6 +195,7 @@ function layout(
 
 beforeEach(() => {
   resetChatAttachments()
+  resetOutgoing()
   resetChatPlaces()
   vi.clearAllMocks()
   set({})
@@ -183,6 +204,7 @@ beforeEach(() => {
   promptStore.queued = []
   subagents.tree = undefined
   subagents.panes = []
+  orch.map = new Map()
 })
 
 describe('ChatView', () => {
@@ -609,6 +631,46 @@ function showCards() {
     fireEvent.click(line)
   }
 }
+
+describe('ChatView orchestrator chip', () => {
+  it('names what its pane orchestrates after the agent, and opens the Plan on it', () => {
+    set({ entries: [entry(0)] })
+    orch.map = new Map([['0', { jobs: ['a', 'b'], asks: ['Q1'], remote: 1 }]])
+    const open = vi.fn()
+    render(<ChatView {...props} openOrchestratorPlan={open} />)
+    const chip = screen.getByRole('button', {
+      name: 'Orchestrator: 2 jobs · 1 question waiting · 1 job on other machines. Show its jobs in the Plan',
+    })
+    expect(chip).toHaveAttribute('data-testid', 'chat-orchestrator-chip')
+    // In full where the header has room, else the number of its jobs
+    expect(
+      within(chip).getByText(
+        'Orchestrator: 2 jobs · 1 question waiting · 1 job on other machines',
+      ),
+    ).toHaveClass('hidden', '@md:inline')
+    expect(within(chip).getByText('3')).toHaveClass('@md:hidden')
+    expect(chip.closest('header')).toHaveClass('@container')
+    fireEvent.click(chip)
+    expect(open).toHaveBeenCalledWith('0')
+  })
+
+  it('only shows it without a way to the Plan, and no count without jobs', () => {
+    set({ entries: [entry(0)] })
+    orch.map = new Map([['0', { jobs: [], asks: ['Q1'], remote: 0 }]])
+    render(<ChatView {...props} />)
+    const chip = screen.getByTestId('chat-orchestrator-chip')
+    expect(chip.tagName).toBe('SPAN')
+    expect(chip).toHaveAttribute('title', 'Orchestrator: 1 question waiting')
+    expect(chip.textContent).not.toMatch(/\d+$/)
+  })
+
+  it('leaves the header as it was for a pane that does not orchestrate', () => {
+    set({ entries: [entry(0)] })
+    orch.map = new Map([['9', { jobs: ['a'], asks: [], remote: 0 }]])
+    render(<ChatView {...props} openOrchestratorPlan={vi.fn()} />)
+    expect(screen.queryByTestId('chat-orchestrator-chip')).toBeNull()
+  })
+})
 
 describe('ChatView file paths', () => {
   const withFiles: ViewProps = {
@@ -1457,6 +1519,97 @@ describe('ChatView agent state', () => {
       />,
     )
     expect(screen.getByRole('region', { name: 'x' })).toBeInTheDocument()
+  })
+})
+
+describe('ChatView: a message just sent', () => {
+  const said = (id: string, text: string): TranscriptEntry => ({
+    id,
+    role: 'user',
+    parts: [{ kind: 'text', text }],
+  })
+
+  it('shows it at once, then the transcript message in its place', () => {
+    set({ entries: [entry(0), entry(1)], status: 'idle' })
+    const { rerender } = render(<ChatView {...props} />)
+    let key = 0
+    act(() => {
+      key = addOutgoing('0', 'hello there', 'e0')
+    })
+    const bubble = () =>
+      screen.queryByText('hello there')?.closest('[data-role]')
+    expect(bubble()).toHaveAttribute('data-role', 'outgoing')
+    expect(screen.getByText('Sending…')).toBeInTheDocument()
+    // Sent: the agent's working row shows before its status says so
+    act(() => settleOutgoing(key, 'sent'))
+    expect(screen.queryByText('Sending…')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Claude Code is working…',
+    )
+    // The transcript has it: drawn once, without a second fade
+    set({
+      entries: [entry(0), entry(1), said('u2', 'hello there')],
+      status: 'working',
+    })
+    rerender(<ChatView {...props} />)
+    expect(screen.getAllByText('hello there')).toHaveLength(1)
+    expect(bubble()).toHaveAttribute('data-role', 'user')
+    expect(bubble()).not.toHaveClass('motion-safe:starting:opacity-0')
+    const left = renderHook(() => useOutgoing('0'))
+    expect(left.result.current).toEqual([])
+  })
+
+  it('shows its images from the preview, without text when it has none', () => {
+    set({ entries: [entry(0)], status: 'idle' })
+    render(<ChatView {...props} />)
+    act(() => {
+      addOutgoing('0', '', 'e0', [
+        { n: 1, thumb: 'data:image/png;base64,AA==' },
+        { n: 2, thumb: null },
+      ])
+    })
+    const first = screen.getByRole('img', { name: 'Image #1' })
+    expect(first.querySelector('img')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,AA==',
+    )
+    const second = screen.getByRole('img', { name: 'Image #2' })
+    expect(second.querySelector('img')).toBeNull()
+    const bubble = first.closest('[data-role]') as HTMLElement
+    expect(bubble).toHaveAttribute('data-role', 'outgoing')
+    expect(bubble.querySelectorAll('p.whitespace-pre-wrap')).toHaveLength(0)
+  })
+
+  it('finds one with images in the queue by its text, the tokens apart', () => {
+    set({ entries: [entry(0)], status: 'working' })
+    const { rerender } = render(<ChatView {...props} />)
+    act(() => {
+      settleOutgoing(
+        addOutgoing('0', 'see this', 'e0', [{ n: 1, thumb: null }]),
+        'queued',
+      )
+    })
+    const list = screen.getByRole('list', { name: 'Queued' })
+    expect(within(list).getByText('[Image #1] see this')).toBeInTheDocument()
+    promptStore.queued = ['[Image #1] see this']
+    rerender(<ChatView {...props} />)
+    expect(screen.getAllByText('[Image #1] see this')).toHaveLength(1)
+    expect(renderHook(() => useOutgoing('0')).result.current).toEqual([])
+  })
+
+  it('shows one the agent queued in the queue, until its screen does', () => {
+    set({ entries: [entry(0)], status: 'working' })
+    const { rerender } = render(<ChatView {...props} />)
+    act(() => {
+      settleOutgoing(addOutgoing('0', 'next step', 'e0'), 'queued')
+    })
+    const list = screen.getByRole('list', { name: 'Queued' })
+    expect(within(list).getByText('next step')).toBeInTheDocument()
+    promptStore.queued = ['next step']
+    rerender(<ChatView {...props} />)
+    expect(screen.getAllByText('next step')).toHaveLength(1)
+    const left = renderHook(() => useOutgoing('0'))
+    expect(left.result.current).toEqual([])
   })
 })
 

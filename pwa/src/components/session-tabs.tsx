@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useOrchestrators } from '../hooks/use-jobs'
 import { ENTER_FROM, useNewKeys } from '../hooks/use-new-keys'
 import { LEAVE_TO, usePresenceList } from '../hooks/use-presence-list'
 import { useTabMoveSteps } from '../hooks/use-tab-move-steps'
@@ -47,6 +48,7 @@ import { AgentStatusBadge } from './agent-status-badge'
 import { IconSheet } from './icon-picker'
 import { onlyPaneOf } from './meta-chips'
 import { NewTabForm } from './new-tab-form'
+import { mergeOrchestrations, OrchestratorTabMark } from './orchestrator-icon'
 import { TabIcon } from './tab-icon'
 import { FOCUS_RING, IconButton } from './ui/button'
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from './ui/menu'
@@ -95,7 +97,12 @@ interface Props {
   // The setting tabGroupsSort: a group's tabs show by name, whatever their
   // order on the server, so a tab cannot be moved within its group
   sortGroups?: boolean
+  // Workspaces hidden on this browser: their jobs and questions do not
+  // make a tab's pane an orchestrator
+  hiddenGroupIds?: ReadonlySet<string>
 }
+
+const NO_IDS: ReadonlySet<string> = new Set()
 
 // Shift+F10 or the context menu key: the menu of the focused tab
 const menuKey = (e: KeyboardEvent) =>
@@ -168,8 +175,19 @@ export function SessionTabs({
   workspace,
   onlyGroup,
   sortGroups = false,
+  hiddenGroupIds = NO_IDS,
 }: Props) {
   const { t } = useT()
+  // A tab whose panes orchestrate shows the branch mark beside its status
+  const orchestrators = useOrchestrators(hiddenGroupIds)
+  const orchestrationOf = (session: Session) =>
+    orchestrators.size === 0
+      ? undefined
+      : mergeOrchestrations(
+          (session.panes?.map((p) => p.id) ?? [session.paneId]).map((id) =>
+            id ? orchestrators.get(id) : undefined,
+          ),
+        )
   // The groups this browser keeps collapsed (collapsedKey)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const setFolded = (group: string, fold: boolean) =>
@@ -443,6 +461,9 @@ export function SessionTabs({
   })
 
   const canRename = !!onUpdate && renameTab
+  // A tab of a terminal without herdr's labels keeps its name in the
+  // terminal's own labels, so it can be renamed whatever caps.renameTab says
+  const renamable = (s: Session) => !!onUpdate && (renameTab || !!s.unlabeled)
   // The group of the tab id (unset: none, or tab groups off)
   const groupOfTab = (id: string) => {
     const s = sessions.find((x) => x.id === id)
@@ -676,7 +697,7 @@ export function SessionTabs({
       return true
     }
     if (e.key === 'F2') {
-      if (!canRename) return true
+      if (!renamable(session)) return true
       e.preventDefault()
       startRename(session)
       return true
@@ -1102,9 +1123,10 @@ export function SessionTabs({
           // but is no longer the selected one
           const looksActive = session.id === activeId
           const active = !leaving && looksActive
+          const orchestration = orchestrationOf(session)
           const keys = [
             hasMenu && 'Shift+F10',
-            canRename && 'F2',
+            renamable(session) && 'F2',
             onMove && 'Alt+ArrowLeft Alt+ArrowRight',
             onAdd && 'N',
             canRemove && 'Delete',
@@ -1203,6 +1225,9 @@ export function SessionTabs({
                     {visibleUnsafe(session.autoName ?? editedName(session))}
                   </span>
                   <AgentStatusBadge status={session.agentStatus} size={12} />
+                  {orchestration && (
+                    <OrchestratorTabMark orchestration={orchestration} />
+                  )}
                 </button>
               )}
               {canRemove && (
@@ -1264,8 +1289,12 @@ export function SessionTabs({
           {onUpdate && (
             <>
               <MenuItem
-                disabled={!renameTab}
-                title={renameTab ? undefined : t('shell.sidebar.tabNameFixed')}
+                disabled={!renamable(menuSession)}
+                title={
+                  renamable(menuSession)
+                    ? undefined
+                    : t('shell.sidebar.tabNameFixed')
+                }
                 // i18n-ignore: a key's name
                 shortcut={{ label: 'F2', aria: 'F2' }}
                 onSelect={() => startRename(menuSession)}

@@ -648,6 +648,7 @@ vi.mock('./components/session-sidebar', () => ({
     groupActions,
     reorder,
     onOpenOverview,
+    onOpenOrchestrator,
     layout,
     hidden,
     onSelectGroup,
@@ -678,6 +679,7 @@ vi.mock('./components/session-sidebar', () => ({
     layout?: string
     onSelectGroup?: (groupId: string) => void
     onOpenOverview?: () => void
+    onOpenOrchestrator?: (paneId: string) => void
     reorder?: {
       tabs: boolean
       groups: boolean
@@ -776,10 +778,15 @@ vi.mock('./components/session-sidebar', () => ({
       {!isMobile && onOpenOverview && (
         <button onClick={onOpenOverview}>SBOverview</button>
       )}
+      {!isMobile && onOpenOrchestrator && (
+        <button onClick={() => onOpenOrchestrator('w1:t1:p1')}>
+          SBOrchestrator
+        </button>
+      )}
       {!isMobile && onSelect && (
         <button onClick={() => onSelect('w2:t1')}>SBSelectW2</button>
       )}
-      {!isMobile && onOpenAgent && sessions[0].panes && (
+      {!isMobile && onOpenAgent && sessions[0]?.panes && (
         <button onClick={() => onOpenAgent(sessions[0], sessions[0].panes![0])}>
           SBOpenAgent
         </button>
@@ -876,7 +883,11 @@ vi.mock('./components/settings-modal', () => ({
     shortcuts,
     tasks,
     userTasks,
+    hcLayoutSource,
+    onHcLayoutSourceChange,
   }: {
+    hcLayoutSource?: boolean
+    onHcLayoutSourceChange?: () => void
     tasks?: boolean
     userTasks?: boolean
     shortcuts?: unknown[]
@@ -908,8 +919,12 @@ vi.mock('./components/settings-modal', () => ({
         data-shortcuts={String(!!shortcuts)}
         data-tasks={String(tasks)}
         data-user-tasks={String(userTasks)}
+        data-hc-layout-source={String(!!hcLayoutSource)}
       >
         <button onClick={onClose}>CloseSettings</button>
+        {onHcLayoutSourceChange && (
+          <button onClick={onHcLayoutSourceChange}>ChangeLayoutSource</button>
+        )}
         {updates && (
           <button onClick={() => updates.onReload()}>ReloadUpdate</button>
         )}
@@ -2039,6 +2054,25 @@ describe('App', () => {
     )
   })
 
+  it('offers the hc layout source and reads the tabs again once it changed', async () => {
+    const base = mockUseLocalSessions()
+    const value = {
+      ...base,
+      refreshSessions: vi.fn(),
+      mux: { backend: 'hc', caps: { clientSideSelect: true, copyMode: false } },
+    }
+    mockUseLocalSessions.mockReturnValue(value)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    expect(screen.getByTestId('settings-modal')).toHaveAttribute(
+      'data-hc-layout-source',
+      'true',
+    )
+    value.refreshSessions.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'ChangeLayoutSource' }))
+    expect(value.refreshSessions).toHaveBeenCalledOnce()
+  })
+
   it('closes settings modal', async () => {
     render(<App />)
     await waitFor(() => screen.getByRole('button', { name: 'Settings' }))
@@ -2608,6 +2642,27 @@ describe('App', () => {
       'data-layout',
       'compact',
     )
+  })
+
+  it('covers the terminal on a machine without a session, with a way to start one', async () => {
+    const addSession = vi.fn(async () => true)
+    const base = mockUseLocalSessions()
+    mockUseLocalSessions.mockReturnValue({
+      ...base,
+      sessions: [],
+      addSession,
+    } as any)
+    const { unmount } = render(<App />)
+    expect(await screen.findByTestId('empty-machine')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
+    await waitFor(() => expect(addSession).toHaveBeenCalledWith(''))
+    unmount()
+    // A view-only device is only told
+    render(<App readOnly />)
+    expect(await screen.findByTestId('empty-machine')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'New session' }),
+    ).not.toBeInTheDocument()
   })
 
   it('the tab bar’s menu and form reach the sessions; + asks for a name only when compact', async () => {
@@ -5005,10 +5060,12 @@ describe('App groups and panes', () => {
     backend: 'tmux' | 'herdr',
     over: {
       paneLayout?: boolean
+      paneArrange?: boolean
       paneStream?: boolean
       renamePane?: boolean
       role?: 'view'
       paneId?: string
+      unlabeled?: boolean
     } = {},
   ) {
     mockMux(backend, over.role)
@@ -5029,12 +5086,14 @@ describe('App groups and panes', () => {
       activeSession: {
         ...base.activeSession,
         paneId: over.paneId ?? base.activeSession.paneId,
+        ...(over.unlabeled && { unlabeled: true }),
       },
       mux: {
         ...base.mux,
         caps: {
           ...base.mux.caps,
           paneLayout: over.paneLayout ?? true,
+          paneArrange: over.paneArrange,
           paneStream: over.paneStream,
           renamePane: over.renamePane,
         },
@@ -5118,6 +5177,27 @@ describe('App groups and panes', () => {
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
       'Rename pane',
     ])
+  })
+
+  it('split and close alone where the backend cannot arrange (paneArrange off), wherever the page shows the tab', async () => {
+    await mockLayout('tmux', { paneArrange: false })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Pane' }))
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'Split right',
+      'Split down',
+      'Close pane',
+    ])
+  })
+
+  it("a terminal without herdr's labels (herdr-core) is only named, in any layout", async () => {
+    const a = await mockLayout('herdr', { unlabeled: true })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Pane' }))
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'Rename pane',
+    ])
+    expect(a.splitPane).not.toHaveBeenCalled()
   })
 
   it('no Pane menu without either cap, nor for a view-only device', async () => {
@@ -7795,6 +7875,17 @@ describe('App views, view-only and deep links', () => {
       fireEvent.keyDown(window, { key: 'Escape' })
       await waitFor(() => expect(overview()).toBeNull())
       expect(window.location.hash).toBe('#/s/w1/w1%3At1/w1%3At1%3Ap1')
+    })
+
+    it("an orchestrator's mark opens it, and Esc goes back to the pane", async () => {
+      render(<App />)
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'SBOrchestrator' }),
+      )
+      await screen.findByRole('region', { name: 'Agents' })
+      expect(window.location.hash).toBe('#/overview')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      await waitFor(() => expect(overview()).toBeNull())
     })
 
     it('opened again while it shows, its address stays as it is', async () => {

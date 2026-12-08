@@ -188,7 +188,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   `jobs/{id}/grants*` (the machine decides each by origin on the bridge, Machine bridge), of
   the orchestrator's questions `asks` with `GET`/`HEAD`, `asks/{id}/answer` and `asks/{id}/dismiss` only: the one
   method check of the allowlist, `machineAsksAdd`; `plan-limits` and its `refresh`, `consent` and
-  `statusline`, never `report`; `worktree-setup` and its `suggest`, `rerun`, `runs/{id}` and
+  `statusline`, never `report`; `hc/restore-screen` and `hc/layout-source` (their `PUT` from a browser
+  signed in where the bridge comes from only, herdr-core restore_screen and herdr-core layout source); `worktree-setup` and its `suggest`, `rerun`, `runs/{id}` and
   `runs/{id}/log`, never `proposal*`),
   hold no `.`/`..` segment, empty segment, `%2F` or `%5C`, else 404
   `machine_route_forbidden` (so never `devices*`, `signins*`, `push*`, `login-links`, `logout`,
@@ -239,7 +240,10 @@ Part of the [security invariants](README.md): other Termote servers reached over
   (`TestRemoteJobsRoute`, `TestWaitMultiMine`). A machine removed (machines reload) takes its rows and
   dismisses the open asks about its jobs (`forgetMachines`); a Zellij group renamed renames the owners
   (`TestRemoteJobsRenameAndForget`). The machine keeps only `origin:<instance-id>` for those jobs, never
-  a pane of this server
+  a pane of this server. `GET /api/mux/jobs` also reads the index for a full client's `remoteOwned`
+  (`{machine, machineLabel, job, owner}`, the owner resolved in this server's snapshot, a row of a
+  machine no longer stored left out), never a view-only one's, and asks no machine anything: a row
+  may name a job the machine has finished (`TestJobListRemoteOwned`)
 - **Machines list** (`server/machine_routes.go`): `GET /api/mux/machines` (same-site read, every role)
   → `{machines: [{id, label, status, groups?}]}`, groups cut to group/tab/pane ids and names and the
   agent's name, status and since (no title, process, metadata or path); never an alias, user or
