@@ -209,7 +209,7 @@ func (c *cli) validateStart(o *startOptions) error {
 	if err := validateMux(o.mux, o.noAuth, o.herdrNoAuth, o.hcNoAuth); err != nil {
 		return err
 	}
-	if o.mux == "zellij" && c.goos == "windows" {
+	if o.mux == "zellij" && !slices.Contains(osMuxes(c.goos), o.mux) {
 		return usageError("%v", errZellijWindows)
 	}
 	if err := validateUserName(o.user); err != nil {
@@ -282,9 +282,34 @@ func validateMux(mux string, noAuth, herdrNoAuth, hcNoAuth bool) error {
 	return nil
 }
 
+// osMuxes are the backends start accepts on goos, in the order they are
+// offered: zellij runs natively on Linux and macOS only.
+func osMuxes(goos string) []string {
+	if goos == "windows" {
+		return []string{"tmux", "herdr", "hc"}
+	}
+	return []string{"tmux", "herdr", "zellij", "hc"}
+}
+
+// availableMuxes are the backends start --mux X would accept here: the same
+// check start runs for each (findHc for hc, preflight for the others), so
+// the list never offers one start refuses. A Herdr or herdr-core that is
+// installed but not running counts: the server starts either itself
+// (herdr_autostart.go, hc_autostart.go). It prints and saves nothing.
+func (c *cli) availableMuxes() []string {
+	muxes := []string{}
+	for _, mux := range osMuxes(c.goos) {
+		if c.preflight(mux) == nil {
+			muxes = append(muxes, mux)
+		}
+	}
+	return muxes
+}
+
 // detectMux picks the backend the first time: herdr when its server answers
 // on the socket, tmux (psmux on Windows) when installed, and asks when both
-// are there. The choice is saved; later starts keep it unless --mux is given.
+// are there; with neither, the first other backend start would accept. The
+// choice is saved; later starts keep it unless --mux is given.
 func (c *cli) detectMux() (string, error) {
 	herdr := c.herdrRunning()
 	_, tmuxErr := c.run.LookPath("tmux")
@@ -308,10 +333,18 @@ func (c *cli) detectMux() (string, error) {
 		c.infof("Backend: tmux (herdr is not running)")
 		return "tmux", nil
 	}
-	if c.goos == "windows" {
-		return "", errors.New("no terminal backend found. Install psmux (winget install psmux, https://github.com/psmux/psmux) or run herdr (https://herdr.dev)")
+	if muxes := c.availableMuxes(); len(muxes) > 0 {
+		tmuxName := "tmux"
+		if c.goos == "windows" {
+			tmuxName = "psmux"
+		}
+		c.infof("Backend: %s (%s is not installed and herdr is not running; switch with: termote start --mux <backend>)", muxes[0], tmuxName)
+		return muxes[0], nil
 	}
-	return "", errors.New("no terminal backend found. Install tmux (brew install tmux, or sudo apt install tmux) or run herdr (https://herdr.dev)")
+	if c.goos == "windows" {
+		return "", errors.New("no terminal backend found. Install one: psmux (winget install psmux, https://github.com/psmux/psmux), herdr (https://herdr.dev) or herdr-core " + hcMinVersion + " or later (https://herdr.dev/core/)")
+	}
+	return "", errors.New("no terminal backend found. Install one: tmux (brew install tmux, or sudo apt install tmux), herdr (https://herdr.dev), Zellij 0.45 or later (brew install zellij, or https://zellij.dev/documentation/installation) or herdr-core " + hcMinVersion + " or later (https://herdr.dev/core/)")
 }
 
 // herdrReachable reports whether herdr's socket (named pipe on Windows)
@@ -730,6 +763,9 @@ type dryRunResult struct {
 	HasSavedConfig     bool     `json:"hasSavedConfig"`
 	HasService         bool     `json:"hasService"`
 	DevicesWillSignOut bool     `json:"devicesWillSignOut"`
+	// AvailableMuxes are the backends --mux would accept on this machine
+	// (availableMuxes), for the desktop app's first start and its Settings.
+	AvailableMuxes []string `json:"availableMuxes"`
 	// Warnings are what the checks warned about, without the mark.
 	Warnings []string `json:"warnings"`
 }
@@ -768,6 +804,7 @@ func (c *cli) dryRunStart(o startOptions, set map[string]bool, restart bool) err
 		HasSavedConfig:     p.saved != nil,
 		HasService:         len(p.running) > 0,
 		DevicesWillSignOut: p.devicesWillSignOut,
+		AvailableMuxes:     c.availableMuxes(),
 		Warnings:           warnLines(notes.String()),
 	}
 	if restart {
@@ -782,7 +819,7 @@ func (c *cli) dryRunStart(o startOptions, set map[string]bool, restart bool) err
 		return nil
 	}
 	c.infof("Every check of %s passed; nothing was changed. It would run with:", r.Command)
-	fmt.Fprintf(c.out, "  Port: %d (web %s, LAN %s)\n  Backend: %s\n  User: %s (auth %s)\n", r.Port, onOff(r.Web), onOff(r.LAN), r.Mux, r.User, onOff(!r.NoAuth))
+	fmt.Fprintf(c.out, "  Port: %d (web %s, LAN %s)\n  Backend: %s\n  Backends available: %s\n  User: %s (auth %s)\n", r.Port, onOff(r.Web), onOff(r.LAN), r.Mux, strings.Join(r.AvailableMuxes, ", "), r.User, onOff(!r.NoAuth))
 	for _, w := range r.Warnings {
 		c.warnf("%s", w)
 	}
@@ -1360,7 +1397,7 @@ func (c *cli) cmdRestart(args []string) error {
 		o := startOptions{noWeb: true, lan: saved.LAN, tailscale: saved.Tailscale}
 		o.proxy.cloudflare, o.proxy.proxyHeader = saved.Cloudflare, saved.ProxyClientHeader
 		if clear := webOffConflicts(o); len(clear) > 0 {
-			return usageError("--web=false turns the port off, so nothing could reach it from another machine; drop what would first with: termote start %s", strings.Join(clear, " "))
+			return usageError("--web=false turns the port off, so nothing could reach it from another machine; turn it off with web access in one step: termote restart --web=false %s", strings.Join(clear, " "))
 		}
 	}
 	bind := "127.0.0.1"

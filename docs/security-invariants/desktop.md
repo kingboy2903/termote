@@ -220,7 +220,15 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   console window. `start` runs only when status names no service, with the PATH read from the user's own
   shell: once a service is registered every change goes through `restart`, so the service keeps the
   environment it was registered with (a login shell or `wsl.exe` lacks the user's PATH); a server without `restart --web` gets a message to update Termote; a refusal of
-  the CLI changes nothing and is shown as the CLI wrote it. A Termote older than 2.38.0 prints its help on
+  the CLI changes nothing and is shown as the CLI wrote it (colour codes and `[WARN]`/`[INFO]` lines
+  dropped). Web access off while LAN, Tailscale, Cloudflare or a proxy header is saved runs as a change of
+  the start options (`restart --dry-run --json`, then `restart --web=false --lan=false ...`; `start` when
+  no service is registered; restored when the server does not come back), only after a native dialog that
+  lists each way in with its current addresses, with Cancel the default, and for Cloudflare or a proxy
+  header asks to stop the tunnel or proxy that points at the port. While it checks and restarts, the app tells its own page (origin checked
+  as for the token) one of two fixed phase names with `ExecJS` (`pageProgress`); the page shows a notice
+  only for a phase it knows (`pwa/src/utils/desktop-progress.ts`), never text the app sent.
+  A Termote older than 2.38.0 prints its help on
   stdout before refusing `desktop-link`: the link reads the first stdout line, and `Termote vX.Y.Z -` below
   2.38.0 makes the offline page name it as too old with its version (the process reads to its end and exits
   on its own; after 3 s it is killed and the pipe closed), telling `termote update` (and
@@ -241,6 +249,17 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   connected loses its terminals); start from Settings runs at once, and does nothing when status already
   reads a healthy server. Start runs `restart` when status names a service, else `start` (keeping the saved
   options when `configured`) or `start --web=false`; restart's "not set up yet" moves on to `start`. Before
+  the first start (no service, nothing `configured`) the offline page's Start runs `start --dry-run --json
+  --web=false` with the same PATH `start` gets, and keeps of its `availableMuxes` only the backends the
+  target's OS runs (`muxChoices`, no zellij on Windows). With two or more the confirmation becomes a native
+  dialog with a button for each backend and Cancel, the dry run's `mux` the default; with one the
+  confirmation stays and `start` gets that one. Cancel must always be there: when the backends and Cancel do
+  not fit the platform's dialog (`maxButtons`: macOS keeps 4, a Windows without TaskDialog falls back to a
+  two-button MessageBox) the confirmation stays and `start` gets the dry run's `mux`. (A TaskDialog call that
+  fails at run time also falls back to Yes/No inside Wails: Yes is the first backend, No is Cancel.) The choice is passed as the one
+  argument `--mux=<backend>`, checked again against `muxChoices` before the argv is built, and only to a
+  first `start`. A dry run that fails, prints no list (an older Termote) or lists none leaves `start` as
+  before, without `--mux`. Before
   `start` the app reads the user's PATH once: the login shell (`$SHELL`; on macOS without it `dscl . -read
   /Users/<user> UserShell`, the name holding no `/`; in WSL `getent passwd`) only when it is a clean absolute
   path named `sh`, `bash`, `zsh`, `fish`, `dash` or `ksh`, run as `-ilc` with a fixed command that prints
@@ -295,8 +314,11 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   only while the same target is still chosen. A Termote without `--dry-run` answers 426 `old`: the page
   offers Settings > Updates. `desktop/internal/core/cli_contract.txt` lists every command and flag the app
   runs; `server/cli_desktop_contract_test.go` checks each against `termote help` and the command's parser,
-  `TestCLIContract` in the app that it builds no other. The Settings section exists only in the desktop
-  build (`isDesktop()`).
+  `TestCLIContract` in the app that it builds no other. The backend list of Settings is the dry run's
+  `availableMuxes` plus the backend in use, in `muxChoices`' order (every backend of the target's OS when the
+  CLI prints no list): it only narrows what the page offers, Go's check of the value is unchanged and the
+  CLI refuses a backend it cannot run. The Settings section exists only in the desktop build
+  (`isDesktop()`).
 - **Desktop phone access** (`desktop/internal/core/phone.go`, `phone_page.go`, `autopair.go` `pairArgsFor`
   `parsePairJSONRole`, `desktop/server.go`, `pwa/src/utils/desktop-phone.ts`, `pwa/src/components/phone-section.tsx`):
   Settings > Devices > Pair a device lists where a phone reaches the target, Tailscale first, and makes a
@@ -395,7 +417,9 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   install per target is asked or runs at a time. After the installer ended well the app checks the target
   again (the link computes its command anew and finds the new install), then starts it as the offline
   page's Start does (Desktop server control: `start --web=false` with the user's PATH when no service
-  exists), all under the same hold. `GET /desktop/install` is the progress page under `pagePolicy`: the
+  exists), all under the same hold. The Yes to the install covers the start: it asks again only which
+  backend, when the target runs two or more, and Cancel there starts nothing (the install's page says
+  Termote did not start; the offline page offers Start). `GET /desktop/install` is the progress page under `pagePolicy`: the
   target's label and the installer's output HTML-escaped, the output kept as the update's (200 lines of
   500 runes, escapes and control characters removed). A failure shows what the installer or the start
   said; the app never retries on its own.

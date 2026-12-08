@@ -303,6 +303,8 @@ export default {
   'shell.machines.open': 'Mở {label}',
   'shell.machines.busy_other': '{count} agent đang chờ bạn hoặc đang chạy',
   'shell.machines.hint': 'Kiểm tra bằng: termote machine status',
+  'shell.machines.update':
+    '{label} đang chạy v{version}, đã có bản v{latest}. Mở Cài đặt > Cập nhật của máy đó',
   'shell.machines.switch': 'Đổi máy',
   'shell.machines.on': 'Trên {label}',
   'shell.machines.status.online': 'Trực tuyến',
@@ -362,6 +364,9 @@ export default {
   'shell.tooManyWindows':
     'Đang mở quá nhiều cửa sổ. Đóng bớt một cửa sổ rồi thử lại.',
   'shell.windowFailed': 'Không mở được cửa sổ. Hãy thử lại.',
+  'shell.desktopProgress.web-checking': 'Đang kiểm tra truy cập web…',
+  'shell.desktopProgress.web-restarting':
+    'Termote đang khởi động lại với chế độ truy cập web mới; các terminal sẽ kết nối lại ngay…',
   'shell.packetLoss':
     'Mạng này có vẻ làm rớt các gói phản hồi lớn nên terminal không tải được. Hãy hạ MTU của Tailscale trên server để khắc phục',
   'shell.packetLoss.fix': 'Cách khắc phục',

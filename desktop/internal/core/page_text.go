@@ -42,6 +42,8 @@ var pageTexts = map[string]map[string]string{
 		"install.page.notStarted": "Termote is installed on %s, but it did not start.",
 		"install.msg.stopped":     "The installer stopped; nothing was started. It said:",
 		"install.msg.notStarted":  "Termote was installed, but it did not start: %s",
+		// Why, when no backend was chosen after the install (Cancel, no answer).
+		"install.msg.startCancelled": "no backend was chosen; start it from the page Termote shows when it is not running",
 
 		"server.page.start":          "Starting Termote on %s…",
 		"server.page.stop":           "Stopping Termote on %s…",
@@ -99,6 +101,8 @@ var pageTexts = map[string]map[string]string{
 		"self.msg.targetChanged": "The app's target changed while its update waited for Termote on %s, so the app was not changed.",
 		"self.msg.noPackage":     "Release v%s has no desktop app for this computer, so the app stays v%s.",
 		"self.msg.failed":        "The app was not updated: %s",
+		"self.msg.otherCopies": "The app was not updated: another copy of it is running (another Termote window, or one left without a window). " +
+			"Close every other Termote window, and end any other Termote process the Task Manager or Activity Monitor still lists, then update the app again in Settings.",
 	},
 	"vi": {
 		"page.retry":         "Thử lại",
@@ -129,12 +133,13 @@ var pageTexts = map[string]map[string]string{
 		"install.page.running":    "Đang cài Termote trên %s…",
 		"install.page.runningNote": "Trình cài đặt tải bản phát hành mới nhất rồi kiểm tra. " +
 			"Ứng dụng không bao giờ dừng nó giữa chừng.",
-		"install.page.starting":   "Termote đã được cài trên %s. Đang khởi động…",
-		"install.page.done":       "Termote đã được cài và đang chạy trên %s.",
-		"install.page.failed":     "Termote chưa được cài trên %s.",
-		"install.page.notStarted": "Termote đã được cài trên %s, nhưng không khởi động được.",
-		"install.msg.stopped":     "Trình cài đặt đã dừng; chưa có gì được khởi động. Trình cài đặt báo:",
-		"install.msg.notStarted":  "Termote đã được cài, nhưng không khởi động được: %s",
+		"install.page.starting":      "Termote đã được cài trên %s. Đang khởi động…",
+		"install.page.done":          "Termote đã được cài và đang chạy trên %s.",
+		"install.page.failed":        "Termote chưa được cài trên %s.",
+		"install.page.notStarted":    "Termote đã được cài trên %s nhưng chưa chạy.",
+		"install.msg.stopped":        "Trình cài đặt đã dừng; chưa có gì được khởi động. Trình cài đặt báo:",
+		"install.msg.notStarted":     "Termote đã được cài nhưng chưa chạy: %s",
+		"install.msg.startCancelled": "chưa chọn backend nào; hãy khởi động Termote từ trang hiện ra khi nó chưa chạy",
 
 		"server.page.start":          "Đang khởi động Termote trên %s…",
 		"server.page.stop":           "Đang dừng Termote trên %s…",
@@ -192,6 +197,8 @@ var pageTexts = map[string]map[string]string{
 		"self.msg.targetChanged": "Ứng dụng đã chuyển sang Termote khác trong lúc chờ Termote trên %s cập nhật, nên ứng dụng chưa cập nhật.",
 		"self.msg.noPackage":     "Bản phát hành v%s không có ứng dụng desktop cho máy này, nên ứng dụng vẫn ở v%s.",
 		"self.msg.failed":        "Ứng dụng chưa được cập nhật: %s",
+		"self.msg.otherCopies": "Chưa cập nhật được ứng dụng vì vẫn còn một ứng dụng Termote khác đang mở (một cửa sổ khác, hoặc một tiến trình đã mất cửa sổ). " +
+			"Hãy đóng các cửa sổ Termote khác, tắt tiến trình Termote còn sót trong Task Manager hoặc Activity Monitor, rồi cập nhật lại trong Cài đặt.",
 	},
 }
 

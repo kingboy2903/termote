@@ -173,14 +173,17 @@ import { backendIsPaneStream } from './utils/backend'
 import { requestDraftInsert } from './utils/chat-draft'
 import { writeClipboard } from './utils/copy-text'
 import {
+  asksSettingsUpdates,
   type DeepLink,
   formatDeepLink,
   formatOverviewLink,
   OVERVIEW_HASH,
   parseDeepLink,
   parseScreenLink,
+  SETTINGS_UPDATES_HASH,
 } from './utils/deep-link'
 import { isDesktop } from './utils/desktop'
+import { onDesktopProgress } from './utils/desktop-progress'
 import {
   APP_UPDATE_CODES,
   askAppUpdate,
@@ -289,6 +292,11 @@ const getClipboardErrorMsg = (
 const NO_IDS: ReadonlySet<string> = new Set()
 
 const ACTION_TOAST_MS = 10000
+
+// A desktop menu item's progress stays until the app says it ended: a
+// change that has to be undone waits for the server twice, through CLI runs
+// of a second or more each.
+const DESKTOP_PROGRESS_MS = 300000
 
 // An upload slower than this shows that it is running.
 const SLOW_UPLOAD_MS = 300
@@ -465,6 +473,11 @@ export default function App({
         current={currentMachine()}
         onSelect={switchMachine}
         onOpenWindow={otherWindows ? openMachineWindow : undefined}
+        onOpenUpdates={(id) =>
+          id === currentMachine()
+            ? openSettings('updates')
+            : switchMachine(id, SETTINGS_UPDATES_HASH)
+        }
       />
       <MachineListHeading machines={machines} current={currentMachine()} />
     </>
@@ -1114,6 +1127,14 @@ export default function App({
     setSettingsGroup(group)
     setSettingsOpen(true)
   }, [])
+  // Loaded at #/settings/updates (a machine's update badge): Settings opens
+  // on Updates, and the address drops it so a reload does not open it again
+  useEffect(() => {
+    if (!asksSettingsUpdates(window.location.hash)) return
+    const { pathname, search } = window.location
+    window.history.replaceState(window.history.state, '', pathname + search)
+    openSettings('updates')
+  }, [openSettings])
   // "Open in new window" (desktop): a link with solo=1 in a window of its
   // own; a phone has no second window to open
   const openLinkWindow = useCallback(
@@ -2198,6 +2219,26 @@ export default function App({
     window.close()
   }, [shownLink, showToast, t])
 
+  // What the desktop app runs for a menu item (Web access), shown until it
+  // ended: the CLI it runs takes a second or more before its dialog shows.
+  useEffect(() => {
+    if (!isDesktop()) return
+    let shown = 0
+    return onDesktopProgress((phase) => {
+      if (phase) {
+        shown = showToast(
+          t(`shell.desktopProgress.${phase}`),
+          'info',
+          undefined,
+          DESKTOP_PROGRESS_MS,
+        )
+        return
+      }
+      const id = shown
+      setToast((cur) => (cur?.id === id ? null : cur))
+    })
+  }, [showToast, t])
+
   // Closed, it forgets the card: Back to it again opens on the title.
   const [focusWhileOpen, setFocusWhileOpen] = useState(overviewOpen)
   if (focusWhileOpen !== overviewOpen) {
@@ -2614,6 +2655,17 @@ export default function App({
     t('settings.updates.runFailed', {
       message: t('settings.updates.appRefused'),
     })
+  // An update's tab opened (or one already running): Settings closes on it
+  const showUpdateTab = (
+    tabId: string | undefined,
+    paneId: string | undefined,
+    message: string,
+  ) => {
+    setSettingsOpen(false)
+    if (tabId) setUpdateTab({ tabId, paneId: paneId || undefined })
+    void refreshSessions()
+    notify(message, { variant: 'success' })
+  }
   const runUpdate =
     !readOnly &&
     !currentMachine() &&
@@ -2669,10 +2721,40 @@ export default function App({
             tabId = err.tabId
             message = t('settings.updates.runAlready')
           }
-          setSettingsOpen(false)
-          if (tabId) setUpdateTab({ tabId, paneId: paneId || undefined })
-          void refreshSessions()
-          notify(message, { variant: 'success' })
+          showUpdateTab(tabId, paneId, message)
+          return undefined
+        }
+      : undefined
+
+  // Settings' update of the open machine: that machine's own update task,
+  // through this server's proxy, in a new tab of the open pane's group
+  // there (the machine builds the line from its install). A full client
+  // where the machine's backend runs tasks; never the desktop app's updater.
+  const machineLabel = openMachine?.label || currentMachine()
+  const runMachineUpdate =
+    !readOnly && currentMachine() && canTask
+      ? async (): Promise<string | undefined> => {
+          let tabId: string | undefined
+          let paneId: string | undefined
+          let message: string
+          try {
+            ;({ tabId, paneId } = await runTermoteUpdate(updatePaneId))
+            message = t('settings.updates.machineRunStarted', {
+              label: machineLabel,
+              name: 'task:termote:update',
+            })
+          } catch (err) {
+            if (!(err instanceof RequestError && err.code === 'task_running'))
+              return t('settings.updates.runFailed', {
+                message:
+                  err instanceof RequestError
+                    ? serverErrorText(err, t)
+                    : t('tasks.runFailed'),
+              })
+            tabId = err.tabId
+            message = t('settings.updates.runAlready')
+          }
+          showUpdateTab(tabId, paneId, message)
           return undefined
         }
       : undefined
@@ -3612,6 +3694,9 @@ export default function App({
                   (await startAppUpdate()) ? undefined : appRefused()
               : undefined,
           backend: backendUpdate,
+          machine: currentMachine()
+            ? { label: machineLabel, onRun: runMachineUpdate }
+            : undefined,
         }}
         onClearHistory={clearHistory}
         historyCount={history.length}

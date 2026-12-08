@@ -61,6 +61,7 @@ termote container up --mux zellij          # container, Zellij inside it (any ho
 termote start --user alice                 # native, log in as alice instead of admin
 termote show-password                      # print the saved username and password
 termote machine add pi                     # reach another Termote over SSH (Machines in the sidebar)
+termote machine update pi                  # update that machine's Termote to the latest release (--version pins)
 termote link / unlink                      # create/remove the 'termote' global command
 termote update                             # update to the latest release
 termote update --version 1.0.0 --force     # pin/reinstall a specific version
@@ -186,7 +187,8 @@ link / unlink        Create or remove the 'termote' command in ~/.local/bin
 show-password        Show the saved username and passwords (native, container); --json: {user, native, container},
                      what the desktop app reads after its own dialog
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove [--yes |
-                     --keep-remote-key], status [--json], import --herdr, user-key [--create] [--json] (the user's own public key);
+                     --keep-remote-key], status [--json], update <id|label> [--version --yes] (its own termote update over your
+                     ssh, server/cli_machine_update.go), import --herdr, user-key [--create] [--json] (the user's own public key);
                      without a terminal (the desktop app): add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
                      with --allow-key, --allow-install=<v>, --allow-update=<v>, one flag per question (server/cli_machine_consent.go)
 bridge               The forced command another termote's key runs here (never by hand)
@@ -248,7 +250,7 @@ runs; refused with `--no-auth`, and in `container up` with `--lan`),
 `--allow-herdr-no-auth`, `--allow-hc-no-auth`, `--max-tabs <n>` (0, the default: no limit; a tab past it is
 refused with 409 `too_many_tabs`), `--user <name>` (default `admin`, shared with the container; the
 password is not: each has its own), `--fresh` (a new password for that side only), `--dry-run [--json]` (every check up to where
-the running server would stop, Tailscale's without publishing; prints the options, `hasService` and `devicesWillSignOut`, never a
+the running server would stop, Tailscale's without publishing; prints the options, `hasService`, `devicesWillSignOut` and `availableMuxes`, never a
 password, saves nothing; `restart --dry-run` too). `restart` takes the same options and saves them the same way, but never registers
 the service again (`planStart`/`stopAndSave` in `server/cli_start.go`); the desktop app changes options only through it.
 `update` takes `--version <X.Y.Z>` and `--force`.

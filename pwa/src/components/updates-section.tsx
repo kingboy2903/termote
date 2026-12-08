@@ -1,48 +1,21 @@
 import { Check, Copy, Download, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { InstallKind } from '../hooks/use-mux-api'
 import {
   availableUpdate,
   compareVersions,
   useUpdateCheck,
 } from '../hooks/use-update-check'
 import { useT } from '../i18n/i18n-context'
-import type { MessageKey } from '../i18n/messages/en'
 import { APP_INFO } from '../utils/app-info'
 import type { ServerInfo } from '../utils/app-update'
 import { writeClipboard } from '../utils/copy-text'
 import { isDesktop } from '../utils/desktop'
 import { formatAgo } from '../utils/format-ago'
+import { MachineUpdateBlock } from './machine-update-block'
 import { MuxUpdateBlock } from './mux-update-block'
 import { StarPromptCard } from './star-prompt-card'
 import { Button, FOCUS_RING } from './ui/button'
-
-// How to update each kind of install. The container's image comes from the
-// host's Termote, so it is updated there and the container made again. A
-// checkout's commands differ by OS (make, termote.sh or termote.ps1), and an
-// unknown install has none: those get a hint and the release notes only.
-// A kind this page does not know (a newer server) reads as unknown.
-const UPDATE_HOW: Record<InstallKind, { where: MessageKey; command?: string }> =
-  {
-    release: {
-      where: 'settings.updates.howRelease',
-      command: 'termote update',
-    },
-    homebrew: {
-      where: 'settings.updates.howRelease',
-      command: 'brew upgrade termote && termote restart',
-    },
-    container: {
-      where: 'settings.updates.howContainer',
-      command: 'termote update && termote container up',
-    },
-    checkout: {
-      where: 'settings.updates.howCheckout',
-    },
-    unknown: {
-      where: 'settings.updates.howUnknown',
-    },
-  }
+import { UPDATE_HOW } from './update-how'
 
 // A release's page, for the desktop app that cannot update itself
 const RELEASES = 'https://github.com/lamngockhuong/termote/releases/tag/v'
@@ -69,6 +42,9 @@ interface Props {
   // backend's install); onRun runs its update in a new tab, where a tab can
   // run tasks
   backend?: { onRun?: (name: string) => Promise<string | undefined> }
+  // The machine open in this page: its own Termote, shown first, apart
+  // from this server's; onRun runs its update in a new tab there
+  machine?: { label: string; onRun?: () => Promise<string | undefined> }
 }
 
 export function UpdatesSection({
@@ -80,10 +56,12 @@ export function UpdatesSection({
   runInApp = false,
   onUpdateApp,
   backend,
+  machine,
 }: Props) {
   const { t } = useT()
   const { latest, checking, failed, tooOld, app, check } = useUpdateCheck()
-  const [copied, setCopied] = useState(false)
+  // The command last copied, for its button's check mark
+  const [copied, setCopied] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [runError, setRunError] = useState('')
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(null)
@@ -113,13 +91,29 @@ export function UpdatesSection({
   const copy = async (text: string) => {
     try {
       await writeClipboard(text)
-      setCopied(true)
+      setCopied(text)
       if (copiedTimer.current) clearTimeout(copiedTimer.current)
-      copiedTimer.current = setTimeout(() => setCopied(false), 2000)
+      copiedTimer.current = setTimeout(() => setCopied(null), 2000)
     } catch {
       // No clipboard (an http page): the command stays selectable.
     }
   }
+
+  const commandLine = (text: string) => (
+    <div className="flex items-center gap-2">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-control bg-surface px-2 py-1.5 font-mono text-[12px] text-fg select-all ui-native:bg-bg">
+        {text}
+      </code>
+      <Button variant="ghost" size="sm" onClick={() => copy(text)}>
+        {copied === text ? (
+          <Check size={16} aria-hidden="true" />
+        ) : (
+          <Copy size={16} aria-hidden="true" />
+        )}
+        {copied === text ? t('settings.copied') : t('settings.updates.copy')}
+      </Button>
+    </div>
+  )
 
   const runUpdate = async (run: () => Promise<string | undefined>) => {
     setStarting(true)
@@ -159,6 +153,25 @@ export function UpdatesSection({
 
   return (
     <div className="flex flex-col gap-3 px-4 py-3 ui-native:bg-surface-raised">
+      {machine && (
+        <section
+          aria-labelledby="updates-machine-title"
+          className="flex flex-col gap-2 border-b border-border pb-3"
+        >
+          <h3
+            id="updates-machine-title"
+            className="m-0 text-[12px] font-medium text-fg-muted uppercase tracking-wide"
+          >
+            {t('settings.updates.machineTitle', { label: machine.label })}
+          </h3>
+          <MachineUpdateBlock
+            label={machine.label}
+            latest={latest}
+            here={server?.version}
+            onRun={machine.onRun}
+          />
+        </section>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-40">
           <p className="m-0 text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]">
@@ -167,7 +180,9 @@ export function UpdatesSection({
                   app: desktopApp.version,
                   server: running,
                 })
-              : t('settings.updates.running', { version: running })}
+              : machine
+                ? t('settings.updates.runningHere', { version: running })
+                : t('settings.updates.running', { version: running })}
           </p>
           <p className="m-0 text-[12px] text-fg-muted">
             {latest
@@ -228,24 +243,20 @@ export function UpdatesSection({
       {showHow && (
         <div className="flex flex-col gap-2">
           <p className="m-0 text-[12px] text-fg-muted">{t(how.where)}</p>
+          {how.reinstall?.map(({ label, text }) => (
+            <div key={text} className="flex flex-col gap-1">
+              <p className="m-0 text-[12px] text-fg-muted">{t(label)}</p>
+              {commandLine(text)}
+            </div>
+          ))}
+          {(command || how.reinstall) && (
+            <span role="status" className="sr-only">
+              {copied ? t('settings.updates.commandCopied') : ''}
+            </span>
+          )}
           {command && (
             <>
-              <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-control bg-surface px-2 py-1.5 font-mono text-[12px] text-fg select-all ui-native:bg-bg">
-                  {command}
-                </code>
-                <Button variant="ghost" size="sm" onClick={() => copy(command)}>
-                  {copied ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
-                  {copied ? t('settings.copied') : t('settings.updates.copy')}
-                </Button>
-              </div>
-              <span role="status" className="sr-only">
-                {copied ? t('settings.updates.commandCopied') : ''}
-              </span>
+              {commandLine(command)}
               {onRunUpdate && (
                 <Button
                   variant="primary"

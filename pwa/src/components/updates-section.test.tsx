@@ -28,6 +28,25 @@ vi.mock('./mux-update-block', () => ({
   ),
 }))
 
+vi.mock('./machine-update-block', () => ({
+  MachineUpdateBlock: ({
+    label,
+    here,
+    onRun,
+  }: {
+    label: string
+    here?: string
+    onRun?: unknown
+  }) => (
+    <p
+      data-testid="machine-block"
+      data-label={label}
+      data-here={here}
+      data-run={String(!!onRun)}
+    />
+  ),
+}))
+
 // A fixed page version, so the comparisons do not change with each release
 vi.mock('../utils/app-info', () => ({ APP_INFO: { version: '1.13.0' } }))
 
@@ -129,23 +148,54 @@ describe('UpdatesSection', () => {
     renderSection({
       server: { version: '1.13.0', install: 'future' as InstallKind },
     })
-    expect(screen.getByText(/the way it was installed/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/cannot tell how Termote was installed/),
+    ).toBeInTheDocument()
   })
 
-  // A checkout's commands differ by OS; an unknown install has none.
-  it.each([
-    ['checkout', /from a git checkout/],
-    ['unknown', /the way it was installed/],
-  ] as const)(
-    'gives a %s install a hint and the release notes',
-    (install, hint) => {
-      mockState.latest = LATEST
-      renderSection({ server: { version: '1.13.0', install } })
-      expect(screen.getByText(hint)).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Copy' })).toBe(null)
-      expect(screen.getByRole('link')).toBeInTheDocument()
-    },
-  )
+  // A checkout's commands differ by OS: a hint and the release notes only.
+  it('gives a checkout a hint and the release notes', () => {
+    mockState.latest = LATEST
+    renderSection({ server: { version: '1.13.0', install: 'checkout' } })
+    expect(screen.getByText(/from a git checkout/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBe(null)
+    expect(screen.getByRole('link')).toBeInTheDocument()
+  })
+
+  // A copied binary cannot update itself: the installer's lines for both
+  // OS families (the page does not know the host's), copyable, never run.
+  it('gives an unknown install the installer lines to copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    mockState.latest = LATEST
+    renderSection({
+      server: { version: '1.13.0', install: 'unknown' },
+      onRunUpdate: vi.fn(),
+    })
+    expect(
+      screen.getByText(/cannot tell how Termote was installed/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Linux, macOS:')).toBeInTheDocument()
+    expect(screen.getByText('Windows (PowerShell):')).toBeInTheDocument()
+    expect(
+      screen.getByText('curl -fsSL https://termote.ohnice.app/install.sh | sh'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('irm https://termote.ohnice.app/install.ps1 | iex'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Run/ })).toBe(null)
+    const copies = screen.getAllByRole('button', { name: 'Copy' })
+    expect(copies).toHaveLength(2)
+    await act(async () => {
+      fireEvent.click(copies[1])
+    })
+    expect(writeText).toHaveBeenCalledWith(
+      'irm https://termote.ohnice.app/install.ps1 | iex',
+    )
+    // Only the line copied shows it
+    expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(1)
+    expect(screen.getByRole('link')).toBeInTheDocument()
+  })
 
   it('falls back to the page version before the server answered', () => {
     mockState.latest = LATEST
@@ -429,5 +479,21 @@ describe('UpdatesSection', () => {
       screen.getByRole('region', { name: 'Terminal backend' }),
     ).toContainElement(screen.getByTestId('mux-block'))
     expect(screen.getByTestId('mux-block').dataset.run).toBe('true')
+  })
+
+  it("shows the open machine's block first, apart from this server's", () => {
+    renderSection({ machine: { label: 'pi', onRun: vi.fn() } })
+    const block = screen.getByTestId('machine-block')
+    expect(block).toHaveAttribute('data-label', 'pi')
+    expect(block).toHaveAttribute('data-here', '1.13.0')
+    expect(block).toHaveAttribute('data-run', 'true')
+    expect(screen.getByText('Termote on pi')).toBeInTheDocument()
+    expect(screen.getByText('This Termote runs v1.13.0')).toBeInTheDocument()
+  })
+
+  it('shows no machine block on this server', () => {
+    renderSection()
+    expect(screen.queryByTestId('machine-block')).toBeNull()
+    expect(screen.getByText('Running v1.13.0')).toBeInTheDocument()
   })
 })

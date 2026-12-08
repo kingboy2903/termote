@@ -57,7 +57,10 @@ type StartOptionsInfo struct {
 	HasSavedConfig     bool     `json:"hasSavedConfig"`
 	HasService         bool     `json:"hasService"`
 	DevicesWillSignOut bool     `json:"devicesWillSignOut"`
-	Warnings           []string `json:"warnings"`
+	// AvailableMuxes are the backends --mux would take on the target (nil:
+	// a Termote that predates the list).
+	AvailableMuxes []string `json:"availableMuxes"`
+	Warnings       []string `json:"warnings"`
 }
 
 // StartChange is what the page asks to change; a field left out keeps its
@@ -392,11 +395,14 @@ func NewStartOptions() *StartOptions {
 }
 
 // TargetGOOS is the OS t's Termote runs on.
-func (s *StartOptions) TargetGOOS(t Target) string {
+func (s *StartOptions) TargetGOOS(t Target) string { return targetGOOS(t, s.GOOS) }
+
+// targetGOOS is the OS t's Termote runs on, this computer's being goos.
+func targetGOOS(t Target, goos string) string {
 	if t.Distro != "" {
 		return "linux"
 	}
-	return s.GOOS
+	return goos
 }
 
 // userPath is t's PATH, read again after pathKeep.
@@ -518,12 +524,21 @@ func (s *StartOptions) Preview(ctx context.Context, t Target, c StartChange) (St
 	if err != nil {
 		return StartPreview{}, err
 	}
+	return s.PreviewFrom(ctx, t, cur, c)
+}
+
+// PreviewFrom is Preview of c from cur, the options Read gave just now.
+func (s *StartOptions) PreviewFrom(ctx context.Context, t Target, cur StartOptionsInfo, c StartChange) (StartPreview, error) {
+	if err := c.Validate(s.TargetGOOS(t)); err != nil {
+		return StartPreview{}, err
+	}
 	cmd := command(cur)
 	flags := c.Flags(cur)
 	p := StartPreview{Current: cur, Next: cur, Flags: flags, Fresh: c.Fresh}
 	if len(flags) == 0 {
 		return p, nil
 	}
+	var err error
 	if p.Next, err = s.dryRun(ctx, t, cmd, flags); err != nil {
 		return StartPreview{}, err
 	}
@@ -572,6 +587,8 @@ func sameOptions(a, b StartOptionsInfo) bool {
 	a.Warnings, b.Warnings = nil, nil
 	a.Command, b.Command = "", ""
 	a.DevicesWillSignOut, b.DevicesWillSignOut = false, false
+	// What the machine has installed, not an option.
+	a.AvailableMuxes, b.AvailableMuxes = nil, nil
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	return string(ja) == string(jb)

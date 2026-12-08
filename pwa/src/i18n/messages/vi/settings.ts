@@ -492,7 +492,10 @@ export default {
     'Chạy trên server, không chạy trong container này (container dựng từ một checkout thì: git pull, rồi termote container up --build):',
   'settings.updates.howCheckout':
     'Server này chạy từ một git checkout: hãy pull, build lại và khởi động lại ở đó.',
-  'settings.updates.howUnknown': 'Hãy cập nhật theo đúng cách bạn đã cài.',
+  'settings.updates.howUnknown':
+    'Không xác định được bạn đã cài Termote trên server này bằng cách nào: không phải trình cài đặt, Homebrew, git checkout hay container (có thể file chạy được chép vào bằng tay). Hãy mở một terminal trên server, cài lại bằng trình cài đặt rồi làm theo hướng dẫn hiện ra. Từ lần sau, bạn chỉ cần chạy termote update để cập nhật.',
+  'settings.updates.reinstallUnix': 'Linux, macOS:',
+  'settings.updates.reinstallWindows': 'Windows (PowerShell):',
   'settings.updates.failed':
     'Không kết nối được GitHub để kiểm tra bản cập nhật.',
   'settings.updates.failedDesktop':
@@ -529,6 +532,25 @@ export default {
   'settings.updates.runAlready': 'Đã có một lượt cập nhật đang chạy',
   'settings.updates.runFailed': 'Không bắt đầu cập nhật được: {message}',
   'settings.updates.notes': 'Ghi chú phát hành v{version}',
+  // The open machine's update (components/machine-update-block.tsx)
+  'settings.updates.machineTitle': 'Termote trên {label}',
+  'settings.updates.machineReading': 'Đang đọc thông tin Termote trên {label}…',
+  'settings.updates.machineFailed':
+    'Không đọc được thông tin Termote trên {label}.',
+  'settings.updates.machineVersion': '{label} đang chạy v{version}',
+  'settings.updates.machineNewest': '{label} đang dùng phiên bản mới nhất.',
+  'settings.updates.machinePassesHere':
+    'Bản v{version} mới hơn Termote này (v{here}): hãy cập nhật cả Termote này, nếu không có thể sẽ không kết nối được tới {label} nữa.',
+  'settings.updates.machineHow':
+    'Chạy trong một terminal trên {label} (terminal của Termote cũng được):',
+  'settings.updates.machineCheckout':
+    '{label} chạy Termote từ một git checkout: hãy pull, build lại và khởi động lại ở đó.',
+  'settings.updates.machineUnknown':
+    'Termote trên {label} không được cài bằng trình cài đặt hay Homebrew nên không tự cập nhật được. Hãy cài lại trên máy đó bằng trình cài đặt; từ lần sau, chỉ cần chạy termote update.',
+  'settings.updates.machineRun': 'Cập nhật {label} trong tab mới',
+  'settings.updates.machineRunStarted':
+    'Đang cập nhật {label} trong tab {name}. Kết nối tới máy đó sẽ tạm ngắt trong lúc nó khởi động lại.',
+  'settings.updates.runningHere': 'Termote này đang chạy v{version}',
   // The terminal backend's update (components/mux-update-block.tsx)
   'settings.backend.title': 'Backend terminal',
   'settings.backend.version': '{name} {version}',

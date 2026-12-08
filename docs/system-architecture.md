@@ -1042,6 +1042,15 @@ narrow pane, or one whose open tab is not known, is `unsupported`. Escape on the
 declines the questions, as `2. Cancel` does. The Submit tab ("Review your answers", `1. Submit answers` / `2. Cancel`) is
 drawn without a footer: it is recognised only when the tab row sits right under the dialog's
 top rule with Submit open, no other rule follows, and its options are the last rows.
+Claude Code 2.1.339 draws these dialogs another way, read as well: the first row is `Ask` and the
+tabs two spaces or more apart (`Ask  Size ✔   Drink   Submit`, an answered tab ending in `✔`,
+the open one in reverse video), read whole only when Submit is last; one question is headed
+`Ask · <header>`, which becomes the title; the free-text option reads `Type something else`;
+there is no "Chat about this"; the Submit tab has a footer; and a single multiSelect question has
+no tab row but a Submit row under its options. That question is a `multiselect` only with that row
+on screen: a digit toggles an option, and `"next"` sends Right, waits until the screen shows the
+pointer on the Submit row of the same question, then sends Enter (Enter alone when the pointer is
+already there; no Enter when Right did not get there). The PWA labels that button **Send**.
 Every client polling one dialog gets the same single-use `promptId`. `answer` consumes it,
 checks the session, the agent's status (on tmux the session file must say a dialog is open)
 and the dialog's signature on screen, then sends the option's digit, Escape for `"cancel"`, or
@@ -2034,7 +2043,9 @@ Go side alone: GET /api/mux/desktop/events ──► native notifications (inter
   and each target's device cookie are saved apart in the app's config dir (0600).
 - **Web access** (`internal/core/webtoggle.go`): the menu runs the target's `termote restart --web[=false]`
   after a confirmation (restart keeps the registered service and the `PATH` start gave it; a Termote without
-  it is told to update), and restarts in the previous mode when health fails after it.
+  it is told to update), and restarts in the previous mode when health fails after it. Off while LAN, Tailscale,
+  Cloudflare or a proxy header is saved, it lists them with their addresses, then turns them off together through
+  the start options (`StartOptions.PreviewFrom`/`Apply`, `WebOffChange`).
 - **Packaging** (`scripts/package-desktop.sh`, `.github/workflows/desktop.yml`): a Linux AppImage (GTK and
   WebKitGTK from the system), a macOS zip of `Termote.app` (signed ad hoc), a Windows zip; CI builds them on
   pull requests that touch the app, the release signs them into `checksums.txt`. Not code signed or
@@ -2152,8 +2163,8 @@ termote start --mux hc      # herdr-core: the terminals herdr-app shows
 
 All services run natively (no container): Termote on port 7680 (7690 on Windows) serving the
 PWA, the terminal stream and the API. `start` detects the backend the first time (herdr if its
-socket answers, else tmux; Zellij only with `--mux zellij` or the menu, after checking `zellij` is
-on `PATH` and 0.45.0 or later), registers the server with the OS supervisor (systemd user unit,
+socket answers, else tmux, else the first of herdr, zellij and hc that `--mux` would accept:
+installed, Zellij 0.45.0 or later, hc `hcMinVersion` or later), registers the server with the OS supervisor (systemd user unit,
 launchd agent, or a Windows Scheduled Task) and starts it.
 
 Auto-detects OS via `runtime.GOOS`. Works on macOS, Linux and Windows (with psmux instead of tmux,
