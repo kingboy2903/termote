@@ -48,6 +48,7 @@ import {
   openOutsideInFiles,
   usePlaces,
 } from '../hooks/use-files'
+import { useMediaQuery } from '../hooks/use-media-query'
 import {
   AgentRequestError,
   type PromptTemplate,
@@ -252,6 +253,9 @@ export function ChatComposer({
   const t = useAgentTranscript(session.paneId)
   const { t: translate } = useT()
   const enterSends = useSettings().settings.chatSendKey === 'enter'
+  // A narrow window with a mouse (a desktop app snapped to half a screen)
+  // still has a keyboard: Ctrl/Cmd+Enter sends there, as on a wide one
+  const finePointer = useMediaQuery('(pointer: fine)')
   const status = toAgentStatus(t.status)
   const p = useAgentPrompt(session.paneId, status)
   // A Stop of the conversation shown: stopping until the pane's status, or
@@ -971,8 +975,10 @@ export function ChatComposer({
       return
     }
     // On a phone Enter is a new line and the button sends; with a keyboard,
-    // Ctrl/Cmd+Enter sends, or Enter alone when Settings says so
-    if (!isMobile && isSendKey(e, enterSends)) {
+    // Ctrl/Cmd+Enter sends, or Enter alone when Settings says so (a narrow
+    // window with a mouse: only Ctrl/Cmd+Enter)
+    const keyboardSend = !isMobile ? enterSends : finePointer ? false : null
+    if (keyboardSend !== null && isSendKey(e, keyboardSend)) {
       e.preventDefault()
       send()
     }
