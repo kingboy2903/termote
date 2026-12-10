@@ -1,5 +1,6 @@
 import { ArrowDown, History } from 'lucide-react'
 import {
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -33,6 +34,7 @@ import type {
 } from '../hooks/use-mux-api'
 import { useNewKeys } from '../hooks/use-new-keys'
 import { useResumeSession } from '../hooks/use-resume-session'
+import { useSettings } from '../hooks/use-settings'
 import { startUnderWay } from '../hooks/use-start-agent'
 import { useT } from '../i18n/i18n-context'
 import { toAgentStatus } from '../types/session'
@@ -265,6 +267,7 @@ function AgentChat({
   const sessionShown = hadSession.pane === session.paneId && hadSession.had
   const commands = useChatCommands(session.paneId, session.agentName)
   const { t: translate } = useT()
+  const { chatLayout } = useSettings().settings
   // A message that came in after the conversation showed fades in: not its
   // history, nor older messages loaded above it (before the first one known)
   const isNew = useNewKeys(
@@ -697,6 +700,9 @@ function AgentChat({
           aria-label={translate('chat.view.conversation')}
           className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3"
           data-native-menu
+          data-chat-layout={chatLayout}
+          // The name over the agent's first reply of a turn (chat-cards.css)
+          style={{ '--chat-agent': JSON.stringify(agent) } as CSSProperties}
         >
           <ChatFileLinkContext.Provider value={openFile}>
             <ChatImageViewer paneId={paneId} notify={notify}>

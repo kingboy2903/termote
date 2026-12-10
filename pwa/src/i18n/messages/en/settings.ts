@@ -205,6 +205,11 @@ export default {
   'settings.ime.sendOnlyDesc': 'Send text to terminal without Enter',
   'settings.ime.sendEnter': 'Send + Enter',
   'settings.ime.sendEnterDesc': 'Send text then press Enter automatically',
+  'settings.chatLayout': 'Chat layout',
+  'settings.chatLayoutDesc':
+    "Cards puts the agent's replies on cards in a centred column, with its work as quiet rows between them. Classic shows everything on a line of dots across the whole width",
+  'settings.chatLayout.cards': 'Cards',
+  'settings.chatLayout.classic': 'Classic',
   'settings.chatSend': 'Send messages and comments with',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
   'settings.chatSend.ctrlEnterDesc':

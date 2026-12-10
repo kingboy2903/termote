@@ -91,6 +91,14 @@
       "description": "Phone input bar: send the text only, or the text and Enter"
     },
     {
+      "key": "chatLayout",
+      "store": "settings",
+      "type": "enum",
+      "values": ["cards", "classic"],
+      "default": "cards",
+      "description": "Chat view: the agent's replies on cards in a centred reading column, or the timeline of dots across the whole width"
+    },
+    {
       "key": "chatSendKey",
       "store": "settings",
       "type": "enum",

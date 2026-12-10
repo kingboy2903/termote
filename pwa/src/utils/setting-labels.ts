@@ -18,6 +18,7 @@ export const SETTING_LABEL: Record<string, MessageKey> = {
   pasteSource: 'settings.paste',
   imeSendBehavior: 'settings.ime',
   chatSendKey: 'settings.chatSend',
+  chatLayout: 'settings.chatLayout',
   toolbarDefaultExpanded: 'settings.toolbarExpanded',
   toolbarPosition: 'settings.toolbarPosition',
   showKeyToolbar: 'settings.keyToolbar',
@@ -163,6 +164,10 @@ export const VALUE_LABEL: Record<string, Record<string, MessageKey>> = {
   imeSendBehavior: {
     'send-only': 'settings.ime.sendOnly',
     'send-enter': 'settings.ime.sendEnter',
+  },
+  chatLayout: {
+    cards: 'settings.chatLayout.cards',
+    classic: 'settings.chatLayout.classic',
   },
   chatSendKey: {
     'ctrl-enter': 'settings.chatSend.ctrlEnter',
