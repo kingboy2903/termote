@@ -254,6 +254,8 @@ import {
   toggleTmuxCopyMode,
 } from './utils/terminal-bridge'
 import { desktopSteps, MOBILE_STEPS, type TourStep } from './utils/tour-steps'
+import { applyUiFont } from './utils/ui-font'
+import { applyUiScale } from './utils/ui-scale'
 import { visibleUnsafe } from './utils/unsafe-chars'
 import {
   pickImageFile,
@@ -1407,6 +1409,8 @@ export default function App({
   const { resolvedTheme, setTheme } = useTheme()
   // Before paint and before the terminal's effects read the tokens.
   useLayoutEffect(() => applyUiStyle(settings.uiStyle), [settings.uiStyle])
+  useLayoutEffect(() => applyUiFont(settings.uiFont), [settings.uiFont])
+  useEffect(() => applyUiScale(settings.uiScale), [settings.uiScale])
   useLayoutEffect(
     () => applyMarkdownStyle(settings.markdownStyle),
     [settings.markdownStyle],

@@ -4754,6 +4754,18 @@ Settings → Appearance → **Accent color**, right below the style, picks the c
 
 Settings → Appearance → **Chat layout** picks how the Chat view lays out a conversation. **Cards** (the default) puts it in a centred column: each reply of the agent on a card, with the agent’s name over the first one of a turn, its work (“Worked for 42s · 2 commands”) as a quiet row between the cards, and your own messages in a bubble tinted with the accent. **Classic** shows everything on a line of dots down the left, across the whole width. The change applies at once and is saved in this browser.
 
+## Interface Size (Desktop App Only)
+
+[Section titled “Interface Size (Desktop App Only)”](#interface-size-desktop-app-only)
+
+Settings → Appearance → **Interface size** zooms the desktop app’s window: **75%**, **80%**, **90%**, **100%** (the default), **110%** or **125%**. Everything in the window changes size, the terminal too, so a smaller size shows more text on the screen. The webview’s zoom keys stay off (Ctrl+- and Ctrl+= reach the terminal), so this is how the app zooms. A browser keeps its own zoom (Ctrl+-, Ctrl+= and Ctrl+0), so the setting shows only in the app.
+
+## Interface Font
+
+[Section titled “Interface Font”](#interface-font)
+
+Settings → Appearance → **Interface font** is a font installed on this device for menus, lists, Settings and the Chat view, typed by name (e.g. `Inter`); several names can be given, separated by commas. Empty (the default) keeps the style’s fonts. The terminal, code and the labels a style draws in monospace keep their monospace font: set the terminal’s under [Terminal Font](#terminal-font).
+
 ## Markdown
 
 [Section titled “Markdown”](#markdown)

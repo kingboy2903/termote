@@ -105,6 +105,8 @@ const DEFAULT_SETTINGS: Settings = {
   imeSendBehavior: 'send-only',
   chatSendKey: 'ctrl-enter',
   chatLayout: 'cards',
+  uiFont: '',
+  uiScale: 100,
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,
@@ -1532,7 +1534,8 @@ describe('SettingsModal', () => {
     it('shows the rows found in every group, under a button for each', () => {
       renderModal()
       type('font')
-      expect(found()).toEqual(['terminal', 'files'])
+      expect(found()).toEqual(['appearance', 'terminal', 'files'])
+      expect(row('settings.uiFont')).not.toHaveAttribute('hidden')
       expect(row('settings.font')).not.toHaveAttribute('hidden')
       expect(row('settings.fontSize')).not.toHaveAttribute('hidden')
       expect(row('settings.wrap')).toHaveAttribute('hidden')
@@ -1627,7 +1630,8 @@ describe('SettingsModal', () => {
     it("matches words across a row and its group's title", () => {
       renderModal()
       type('terminal font')
-      expect(found()).toEqual(['terminal'])
+      // The interface font's hint names the terminal's font
+      expect(found()).toEqual(['appearance', 'terminal'])
       expect(row('settings.font')).not.toHaveAttribute('hidden')
       expect(row('settings.wrap')).toHaveAttribute('hidden')
     })

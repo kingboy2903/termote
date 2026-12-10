@@ -20,6 +20,8 @@ export const SETTING_LABEL: Record<string, MessageKey> = {
   imeSendBehavior: 'settings.ime',
   chatSendKey: 'settings.chatSend',
   chatLayout: 'settings.chatLayout',
+  uiScale: 'settings.uiScale',
+  uiFont: 'settings.uiFont',
   toolbarDefaultExpanded: 'settings.toolbarExpanded',
   toolbarPosition: 'settings.toolbarPosition',
   showKeyToolbar: 'settings.keyToolbar',

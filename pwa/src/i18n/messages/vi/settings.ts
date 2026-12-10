@@ -212,6 +212,14 @@ export default {
     'Thẻ đặt câu trả lời của agent trên các thẻ trong một cột ở giữa, phần việc nó làm là các dòng nhạt ở giữa. Cổ điển hiện mọi thứ trên một đường chấm, rộng hết màn hình',
   'settings.chatLayout.cards': 'Thẻ',
   'settings.chatLayout.classic': 'Cổ điển',
+  'settings.uiScale': 'Cỡ giao diện',
+  'settings.uiScaleDesc':
+    'Cỡ của mọi thứ trong cửa sổ này, cả terminal: nhỏ hơn thì hiện được nhiều hơn trên màn hình',
+  'settings.keywords.uiScale': 'thu phóng, cỡ chữ, phóng to, thu nhỏ',
+  'settings.uiFont': 'Phông chữ giao diện',
+  'settings.uiFontDesc':
+    'Một phông chữ đã cài trên máy này cho menu, danh sách và Chat; để trống thì dùng phông của kiểu giao diện. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',
+  'settings.keywords.uiFont': 'font chữ, kiểu chữ',
   'settings.chatSend': 'Gửi tin nhắn và bình luận bằng',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
   'settings.chatSend.ctrlEnterDesc':

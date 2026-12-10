@@ -219,6 +219,15 @@ export default {
     "Cards puts the agent's replies on cards in a centred column, with its work as quiet rows between them. Classic shows everything on a line of dots across the whole width",
   'settings.chatLayout.cards': 'Cards',
   'settings.chatLayout.classic': 'Classic',
+  'settings.uiScale': 'Interface size',
+  'settings.uiScaleDesc':
+    'The size of everything in this window, the terminal too: smaller shows more on the screen',
+  'settings.keywords.uiScale':
+    'zoom, text size, font size, scale, smaller, bigger',
+  'settings.uiFont': 'Interface font',
+  'settings.uiFontDesc':
+    "A font installed on this device for menus, lists and Chat; empty uses the style's. The terminal keeps its monospace font (Terminal font)",
+  'settings.keywords.uiFont': 'typeface, sans-serif',
   'settings.chatSend': 'Send messages and comments with',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
   'settings.chatSend.ctrlEnterDesc':
