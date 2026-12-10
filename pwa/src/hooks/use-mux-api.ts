@@ -2372,6 +2372,9 @@ export interface AgentActivity {
   // The provider refused and the agent tries again (OpenCode): the attempt
   // it is on and the provider's error
   retry?: { attempt: number; error?: string }
+  // The reply the agent is drawing over its working line, as the terminal
+  // shows it, before the transcript gets it (Claude Code)
+  writing?: string
 }
 
 // One read of the agent's screen: its open dialog and its working line

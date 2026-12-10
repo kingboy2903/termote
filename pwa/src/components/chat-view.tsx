@@ -71,6 +71,7 @@ import {
   type RunState,
 } from './chat-tool-run'
 import { ChatTranscriptList, useChatMarkdown } from './chat-transcript-list'
+import { ChatWriting } from './chat-writing'
 import { OpenTerminalButton } from './open-terminal-button'
 import { OrchestratorChip, orchestratorSummary } from './orchestrator-icon'
 import { PromptCard } from './prompt-card'
@@ -753,6 +754,15 @@ function AgentChat({
                         sent={sentQueued}
                       />
                     )}
+                    {status === 'working' &&
+                      chatInputAgent(session.agentName) && (
+                        <ChatWriting
+                          paneId={session.paneId}
+                          status={status}
+                          agent={agent}
+                          entries={t.entries}
+                        />
+                      )}
                     {status === 'working' ? (
                       <ChatActivity
                         paneId={

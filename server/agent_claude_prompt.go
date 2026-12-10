@@ -497,6 +497,7 @@ func boxAbove(lines []screenLine, b int) (agentScreen, bool) {
 			// A turn still working: whatever is faint in the box is a
 			// hint, a suggestion comes once the turn ends.
 			sc.suggestion = ""
+			sc.activity.Writing = claudeWriting(aboveRecap(lines[:p-1]))
 		}
 		return sc, true
 	}
