@@ -767,6 +767,10 @@ var dialogFooterEnds = []string{"Esc to cancel", "esc to cancel", "ctrl+g to edi
 func isDialogFooter(t string) bool {
 	t = strings.TrimSpace(t)
 	return strings.Contains(t, "Esc to cancel") || t == claudeTrustFooter341 ||
+		// Later versions write every hint in lower case ("tab to amend · ctrl+x
+		// r to report unwanted prompt · esc to cancel"): only as the last hint
+		// of a row of hints, so a line of text ending so is not one
+		strings.HasSuffix(t, " · esc to cancel") ||
 		(vimFooterRe.MatchString(t) && strings.HasSuffix(t, "ctrl+g to edit in Vim"))
 }
 
