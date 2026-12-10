@@ -100,6 +100,7 @@ import {
 import { isApplePlatform } from '../utils/platform'
 import { serverErrorText } from '../utils/server-error'
 import { SIDEBAR_LAYOUTS, type SidebarLayout } from '../utils/sidebar-layout'
+import { resolveSidebarScale, SIDEBAR_SCALES } from '../utils/sidebar-scale'
 import {
   TAB_GROUPS_LAYOUTS,
   type TabGroupsLayout,
@@ -1611,6 +1612,25 @@ export function SettingsModal({
               value={String(settings.chatTextSize)}
               onChange={(v) =>
                 onUpdateSetting('chatTextSize', resolveChatTextSize(Number(v)))
+              }
+              className="self-start"
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="settings.sidebarScale"
+            keywords="settings.keywords.sidebarScale"
+            desc={t('settings.sidebarScaleDesc')}
+            layout="stack"
+          >
+            <SegmentedControl
+              label={t('settings.sidebarScale')}
+              options={SIDEBAR_SCALES.map((s) => ({
+                value: String(s),
+                content: `${s}%`,
+              }))}
+              value={String(settings.sidebarScale)}
+              onChange={(v) =>
+                onUpdateSetting('sidebarScale', resolveSidebarScale(Number(v)))
               }
               className="self-start"
             />

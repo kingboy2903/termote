@@ -229,6 +229,11 @@ export default {
   'settings.chatTextSizeDesc':
     "The size of the conversation's text in Chat, in px; 16 is the usual size. The terminal keeps its own (its font size in the menu)",
   'settings.keywords.chatTextSize': 'font size, zoom, smaller, bigger',
+  'settings.sidebarScale': 'Sidebar text size',
+  'settings.sidebarScaleDesc':
+    "The size of the sidebar's text and rows, in percent; 100 is the usual size. Its title bar keeps its size",
+  'settings.keywords.sidebarScale':
+    'font size, zoom, smaller, bigger, sessions list',
   'settings.uiFont': 'Interface font',
   'settings.uiFontDesc':
     "A font installed on this device for menus, lists and Chat; Default keeps the style's, Other… takes any name. The terminal keeps its monospace font (Terminal font)",
