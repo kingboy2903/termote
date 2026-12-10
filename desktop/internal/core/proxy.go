@@ -170,6 +170,8 @@ type Proxy struct {
 	OpenWindow WindowOpener
 	OpenInMain MainOpener
 	SetTitle   TitleSetter
+	// SetZoom serves /desktop/zoom (zoom.go); nil answers it 404.
+	SetZoom ZoomSetter
 	// runtime keeps the parts of split runtime calls.
 	runtime runtimeFilter
 }
@@ -369,6 +371,8 @@ func (p *Proxy) serveOwn(w http.ResponseWriter, r *http.Request) {
 		p.serveWindowMain(w, r)
 	case "/desktop/title":
 		p.serveTitle(w, r)
+	case "/desktop/zoom":
+		p.serveZoom(w, r)
 	default:
 		writeJSONCode(w, http.StatusNotFound, "not_found", "not found")
 	}

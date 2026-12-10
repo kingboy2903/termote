@@ -101,6 +101,7 @@ import {
   TOOLBAR_POSITIONS,
   type ToolbarPosition,
 } from '../utils/toolbar-position'
+import { resolveUiScale, UI_SCALES } from '../utils/ui-scale'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { ClaudeHookSection } from './claude-hook-section'
 import { DevicesSection } from './devices-section'
@@ -559,9 +560,20 @@ function PhoneBackButton({
 function TerminalFontRow({
   value,
   onSave,
+  id = 'terminal-font',
+  title = 'settings.font',
+  keywords = 'settings.keywords.font',
+  descKey = 'settings.fontDesc',
+  // i18n-ignore: a font's name
+  placeholder = 'JetBrainsMono Nerd Font',
 }: {
   value: string
   onSave: (value: string) => void
+  id?: string
+  title?: MessageKey
+  keywords?: MessageKey
+  descKey?: MessageKey
+  placeholder?: string
 }) {
   const { t } = useT()
   const [draft, setDraft] = useState(value)
@@ -572,17 +584,16 @@ function TerminalFontRow({
   }
   return (
     <SettingsRow
-      title="settings.font"
-      keywords="settings.keywords.font"
-      desc={t('settings.fontDesc')}
-      htmlFor="terminal-font"
+      title={title}
+      keywords={keywords}
+      desc={t(descKey)}
+      htmlFor={id}
     >
       <input
-        id="terminal-font"
+        id={id}
         type="text"
         value={draft}
-        // i18n-ignore: a font's name
-        placeholder="JetBrainsMono Nerd Font"
+        placeholder={placeholder}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
@@ -1403,6 +1414,37 @@ export function SettingsModal({
               className="self-start"
             />
           </SettingsRow>
+          {isDesktop() && (
+            <SettingsRow
+              title="settings.uiScale"
+              keywords="settings.keywords.uiScale"
+              desc={t('settings.uiScaleDesc')}
+              layout="stack"
+            >
+              <SegmentedControl
+                label={t('settings.uiScale')}
+                options={UI_SCALES.map((s) => ({
+                  value: String(s),
+                  content: `${s}%`,
+                }))}
+                value={String(settings.uiScale)}
+                onChange={(v) =>
+                  onUpdateSetting('uiScale', resolveUiScale(Number(v)))
+                }
+                className="self-start"
+              />
+            </SettingsRow>
+          )}
+          <TerminalFontRow
+            id="ui-font"
+            title="settings.uiFont"
+            keywords="settings.keywords.uiFont"
+            descKey="settings.uiFontDesc"
+            // i18n-ignore: a font's name
+            placeholder="Segoe UI"
+            value={settings.uiFont}
+            onSave={(v) => onUpdateSetting('uiFont', v)}
+          />
         </>
       ),
     },

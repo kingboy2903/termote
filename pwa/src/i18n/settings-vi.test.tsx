@@ -48,6 +48,8 @@ const SETTINGS: Settings = {
   imeSendBehavior: 'send-only',
   chatSendKey: 'ctrl-enter',
   chatLayout: 'cards',
+  uiFont: '',
+  uiScale: 100,
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,
