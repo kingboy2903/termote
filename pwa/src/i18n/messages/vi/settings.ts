@@ -245,9 +245,11 @@ export default {
 
   'settings.font': 'Phông chữ terminal',
   'settings.fontDesc':
-    'Một phông đơn cách đã cài trên thiết bị này, ví dụ một Nerd Font; Khác… để nhập tên bất kỳ',
+    'Một phông đơn cách: có sẵn trong Termote (trên mọi thiết bị), đã cài trên thiết bị này như một Nerd Font, hay tên bất kỳ ở Khác…',
   'settings.fontDefault': 'Mặc định',
   'settings.fontOther': 'Khác…',
+  'settings.fontBundled': 'Có sẵn trong Termote',
+  'settings.fontInstalled': 'Trên thiết bị này',
   'settings.fontName': 'Tên phông',
   'settings.contextMenu': 'Tắt menu chuột phải',
   'settings.contextMenuDesc': 'Không mở menu ngữ cảnh trên vùng terminal',

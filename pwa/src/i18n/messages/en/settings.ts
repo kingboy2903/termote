@@ -251,9 +251,11 @@ export default {
   // Terminal
   'settings.font': 'Terminal font',
   'settings.fontDesc':
-    'A monospace font installed on this device, such as a Nerd Font; Other… takes any name',
+    'A monospace font: one built into Termote (on every device), one installed on this device such as a Nerd Font, or any name under Other…',
   'settings.fontDefault': 'Default',
   'settings.fontOther': 'Other…',
+  'settings.fontBundled': 'Built into Termote',
+  'settings.fontInstalled': 'On this device',
   'settings.fontName': 'Font name',
   'settings.contextMenu': 'Disable right-click menu',
   'settings.contextMenuDesc': 'Block context menu on terminal area',

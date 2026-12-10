@@ -26,6 +26,15 @@ export const UI_FONTS = [
   'Verdana',
 ] as const
 
+// Monospace fonts shipped with Termote (assets/fonts/bundled): offered on
+// every device, a phone too, whatever is installed
+export const BUNDLED_MONO_FONTS = [
+  'JetBrains Mono',
+  'Fira Code',
+  'Space Mono',
+  'IBM Plex Mono',
+] as const
+
 // Monospace fonts: the only ones the terminal is offered
 export const MONO_FONTS = [
   'Cascadia Code',
@@ -41,6 +50,12 @@ export const MONO_FONTS = [
   'Hack Nerd Font',
   'MesloLGS NF',
   'Iosevka',
+  'Roboto Mono',
+  'Inconsolata',
+  'Geist Mono',
+  'Victor Mono',
+  'Noto Sans Mono',
+  'Lucida Console',
   'IBM Plex Mono',
   'Ubuntu Mono',
   'DejaVu Sans Mono',

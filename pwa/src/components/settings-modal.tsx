@@ -79,7 +79,12 @@ import type { ServerInfo } from '../utils/app-update'
 import { CHAT_LAYOUTS, type ChatLayout } from '../utils/chat-layout'
 import { CHAT_TEXT_SIZES, resolveChatTextSize } from '../utils/chat-text-size'
 import { isDesktop } from '../utils/desktop'
-import { installedFonts, MONO_FONTS, UI_FONTS } from '../utils/font-detect'
+import {
+  BUNDLED_MONO_FONTS,
+  installedFonts,
+  MONO_FONTS,
+  UI_FONTS,
+} from '../utils/font-detect'
 import {
   needsHomeScreenApp,
   notificationSupport,
@@ -558,11 +563,13 @@ function PhoneBackButton({
   )
 }
 
-// A font: picked from the listed fonts installed on this device
-// (font-detect.ts), each shown in itself, or typed under Other…. A typed name
+// A font: picked from the fonts shipped with Termote (the terminal's only) or
+// the listed fonts installed on this device (font-detect.ts), each shown in
+// itself, or typed under Other…. A typed name
 // is saved on blur or Enter, so the terminal is not re-measured (and the pane
 // resized) on every keystroke.
 const OTHER_FONT = '\u0000other'
+const NO_FONTS: readonly string[] = []
 
 function TerminalFontRow({
   value,
@@ -574,6 +581,7 @@ function TerminalFontRow({
   // i18n-ignore: a font's name
   placeholder = 'JetBrainsMono Nerd Font',
   fonts = MONO_FONTS,
+  bundled = BUNDLED_MONO_FONTS,
   generic = 'monospace',
 }: {
   value: string
@@ -584,11 +592,21 @@ function TerminalFontRow({
   descKey?: MessageKey
   placeholder?: string
   fonts?: readonly string[]
+  bundled?: readonly string[]
   generic?: string
 }) {
   const { t } = useT()
-  const installed = useMemo(() => installedFonts(fonts), [fonts])
-  const listed = value === '' || installed.includes(value)
+  const installed = useMemo(
+    () => installedFonts(fonts).filter((f) => !bundled.includes(f)),
+    [fonts, bundled],
+  )
+  const listed =
+    value === '' || bundled.includes(value) || installed.includes(value)
+  const option = (f: string) => (
+    <option key={f} value={f} style={{ fontFamily: `"${f}", ${generic}` }}>
+      {f}
+    </option>
+  )
   const [other, setOther] = useState(!listed)
   useEffect(() => {
     if (!listed) setOther(true)
@@ -624,15 +642,19 @@ function TerminalFontRow({
           className={`w-44 px-2 ${CONTROL} ${FOCUS_RING}`}
         >
           <option value="">{t('settings.fontDefault')}</option>
-          {installed.map((f) => (
-            <option
-              key={f}
-              value={f}
-              style={{ fontFamily: `"${f}", ${generic}` }}
-            >
-              {f}
-            </option>
-          ))}
+          {bundled.length > 0 && (
+            <optgroup label={t('settings.fontBundled')}>
+              {bundled.map(option)}
+            </optgroup>
+          )}
+          {installed.length > 0 &&
+            (bundled.length > 0 ? (
+              <optgroup label={t('settings.fontInstalled')}>
+                {installed.map(option)}
+              </optgroup>
+            ) : (
+              installed.map(option)
+            ))}
           <option value={OTHER_FONT}>{t('settings.fontOther')}</option>
         </select>
         {other && (
@@ -1622,6 +1644,7 @@ export function SettingsModal({
             // i18n-ignore: a font's name
             placeholder="Segoe UI"
             fonts={UI_FONTS}
+            bundled={NO_FONTS}
             generic="sans-serif"
             value={settings.uiFont}
             onSave={(v) => onUpdateSetting('uiFont', v)}
