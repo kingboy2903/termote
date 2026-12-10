@@ -80,6 +80,29 @@ describe('PromptCard', () => {
     )
   })
 
+  it("is framed as the composer is, or as a part of the overview queue's card", () => {
+    const { unmount } = renderCard(permission)
+    const card = screen.getByRole('alertdialog')
+    expect(card).toHaveClass('rounded-panel')
+    // In the strip where the composer was
+    expect(card.parentElement).toHaveClass('border-t')
+    unmount()
+    render(
+      <PromptCard
+        paneId="%3"
+        agentName="claude"
+        prompt={permission}
+        showView={showView}
+        onAnswered={onAnswered}
+        onChanged={onChanged}
+        layout="wide"
+      />,
+    )
+    const part = screen.getByRole('alertdialog')
+    expect(part).not.toHaveClass('rounded-panel')
+    expect(part).toHaveClass('border-t')
+  })
+
   it('answers an option, then asks for a fresh poll with a light buzz', async () => {
     renderCard(permission)
     await click(/2\.\s*Yes, and always/)
@@ -286,10 +309,23 @@ describe('PromptCard', () => {
         },
       ],
     })
-    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
+    // One tab a question, the headers joined only read out
+    expect(screen.getByRole('tab', { name: 'Color' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByText('Color', { selector: 'p' })).toHaveClass('sr-only')
+    fireEvent.click(screen.getByRole('button', { name: 'Add a note' }))
     fireEvent.change(screen.getByLabelText('Note for Color'), {
       target: { value: 'calm' },
     })
+    // Picked: on to the tab that sends
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
+    expect(screen.getByRole('tab', { name: 'Submit' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByText('Note: calm')).toBeVisible()
     await click('Send')
     expect(mockAnswer).toHaveBeenCalledWith('%3', 'h2', {
       answer: { q0: 'Blue' },
@@ -363,9 +399,12 @@ describe('PromptCard', () => {
     expect(
       screen.getByText('Answer this dialog in the terminal.'),
     ).toBeInTheDocument()
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Open terminal',
-    ])
+    // Only the terminal, and folding the card
+    expect(
+      screen
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label') ?? b.textContent),
+    ).toEqual(['Fold the question', 'Open terminal'])
   })
 
   it('after its own answer, the same dialog without an id says the answer was sent', async () => {
@@ -486,7 +525,7 @@ describe('PromptCard with several questions', () => {
     const steps = screen.getByRole('list', { name: 'Questions' })
     const items = Array.from(steps.querySelectorAll('li'))
     expect(items.map((li) => li.textContent)).toEqual([
-      '✓Size (answered)',
+      'Size (answered)',
       'Drink',
       'Submit',
     ])
@@ -770,11 +809,12 @@ describe('PromptCard free-text answer', () => {
 
   it('sits where the terminal draws it, above Chat about this', () => {
     renderCard(question)
-    const names = screen
-      .getAllByRole('button')
-      .map((b) => b.textContent)
-      .filter((t) => /^\d\./.test(t ?? ''))
-    expect(names).toEqual(['1.Red', '2.Blue', '3.Other…', '4.Chat about this'])
+    const rows = screen.getAllByRole('button', { name: /^\d\./ })
+    const names = ['1.Red', '2.Blue', '3.Other…', '4.Chat about this']
+    expect(rows).toHaveLength(names.length)
+    rows.forEach((row, i) => {
+      expect(row).toHaveAccessibleName(names[i])
+    })
   })
 
   it('a new id closes the field: the text was for the last dialog', async () => {
@@ -1009,6 +1049,57 @@ describe('PromptCard for OpenCode', () => {
       answer: { q0: 'Blue' },
     })
     expect(onAnswered).toHaveBeenCalled()
+  })
+
+  // OpenCode's question tool asking two questions
+  const questions: AgentPrompt = {
+    ...form,
+    question: true,
+    fields: [
+      ...(form.fields ?? []),
+      {
+        key: 'q1',
+        type: 'multiselect',
+        title: 'Sizes',
+        custom: true,
+        options: [
+          { value: 'S', label: 'S' },
+          { value: 'L', label: 'L' },
+        ],
+      },
+    ],
+  }
+
+  it('several questions come one tab at a time, with no note', async () => {
+    renderOpencode(questions)
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Color',
+      'Sizes',
+      'Submit',
+    ])
+    expect(screen.getByText('Questions', { selector: 'p' })).toHaveClass(
+      'sr-only',
+    )
+    expect(screen.queryByRole('button', { name: 'Add a note' })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'L' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await click('Send')
+    expect(mockAnswer).toHaveBeenCalledWith('%3', 'f1', {
+      answer: { q0: 'Blue', q1: ['L'] },
+    })
+  })
+
+  it('one question, or a form an MCP server opened, stays a form', () => {
+    const { unmount } = renderOpencode({ ...form, question: true })
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.getByText('Questions', { selector: 'p' })).not.toHaveClass(
+      'sr-only',
+    )
+    unmount()
+    renderOpencode({ ...questions, question: undefined })
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.getByRole('group', { name: /Sizes/ })).toBeVisible()
   })
 
   it('an answer the agent refused keeps the form to fix it', async () => {

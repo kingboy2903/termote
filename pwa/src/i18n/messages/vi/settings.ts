@@ -14,6 +14,8 @@ export default {
   'settings.searchOpenGroup': 'Mở {group}',
   'settings.keywords.style': 'kiểu dáng, giao diện',
   'settings.keywords.accent': 'màu chủ đạo, màu sắc',
+  'settings.keywords.markdownStyle':
+    'markdown, chat, câu trả lời, tiêu đề, mã, màu sắc, editorial, tinted, colorful, plain',
   'settings.keywords.theme': 'nền tối, nền sáng, ban đêm',
   'settings.keywords.language': 'tiếng Việt, tiếng Anh, bản dịch',
   'settings.keywords.font': 'font chữ, kiểu chữ',
@@ -192,6 +194,13 @@ export default {
   'settings.accent.orange': 'Cam',
   'settings.accent.pink': 'Hồng',
   'settings.accent.violet': 'Tím',
+  'settings.markdownStyle': 'Markdown',
+  'settings.markdownStyleDesc':
+    'Cách hiển thị câu trả lời của agent trong Chat và bản xem trước Markdown trong Files: tiêu đề, danh sách, trích dẫn và mã trong dòng.',
+  'settings.markdownStyle.plain': 'Đơn giản',
+  'settings.markdownStyle.editorial': 'Điểm nhấn',
+  'settings.markdownStyle.tinted': 'Màu nhẹ',
+  'settings.markdownStyle.colorful': 'Nhiều màu',
 
   'settings.ime': 'Cách gửi chữ từ ô nhập',
   'settings.ime.sendOnly': 'Chỉ gửi chữ',
@@ -347,7 +356,7 @@ export default {
   'settings.planLimitsStatusline.native_only':
     'Chỉ server chạy native mới nhận được status line, container thì không',
   'settings.planLimitsStatusline.unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt hoặc Homebrew mới làm status line được, bản checkout thì không',
+    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới làm status line được',
   'settings.planLimitsStatusline.unavailable': 'Server này không hỗ trợ',
   'settings.planLimitsStatusline.changed':
     'Chưa khôi phục ở {name}: status line đã bị sửa sau khi Termote đặt',
@@ -385,7 +394,7 @@ export default {
   'settings.claudeHook.native_only':
     'Chỉ server chạy native mới nhận được câu hỏi của Claude Code',
   'settings.claudeHook.unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt hoặc Homebrew mới nhận được',
+    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới nhận được',
   'settings.claudeHook.signInOnly':
     'Chỉ bật được từ trình duyệt đã đăng nhập; ở đây bạn chỉ tắt được.',
   'settings.claudeHook.fullOnly':

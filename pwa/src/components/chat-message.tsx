@@ -145,9 +145,10 @@ const MD_COMPONENTS = { a: MdLink, img: MdImage, pre: MdPre, code: MdCode }
 
 // How a message's Markdown reads: headings a step above the text, each with
 // room around it; tables with a header row and space for their cells;
-// inline code on a plain background (no frame: an answer often holds many)
+// inline code on a plain background (no frame: an answer often holds many);
+// a quote set off by a bar at its left, as the terminal draws it
 const MARKDOWN_CLASSES = [
-  'min-w-0 break-words leading-relaxed [&>:first-child]:mt-0',
+  'md-styled min-w-0 break-words leading-relaxed [&>:first-child]:mt-0',
   '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:box-decoration-clone [&_:not(pre)>code]:bg-fg/[0.07] [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.88em]',
   '[&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-[1.3em] [&_h1]:leading-snug [&_h1]:font-semibold',
   '[&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-[1.18em] [&_h2]:leading-snug [&_h2]:font-semibold',
@@ -157,6 +158,7 @@ const MARKDOWN_CLASSES = [
   '[&_table]:my-3 [&_table]:block [&_table]:max-w-full [&_table]:w-fit [&_table]:overflow-x-auto [&_table]:border-collapse',
   '[&_th]:border [&_th]:border-border [&_th]:bg-fg/[0.05] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:align-bottom [&_th]:font-semibold',
   '[&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_td]:align-top',
+  '[&_blockquote]:my-2 [&_blockquote]:border-l-4 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-fg-muted',
 ].join(' ')
 
 export function MarkdownText({ text }: { text: string }) {

@@ -97,8 +97,9 @@
   line-height: 1.6;
 }
 
-/* Inline code and file names: chips that read apart from the text */
-[data-chat-layout="cards"] :not(pre) > code {
+/* Inline code and file names: chips that read apart from the text, with the
+   Plain Markdown style only (another style draws its own, index.css) */
+:root:is(:not([data-markdown-style]), [data-markdown-style="plain"]) [data-chat-layout="cards"] :not(pre) > code {
   padding: 0.0625rem 0.375rem;
   border: 1px solid var(--color-border);
   border-radius: 5px;

@@ -1637,7 +1637,7 @@ With an MTU below 1280, Linux removes the IPv6 address from `tailscale0`: this m
 
 > What the Termote website, server, PWA and desktop app collect, what leaves your machine and to whom, what stays on it, and how to reach the maintainer.
 
-**Effective date:** 2026-12-09
+**Effective date:** 2026-12-10
 
 Termote is self-hosted: the server, the PWA and the desktop app run on your own machines, and the maintainer receives nothing from your Termote. There is no account with the maintainer, no telemetry and no crash reporting. Your password, sessions, paired devices, files, settings and logs stay on the machine that runs the server.
 
@@ -1696,6 +1696,7 @@ The desktop app talks to the Termote on the same computer, or on Windows to one 
 * **GitHub,** to download its own update (`User-Agent: termote-desktop`); the newest version comes from the server’s update check above.
 * **Install Termote:** after you confirm, it runs the installer it carries, which downloads the release from GitHub.
 * **Machines:** adding one runs your own `ssh` and `ssh-keygen`; after you confirm each step it adds a key to that computer and may install or update Termote there.
+* **Images of other hosts:** when a Markdown file you preview names an https image on another site, it stays a link until you press **Show images from other hosts** above that preview. The app then downloads those images of that file from their sites, on your computer, without cookies or a referring page. Each site learns your IP address, when you opened the file, and which of its images it names. The choice lasts for that file in that tab and is not saved.
 
 Its notifications come from the server over the same local link and are shown by your operating system; they do not go through a push service.
 
@@ -1872,7 +1873,7 @@ A question that shows a preview beside its options is answered the same way: one
 
 On a native server you can let Claude Code hand its questions to Termote directly instead of having them read off the screen: turn on **Settings > Claude Code questions**. A dialog first names what changes: Termote adds three entries to the `hooks` of Claude Code’s `settings.json` (a `PermissionRequest` and a `PostToolUse` for `AskUserQuestion`, and a `Stop`), each running `termote claude-hook`, and keeps a copy as `settings.json.termote-bak` until its last change there is undone. It needs Claude Code 2.1.330 or later where Termote runs (on its `PATH`). Only a browser signed in with the password or a paired device turns it on; any full device turns it off. A pane whose Claude Code uses its own config folder is listed there, and gets the hook only once you turn it on for it.
 
-While a question waits, its card comes from Claude Code’s own data, however the terminal draws it: one question keeps the buttons above, several questions come as one form with a field each, an optional note per question, and previews shown under their options. The terminal still shows its dialog, so you can answer on either side: answered in the terminal first, the card closes, and an answer sent from the card after that says the question was already answered there. **Answer in the terminal** leaves the question to the terminal. Permission dialogs are still read from the screen.
+While a question waits, its card comes from Claude Code’s own data, however the terminal draws it: one question keeps the buttons above, with previews shown under their options. Several questions come as tabs, as in the terminal: one tab per question, named by its header, and a last **Submit** tab. Each answer is a row with its number: tap the row, or press its digit (1–9) while you are not typing in a field. Picking an option of a single-choice question moves to the next tab; a multiple-choice one has **Next**, which stays at the bottom of the card, where **Send** takes its place on the last tab. A tab answered shows a check, and you can tap any tab, or press ← and → while you are not typing in a field. Each question still takes other text: **Other…** is a row like the options that becomes a field once chosen, and **Add a note** opens its optional note. **Submit** lists your answers, one row a question that you tap to change it, names the questions still missing one, and sends them all. The arrow at the top of a card folds it to one line naming the question shown, and opens it again as you left it. What you picked, typed or noted stays on the card when you switch the pane to its terminal and back, until the question is answered or another one comes; it is kept only in the open page, not across a reload. The terminal still shows its dialog, so you can answer on either side: answered in the terminal first, the card closes, and an answer sent from the card after that says the question was already answered there. **Answer in the terminal** leaves the question to the terminal. Permission dialogs are still read from the screen.
 
 Outside a Termote pane, or while Termote is stopped, `termote claude-hook` ends at once and Claude Code asks in its own dialog as before; your own hooks keep running. Turning the switch off, or `termote uninstall`, removes only Termote’s entries (one you changed since stays); if you remove Termote with `brew uninstall`, turn it off first.
 
@@ -1952,7 +1953,7 @@ From the view you send messages (with pasted images), as Tasks and Review do too
 
 An image you pasted opens again from its chip, here and in an old session you read from History. A model that cannot read images (Big Pickle, for one) still takes the images you send, but answers as if it saw none. A subagent OpenCode starts runs in a session of its own: the strip above the composer and the [overview](/usage/overview/) list them as for Claude Code, with the ones a subagent starts in turn under it. A session’s tokens and cost show on its card, in History and in the daily totals, with the cost OpenCode recorded at your provider’s prices (see [Tokens and cost](/usage/overview/#tokens-and-cost)). The files a session changed with its edit, write and patch tools are in [Changes](/usage/changes/#files-a-session-changed) and, for an old session, under **Files changed** in History.
 
-A permission request shows as a card with **Yes, once**, **Yes, always** (with the patterns it saves) and **No**. A question, or a form a tool asks you to fill in, shows its fields (text, a number, a checkbox, options to pick one or several, other text where the question takes it) with **Send**; what is missing or out of range is marked before anything is sent. **Cancel** refuses a permission or dismisses a form. A form that asks you to open a link is answered in the terminal. The card is worded in the app’s language.
+A permission request shows as a card with **Yes, once**, **Yes, always** (with the patterns it saves) and **No**. A question, or a form a tool asks you to fill in, shows its fields (text, a number, a checkbox, options to pick one or several, other text where the question takes it) with **Send**; what is missing or out of range is marked before anything is sent. **Cancel** refuses a permission or dismisses a form. A form that asks you to open a link is answered in the terminal. The card is worded in the app’s language. When OpenCode asks several questions at once, they come as tabs, one per question and a last **Submit** tab, as Claude Code’s do (see [Claude Code Questions as Data](#claude-code-questions-as-data)), without a note: OpenCode takes none. A question left unanswered is named on **Submit** but does not stop the send, since OpenCode does not require an answer to each. A form a tool or an MCP server opens stays one form.
 
 Type `/` at the start of a message for OpenCode’s commands, as its service lists them for the session’s folder: its own (`/goal`, `/init`, `/review`, tagged `built-in`) and those of your OpenCode config and the project (tagged `custom`). Skills come after `@`, as in OpenCode, anywhere in a message; each row shows whether a skill is OpenCode’s own (`system`), the project’s or yours (`user`). On send, Termote reads both lists again: `/name` runs that command only when it is listed, with the rest of the message as its arguments, and each listed `@name` attaches its skill. Any other `/name` reaches the model as text, and so does an `@` before a name no skill has (a file or an address). OpenCode’s other `/` commands (switching the model, theme or session) act on its terminal screen and are not offered: use them in the terminal. A view-only device gets no list. It also sees none of your messages’ text, only the replies and the images you sent: OpenCode keeps a custom command as the text its template expands to, with the output of every shell command the template runs.
 
@@ -2304,7 +2305,7 @@ Paste an image (a screenshot, a picture copied from another app) into the editor
 * Several images pasted in a row are sent one after another.
 * When the draft is discarded, or the placeholder deleted, before the image arrives, no link is added: a message says where the image was saved. A save meanwhile writes the placeholder into the file, and the message says so.
 * A folder that may hold secrets (`.ssh` and the like) takes an image only when the file being edited was shown on purpose.
-* The preview never loads an image: it shows as a link, `image: <name>`, that opens it in Files.
+* The preview shows the pasted image once it is saved; a click on it opens it in Files.
 
 ### Encodings
 
@@ -2432,9 +2433,9 @@ A view-only session has no Rename.
 
 # File Previews
 
-> Preview a pane's files in Termote: Markdown with diagrams, CSV and TSV as a table you can search and edit, images, PDF, Excel and Word documents, and Excalidraw drawings you can edit.
+> Preview a pane's files in Termote: Markdown with diagrams, CSV and TSV as a table you can search and edit, images, PDF, Excel and Word documents, HTML pages in a sandbox, and Excalidraw drawings you can edit.
 
-Besides text, [Files](/usage/files/) shows some kinds of file as what they are: Markdown as a page, CSV and TSV as a table, an image as the picture, PDF, Excel and Word documents as a read-only preview, and Excalidraw files as a drawing you can change.
+Besides text, [Files](/usage/files/) shows some kinds of file as what they are: Markdown as a page, CSV and TSV as a table, an image as the picture, PDF, Excel and Word documents as a read-only preview, HTML pages drawn in a sandbox, and Excalidraw files as a drawing you can change.
 
 ## Markdown Preview
 
@@ -2443,23 +2444,13 @@ Besides text, [Files](/usage/files/) shows some kinds of file as what they are: 
 A Markdown file (`.md`, `.markdown`, `.mdx`) opens rendered: headings, lists, tables (they scroll sideways on a phone), task lists, footnotes and code. The eye button in its bar switches between the preview and the source; the choice is remembered on this device. A Markdown file over 256 KiB opens as its source, with a note that it is too large to preview.
 
 * **Outline**: a file with two headings or more has an outline button in its bar. With room for it (768 px or more), the outline of the headings shows beside the preview, indented by level, the heading you are reading marked; the button hides it, and that choice is remembered on this device. Narrower (a phone, a side panel, the preview beside the editor), the button opens the outline over the preview: picking a heading, Escape or a tap on the text closes it. Picking a heading scrolls to it, opening a `<details>` block it is in.
-
 * **Code blocks** are highlighted in the language named after the opening fence (` ```ts `, ` ```bash `, ` ```go `…), with a button to copy the block. A block in a language not covered is shown as plain text. The wrap button wraps code blocks too.
-
 * **Tables** have tools above them (shown on hover with a mouse, always on a touch screen): **Expand** stops the table wrapping to the preview’s width, **Show cells in full** turns off cutting tall cells to a few lines (with it on, click a cut cell to open its whole row, again to close it), and **Open table full screen** shows it over the whole app (Back, Escape or X closes it). The × beside a header hides that column, and the eye button with a count brings the hidden ones back; drag the right edge of a header (or focus it and press the arrow keys) to resize the column. Expanded and collapsed keep widths of their own. All of it is remembered on this device per file and header row.
-
 * **Mermaid diagrams** (` ```mermaid `) are drawn as images once you scroll to them: flowcharts, sequence, class, state, Gantt and the other kinds. The code button in the block’s bar switches between the diagram and its source; Copy always copies the source. A wide diagram scrolls sideways. The diagram is a picture: nodes and links in it cannot be clicked, and the diagram follows the light or dark theme of Termote, whatever its `%%{init}%%` line or front matter asks for. A shape with an image or an icon (`@{ img: ... }`) is drawn without it, so nothing is loaded. The source is shown instead, with the reason, when the diagram is too large (over 50 KB, or over 500 links), is not valid Mermaid, is of a kind the renderer does not know, takes longer than 10 seconds, or the renderer cannot be loaded. The renderer is downloaded the first time a diagram is shown, not when the app is installed: offline, until then, diagrams show as their source with “Could not load the diagram renderer”. Diagrams are drawn in the background, so even a large one never makes the page stop responding.
-
 * **Saving a diagram.** Once drawn, a diagram’s bar has three more buttons, also in its full screen view: **Share** opens the share sheet with the diagram as a PNG (on an iPad or iPhone: Save Image, Notes, Files or any note app), **Copy image** puts the PNG on the clipboard to paste into a note, and **Download SVG** saves the diagram as an SVG file. The PNG is twice the diagram’s size (less for a very large one), in the theme it is shown in, with that theme’s background; the SVG file keeps that background too. Named after the file and the diagram’s number, as `README-mermaid-1.png`. Share and Copy image show only where the browser offers them (Firefox on a desktop and Chrome on Linux have no Share), and only on a secure page: over HTTPS (such as `termote start --tailscale`) or on `localhost`. Opened over plain HTTP on the LAN, only Download SVG shows. In the app added to the Home Screen on iOS, Download SVG goes through the share sheet (Save to Files). An SVG pasted into a note app usually shows as text: use the PNG there.
-
 * **Front matter** (the `---` block at the top of docs and MDX pages) is shown as a code block.
-
-* **Raw HTML and MDX components** are shown as the text they are, never run. There are two exceptions:
-
-  * A `<details>` block with its `<summary>` shows as a section you tap to expand, and the Markdown inside it renders as usual. Only its `open` attribute is kept, and a `<details>` without its `</details>` stays text.
-  * In a table cell, where Markdown has no line breaks or lists, `<br>` breaks the line, and `<ul>`, `<ol>`, `<li>`, `<details>` and `<summary>` show a list or a section to expand. Their attributes are dropped (except `open`), and when their tags do not pair up they stay text.
-
-* **Images are never loaded.** An image inside the root shows as a link that opens the file in Files; an image on the web shows as a link to its site.
+* **HTML** in the file shows as it does on GitHub: `<p align="center">`, `<div>`, `<img>`, `<picture>`, `<kbd>`, `<sub>`, `<sup>`, `<details>` with its `<summary>`, HTML tables (with `colspan`, `rowspan` and `align`), headings, lists and links. Only these tags and attributes are kept: scripts, styles, event handlers (`onclick`…), forms, frames, `<svg>` and every `style` or `class` are dropped, and the text of a dropped tag still shows. An unclosed tag is closed the way a browser closes it. MDX components show nothing but their text.
+* **Images inside the root show**, from `![](...)` or `<img>`: each is read as it scrolls into view, and a click opens it in Files. An image that cannot be shown (missing, too large, or a file that may hold secrets) stays a link, `image: <name>`. **An image on the web is not loaded**: it shows as a link to its site. In the [desktop app](/installation/desktop/), a file that names https images on other sites offers **Show images from other hosts** above the preview: the app then downloads that file’s images on your computer, and each site learns your IP address and when you opened the file. The choice lasts for that file in that tab only.
 
 Links:
 
@@ -2609,6 +2600,24 @@ On a phone the same views show, with buttons to zoom a PDF (no pinch).
 | `The download was cut off`                               | The connection dropped while the file was read; **Retry** reads it again            |
 
 Older formats (`.xls`, `.doc`, `.ppt`, `.pptx`) are not previewed: they show as binary files, with Download. Changes shows documents as binary too. A document with a name that usually holds secrets asks first, as for text. A view-only session sees the preview, without Download; each read of a document is written to the server’s log.
+
+## HTML Pages
+
+[Section titled “HTML Pages”](#html-pages)
+
+An `.html` or `.htm` file opens as its source. The eye button in its bar shows the page as a browser draws it, in a frame below a bar that says it is the file’s content, not Termote. The choice holds for that file in that tab until the page is reloaded; it is not remembered on the device.
+
+* **Scripts are off.** The page shows its text, styles and inline images (`data:`), nothing else: its scripts do not run, and it cannot load anything, not even a stylesheet or an image beside it in the folder. A page that needs its scripts to show something shows that part empty.
+* **Run scripts** turns them on for that file in that tab only, until **Stop scripts**, another file, or a reload. The bar and the frame’s border turn orange while they run. Even then the page runs apart from Termote: it cannot read Termote’s sign-in, its other pages or the pane, it cannot make requests, open a window or move Termote’s page. It can still go to another address by itself, and a script could take the file’s content with it there: run scripts only in a file you trust.
+* **A link** followed in the page replaces the frame with a note that the page went elsewhere, and **Reload** shows the file again. Forms are not sent.
+
+| Shown                                         | Why                                                     |
+| --------------------------------------------- | ------------------------------------------------------- |
+| `Larger than 4 MiB (…)`                       | A page over 4 MiB is not previewed; the size is shown   |
+| `Not previewable (not an .html or .htm file)` | The file is not a regular `.html` or `.htm` file        |
+| `Another change is still running. Try again`  | The server is reading too many files at once; **Retry** |
+
+A page with a name that usually holds secrets asks first, as for text. A view-only session sees the preview too. Each preview is written to the server’s log, with whether scripts ran. Changes, and a file opened from an agent’s message, show the source only.
 
 ## Excalidraw Drawings
 
@@ -3975,7 +3984,7 @@ The chip at the bottom of the sidebar shows how much of your Claude and Codex pl
 The numbers come from three places:
 
 * **The transcript** (Codex): what its rows record, always on, as above.
-* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew, and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). While it reported in the last 30 minutes, the usage API below is not asked for that account.
+* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew (or run from a checkout), and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). While it reported in the last 30 minutes, the usage API below is not asked for that account.
 * **The usage API**: turn on **Read the sign-ins for plan limits**. Termote then reads the sign-in tokens of Claude Code and Codex on the server’s machine and asks each provider’s own usage API. It asks at most every 15 minutes per account, and only while a browser that shows plan limits is open and visible; opening the chip or the overview shows the numbers kept from the last answer. **Refresh** asks at once (once a minute at most). With **Settings > Plan limits** set to **Off**, that browser makes the server ask nothing.
 
 #### Where the sign-ins are read
@@ -4757,6 +4766,12 @@ Settings → Appearance → **Interface size** zooms the desktop app’s window:
 
 Settings → Appearance → **Interface font** is a font installed on this device for menus, lists, Settings and the Chat view, typed by name (e.g. `Inter`); several names can be given, separated by commas. Empty (the default) keeps the style’s fonts. The terminal, code and the labels a style draws in monospace keep their monospace font: set the terminal’s under [Terminal Font](#terminal-font).
 
+## Markdown
+
+[Section titled “Markdown”](#markdown)
+
+Settings → Appearance → **Markdown**, below the color mode, sets how an agent’s replies in Chat and a Markdown or Word preview in Files look. **Plain** (the default) keeps the look they always had. **Editorial** adds touches of the accent color: a line under the main headings, accent bullets, a tinted quote and inline code in a framed pill. **Tinted** gives headings, quotes and inline code a soft shade of color, and **Colorful** colors headings, bold, italic and inline code outright. The colors follow the interface style and the color mode, and every one reads clearly on its background. Each card pictures its style. Your own messages and code blocks keep their look. The change applies at once and is saved in this browser.
+
 ## Text Input Send Behavior
 
 [Section titled “Text Input Send Behavior”](#text-input-send-behavior)
@@ -4870,7 +4885,7 @@ herdr-core brings a kept terminal back after it stopped (a crash, a reboot, `hc 
 | Off    | A terminal brought back starts with a blank shell | ✓       |
 | On     | It shows its last screen above the new shell      |         |
 
-The switch is herdr-core’s own `restore_screen` setting, saved in its `config.toml` (the path is shown under the switch), which the herdr app and `hc` read too: Termote changes only that line, and only when you flip the switch. It appears with herdr-core 0.1.23 or later started with the same settings as Termote, not on Windows for now, on a device with full rights, and changes only from a browser signed in with the password or a paired device. If the file cannot be read, the switch is off and greyed out until you fix the file.
+The switch is herdr-core’s own `restore_screen` setting, saved in its `config.toml` (the path is shown under the switch), which the herdr app and `hc` read too: Termote changes only that line, and only when you flip the switch. It appears with herdr-core 0.1.23 or later started with the same settings as Termote, on a device with full rights, and changes only from a browser signed in with the password or a paired device. If the file cannot be read, the switch is off and greyed out until you fix the file.
 
 ## Layout Source (herdr-core Only)
 

@@ -2,6 +2,11 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { type LanguageSetting, resolveLanguage } from '../i18n'
 import type { MessageKey } from '../i18n/messages/en'
 import {
+  DEFAULT_MARKDOWN_STYLE,
+  type MarkdownStyle,
+  resolveMarkdownStyle,
+} from '../markdown-style'
+import {
   DEFAULT_UI_ACCENT,
   DEFAULT_UI_STYLE,
   resolveUiAccent,
@@ -264,6 +269,8 @@ export interface Settings {
   uiScale: UiScale // desktop app: the zoom of its windows, in percent
   uiStyle: UiStyle // visual style of the app chrome (tokens in index.css)
   uiAccent: UiAccent // accent color on every style; 'auto' keeps the style's own
+  // Chat replies and Files previews: how rendered Markdown reads (markdown-style.ts)
+  markdownStyle: MarkdownStyle
   // herdr: size the pane to this device while it shows it (Caps.driveSize)
   driveTerminalSize: boolean
   // herdr, desktop: a split tab's panes side by side, as the desktop has them
@@ -330,6 +337,7 @@ export const DEFAULTS: Settings = {
   uiScale: DEFAULT_UI_SCALE,
   uiStyle: DEFAULT_UI_STYLE,
   uiAccent: DEFAULT_UI_ACCENT,
+  markdownStyle: DEFAULT_MARKDOWN_STYLE,
   driveTerminalSize: false,
   herdrLayoutView: true,
   sidebarFilter: DEFAULT_SIDEBAR_FILTER,
@@ -425,6 +433,7 @@ export const SETTING_RESOLVERS: {
   uiScale: resolveUiScale,
   uiStyle: resolveUiStyle,
   uiAccent: resolveUiAccent,
+  markdownStyle: resolveMarkdownStyle,
   driveTerminalSize: (v) => resolveBoolean('driveTerminalSize', v),
   herdrLayoutView: (v) => resolveBoolean('herdrLayoutView', v),
   sidebarFilter: resolveSidebarFilter,

@@ -231,6 +231,7 @@ export default {
   'errors.not_changed': 'Không có gì thay đổi',
   'errors.not_directory': 'Một phần của đường dẫn không phải thư mục',
   'errors.not_document': 'Không phải file PDF, .xlsx hay .docx',
+  'errors.not_html': 'Không phải file .html hay .htm',
   'errors.not_editable': 'Không sửa được file này ở đây',
   'errors.not_empty': 'Thư mục không trống',
   'errors.not_file': 'Không phải file thường',
@@ -366,7 +367,7 @@ export default {
   'errors.plan_limits_statusline_busy':
     'settings.json liên tục thay đổi trong lúc Termote ghi; hãy thử lại',
   'errors.plan_limits_statusline_unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt hoặc Homebrew mới dùng làm status line được',
+    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới dùng làm status line được',
   'errors.plan_limits_too_large': 'Yêu cầu quá lớn',
   'errors.plan_limits_failed': 'Không đổi được giới hạn gói',
   'errors.plan_limits_browser_only':
@@ -380,7 +381,7 @@ export default {
   'errors.claude_hook_busy':
     'settings.json liên tục thay đổi trong lúc Termote ghi; hãy thử lại',
   'errors.claude_hook_unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt hoặc Homebrew mới nhận được câu hỏi của Claude Code',
+    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới nhận được câu hỏi của Claude Code',
   'errors.claude_hook_old_claude':
     'Cần cài Claude Code 2.1.330 trở lên ở máy chạy Termote (có trong PATH của nó)',
   'errors.claude_hook_browser_only':
