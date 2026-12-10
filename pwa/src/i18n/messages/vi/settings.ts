@@ -219,7 +219,7 @@ export default {
   'settings.keywords.uiScale': 'thu phóng, cỡ chữ, phóng to, thu nhỏ',
   'settings.uiFont': 'Phông chữ giao diện',
   'settings.uiFontDesc':
-    'Một phông chữ đã cài trên máy này cho menu, danh sách và Chat; để trống thì dùng phông của kiểu giao diện. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',
+    'Một phông chữ đã cài trên máy này cho menu, danh sách và Chat; Mặc định giữ phông của kiểu giao diện, Khác… để nhập tên bất kỳ. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',
   'settings.keywords.uiFont': 'font chữ, kiểu chữ',
   'settings.chatSend': 'Gửi tin nhắn và bình luận bằng',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
@@ -240,7 +240,11 @@ export default {
     'Các phím bên dưới terminal (trên máy tính). Khi ẩn đi, các thao tác chọn chữ, lịch sử lệnh, đính kèm ảnh, ô nhập IME và chế độ copy vẫn có trong bảng lệnh',
 
   'settings.font': 'Phông chữ terminal',
-  'settings.fontDesc': 'Phông đã cài trên thiết bị này, ví dụ một Nerd Font',
+  'settings.fontDesc':
+    'Một phông đơn cách đã cài trên thiết bị này, ví dụ một Nerd Font; Khác… để nhập tên bất kỳ',
+  'settings.fontDefault': 'Mặc định',
+  'settings.fontOther': 'Khác…',
+  'settings.fontName': 'Tên phông',
   'settings.contextMenu': 'Tắt menu chuột phải',
   'settings.contextMenuDesc': 'Không mở menu ngữ cảnh trên vùng terminal',
   'settings.copyOnSelect': 'Bôi đen là sao chép',
