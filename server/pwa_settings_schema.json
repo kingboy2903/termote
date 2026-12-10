@@ -85,6 +85,14 @@
       "description": "Desktop app: the zoom of its windows, in percent"
     },
     {
+      "key": "chatTextSize",
+      "store": "settings",
+      "type": "enum",
+      "values": [12, 13, 14, 15, 16, 17, 18],
+      "default": 16,
+      "description": "Chat view: the size of the conversation's text, in px"
+    },
+    {
       "key": "disableContextMenu",
       "store": "settings",
       "type": "boolean",

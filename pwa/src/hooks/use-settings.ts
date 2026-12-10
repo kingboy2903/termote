@@ -25,6 +25,11 @@ import {
   resolveChatLayout,
 } from '../utils/chat-layout'
 import {
+  type ChatTextSize,
+  DEFAULT_CHAT_TEXT_SIZE,
+  resolveChatTextSize,
+} from '../utils/chat-text-size'
+import {
   FILES_TREE_DEFAULT,
   resolveFilesTreeWidth,
 } from '../utils/files-tree-width'
@@ -267,6 +272,7 @@ export interface Settings {
   terminalFont: string // font installed on this device, tried before the defaults
   uiFont: string // the interface's font installed on this device; empty: the style's
   uiScale: UiScale // desktop app: the zoom of its windows, in percent
+  chatTextSize: ChatTextSize // the Chat view's text, in px
   uiStyle: UiStyle // visual style of the app chrome (tokens in index.css)
   uiAccent: UiAccent // accent color on every style; 'auto' keeps the style's own
   // Chat replies and Files previews: how rendered Markdown reads (markdown-style.ts)
@@ -335,6 +341,7 @@ export const DEFAULTS: Settings = {
   terminalFont: '',
   uiFont: '',
   uiScale: DEFAULT_UI_SCALE,
+  chatTextSize: DEFAULT_CHAT_TEXT_SIZE,
   uiStyle: DEFAULT_UI_STYLE,
   uiAccent: DEFAULT_UI_ACCENT,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
@@ -431,6 +438,7 @@ export const SETTING_RESOLVERS: {
   terminalFont: resolveTerminalFont,
   uiFont: resolveTerminalFont,
   uiScale: resolveUiScale,
+  chatTextSize: resolveChatTextSize,
   uiStyle: resolveUiStyle,
   uiAccent: resolveUiAccent,
   markdownStyle: resolveMarkdownStyle,

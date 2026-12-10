@@ -217,6 +217,10 @@ export default {
   'settings.uiScaleDesc':
     'Cỡ của mọi thứ trong cửa sổ này, cả terminal: nhỏ hơn thì hiện được nhiều hơn trên màn hình',
   'settings.keywords.uiScale': 'thu phóng, cỡ chữ, phóng to, thu nhỏ',
+  'settings.chatTextSize': 'Cỡ chữ Chat',
+  'settings.chatTextSizeDesc':
+    'Cỡ chữ của cuộc trò chuyện trong Chat, tính bằng px; 16 là cỡ thường. Terminal giữ cỡ riêng (cỡ chữ trong menu)',
+  'settings.keywords.chatTextSize': 'cỡ chữ, thu phóng, nhỏ hơn, lớn hơn',
   'settings.uiFont': 'Phông chữ giao diện',
   'settings.uiFontDesc':
     'Một phông chữ đã cài trên máy này cho menu, danh sách và Chat; Mặc định giữ phông của kiểu giao diện, Khác… để nhập tên bất kỳ. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',

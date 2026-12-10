@@ -268,7 +268,7 @@ function AgentChat({
   const sessionShown = hadSession.pane === session.paneId && hadSession.had
   const commands = useChatCommands(session.paneId, session.agentName)
   const { t: translate } = useT()
-  const { chatLayout } = useSettings().settings
+  const { chatLayout, chatTextSize } = useSettings().settings
   // A message that came in after the conversation showed fades in: not its
   // history, nor older messages loaded above it (before the first one known)
   const isNew = useNewKeys(
@@ -703,7 +703,12 @@ function AgentChat({
           data-native-menu
           data-chat-layout={chatLayout}
           // The name over the agent's first reply of a turn (chat-cards.css)
-          style={{ '--chat-agent': JSON.stringify(agent) } as CSSProperties}
+          style={
+            {
+              '--chat-agent': JSON.stringify(agent),
+              fontSize: `${chatTextSize}px`,
+            } as CSSProperties
+          }
         >
           <ChatFileLinkContext.Provider value={openFile}>
             <ChatImageViewer paneId={paneId} notify={notify}>
