@@ -71,8 +71,10 @@ setting shows only in the app.
 ## Interface Font
 
 Settings → Appearance → **Interface font** is a font installed on this device for menus, lists, Settings and
-the Chat view, typed by name (e.g. `Inter`); several names can be given, separated by commas. Empty (the
-default) keeps the style's fonts. The terminal, code and the labels a style draws in monospace keep their
+the Chat view. Its list shows the common interface fonts this device has (Segoe UI, Inter, Roboto…), each
+drawn in itself: Termote checks a list of known names on the device itself, as a page cannot list every
+font installed. **Other…** takes any name (several separated by commas). **Default** keeps the style's
+fonts. The terminal, code and the labels a style draws in monospace keep their
 monospace font: set the terminal's under [Terminal Font](#terminal-font).
 
 ## Markdown
@@ -453,7 +455,7 @@ one is open. A window opened with **Open in new window** is always named for its
 
 ## Terminal Font
 
-The font the terminal uses, typed by name (e.g. `JetBrainsMono Nerd Font`). It must be installed on the device the browser runs on; if it is not, the terminal falls back to the system monospace font. Several names can be given, separated by commas. The value is saved when the field loses focus or you press Enter.
+The font the terminal uses. Its list shows the monospace fonts this device has among the common ones (Cascadia Code, Consolas, JetBrains Mono, Fira Code, Nerd Fonts…), each drawn in itself; **Other…** takes any name (e.g. `JetBrainsMono Nerd Font`, several separated by commas), saved when the field loses focus or you press Enter. A font must be installed on the device the browser runs on; if it is not, the terminal falls back to the system monospace font.
 
 Nerd Font icons (prompt themes such as Starship or Powerlevel10k, file icons in `eza` or `lsd`) display without setting anything: Termote ships the Symbols Nerd Font and uses it for any icon the chosen font lacks, including on phones where no Nerd Font can be installed.
 

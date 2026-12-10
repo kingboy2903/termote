@@ -20,6 +20,12 @@ const notify = vi.hoisted(() => ({
   requestNotify: vi.fn(() => Promise.resolve('granted')),
 }))
 vi.mock('../utils/notify-permission', () => notify)
+// The fonts "installed": a canvas measures nothing under jsdom
+vi.mock('../utils/font-detect', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/font-detect')>()),
+  installedFonts: (names: readonly string[]) =>
+    names.filter((n) => n === 'Cascadia Code' || n === 'Inter'),
+}))
 const desktop = vi.hoisted(() => ({ isDesktop: vi.fn(() => false) }))
 vi.mock('../utils/desktop', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../utils/desktop')>()),
@@ -1145,26 +1151,57 @@ describe('SettingsModal', () => {
     )
   })
 
-  it('saves the terminal font on blur, trimmed', () => {
+  it('picks the terminal font among the monospace fonts installed', () => {
     const { onUpdateSetting, getByLabelText } = renderModal()
-    const input = getByLabelText('Terminal font') as HTMLInputElement
+    const select = getByLabelText('Terminal font') as HTMLSelectElement
+    expect([...select.options].map((o) => o.text)).toEqual([
+      'Default',
+      'Cascadia Code',
+      'Other…',
+    ])
+    // Each one shown in itself
+    expect(select.options[1].style.fontFamily).toMatch(
+      /Cascadia Code"?, monospace/,
+    )
+    fireEvent.change(select, { target: { value: 'Cascadia Code' } })
+    expect(onUpdateSetting).toHaveBeenCalledWith(
+      'terminalFont',
+      'Cascadia Code',
+    )
+    // The interface font lists the interface fonts
+    const ui = getByLabelText('Interface font') as HTMLSelectElement
+    expect([...ui.options].map((o) => o.text)).toEqual([
+      'Default',
+      'Inter',
+      'Other…',
+    ])
+  })
+
+  it('saves a font typed under Other on blur, trimmed', () => {
+    const { onUpdateSetting, getByLabelText, queryByLabelText } = renderModal()
+    expect(queryByLabelText('Font name')).toBeNull()
+    fireEvent.change(getByLabelText('Terminal font'), {
+      target: { value: '\u0000other' },
+    })
+    const input = getByLabelText('Font name') as HTMLInputElement
     fireEvent.change(input, { target: { value: '  Fira Code  ' } })
     expect(onUpdateSetting).not.toHaveBeenCalled()
     fireEvent.blur(input)
     expect(onUpdateSetting).toHaveBeenCalledWith('terminalFont', 'Fira Code')
   })
 
-  it('saves the terminal font on Enter, only when it changed', () => {
+  it('shows a saved font not in the list under Other, saved on Enter when changed', () => {
     const { onUpdateSetting, getByLabelText } = renderModal({
       settings: { ...DEFAULT_SETTINGS, terminalFont: 'Hack' },
     })
-    const input = getByLabelText('Terminal font') as HTMLInputElement
+    expect((getByLabelText('Terminal font') as HTMLSelectElement).value).toBe(
+      '\u0000other',
+    )
+    const input = getByLabelText('Font name') as HTMLInputElement
     expect(input.value).toBe('Hack')
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onUpdateSetting).not.toHaveBeenCalled()
     fireEvent.change(input, { target: { value: '' } })
-    fireEvent.keyDown(input, { key: 'a' })
-    expect(onUpdateSetting).not.toHaveBeenCalled()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onUpdateSetting).toHaveBeenCalledWith('terminalFont', '')
   })

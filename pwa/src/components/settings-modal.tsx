@@ -78,6 +78,7 @@ import type { AppCommand } from '../utils/app-commands'
 import type { ServerInfo } from '../utils/app-update'
 import { CHAT_LAYOUTS, type ChatLayout } from '../utils/chat-layout'
 import { isDesktop } from '../utils/desktop'
+import { installedFonts, MONO_FONTS, UI_FONTS } from '../utils/font-detect'
 import {
   needsHomeScreenApp,
   notificationSupport,
@@ -556,8 +557,12 @@ function PhoneBackButton({
   )
 }
 
-// Terminal font name; saved on blur or Enter, so the terminal is not
-// re-measured (and the pane resized) on every keystroke.
+// A font: picked from the listed fonts installed on this device
+// (font-detect.ts), each shown in itself, or typed under Other…. A typed name
+// is saved on blur or Enter, so the terminal is not re-measured (and the pane
+// resized) on every keystroke.
+const OTHER_FONT = '\u0000other'
+
 function TerminalFontRow({
   value,
   onSave,
@@ -567,6 +572,8 @@ function TerminalFontRow({
   descKey = 'settings.fontDesc',
   // i18n-ignore: a font's name
   placeholder = 'JetBrainsMono Nerd Font',
+  fonts = MONO_FONTS,
+  generic = 'monospace',
 }: {
   value: string
   onSave: (value: string) => void
@@ -575,13 +582,31 @@ function TerminalFontRow({
   keywords?: MessageKey
   descKey?: MessageKey
   placeholder?: string
+  fonts?: readonly string[]
+  generic?: string
 }) {
   const { t } = useT()
+  const installed = useMemo(() => installedFonts(fonts), [fonts])
+  const listed = value === '' || installed.includes(value)
+  const [other, setOther] = useState(!listed)
+  useEffect(() => {
+    if (!listed) setOther(true)
+  }, [listed])
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
+  const nameRef = useRef<HTMLInputElement>(null)
   const save = () => {
     const next = draft.trim()
     if (next !== value) onSave(next)
+  }
+  const pick = (v: string) => {
+    if (v === OTHER_FONT) {
+      setOther(true)
+      requestAnimationFrame(() => nameRef.current?.focus())
+      return
+    }
+    setOther(false)
+    if (v !== value) onSave(v)
   }
   return (
     <SettingsRow
@@ -590,19 +615,42 @@ function TerminalFontRow({
       desc={t(descKey)}
       htmlFor={id}
     >
-      <input
-        id={id}
-        type="text"
-        value={draft}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => e.key === 'Enter' && save()}
-        className={`w-36 px-2 ui-terminal:font-label ${CONTROL} ${FOCUS_RING}`}
-      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <select
+          id={id}
+          value={other ? OTHER_FONT : value}
+          onChange={(e) => pick(e.target.value)}
+          className={`w-44 px-2 ${CONTROL} ${FOCUS_RING}`}
+        >
+          <option value="">{t('settings.fontDefault')}</option>
+          {installed.map((f) => (
+            <option
+              key={f}
+              value={f}
+              style={{ fontFamily: `"${f}", ${generic}` }}
+            >
+              {f}
+            </option>
+          ))}
+          <option value={OTHER_FONT}>{t('settings.fontOther')}</option>
+        </select>
+        {other && (
+          <input
+            ref={nameRef}
+            type="text"
+            aria-label={t('settings.fontName')}
+            value={draft}
+            placeholder={placeholder}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => e.key === 'Enter' && save()}
+            className={`w-44 px-2 ui-terminal:font-label ${CONTROL} ${FOCUS_RING}`}
+          />
+        )}
+      </div>
     </SettingsRow>
   )
 }
@@ -1553,6 +1601,8 @@ export function SettingsModal({
             descKey="settings.uiFontDesc"
             // i18n-ignore: a font's name
             placeholder="Segoe UI"
+            fonts={UI_FONTS}
+            generic="sans-serif"
             value={settings.uiFont}
             onSave={(v) => onUpdateSetting('uiFont', v)}
           />

@@ -227,7 +227,7 @@ export default {
     'zoom, text size, font size, scale, smaller, bigger',
   'settings.uiFont': 'Interface font',
   'settings.uiFontDesc':
-    "A font installed on this device for menus, lists and Chat; empty uses the style's. The terminal keeps its monospace font (Terminal font)",
+    "A font installed on this device for menus, lists and Chat; Default keeps the style's, Other… takes any name. The terminal keeps its monospace font (Terminal font)",
   'settings.keywords.uiFont': 'typeface, sans-serif',
   'settings.chatSend': 'Send messages and comments with',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
@@ -246,7 +246,11 @@ export default {
     'The keys under the terminal (desktop). Hidden, select text, command history, attach image, IME input and copy mode stay in the command palette',
   // Terminal
   'settings.font': 'Terminal font',
-  'settings.fontDesc': 'A font installed on this device, such as a Nerd Font',
+  'settings.fontDesc':
+    'A monospace font installed on this device, such as a Nerd Font; Other… takes any name',
+  'settings.fontDefault': 'Default',
+  'settings.fontOther': 'Other…',
+  'settings.fontName': 'Font name',
   'settings.contextMenu': 'Disable right-click menu',
   'settings.contextMenuDesc': 'Block context menu on terminal area',
   'settings.copyOnSelect': 'Copy on select',
