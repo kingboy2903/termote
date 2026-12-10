@@ -104,6 +104,7 @@ const DEFAULT_SETTINGS: Settings = {
   markdownEditLayout: 'split',
   imeSendBehavior: 'send-only',
   chatSendKey: 'ctrl-enter',
+  chatLayout: 'cards',
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,

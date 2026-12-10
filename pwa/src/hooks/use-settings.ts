@@ -15,6 +15,11 @@ import {
   resolveStuckMinutes,
 } from '../utils/agent-stuck'
 import {
+  type ChatLayout,
+  DEFAULT_CHAT_LAYOUT,
+  resolveChatLayout,
+} from '../utils/chat-layout'
+import {
   FILES_TREE_DEFAULT,
   resolveFilesTreeWidth,
 } from '../utils/files-tree-width'
@@ -225,6 +230,7 @@ export function resolveNotifyDone(value: unknown): NotifyDone {
 export interface Settings {
   imeSendBehavior: ImeSendBehavior
   chatSendKey: ChatSendKey // chat composer on desktop (above)
+  chatLayout: ChatLayout // the Chat view: cards in a reading column, or the timeline
   toolbarDefaultExpanded: boolean
   disableContextMenu: boolean
   copyOnSelect: boolean // copy the terminal selection when a mouse drag ends
@@ -295,6 +301,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   imeSendBehavior: 'send-only',
   chatSendKey: 'ctrl-enter',
+  chatLayout: DEFAULT_CHAT_LAYOUT,
   toolbarDefaultExpanded: false,
   disableContextMenu: true,
   copyOnSelect: false,
@@ -387,6 +394,7 @@ export const SETTING_RESOLVERS: {
 } = {
   imeSendBehavior: resolveImeSendBehavior,
   chatSendKey: resolveChatSendKey,
+  chatLayout: resolveChatLayout,
   toolbarDefaultExpanded: (v) => resolveBoolean('toolbarDefaultExpanded', v),
   disableContextMenu: (v) => resolveBoolean('disableContextMenu', v),
   copyOnSelect: (v) => resolveBoolean('copyOnSelect', v),

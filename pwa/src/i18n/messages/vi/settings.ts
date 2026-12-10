@@ -198,6 +198,11 @@ export default {
   'settings.ime.sendOnlyDesc': 'Gửi chữ vào terminal, không nhấn Enter',
   'settings.ime.sendEnter': 'Gửi + Enter',
   'settings.ime.sendEnterDesc': 'Gửi chữ rồi tự nhấn Enter',
+  'settings.chatLayout': 'Bố cục Chat',
+  'settings.chatLayoutDesc':
+    'Thẻ đặt câu trả lời của agent trên các thẻ trong một cột ở giữa, phần việc nó làm là các dòng nhạt ở giữa. Cổ điển hiện mọi thứ trên một đường chấm, rộng hết màn hình',
+  'settings.chatLayout.cards': 'Thẻ',
+  'settings.chatLayout.classic': 'Cổ điển',
   'settings.chatSend': 'Gửi tin nhắn và bình luận bằng',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
   'settings.chatSend.ctrlEnterDesc':

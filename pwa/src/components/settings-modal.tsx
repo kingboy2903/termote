@@ -75,6 +75,7 @@ import { STUCK_MINUTES_OPTIONS } from '../utils/agent-stuck'
 import { badgeSupported } from '../utils/app-badge'
 import type { AppCommand } from '../utils/app-commands'
 import type { ServerInfo } from '../utils/app-update'
+import { CHAT_LAYOUTS, type ChatLayout } from '../utils/chat-layout'
 import { isDesktop } from '../utils/desktop'
 import {
   needsHomeScreenApp,
@@ -921,6 +922,11 @@ const SIDEBAR_LAYOUT_LABEL: Record<SidebarLayout, MessageKey> = {
   compact: 'settings.sidebarLayout.compact',
 }
 
+const CHAT_LAYOUT_LABEL: Record<ChatLayout, MessageKey> = {
+  cards: 'settings.chatLayout.cards',
+  classic: 'settings.chatLayout.classic',
+}
+
 const TAB_GROUPS_LAYOUT_LABEL: Record<TabGroupsLayout, MessageKey> = {
   inline: 'settings.tabGroupsLayout.inline',
   row: 'settings.tabGroupsLayout.row',
@@ -1378,6 +1384,22 @@ export function SettingsModal({
               ]}
               value={settings.language}
               onChange={(v) => onUpdateSetting('language', v)}
+              className="self-start"
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="settings.chatLayout"
+            desc={t('settings.chatLayoutDesc')}
+            layout="stack"
+          >
+            <SegmentedControl
+              label={t('settings.chatLayout')}
+              options={CHAT_LAYOUTS.map((l) => ({
+                value: l,
+                content: t(CHAT_LAYOUT_LABEL[l]),
+              }))}
+              value={settings.chatLayout}
+              onChange={(v) => onUpdateSetting('chatLayout', v)}
               className="self-start"
             />
           </SettingsRow>
