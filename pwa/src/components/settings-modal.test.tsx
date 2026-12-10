@@ -113,6 +113,7 @@ const DEFAULT_SETTINGS: Settings = {
   chatLayout: 'cards',
   uiFont: '',
   uiScale: 100,
+  chatTextSize: 16,
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,
