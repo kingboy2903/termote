@@ -1365,3 +1365,43 @@ func TestSingleMultiSelectSubmitRow(t *testing.T) {
 		t.Errorf("no Submit row = %+v", p)
 	}
 }
+
+// Claude Code writes the permission dialog's hints in lower case in later
+// versions, "esc to cancel" last; a row of text that only ends so is not one.
+func TestClaudePermissionLowercaseFooter(t *testing.T) {
+	rule := strings.Repeat("─", 80)
+	dash := strings.Repeat("╌", 80)
+	s := rule + "\n" +
+		" Bash command\n" +
+		" Commit the merge and push the feature branch\n\n" +
+		" " + dash + "\n" +
+		"  git commit -q -F - <<'EOF' && git log --oneline -2 && git push -u tyd feature/gkc-hash-code 2>&1 | tail -3\n" +
+		"  gkc-hash-code: Merge develop and tag its 15 new files (#2226)\n\n" +
+		"  Resolve AppContainer+Recovery.swift with develop's content plus the hash line, and add the hash\n" +
+		"  by hand to the .py and .swift files develop added since the tagging run.\n\n" +
+		"  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n" +
+		"  EOF\n" +
+		" " + dash + "\n\n" +
+		" Text after the heredoc start on the same line cannot be statically analyzed\n" +
+		" Rule Bash(git push:*) from shared project settings overrides auto mode.\n" +
+		" /permissions to let auto mode decide\n\n" +
+		" Do you want to proceed?\n" +
+		" ❯ 1. Yes\n" +
+		"   2. No\n\n" +
+		" tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n"
+	sc := readClaudeScreen(s)
+	if sc.prompt == nil || sc.prompt.Kind != "permission" || sc.prompt.Title != "Bash command" {
+		t.Fatalf("prompt = %+v", sc.prompt)
+	}
+	if o := sc.prompt.Options; len(o) != 2 || o[0].Label != "Yes" || o[1].Label != "No" {
+		t.Fatalf("options = %+v", o)
+	}
+	if !strings.HasSuffix(sc.prompt.Body, "Do you want to proceed?") {
+		t.Fatalf("body = %q", sc.prompt.Body)
+	}
+	for _, row := range []string{"you can press esc to cancel", "esc to cancel · now"} {
+		if isDialogFooter(row) {
+			t.Errorf("%q taken for a footer", row)
+		}
+	}
+}
