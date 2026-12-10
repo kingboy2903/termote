@@ -1019,6 +1019,7 @@ const SIDEBAR_LAYOUT_LABEL: Record<SidebarLayout, MessageKey> = {
 }
 
 const CHAT_LAYOUT_LABEL: Record<ChatLayout, MessageKey> = {
+  bubbles: 'settings.chatLayout.bubbles',
   cards: 'settings.chatLayout.cards',
   classic: 'settings.chatLayout.classic',
 }

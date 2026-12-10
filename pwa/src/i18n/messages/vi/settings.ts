@@ -209,7 +209,8 @@ export default {
   'settings.ime.sendEnterDesc': 'Gửi chữ rồi tự nhấn Enter',
   'settings.chatLayout': 'Bố cục Chat',
   'settings.chatLayoutDesc':
-    'Thẻ đặt câu trả lời của agent trên các thẻ trong một cột ở giữa, phần việc nó làm là các dòng nhạt ở giữa. Cổ điển hiện mọi thứ trên một đường chấm, rộng hết màn hình',
+    'Bong bóng hiện mỗi bước của agent như một tin nhắn riêng, có tiêu đề là số bước và việc nó đã làm. Thẻ đặt mỗi câu trả lời trên một thẻ. Cổ điển hiện mọi thứ trên một đường chấm',
+  'settings.chatLayout.bubbles': 'Bong bóng',
   'settings.chatLayout.cards': 'Thẻ',
   'settings.chatLayout.classic': 'Cổ điển',
   'settings.uiScale': 'Cỡ giao diện',
