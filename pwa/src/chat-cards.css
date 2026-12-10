@@ -158,3 +158,47 @@
     padding: 0.5rem 0.875rem 0.625rem;
   }
 }
+
+/* A reply cut where its subject changes (chat-sections.ts): each part a box
+   of its own, the step's title over the first; the step's own box goes */
+[data-chat-layout="bubbles"] > div > [data-role="assistant"]:not([data-run], [data-run-entry]):has([data-chat-parts]) {
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+[data-chat-layout="bubbles"] > div > [data-role="assistant"][data-step]:has([data-chat-parts])::before {
+  padding-left: 0.25rem;
+}
+[data-chat-layout="bubbles"] [data-chat-part] {
+  width: fit-content;
+  min-width: min(100%, 18rem);
+  max-width: 100%;
+  padding: 0.625rem 1rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 18px;
+  background: var(--color-surface);
+  line-height: 1.65;
+}
+[data-chat-layout="bubbles"] [data-chat-part]:last-child {
+  border-bottom-left-radius: 4px;
+}
+@media (max-width: 640px) {
+  [data-chat-layout="bubbles"] [data-chat-part] {
+    min-width: 0;
+    padding: 0.5rem 0.875rem 0.625rem;
+  }
+}
+@media (pointer: fine) {
+  [data-chat-layout="bubbles"] > div > [data-role="assistant"]:not([data-run], [data-run-entry]):has([data-chat-parts]) > :is(.-mt-2, .absolute) {
+    background: var(--color-bg);
+  }
+}
+/* The reader's message reworded before the answer: a quiet box of its own */
+[data-chat-layout="bubbles"] [data-chat-part="corrected"] {
+  border-style: dashed;
+  background: none;
+  color: var(--color-fg-muted);
+  font-size: 0.92em;
+}

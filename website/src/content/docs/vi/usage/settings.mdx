@@ -52,7 +52,11 @@ Cài đặt → Giao diện → **Bố cục Chat** chọn cách khung Chat bày
 định) đọc như một ứng dụng nhắn tin: mỗi bước của agent là một tin nhắn riêng, một khung bo tròn rộng vừa
 nội dung, có tiêu đề gồm tên agent, số bước trong lượt và việc nó vừa làm (ví dụ
 `✦ CLAUDE CODE · BƯỚC 3 · 2 LẦN ĐỌC, 1 LỆNH`); bảng và code nằm trong khung, còn phần việc là một dòng nhạt
-giữa các khung. **Thẻ** đặt mỗi câu trả lời của agent trên một thẻ, tên agent ở trên câu trả lời đầu
+giữa các khung. Một câu trả lời được tách thành nhiều khung ở chỗ đổi nội dung: phần "Corrected message: …"
+ở đầu nằm riêng trong một khung viền đứt nét nhạt, rồi một khung mới ở mỗi tiêu đề, ở mỗi dòng dẫn ngắn kết
+thúc bằng ":" (cùng danh sách hay bảng bên dưới), và cho câu hỏi ở cuối. Khi Claude Code đang viết một câu
+trả lời, một khung viền đứt nét "✦ Claude Code đang viết…" hiện phần chữ mà terminal của nó đã hiện, cho
+tới khi câu trả lời vào cuộc trò chuyện; chỉ đọc terminal. **Thẻ** đặt mỗi câu trả lời của agent trên một thẻ, tên agent ở trên câu trả lời đầu
 tiên của mỗi lượt, phần việc nó làm ("Worked for 42s · 2 commands") là một dòng nhạt giữa các thẻ, còn tin
 nhắn của bạn nằm trong một bong bóng nhuộm màu nhấn. **Cổ điển** hiện mọi thứ trên một đường chấm bên
 trái. Cả hai rộng hết khung Chat, kể cả khi cửa sổ phóng to. Thay đổi có hiệu lực ngay và được lưu trong trình duyệt này.

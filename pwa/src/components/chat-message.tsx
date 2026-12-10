@@ -6,16 +6,19 @@ import {
   type ReactNode,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { TranscriptEntry, TranscriptPart } from '../hooks/use-mux-api'
+import { useSettings } from '../hooks/use-settings'
 import { formatDateTime, formatTime } from '../i18n/format'
 import { useT } from '../i18n/i18n-context'
 import { fileRefFromHref, parseFileRef } from '../utils/chat-file-links'
 import { imageSegments, imageTokensIn } from '../utils/chat-image-tokens'
+import { CORRECTED, splitReply } from '../utils/chat-sections'
 import { splitTrailingPaths } from '../utils/file-drop'
 import { rehypeMermaidIndex } from '../utils/markdown-links'
 import { htmlAsText, safeUrl } from '../utils/markdown-safety'
@@ -488,11 +491,37 @@ function Part({
     default:
       return (
         <>
-          <MarkdownText text={part.text ?? ''} />
+          <ReplyText text={part.text ?? ''} />
           <Clipped show={part.clipped} />
         </>
       )
   }
+}
+
+// A reply's text: in the bubbles layout cut where its subject changes, each
+// part a box of its own (chat-sections.ts, chat-cards.css)
+function ReplyText({ text }: { text: string }) {
+  const bubbles = useSettings().settings.chatLayout === 'bubbles'
+  const parts = useMemo(
+    () => (bubbles ? splitReply(text) : [text]),
+    [bubbles, text],
+  )
+  if (parts.length < 2) return <MarkdownText text={text} />
+  return (
+    <div data-chat-parts="" className="flex flex-col items-start gap-2">
+      {parts.map((p, i) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one text, in order
+          key={i}
+          data-chat-part={
+            i === 0 && CORRECTED.test(p.trim()) ? 'corrected' : ''
+          }
+        >
+          <MarkdownText text={p} />
+        </div>
+      ))}
+    </div>
+  )
 }
 
 // Thinking among the lines of a run: a line of its own, its text under it
