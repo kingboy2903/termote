@@ -204,6 +204,9 @@ export interface MuxSnapshot {
     // An agent's proposal of PWA settings can be read
     // (GET /api/mux/settings/proposal); never through a machine.
     settingsProposals?: boolean
+    // An .html file in Files can be previewed in a sandboxed frame
+    // (GET files/html). Absent from an older server or machine.
+    htmlPreview?: boolean
     // Each repository's worktree setup can be read (/api/mux/worktree-setup*),
     // and changed from a browser that may give a grant: a full client on a
     // backend with worktrees.
@@ -1865,7 +1868,7 @@ export { RequestError as AgentRequestError }
 // read: a refusal of a read, which its view tells in place (a view-only
 // device reads files in a git repository only), never in the toast that a
 // poll would repeat.
-async function requestError(
+export async function requestError(
   res: Response,
   read = false,
 ): Promise<RequestError> {
@@ -2314,6 +2317,9 @@ export interface AgentPrompt {
   // A Claude Code question held for its hook, answered as data: cancel
   // leaves it to the terminal, whose dialog stays open
   hook?: boolean
+  // An OpenCode form its question tool opened (not a tool's or an MCP
+  // server's): several questions are asked one tab at a time
+  question?: boolean
 }
 
 // One field of an OpenCode form. A string with options takes one of them,

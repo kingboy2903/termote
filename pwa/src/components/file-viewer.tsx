@@ -78,6 +78,11 @@ import { drawingKindOf } from '../utils/drawing-path'
 import type { LineMark } from '../utils/file-position'
 import { formatSize, keepOrder, TRUNCATE_START } from '../utils/files-format'
 import { HIGHLIGHT_MAX_BYTES } from '../utils/highlight'
+import {
+  htmlPreviewState,
+  isHtmlPath,
+  setHtmlPreviewState,
+} from '../utils/html-preview'
 import { isImagePath, isSvgPath } from '../utils/image-path'
 import { lazyRetry } from '../utils/lazy-retry'
 import type { LineRange, TextLines } from '../utils/line-range'
@@ -110,6 +115,7 @@ import {
   saveErrorOf,
 } from './file-editor'
 import { FileEncodingMenu } from './file-encoding-menu'
+import { HtmlPreview } from './html-preview'
 import { ImagePreview } from './image-preview'
 import { LazyBoundary, LoadFailed } from './lazy-boundary'
 import { MarkdownEditLayout } from './markdown-edit-layout'
@@ -245,13 +251,14 @@ function DraftPreview(props: ComponentProps<typeof MarkdownPreview>) {
   const text = useDeferredValue(settled)
   const latest = useRef(props)
   latest.current = props
-  const { path, wrap } = props
+  const { path, wrap, images } = props
   return useMemo(
     () => (
       <LazyMarkdownPreview
         text={text}
         path={path}
         wrap={wrap}
+        images={images}
         editing
         onFollow={(...a) => latest.current.onFollow(...a)}
         notify={(message) => latest.current.notify(message)}
@@ -265,7 +272,7 @@ function DraftPreview(props: ComponentProps<typeof MarkdownPreview>) {
         onOutline={(c) => latest.current.onOutline?.(c)}
       />
     ),
-    [text, path, wrap],
+    [text, path, wrap, images],
   )
 }
 
@@ -620,6 +627,10 @@ interface Props {
   // The files list beside the file (Files): whether it shows, and how it is
   // shown or hidden
   treeToggle?: { shown: boolean; toggle: () => void }
+  // The tab showing the file (`${paneId}\0${tabId}`), when an .html file
+  // may be previewed here (the server serves files/html): the preview and
+  // its scripts are chosen per tab
+  htmlPreviewTab?: string
 }
 
 // Why a blame cannot be shown
@@ -774,11 +785,17 @@ export function FileViewer({
   blameOn = false,
   onBlameChange,
   treeToggle,
+  htmlPreviewTab,
 }: Props) {
   const { t, locale } = useT()
   const [state, setState] = useState<Loaded>({ kind: 'loading' })
   const [mine, setDraft] = useFileDraft(paneId, draftRoot ?? root ?? '', path)
   const target = { paneId, place }
+  // Where a Markdown preview reads the images the file names
+  const mdImages = useMemo(
+    () => ({ paneId, root, place }),
+    [paneId, root, place],
+  )
   const [reveal, setReveal] = useState(initialReveal || !!mine?.reveal)
   // The encoding the user chose to read the file as (this tab only); a
   // draft found at mount was read as its own, which its save sends
@@ -851,19 +868,39 @@ export function FileViewer({
   // returns), unless the user chose its source
   const canTable = isTablePath(path) && state.kind === 'text'
   const tableView = canTable && settings.tablePreview && !forceSource
+  // An HTML file shows its source until the user previews it in this tab
+  const htmlFile = `${draftRoot ?? root ?? ''}\u0000${path}`
+  const canHtml = !!htmlPreviewTab && isHtmlPath(path) && state.kind === 'text'
+  const [htmlChosen, setHtmlChosen] = useState(
+    () =>
+      !!htmlPreviewTab && htmlPreviewState(htmlPreviewTab, htmlFile).preview,
+  )
+  const htmlView = canHtml && htmlChosen && !forceSource
   const togglePreview = () => {
     if (forceSource) {
       setPick(undefined)
       scrolled.current = undefined
       // The setting shows the preview: back to it, the setting unchanged
       if (
-        drawKind
-          ? settings.drawingPreview
-          : canTable
-            ? settings.tablePreview
-            : settings.markdownPreview
+        canHtml
+          ? htmlChosen
+          : drawKind
+            ? settings.drawingPreview
+            : canTable
+              ? settings.tablePreview
+              : settings.markdownPreview
       )
         return
+    }
+    if (canHtml && htmlPreviewTab) {
+      scrolled.current = undefined
+      const on = !htmlView
+      setHtmlPreviewState(htmlPreviewTab, htmlFile, {
+        preview: on,
+        scripts: false,
+      })
+      setHtmlChosen(on)
+      return
     }
     if (drawKind) {
       scrolled.current = undefined
@@ -882,7 +919,8 @@ export function FileViewer({
   }
   // The drawing of a file read as text (a PNG's is read on its own)
   const textDrawing = drawingView && !pngDrawing && state.kind === 'text'
-  const previewOn = preview || tableView || textDrawing || pngDrawing
+  const previewOn =
+    preview || tableView || textDrawing || pngDrawing || htmlView
   // A draft made in the drawing shows there, whatever the view chosen: its
   // text is the drawing's, never shown as source to type in
   const drawingShown =
@@ -1576,6 +1614,7 @@ export function FileViewer({
     !mine &&
     (canPreview ||
       canTable ||
+      canHtml ||
       (drawKind && (pngDrawing || drawKind === 'png' || state.kind === 'text')))
   )
     extras.push({
@@ -1857,6 +1896,7 @@ export function FileViewer({
                   onOutline={setOutline}
                   onFollow={onFollow}
                   notify={notify}
+                  images={mdImages}
                 />
               }
             />
@@ -1903,6 +1943,21 @@ export function FileViewer({
           />
         </div>
       )}
+      {!mine &&
+        !binaryView &&
+        state.kind === 'text' &&
+        htmlView &&
+        htmlPreviewTab && (
+          <HtmlPreview
+            target={target}
+            root={root}
+            path={path}
+            reveal={reveal}
+            tab={htmlPreviewTab}
+            version={state.hash}
+            onRootChanged={onRootChanged}
+          />
+        )}
       {!mine && !binaryView && state.kind === 'text' && preview && (
         <LazyMarkdownPreview
           text={state.text}
@@ -1913,6 +1968,7 @@ export function FileViewer({
           onFollow={onFollow}
           notify={notify}
           onOutline={setOutline}
+          images={mdImages}
         />
       )}
       {cells && (

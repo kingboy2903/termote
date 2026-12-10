@@ -3,7 +3,7 @@
 export const LINK = 'text-accent underline underline-offset-2'
 
 export const PROSE = [
-  'min-w-0 break-words px-4 py-3 text-[14px] leading-relaxed text-fg',
+  'md-styled min-w-0 break-words px-4 py-3 text-[14px] leading-relaxed text-fg',
   '[&_h1]:mt-6 [&_h1]:mb-3 [&_h1]:border-b [&_h1]:border-border [&_h1]:pb-1 [&_h1]:text-[22px] [&_h1]:font-semibold',
   '[&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:border-b [&_h2]:border-border [&_h2]:pb-1 [&_h2]:text-[18px] [&_h2]:font-semibold',
   '[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-[16px] [&_h3]:font-semibold',
@@ -12,6 +12,7 @@ export const PROSE = [
   '[&_.contains-task-list]:list-none [&_.task-list-item]:ml-0 [&_.task-list-item_input]:mr-1.5 [&_.task-list-item_input]:align-middle',
   '[&_blockquote]:my-3 [&_blockquote]:border-l-4 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-fg-muted',
   '[&_hr]:my-6 [&_hr]:border-border',
+  '[&_kbd]:rounded [&_kbd]:border [&_kbd]:border-b-2 [&_kbd]:border-border [&_kbd]:bg-surface-raised [&_kbd]:px-1.5 [&_kbd]:font-term [&_kbd]:text-[0.85em]',
   '[&_details]:my-3 [&_details]:rounded-control [&_details]:border [&_details]:border-border [&_details]:px-3 [&_details]:py-1.5',
   '[&_summary]:cursor-pointer [&_summary]:font-medium [&_details[open]>summary]:mb-2',
   '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-surface-raised [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-term [&_:not(pre)>code]:text-[0.9em]',

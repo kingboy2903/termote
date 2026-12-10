@@ -31,7 +31,8 @@ import (
 //     the app, the target's server and start options, opening it on a
 //     phone and its password, its machines, logs and skill
 //     (tools_page.go), opening a window, a page's title;
-//     windows.go), with the token
+//     windows.go), an image of another host for a previewed Markdown file
+//     (remote_image.go), with the token
 //     too; /desktop/offline and /desktop/retry are pages the window is sent
 //     to when the target cannot be reached, /desktop/app-old the one when
 //     the server's API is newer than the app's page, and GET /desktop/update
@@ -44,6 +45,9 @@ import (
 //     key, server_page.go). GET /desktop/install is the progress page of
 //     installing Termote on the target, and takes nothing but the offline
 //     page's Install (?start=1 with its one-time key, install_page.go).
+//     GET /desktop/html-frame?key= is an HTML preview's frame, which never
+//     holds the token: the page the one-time key was made for, by POST
+//     /desktop/html-frame with the token (html_frame.go).
 //   - /wails/*: Wails' runtime and Streams, refused to a page of another
 //     origin (the Mermaid sandbox frame's is "null"); /wails/runtime only for
 //     the calls the PWA makes (runtime_filter.go).
@@ -88,6 +92,10 @@ type Proxy struct {
 	// Badge shows the page's count on the app's icon (nil: the route
 	// answers 404).
 	Badge *Badge
+	// RemoteImages reads an image of another host for a previewed Markdown
+	// file, once the user asked for that file's (nil: the route answers
+	// 404).
+	RemoteImages *RemoteImages
 	// AutoPair pairs the app automatically (nil: never).
 	AutoPair *AutoPairer
 	// Settings keeps the targets the app signed in to (nil: none kept).
@@ -172,6 +180,8 @@ type Proxy struct {
 	SetTitle   TitleSetter
 	// runtime keeps the parts of split runtime calls.
 	runtime runtimeFilter
+	// htmlFrames are the HTML preview frame's keys (html_frame.go).
+	htmlFrames htmlFrameKeys
 }
 
 // retryEvery is the least time between two starts of the target that the
@@ -293,6 +303,8 @@ func (p *Proxy) Middleware(next http.Handler) http.Handler {
 			p.serveServerPage(w, r)
 		case pth == "/desktop/install" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			p.serveInstallPage(w, r)
+		case pth == HTMLFramePath && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			p.serveHTMLFrame(w, r)
 		case strings.HasPrefix(pth, "/desktop/"):
 			p.serveOwn(w, r)
 		default:
@@ -369,6 +381,14 @@ func (p *Proxy) serveOwn(w http.ResponseWriter, r *http.Request) {
 		p.serveWindowMain(w, r)
 	case "/desktop/title":
 		p.serveTitle(w, r)
+	case "/desktop/image":
+		if p.RemoteImages == nil {
+			writeJSONCode(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		p.RemoteImages.serveHTTP(w, r)
+	case HTMLFramePath:
+		p.serveHTMLFrameKey(w, r)
 	default:
 		writeJSONCode(w, http.StatusNotFound, "not_found", "not found")
 	}
@@ -448,12 +468,18 @@ func (p *Proxy) offlineInfo() OfflineInfo {
 
 // writePage answers one of the app's own pages: no script, no frame.
 func writePage(w http.ResponseWriter, page string) {
+	writePageStatus(w, http.StatusOK, page)
+}
+
+// writePageStatus is writePage with status.
+func writePageStatus(w http.ResponseWriter, status int, page string) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", pagePolicy)
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	_, _ = w.Write([]byte(page))
 }
 

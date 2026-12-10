@@ -49,9 +49,10 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   progress page of a server action, and with `?start=1&key=<k>` only the offline page's Start, which asks
   the app (see Desktop server control). `GET`/`HEAD /desktop/install` likewise: the progress page of an
   install, and with `?start=1&key=<k>` only the offline page's Install, which asks the app (see Desktop
-  install). Every other `/desktop/*`
+  install). `GET`/`HEAD /desktop/html-frame?key=<k>` takes no token: an HTML preview's frame, the page one
+  key was made for, once (Desktop HTML preview frame). Every other `/desktop/*`
   route (`save`, `signin`, `prefs`, `badge`, `update-check`, `POST /desktop/update`, `server-status`,
-  `POST /desktop/server`, `window`, `window/main`, `title`) needs the token and the same Origin checks as `/api/*`. Every other path is the embedded PWA; a path without an extension (`/login`,
+  `POST /desktop/server`, `window`, `window/main`, `title`, `image`, `POST /desktop/html-frame`) needs the token and the same Origin checks as `/api/*`. Every other path is the embedded PWA; a path without an extension (`/login`,
   `/pair`) gets `index.html`, where the PWA shows its own sign-in screen. No Wails service is bound (the
   notification and dock services are started by hand): the page reaches Go only through these routes, Streams, and the clipboard and browser-open calls, which the
   runtime filter above now holds it to.
@@ -172,10 +173,30 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   headers on the files it serves itself, worked out once from the embedded files. The app page's policy is
   the server's with `connect-src 'self'` (no WebSocket, no other host), `frame-src` naming each
   `assets/mermaid-sandbox-*.html` by full URL (`'none'` without one), `manifest-src 'none'`,
-  `frame-ancestors 'none'`, and its inline scripts by SHA-256 only; the sandbox page keeps the server's
+  `frame-ancestors 'none'`, and its inline scripts by SHA-256 only (`frame-src` also names exactly
+  `<origin>/desktop/html-frame`, the HTML preview's frame, never a `/api/` prefix; without a sandbox page
+  that URL alone); the sandbox page keeps the server's
   sandbox policy (`sandbox allow-scripts`, its own script by hash, `X-Frame-Options: SAMEORIGIN`).
   Every file also gets `nosniff`, `Referrer-Policy: no-referrer`, COOP and CORP `same-origin` and the
   server's `Permissions-Policy`. The offline page has a policy of its own: inline styles, nothing else.
+- **Desktop HTML preview frame** (`desktop/internal/core/html_frame.go`, `pwa/src/utils/html-preview.ts`):
+  the webview's frame of an HTML preview never sends or holds the launch's token. The page asks `POST
+  /desktop/html-frame` (token, Origin and `Sec-Fetch-Site` checked as for `/api/*`; body `{url}` at most
+  4 KiB) for a key to the `files/html` URL it would frame: `url` must match
+  `^/api/(mux|machines/[0-9a-f]{16}/mux)/panes/[^/?#]+/files/html?` with a query, without a scheme, host,
+  user, fragment, backslash, `.`/`..` segment (escaped too), `%2F`/`%5C` or any `check` parameter, else
+  400. The key is 32 random bytes (base64url), kept with the URL and whether it has `scripts=1` (exactly)
+  for 60 s, at most 16 waiting (a new one drops the oldest), compared in constant time against every key
+  and used up by one `GET`/`HEAD /desktop/html-frame?key=<k>`; never logged. That GET (no token) reads the
+  stored URL over the link with the app's cookies (as Desktop save reads `url`) and sends only a 2xx's
+  bytes, at most 4 MiB, with headers Go sets, none of the server's: the server's HTML preview policy for
+  the stored `scripts` (the same strings, a test reads the server's test that pins them), `X-Frame-Options:
+  SAMEORIGIN`, `nosniff`, `Referrer-Policy: no-referrer`, COOP/CORP `same-origin`, the app's
+  `Permissions-Policy`, `no-store` and `text/html` (`; charset=utf-8` only when the server sent exactly
+  that). A key unknown, used or expired (404), no target, a refusal or a page too large (502) answer a
+  short page of the app's words under `pagePolicy`, never the server's text. The frame's origin is
+  `null`: `/api/*` and every other `/desktop/*` need the token it does not have, and `/wails/*` refuses
+  its Origin (403)
 - **Desktop terminal relay** (`desktop/internal/core/streams.go`): the Wails stream `termote-term` takes
   one opening frame naming a path and query; only `^/api/(mux|machines/[0-9a-f]{16}/mux)/stream$` without
   a scheme, host, user, fragment or escaped path is relayed (else close 4403). Go opens the WebSocket
@@ -194,6 +215,29 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   control, reserved, invisible or direction characters (the notifications' rule, so a name cannot show
   another extension than it has), at most 200 characters with its extension kept; the page never names the
   path written.
+- **Desktop remote images** (`desktop/internal/core/remote_image.go`, `pwa/src/utils/desktop-image.ts`,
+  `pwa/src/hooks/use-markdown-image.ts`, `pwa/src/components/markdown-preview.tsx`): an https image of another
+  host that a previewed Markdown file names stays a link until the user presses **Show images from other hosts**
+  above that preview (desktop build only, shown when the file names one); the choice lives in that preview's
+  state, for that file in that tab, and is kept nowhere (no localStorage, files persistence or setting), so
+  another tab, another file or a reload asks again. Then `GET /desktop/image?url=` (token, Origin and
+  `Sec-Fetch-Site` as every `/desktop/*` route; GET only) reads it on the user's machine, near the screen and
+  three at a time like the file images. The URL must be absolute https, port 443 or none, without userinfo or
+  fragment, at most 2048 bytes, its host not an IP address of the ranges below; the client has no cookie jar,
+  sends no Referer and no token, a generic User-Agent, takes no system proxy, and its `net.Dialer.Control`
+  refuses loopback, private, link-local, CGNAT, unique-local, site-local, unspecified, multicast, the
+  IPv4-carrying IPv6 ranges (IPv4-compatible, NAT64, 6to4, Teredo) and IPv4-mapped addresses on the address actually dialled (after DNS, so a rebinding name is refused
+  too); at most three redirects, each checked as the first URL. 5 s to connect, 15 s in all, 5 MiB (413
+  `too_large`, by the header and by what is read), 40 megapixels by the image's header (`too_large`), an SVG
+  at most 256 KiB of the body read (`too_large`: it has no pixel count, and a small SVG that is costly to draw is
+  an accepted risk), four at once (429 `too_busy`). The type comes from the bytes only: PNG, JPEG, GIF, WebP, or SVG when its first
+  element is `<svg`; anything else is 415 `not_image`. The answer carries the type Go read, `Cache-Control:
+  no-store`, `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, and none of the host's
+  headers (no cookie, CSP or CORS header passes). A refusal is 400 `refused`, an unreachable host or a status
+  but 200 is 502 `unreachable`; the log names the host and Go's error, never the path or query. The page
+  shows a raster image from a `blob:` URL (revoked once replaced or unmounted) and an SVG as a `data:` URL,
+  read again by `imageSource`, inside an `<img>`, so its CSP (`img-src 'self' data: blob:`) is unchanged; one
+  that cannot be read stays the link. An http image never loads.
 - **Desktop notifications** (`desktop/internal/core/notify.go`): Go reads `GET /api/mux/desktop/events`
   with the app's cookie and shows a native notification per event, with the service worker's words and
   name rules (control, format and invisible characters removed, 64 characters, a workspace hidden on

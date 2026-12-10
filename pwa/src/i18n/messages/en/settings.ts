@@ -19,6 +19,8 @@ export default {
   // shown, only searched (in English too when the app is not)
   'settings.keywords.style': 'look, theme',
   'settings.keywords.accent': 'colour, color, highlight',
+  'settings.keywords.markdownStyle':
+    'markdown, chat, reply, headings, inline code, colors, editorial, tinted, colorful, plain',
   'settings.keywords.theme': 'dark mode, light mode, night',
   'settings.keywords.language': 'locale, translation, Vietnamese, English',
   'settings.keywords.font': 'typeface, Nerd Font',
@@ -199,6 +201,13 @@ export default {
   'settings.accent.orange': 'Orange',
   'settings.accent.pink': 'Pink',
   'settings.accent.violet': 'Violet',
+  'settings.markdownStyle': 'Markdown',
+  'settings.markdownStyleDesc':
+    "How an agent's replies in Chat and Markdown previews in Files look: headings, lists, quotes and inline code.",
+  'settings.markdownStyle.plain': 'Plain',
+  'settings.markdownStyle.editorial': 'Editorial',
+  'settings.markdownStyle.tinted': 'Tinted',
+  'settings.markdownStyle.colorful': 'Colorful',
   // Keyboard
   'settings.ime': 'Text input send behavior',
   'settings.ime.sendOnly': 'Send text only',
@@ -345,7 +354,7 @@ export default {
   'settings.planLimitsStatusline.native_only':
     'Only a native server can take the status line, not the container',
   'settings.planLimitsStatusline.unstable_install':
-    'Only Termote installed with the installer or Homebrew can be the status line, not a checkout',
+    'Only Termote installed with the installer or Homebrew, or run from a checkout, can be the status line',
   'settings.planLimitsStatusline.unavailable': 'Not available on this server',
   'settings.planLimitsStatusline.changed':
     'Not put back in {name}: the status line was changed after Termote set it',
@@ -383,7 +392,7 @@ export default {
   'settings.claudeHook.native_only':
     'Only a native server takes Claude Code questions',
   'settings.claudeHook.unstable_install':
-    'Only a Termote installed with the installer or Homebrew can take them',
+    'Only a Termote installed with the installer or Homebrew, or run from a checkout, can take them',
   'settings.claudeHook.signInOnly':
     'Turned on from a browser signed in; here it can only be turned off.',
   'settings.claudeHook.fullOnly': 'Only a full device changes this.',
