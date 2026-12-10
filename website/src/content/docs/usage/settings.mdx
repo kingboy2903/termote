@@ -71,6 +71,17 @@ the Chat view, typed by name (e.g. `Inter`); several names can be given, separat
 default) keeps the style's fonts. The terminal, code and the labels a style draws in monospace keep their
 monospace font: set the terminal's under [Terminal Font](#terminal-font).
 
+## Markdown
+
+Settings → Appearance → **Markdown**, below the color mode, sets how an agent's replies in Chat and a
+Markdown or Word preview in Files look. **Plain** (the default) keeps the look they always had.
+**Editorial** adds touches of the accent color: a line under the main headings, accent bullets, a
+tinted quote and inline code in a framed pill. **Tinted** gives headings, quotes and inline code a
+soft shade of color, and **Colorful** colors headings, bold, italic and inline code outright. The
+colors follow the interface style and the color mode, and every one reads clearly on its
+background. Each card pictures its style. Your own messages and code blocks keep their look. The
+change applies at once and is saved in this browser.
+
 ## Text Input Send Behavior
 
 Controls what happens when you tap **Send** in the text input mode (non-Latin input).
@@ -175,7 +186,7 @@ herdr-core brings a kept terminal back after it stopped (a crash, a reboot, `hc 
 | Off    | A terminal brought back starts with a blank shell | ✓       |
 | On     | It shows its last screen above the new shell      |         |
 
-The switch is herdr-core's own `restore_screen` setting, saved in its `config.toml` (the path is shown under the switch), which the herdr app and `hc` read too: Termote changes only that line, and only when you flip the switch. It appears with herdr-core 0.1.23 or later started with the same settings as Termote, not on Windows for now, on a device with full rights, and changes only from a browser signed in with the password or a paired device. If the file cannot be read, the switch is off and greyed out until you fix the file.
+The switch is herdr-core's own `restore_screen` setting, saved in its `config.toml` (the path is shown under the switch), which the herdr app and `hc` read too: Termote changes only that line, and only when you flip the switch. It appears with herdr-core 0.1.23 or later started with the same settings as Termote, on a device with full rights, and changes only from a browser signed in with the password or a paired device. If the file cannot be read, the switch is off and greyed out until you fix the file.
 
 ## Layout Source (herdr-core Only)
 

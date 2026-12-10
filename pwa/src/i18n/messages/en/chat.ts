@@ -388,6 +388,8 @@ export default {
   'chat.prompt.other': 'Other…',
   'chat.prompt.questions': 'Questions',
   'chat.prompt.asking': '{agent} is asking',
+  'chat.prompt.fold': 'Fold the question',
+  'chat.prompt.unfold': 'Show the question',
   'chat.prompt.readWhole': 'Read the whole dialog to answer.',
   'chat.prompt.inTerminal': 'Answer this dialog in the terminal.',
   'chat.prompt.autoBlock':
@@ -412,6 +414,8 @@ export default {
   'chat.prompt.invalidAnswer':
     '{agent} did not take this answer; check it and send again.',
   'chat.form.requiredMark': 'required',
+  'chat.form.pickOne': 'Choose one',
+  'chat.form.pickMany': 'Choose any that apply',
   'chat.form.required': 'This field needs an answer.',
   'chat.form.integer': 'Enter a whole number.',
   'chat.form.betweenRange': 'Enter a number from {min} to {max}.',
@@ -427,6 +431,17 @@ export default {
   'chat.form.add': 'Add',
   'chat.form.note': 'Note (optional)',
   'chat.form.noteFor': 'Note for {field}',
+  'chat.form.addNote': 'Add a note',
+  // A Claude Code question's tabs (components/prompt-form.tsx): the last
+  // tab sends every answer, as the terminal's Submit tab
+  'chat.form.submitTab': 'Submit',
+  'chat.form.review': 'Review your answers',
+  'chat.form.notAnswered': 'Not answered',
+  'chat.form.noteShown': 'Note: {note}',
+  'chat.form.toFix_one':
+    '{count} question needs an answer or a fix before sending.',
+  'chat.form.toFix_other':
+    '{count} questions need an answer or a fix before sending.',
   'chat.form.problems_one': '{count} field needs a fix before sending.',
   'chat.form.problems_other': '{count} fields need a fix before sending.',
 

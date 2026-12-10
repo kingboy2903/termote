@@ -350,31 +350,55 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   sensitive-name `reveal`, the size limits. In the PWA such a file is a Files tab of its own
   (`FileTab.mentioned` holds the id), pinned: read only (no edit, rename, delete, download, blame, review
   comment or link followed), kept when the pane's root moves, and never kept on the device.
-- **`<details>` in a previewed Markdown file** (`detailsBlocks` in
-  `pwa/src/utils/markdown-safety.ts`, Files/Changes only): raw HTML is never parsed or passed to
-  React. A remark plugin, run before `htmlAsText`, folds an html node that is exactly a
-  `<details …>` (optionally with `<summary …>…</summary>`) up to its matching `</details>`, at
-  block level only, into a `details` node built from markdown nodes: no attribute but `open` is
-  kept, the summary is a text node (its inline tags dropped), the body stays markdown under the
-  same link and image rules. Tags are paired in one pass per level and nesting past 32 levels
-  stays text, so a crafted file cannot stall the page. Anything else, an unclosed `<details>`
-  included, stays text.
-- **Tags in a table cell of a previewed Markdown file** (`tableCellTags` in
-  `pwa/src/utils/markdown-safety.ts`, Files/Changes only): raw HTML is never parsed or passed to
-  React. A remark plugin, run after `detailsBlocks` and before `htmlAsText`, looks only at the
-  html nodes of a table cell (each one tag there) that are exactly `<br>` (`<br/>`, `<br />`, no
-  attribute) or an opening or closing `ul`, `ol`, `li`, `details` or `summary`. `<br>` becomes a
-  markdown `break`; the others are rebuilt as nodes with no attribute but a `<details>`' `open`,
-  holding the cell's own markdown nodes (same link and image rules). They are rebuilt only when
-  every one of them pairs up in one pass: a `li` only in a list, a list holding nothing but its
-  items, a `summary` only first in a `details` and holding no tag, nesting at most 32 deep;
-  otherwise the cell keeps them as text (its `<br>` still breaks the line). Any other tag stays
-  text.
+- **HTML in a previewed Markdown file** (`filesHtmlPlugins` in `pwa/src/utils/markdown-html.ts`,
+  `pwa/src/components/markdown-preview.tsx`, Files/Changes only, web, PWA and desktop app alike): a
+  file's raw HTML is parsed with its markdown into one tree and only an allow list of it is kept;
+  React builds the elements from that tree, never `innerHTML`/`dangerouslySetInnerHTML`, and the
+  page's CSP is unchanged. The rehype plugins run in this order: `rehypeRawOrText` (rehype-raw, the
+  parse5 a browser does; HTML nested deep enough to overflow its recursive conversion, a few
+  thousand levels, is caught as a `RangeError` and the file's HTML then shows as text), then
+  `rehypeHtmlDepth` (with a stack, no recursion: an element nested past 64 levels becomes its text,
+  so hast-util-sanitize and React never recurse deeper), then rehype-sanitize with
+  `FILES_HTML_SCHEMA`, then `rehypeSafeUrls`. The schema is built from nothing, not from
+  `defaultSchema`: tags `p div span img picture source a br sub sup kbd b i em strong del details
+  summary table thead tbody tfoot tr th td caption colgroup col h1`–`h6 ul ol li hr code pre
+  blockquote section input`; any other tag is dropped and its text kept, but `script` and `style`
+  are dropped whole (`template` content is never a child); no comment, no doctype. Attributes:
+  `align` only `left|center|right|justify` (on `p`, `div`, headings, `th`, `td`), `width`/`height`
+  on `img` only `^\d{1,5}$`, `colspan`/`rowspan` only `^\d{1,3}$`, `alt`, `title`, `href` on `a`,
+  `src`/`srcset` on `img`, `srcset` on `source` (only inside `picture`), `open` on `details`; no
+  `on*`, `style`, `class` or `data-*` from the file, so it cannot take the app's classes or marks
+  (`md-table`, `data-cell`, `data-line`, ...). Only what markdown makes itself is kept beyond that,
+  with its values only: a footnote's `data-footnote-*`, `aria-describedby`/`aria-label` and the
+  classes `sr-only`, `footnotes`, `data-footnote-backref`; a task list's `task-list-item`,
+  `contains-task-list` and `input`, always `type=checkbox` and `disabled`; a code block's class
+  only `^language-`. HTML can write the same values; none changes anything of the app. Every `id`,
+  `name` and `aria-describedby` gets the prefix `user-content-` once (rehype-sanitize's
+  `clobber`; remark-rehype runs with `clobberPrefix: ''`), so none equals an id of the app or a
+  global of the page (`document.getElementById`, `window.location`); `findAnchor` matches `#x`
+  against that prefix, on ids and on an `<a name>`'s `data-name`. `href`, `src` and `srcset` keep
+  only `http`/`https` or a relative path (the schema's `protocols`), and `rehypeSafeUrls` checks
+  each again, each `srcset` candidate too, with `safeUrl` after dropping control characters and
+  blanks from the scheme: `javascript:` in any case or entity form, `data:`, `vbscript:`, `file:`,
+  `//host` and `\\host` are removed. Links then follow the preview's rules (relative ones stay
+  under the pane's root, http(s) ones open in a new tab with `noopener noreferrer`). A relative
+  image (`![]()` or `<img>`) is read through `files/raw` (`useMarkdownImage` in
+  `pwa/src/hooks/use-markdown-image.ts`) with every check of that route (pane root, deny lists,
+  never `reveal`, so a sensitive one stays a link, its size and pixel limits and slots), only once
+  within 200px of the visible part, at most three at a time across previews (a `busy` refusal is
+  tried again three times), and shown from a `blob:` URL of the raster type its bytes show or,
+  for an SVG, a `data:` URL (`imageSource`), revoked when replaced or unmounted; a read that fails
+  leaves the link it was. An image on another host is a link and never loads on the web and in
+  the PWA; in the desktop app it loads only once the user asks for that file's (see Desktop remote
+  images in `desktop.md`), and never an http one. `srcset` is never rendered and a `<source>`
+  renders nothing. The Chat view never uses this: its HTML stays text (`htmlAsText`).
 - **Tables in a previewed Markdown file** (`pwa/src/components/markdown-table.tsx`,
   `pwa/src/utils/table-prefs.ts`, Files/Changes only): the tools (expand, full screen, column
   resize and hide, tall cells cut) are React elements and plain CSS (`.md-table`, `.md-cell`,
-  `data-cell`, `data-clamped`, `tr[data-open]` in `index.css`); no `innerHTML`. A file cannot
-  give those classes or marks to its own content: raw HTML stays text (`htmlAsText`). A cell's
+  `data-cell`, `data-clamped`, `tr[data-open]` in `index.css`); no `innerHTML`. An HTML table
+  of the file goes through the same `MdTable`; the file cannot give those classes or marks to its
+  own content, since the schema drops `class`, `data-*` and `style` (see HTML in a previewed
+  Markdown file). A table without a header row gets no column tools and keeps no set-up. A cell's
   content keeps the preview's link and image rules, in full screen too, where a link is followed
   only once the full screen's history entry is gone. The set-up is kept in this browser's
   `localStorage` (`termote-md-tables`, `loadTables`/`saveTables` in `files-persist.ts`), keyed by
@@ -677,11 +701,61 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   1 024 bytes: a PDF holds `%PDF-`, an `.xlsx`/`.docx` starts `PK\x03\x04`, else 415
   `not_document`; an OLE compound file (a password-protected or IRM Office file) → 415 `encrypted`;
   a Git LFS pointer → 415 `lfs_pointer`. Over 30 MiB → 413 `too_large` with `size` in the body
-  (`documentTooLargeError`). It shares the 4 `files/raw` slots (429 `busy`, "too many files at
+  (`tooLargeError`). It shares the 4 `files/raw` slots (429 `busy`, "too many files at
   once"), taken through `takeRawSlot` like `files/raw`, so a view-only client never holds the last
   one. Sent by `writeDownload` (256 KiB chunks, 2-minute idle deadline each, 30 minutes in
   all) with its headers and a second CSP `sandbox; default-src 'none'` on every answer. One
   `audit: document path="<relative>" size by via` line before the bytes, none for a refusal
+- **Previewing an HTML file** (`GET files/html?root=&path=&reveal=[&scripts=1][&check=1]`,
+  `server/files_html.go`): the bytes of an `.html` or `.htm` (any case) under the pane root, for the
+  PWA to show in a sandboxed frame. A path the router matched but `isHTMLPreviewPath` does not (an
+  escaped slash in the pane segment, which a Place leaves unresolved) answers 404 `not_found` before
+  anything is read, so the bytes never go out under the app's policy. Read in `files/document`'s order: `begin` (GET only,
+  `crossSiteRejection`, `nosniff`, 409 for a changed `root`), `side` refused (400), `viewHides` (a
+  view-only client reads only what git lists, never with `reveal=1`, 403 `view_only`), `cleanRelPath`,
+  the name (else 415 `not_html`), the read deny list, `os.Root` `O_NONBLOCK` through `rootFor`, and on
+  the open handle: a sensitive name without `reveal=1` → 403 `sensitive` (a missing one stays 404), not
+  a regular file → 415 `not_html`, over 4 MiB (`maxViewSize`) → 413 `too_large` with `size`
+  (`tooLargeError`), a Git LFS pointer → 415 `lfs_pointer`. It shares the 4 `files/raw` slots through
+  `takeRawSlot` (429 `busy`; a view-only client never holds the last one). `check=1` runs every check
+  without taking a slot (still 429 when none is free, or only the last for a view-only client), reads
+  only the start the LFS pointer test needs, and
+  answers `{root, path, size}` with `no-store`, so the PWA can say why a preview fails (a frame never
+  tells the page). The answer is `text/html; charset=utf-8` when the bytes are valid UTF-8, else
+  `text/html` (the page's BOM or `<meta charset>` picks; a file in another encoding without one shows
+  wrong characters, accepted), `no-store`, CORP `same-origin`, `Referrer-Policy: no-referrer`, no
+  `Content-Disposition`, sent by `sendChunks` (`writeDownload`'s deadlines). One `audit: html
+  path="<relative>" size scripts by via` line before the bytes, none for a refusal or `check=1`.
+  `securityHeaders` gives every answer of the route, a refusal included, exactly one policy in place of
+  the app's (Content-Security-Policy in [`access.md`](access.md)): without `scripts=1` (exactly `1`;
+  `true`, `01` or `Scripts=1` are not) `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src
+  data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` (no script runs at all), with it
+  `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; …` with the same rest
+  (`htmlPreviewPolicy`). Either way the page is an opaque origin (no cookie, storage or same-origin read
+  of Termote's, opened on its own too), loads and sends nothing over the network (`default-src 'none'`
+  covers `connect-src`, images other than `data:`, fonts and frames), and is framed by a page of this
+  origin only. Relative resources (`./style.css`, `./app.js`) and a whole folder are not served: a
+  non-goal. `caps.htmlPreview` (the snapshot, with Files) tells the PWA the route exists. The PWA
+  (`pwa/src/components/html-preview.tsx`, `pwa/src/utils/html-preview.ts`) offers Preview on an
+  `.html`/`.htm` read as text only in Files (not Changes, not a file the agent named, whose `place`
+  opens no `files/html`) and only when the server, or the machine whose page is open, reports
+  `caps.htmlPreview`; the file opens as its source, and a view-only client previews and runs scripts
+  too. It calls `check=1` first and shows the refusal's reason in place of a frame. In the desktop app
+  the frame's `src` is the app's `/desktop/html-frame?key=<k>`, never the `/api` URL (Desktop HTML preview
+  frame in [`desktop.md`](desktop.md)). The frame is
+  `<iframe sandbox="">` (or `sandbox="allow-scripts"`), `referrerpolicy="no-referrer"`, `allow=""`, never
+  with `allow-same-origin`, `allow-top-navigation*`, `allow-popups*`, `allow-forms` or `allow-modals`,
+  and a new element for each `src`. Termote draws above it, outside the frame where the page cannot
+  draw: "HTML preview: the file's content, not Termote", the name (`visibleUnsafe`), the scripts'
+  state, Run/Stop scripts and the sentence that scripts run isolated and cannot read Termote but can
+  send this file's content elsewhere; the border turns to the warning colour while scripts run. The
+  preview and scripts are chosen per tab and file in a module `Map` only (never `localStorage`, the
+  files state kept on the device, a setting or a settings proposal): another tab of the same file
+  starts with the source, a tab that shows another file or closes (`keepHtmlPreviews`) forgets it, a
+  reload forgets all. A second `load` of the frame (the page followed a link, a `meta refresh` or set
+  `location`) replaces it with a message and Reload. Residual risks, accepted: a page can navigate its
+  own frame to any address (no `allow-top-navigation`, so never the tab), and with scripts it can carry
+  the file's content out that way; a script can keep the tab's thread busy or hang it
 - **Office and PDF previews** (`pwa/src/components/document-preview.tsx` and its viewers): the
   page's CSP is not loosened for them (no `'unsafe-eval'`, no `'wasm-unsafe-eval'`, no `font-src
   data:`); every E2E spec fails on a violation of the page or of any worker

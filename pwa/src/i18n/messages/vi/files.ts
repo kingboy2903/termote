@@ -478,6 +478,22 @@ export default {
   'files.document.password': 'PDF có mật khẩu',
   'files.document.tooLarge': 'Lớn hơn 30 MiB',
   'files.document.tooLargeSize': 'Lớn hơn 30 MiB ({size})',
+  // An HTML file previewed in a sandboxed frame (components/html-preview.tsx)
+  'files.html.label': 'Xem trước HTML: nội dung của file, không phải Termote',
+  'files.html.scriptsOff': 'Script: tắt',
+  'files.html.scriptsOn': 'Script: đang chạy (cô lập)',
+  'files.html.runScripts': 'Chạy script',
+  'files.html.stopScripts': 'Dừng script',
+  'files.html.scriptsNote':
+    'Script chạy cô lập, không đọc được Termote, nhưng có thể gửi nội dung file này ra ngoài.',
+  'files.html.frameTitle': 'Xem trước {name}',
+  'files.html.loading': 'Đang tải bản xem trước',
+  'files.html.navigated':
+    'Trang đã chuyển sang địa chỉ khác. Ở đây chỉ hiện chính file này.',
+  'files.html.reload': 'Tải lại',
+  'files.html.notHtml': 'Không xem trước được (không phải file .html hay .htm)',
+  'files.html.tooLarge': 'Lớn hơn 4 MiB',
+  'files.html.tooLargeSize': 'Lớn hơn 4 MiB ({size})',
   'files.document.noViewer': 'Không có trình xem cho file này',
   'files.document.opening': 'Đang mở…',
   'files.imagePreview.tooLarge': 'Lớn hơn 10 MiB',
@@ -513,6 +529,9 @@ export default {
   'files.markdown.image': 'ảnh: {name}',
   'files.markdown.imageMissing': '[ảnh: {name}]',
   'files.markdown.unavailable': 'không có',
+  'files.markdown.remoteImages': 'Hiện ảnh từ máy khác',
+  'files.markdown.remoteImagesNote':
+    'Máy chứa ảnh sẽ biết địa chỉ IP của bạn và lúc bạn mở file này.',
   'files.markdown.frontMatter': 'Front matter',
   'files.markdown.headingMissing': 'Không tìm thấy tiêu đề',
   'files.markdown.outline': 'Mục lục',
