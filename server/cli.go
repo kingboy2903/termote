@@ -278,6 +278,8 @@ func (c *cli) dispatch(cmd string, args []string) error {
 		return c.cmdDesktopLink(args)
 	case "statusline":
 		return c.cmdStatusline(args)
+	case "claude-hook":
+		return c.cmdClaudeHook(args)
 	case "machine", "machines":
 		return c.cmdMachine(args)
 	case "settings":
@@ -557,6 +559,8 @@ Commands:
   desktop-link         What the desktop app runs to reach this server (never by hand)
   statusline           What Claude Code's status line runs once the PWA turned it on
                        (never by hand; uninstall puts the original back)
+  claude-hook          What Claude Code runs for a question once the PWA turned Claude Code
+                       questions on (never by hand; uninstall removes it)
   (no command)         Interactive menu
 
 Options of start (saved; a flag not given keeps its saved value):
@@ -672,7 +676,7 @@ Options of agents (a <pane> is its id or a name only one pane has):
                              this pane (jobs --mine), on this server and on every machine, read
                              again at each poll; a job without an
                              agent, or whose lost agent was reported before, is skipped; 6 when
-                             none is left to wait for. Needs this pane known (not herdr-core, psmux,
+                             none is left to wait for. Needs this pane known (not psmux or
                              Windows): else name the jobs with --job
   answer <pane> [<n> | cancel | next | --text <answer>]  Show the dialog, or answer it; an option
                              of a permission dialog that stops it asking (always, don't ask again,
@@ -704,7 +708,7 @@ Options of agents (a <pane> is its id or a name only one pane has):
   jobs [--workspace <id|name>] [--mine] [--all] [--json]  The job ledger: each job's pane, what its
                              agent does, a turn not read yet, branch and directory; unfinished jobs
                              of every creator by default (--mine: made or started from this pane,
-                             not on herdr-core, psmux or Windows; --all: finished ones too)
+                             not on psmux or Windows; --all: finished ones too)
   job add --title <title> [--pane <pane>] [--note <text | ->] [--json]  Add a job
   job show <id> [--json]     A job with its prompt, note, grants and history
   job set <id> [--state active|review|done|failed|abandoned] [--title <title>] [--note <text | ->]

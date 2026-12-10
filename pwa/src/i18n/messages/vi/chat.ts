@@ -336,6 +336,13 @@ export default {
   'chat.composer.useSuggestion': 'Dùng gợi ý',
   'chat.composer.hintSuggestion': 'Tab để dùng gợi ý',
   'chat.composer.hintEnter': 'Enter để gửi, Shift+Enter để xuống dòng',
+  'chat.files.list': 'File đã thả',
+  'chat.files.sent': 'File kèm tin nhắn',
+  'chat.files.open': 'Mở trong Files: {path}',
+  'chat.files.remove': 'Bỏ {name}',
+  'chat.files.outside':
+    'File này nằm ngoài thư mục của pane và các Place. Muốn mở ở đây thì thêm thư mục chứa nó: termote restart --allow-path "{dir}". Dù vậy, agent vẫn đọc được file theo đường dẫn.',
+  'chat.files.tooMany': 'Mỗi tin nhắn kèm được tối đa {max} file.',
   'chat.attach.list': 'Ảnh đính kèm',
   'chat.attach.item': 'Ảnh đính kèm {n}, {state}',
   'chat.attach.uploading': 'đang tải lên',
@@ -352,6 +359,9 @@ export default {
     'Tab đó không mở được; hãy xem lại hộp thoại.',
   'chat.prompt.zellijBusy': 'Zellij đang bận; hãy thử lại.',
   'chat.prompt.expired': 'Hộp thoại này đã được trả lời rồi.',
+  'chat.prompt.answeredElsewhere':
+    'Câu hỏi này đã được trả lời trong terminal.',
+  'chat.prompt.answerInTerminal': 'Trả lời trong terminal',
   'chat.prompt.answerNotConfirmed':
     'Đã gửi câu trả lời nhưng hộp thoại vẫn mở; hãy xem trong terminal.',
   'chat.prompt.unconfirmed':
@@ -396,6 +406,8 @@ export default {
   'chat.form.atMostChars': 'Hãy nhập nhiều nhất {max} ký tự.',
   'chat.form.otherAnswer': 'Câu trả lời khác',
   'chat.form.add': 'Thêm',
+  'chat.form.note': 'Ghi chú (không bắt buộc)',
+  'chat.form.noteFor': 'Ghi chú cho {field}',
   'chat.form.problems_one': 'Còn {count} trường cần sửa trước khi gửi.',
   'chat.form.problems_other': 'Còn {count} trường cần sửa trước khi gửi.',
 

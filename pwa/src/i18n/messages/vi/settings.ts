@@ -9,6 +9,24 @@ export default {
   'settings.showWelcome': 'Hiện màn hình chào',
   'settings.groups': 'Các nhóm cài đặt',
   'settings.back': 'Quay lại Cài đặt',
+  'settings.search': 'Tìm cài đặt',
+  'settings.searchEmpty': 'Không tìm thấy cài đặt nào',
+  'settings.searchOpenGroup': 'Mở {group}',
+  'settings.keywords.style': 'kiểu dáng, giao diện',
+  'settings.keywords.accent': 'màu chủ đạo, màu sắc',
+  'settings.keywords.theme': 'nền tối, nền sáng, ban đêm',
+  'settings.keywords.language': 'tiếng Việt, tiếng Anh, bản dịch',
+  'settings.keywords.font': 'font chữ, kiểu chữ',
+  'settings.keywords.fontSize': 'phông chữ, font chữ, kích thước chữ',
+  'settings.keywords.copyOnSelect': 'clipboard, bôi đen, chép',
+  'settings.keywords.gpuRenderer': 'tăng tốc phần cứng, hiệu năng',
+  'settings.keywords.notify': 'thông báo đẩy, cảnh báo',
+  'settings.keywords.poll': 'làm mới, tần suất, đồng bộ',
+  'settings.keywords.excluded': 'bỏ qua, loại trừ',
+  'settings.keywords.data': 'màn hình chào, hướng dẫn, lịch sử lệnh, xóa',
+  'settings.keywords.updates': 'phiên bản, nâng cấp, bản phát hành',
+  'settings.keywords.claudeQuestions':
+    'hook, AskUserQuestion, settings.json, trả lời',
   'settings.group.appearance': 'Giao diện',
   'settings.group.keyboard': 'Bàn phím',
   'settings.group.shortcuts': 'Phím tắt',
@@ -347,6 +365,36 @@ export default {
   'settings.planLimitsStatuslineConfirm.machine':
     'Các file này nằm trên {machine}, máy đang mở.',
   'settings.planLimitsStatuslineConfirm.confirm': 'Sửa settings.json',
+  'settings.group.claudeQuestions': 'Câu hỏi của Claude Code',
+  'settings.claudeHook': 'Trả lời câu hỏi ngay trong Termote',
+  'settings.claudeHookDesc':
+    'Claude Code gửi thẳng từng câu hỏi cho Termote dưới dạng dữ liệu, nên thẻ luôn hiện đủ câu hỏi dù terminal vẽ ra sao. Hộp thoại xin quyền vẫn được đọc từ màn hình.',
+  'settings.claudeHook.native_only':
+    'Chỉ server chạy native mới nhận được câu hỏi của Claude Code',
+  'settings.claudeHook.unstable_install':
+    'Chỉ Termote cài bằng trình cài đặt hoặc Homebrew mới nhận được',
+  'settings.claudeHook.signInOnly':
+    'Chỉ bật được từ trình duyệt đã đăng nhập; ở đây bạn chỉ tắt được.',
+  'settings.claudeHook.fullOnly':
+    'Chỉ thiết bị có toàn quyền mới đổi được mục này.',
+  'settings.claudeHook.dirs': 'Đang bật ở {dirs}',
+  'settings.claudeHook.pending': 'Claude Code trong một pane đang dùng {dir}',
+  'settings.claudeHook.pendingAnon':
+    'Claude Code trong một pane đang dùng một thư mục khác',
+  'settings.claudeHook.confirmDir': 'Bật luôn ở đó',
+  'settings.claudeHook.changed':
+    'Không đụng tới {name}: các mục của Termote đã bị sửa sau khi được thêm',
+  'settings.claudeHookConfirm.title':
+    'Cho Claude Code gửi câu hỏi tới Termote?',
+  'settings.claudeHookConfirm.what':
+    'Termote sẽ thêm ba mục vào phần hooks trong settings.json của Claude Code ở {dirs}: PermissionRequest và PostToolUse (chỉ cho AskUserQuestion), cùng Stop. Một bản sao được giữ lại là settings.json.termote-bak.',
+  'settings.claudeHookConfirm.runs':
+    'Từ đó, mỗi khi Claude Code chạy với các thiết lập này hỏi bạn, nó sẽ gọi termote claude-hook. Ngoài pane của Termote, hoặc lúc Termote đang tắt, lệnh này thoát ngay và câu hỏi vẫn hiện trong terminal như trước.',
+  'settings.claudeHookConfirm.undo':
+    'Các hook của riêng bạn vẫn chạy bình thường. Tắt mục này hoặc chạy termote uninstall chỉ gỡ các mục của Termote; nếu gỡ Termote bằng brew uninstall thì hãy tắt mục này trước.',
+  'settings.claudeHookConfirm.machine':
+    'Các file này nằm trên {machine}, máy đang mở.',
+  'settings.claudeHookConfirm.confirm': 'Sửa settings.json',
   'settings.hostChip': 'Số liệu server trên thanh tiêu đề',
   'settings.hostChipDesc': 'Hiện CPU, bộ nhớ và pin của máy đang chạy Termote',
   'settings.poll': 'Chu kỳ cập nhật danh sách phiên',
@@ -526,6 +574,11 @@ export default {
   'settings.updates.appOlder':
     'Ứng dụng này (v{app}) cũ hơn Termote (v{server}).',
   'settings.updates.updateApp': 'Cập nhật ứng dụng lên v{version}',
+  'settings.updates.appAvailable': 'Đã có bản mới của ứng dụng: v{version}.',
+  'settings.updates.appPastServer':
+    'Termote vẫn ở v{server}; một vài tính năng mới có thể chỉ dùng được sau khi cập nhật Termote.',
+  'settings.updates.appAhead':
+    'Ứng dụng này (v{app}) mới hơn Termote (v{server}); một vài tính năng mới có thể chỉ dùng được sau khi cập nhật Termote.',
   'settings.updates.appManual': 'Tải bản mới của ứng dụng từ trang phát hành.',
   'settings.updates.runStarted':
     'Đang cập nhật trong tab {name}. Kết nối sẽ ngắt trong lúc server khởi động lại.',
@@ -802,6 +855,8 @@ export default {
   'settings.key.sidebarFilter': 'Phiên hiện trong sidebar',
   'settings.key.sidebarWidth': 'Độ rộng sidebar',
   'settings.key.sidePanelWidth': 'Độ rộng bảng Files',
+  'settings.key.filesTree': 'Hiện danh sách file bên cạnh file đang mở',
+  'settings.key.filesTreeWidth': 'Độ rộng danh sách file',
   'settings.key.markdownPreview': 'Hiện Markdown đã dựng',
   'settings.key.markdownOutline': 'Hiện mục lục bên cạnh Markdown',
   'settings.key.markdownEditLayout': 'Bố cục Markdown khi sửa',

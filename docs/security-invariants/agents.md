@@ -200,7 +200,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     through a temporary file in the target's directory renamed over it, its mode kept, after checking
     the file did not change since it was read (3 tries, then `plan_limits_statusline_busy`); a first
     copy is kept once as `settings.json.termote-bak` beside the target, never used to restore and
-    deleted when the original is put back (it may hold the user's secrets); the manifest keeps the
+    deleted when the original is put back and the questions hook's manifest no longer lists the dir (it
+    may hold the user's secrets); the manifest keeps the
     original without HTML escaping, so it comes back as written; an unreadable file or a
     `statusLine` in an administrator's `managed-settings.json` is refused. Removing it (the PWA,
     `termote uninstall`) puts the original back only while `statusLine.command` is still the one
@@ -863,7 +864,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   of one pane; Zellij's `ZELLIJ_SESSION_NAME` and `ZELLIJ_PANE_ID` a pane of that session; tmux's
   `TMUX_PANE` (with `TMUX` set) a pane id of the snapshot whose window id and session name, read
   from the tmux `TMUX` names with `tmux display-message` (argv only, the pane id checked against
-  `tmuxPaneIDRe` first), are its tab's key and workspace's name; nothing for psmux or herdr-core.
+  `tmuxPaneIDRe` first), are its tab's key and workspace's name; herdr-core's `HC_TERMINAL_ID`
+  exactly one pane id of the snapshot and `HC_TERMINAL_SOCKET`, absolute, equal to the snapshot's
+  `hcEndpoint` (both cleaned with `filepath.Clean`, and compared without letter case on Windows,
+  where named pipe names are case-insensitive, `sameHcEndpoint`; the field only the local socket
+  gets, so a terminal of another core reusing the address is not matched), `HC_SCOPE` not read;
+  nothing for psmux.
   `send`, and `job add`/`job set` with `--pane`, refuse that pane before any request
   (`agentsOtherPane`), and let a pane through when `self` is unknown; the server does not refuse
   it (a PWA's job may name any pane). It follows each pane by its activity key
@@ -951,8 +957,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   start, see Starting an agent), never through `agent/message`; an answer without `prompt: true`
   (an older server) is reported as a start without it. Text from the server
   is printed without control, hidden or bidi characters (`cleanOut`, `plainText`). `job finish`
-  refuses before any write when `self` is unknown (psmux, herdr-core: the user cleans up in the
-  PWA), when the job is not `self`'s, not in `review` or finished, or has no worktree it made for
+  refuses before any write when `self` is unknown (psmux, herdr-core without a match:
+  the user cleans up in the PWA), when the job is not `self`'s, not in `review` or finished, or has no worktree it made for
   `--remove-worktree`, then sends `jobs/{id}/finish` once with the `updated` it read and never again
   (see Finishing a job)
 - **Job ledger** (`/api/mux/jobs*`, `server/job_store.go`, `server/job_routes.go`,
@@ -1006,7 +1012,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   kinds, and `read` moves the read mark only forward (`tsAfter`, or another conversation) and only
   with a cursor that verifies (`decodeCursor`) and a `lastTs` that is empty or an RFC 3339 time of 64
   bytes at most. `PATCH` takes `addPrs`/`removePrs` (numbers 1 to
-  10^9, 10 attached at most, one change). A browser's job is always `createdBy: "pwa"`, as is one
+  10^9, 10 attached at most, one change); removing a number the job lists and did not pin, or one
+  it pinned while it follows a branch, puts it on the job's `excluded` list (20 at most), which the
+  poller leaves out of the branch's pull requests until `addPrs` names it again. A browser's job is always `createdBy: "pwa"`, as is one
   another Termote's browser makes through Machines (`X-Termote-Origin-Auth` `password`, `device` or
   `none`); any other origin over the bridge (that Termote's CLI, Basic auth, or an older Termote that
   names none) makes a `createdBy: "machine"` job, so a job the PWA shows as the user's was made, as
@@ -1018,7 +1026,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   the server does not see in time writes the job without its pane, and the start's pane holds it at
   once all the same. A browser's or a bridge's key is ignored, with a pane or without. Every start
   sends the key: a later start from another pane replaces it, and one from a
-  pane Termote cannot tell (herdr-core, psmux, Windows) sends `""`, which clears it, so the newest
+  pane Termote cannot tell (psmux) sends `""`, which clears it, so the newest
   start always holds the job and the pane before it no longer finishes it; a request without the key
   (`job set --pane`, `job add`) keeps it. A file written before it was kept reads without it (`omitempty`,
   `TestJobStartedBy`); the Machine proxy forwards `jobs`, `jobs/{id}` and `jobs/{id}/ci` and nothing else of the

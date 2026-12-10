@@ -185,6 +185,21 @@ image (or its chip) to open it full screen: zoom with pinch, the wheel, the butt
 When the message holds several images, the bar at the bottom (`Image 2 of 3`) and the `←` `→` keys
 go to the one before or after it, without closing the viewer.
 
+
+### Dropping Files
+
+In the desktop app, drop files from your file manager on the message box. Each one shows as a chip
+above the box, with its name and type (`PDF`, `HTML`); the message ends with their paths, and the
+agent reads each file where it is: nothing is uploaded. Up to 20 files go with one message, with or
+without text. Click a chip to open the file in Files: under the pane's folder or a
+[Place](/usage/files/#places), or, once the message is sent, read only as a file the agent named. A file
+elsewhere says which folder to add with `termote restart --allow-path`. Remove a chip with its
+cross. As on the terminal, a Windows path is turned into the WSL server's. A dropped image is attached
+as above in a browser and in the desktop app on Windows (a browser takes only images); on macOS and
+Linux it goes as a chip like any other file. A file or folder dragged from
+[Files](/usage/files/#dragging-to-the-terminal-or-chat) becomes a chip too, in a browser and on any
+machine.
+
 ## Slash Commands
 
 Type `/` at the start of a message and a list of commands opens above the box. Keep typing to
@@ -261,6 +276,29 @@ option, already ticked; its button unticks it like the others.
 
 A question that shows a preview beside its options is answered the same way: one tap picks the
 option. The preview itself is only shown in the terminal.
+
+### Claude Code Questions as Data
+
+On a native server you can let Claude Code hand its questions to Termote directly instead of having
+them read off the screen: turn on **Settings > Claude Code questions**. A dialog first names what
+changes: Termote adds three entries to the `hooks` of Claude Code's `settings.json` (a
+`PermissionRequest` and a `PostToolUse` for `AskUserQuestion`, and a `Stop`), each running
+`termote claude-hook`, and keeps a copy as `settings.json.termote-bak` until its last change there is undone.
+It needs Claude Code 2.1.330 or later where Termote runs (on its `PATH`). Only a browser signed in
+with the password or a paired device turns it on; any full device turns it off. A pane whose Claude
+Code uses its own config folder is listed there, and gets the hook only once you turn it on for it.
+
+While a question waits, its card comes from Claude Code's own data, however the terminal draws it:
+one question keeps the buttons above, several questions come as one form with a field each, an
+optional note per question, and previews shown under their options. The terminal still shows its
+dialog, so you can answer on either side: answered in the terminal first, the card closes, and an
+answer sent from the card after that says the question was already answered there. **Answer in the
+terminal** leaves the question to the terminal. Permission dialogs are still read from the screen.
+
+Outside a Termote pane, or while Termote is stopped, `termote claude-hook` ends at once and Claude
+Code asks in its own dialog as before; your own hooks keep running. Turning the switch off, or
+`termote uninstall`, removes only Termote's entries (one you changed since stays); if you remove
+Termote with `brew uninstall`, turn it off first.
 
 ### Trust Dialogs at Start
 

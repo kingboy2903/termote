@@ -154,7 +154,7 @@ Contributions are welcome: see the [contributing guide](https://github.com/lamng
 
 [Section titled “Analytics”](#analytics)
 
-This site counts page views and a few clicks with [GoatCounter](https://www.goatcounter.com/): no cookies, nothing personal, and never on the [demo](/demo/).
+This site counts page views and a few clicks with [GoatCounter](https://www.goatcounter.com/), without cookies and never on the [demo](/demo/). GoatCounter receives each visitor’s IP address and browser details to count them; the maintainer sees only the totals. The [Privacy Policy](/privacy/) says what the site, the server, the PWA and the desktop app send, and to whom.
 
 # Getting Started
 
@@ -837,7 +837,7 @@ Reload is `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) and Quit is `Ctrl+Shift+Q`: `C
 
 [Section titled “Updating Termote”](#updating-termote)
 
-**Settings → Updates** shows when a newer Termote release exists: the app asks the server’s own `termote update --check`, never GitHub, at most once an hour. **Run in a new tab** updates the server as in the browser; the terminals reconnect after its restart, and the app starts its link again once the new version answers. Where no tab can run the update (psmux on Windows, Windows PowerShell 5.1, a Zellij session without a client), the button is **Update Termote** and the app runs it itself after asking, and shows its progress; a Homebrew install updates with brew. The app never stops an update that is still running: a failed one rolls itself back and the page shows what it said.
+**Settings → Updates** shows when a newer Termote release exists: the app asks the server’s own `termote update --check`, never GitHub, at most once an hour. **Update Termote** asks first, then the app runs `termote update` itself in the background, never in a tab (the browser opens one); a Homebrew install updates with brew. Settings closes and Termote stays on screen: a bar at the bottom of the sidebar shows **Updating the server** (in a narrow window, or a focus window, the bar sits in the header as a small icon that opens it). The terminals reconnect after the server’s restart, and the app starts its link again once the new version answers. The app never stops an update that is still running (✕ only hides the bar): a failed one rolls itself back, and the bar’s **Details** opens what it said.
 
 A Termote 2.38.x cannot check from the app: Settings says so and still offers the update button, which tells when it is already on the newest release. When the server is much newer than the app, the app shows a page asking you to update the app itself.
 
@@ -845,13 +845,13 @@ A Termote 2.38.x cannot check from the app: Settings says so and still offers th
 
 [Section titled “Updating the app itself”](#updating-the-app-itself)
 
-Settings → Updates shows the app’s version next to the server’s. When either is behind, the update button asks in one dialog:
+Settings → Updates shows the app’s version next to the server’s, and says when the app is newer than the server. When either is behind the newest release, the update button asks in one dialog:
 
-* **Update server and app**: the server updates first (in a new tab, or by the app), then the app moves to the version the server now runs. A Homebrew server updates with brew; the app waits for it.
-* **App only**: offered when the server already runs a newer release than the app.
+* **Update server and app**: the server updates first (by the app, in the background), then the app moves to the version the server now runs. A Homebrew server updates with brew; the app waits for it. Not offered for a server run from a source checkout: update that one with `git pull` and a rebuild.
+* **App only**: the app moves to the newest release, whatever version the server runs. When that leaves the server behind, the dialog says so: the app usually keeps working with it, but some new features may need the server updated. If the two no longer speak the same API, the app shows a page that says how to update Termote.
 * **Cancel**: nothing changes.
 
-The app downloads its new version from the release, checks the signature of `checksums.txt` and the file’s sha256, then closes its windows and opens again as the new version. Close its other windows first: while another copy of the app runs, the update stops and says so. Your settings, targets and sign-ins stay. The app never goes back to an older version, never goes past the server’s, and never takes an unsigned release. If the new version does not start within three minutes, the old one puts itself back.
+The app downloads its new version from the release in the background, the bar showing how far it got (`v2.46.0 ▬▬▬ 57% ✕`; ✕ cancels the download), checks the signature of `checksums.txt` and the file’s sha256, and unpacks it. Then the bar says the new version is ready, with a **Restart** button: the app closes its windows and opens again as the new version only when you click it. If you quit the app instead, it installs the new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts down: the app asks again next time). ✕ on the ready bar hides it; the new version still installs when you quit. Close the app’s other windows before you restart: while another copy of the app runs, the restart stops and says so, and the new version stays ready: close the other copy, then press **Restart** again (another copy may run while it downloads). Your settings, targets and sign-ins stay. The app never goes back to an older version and never takes an unsigned release. If the new version does not start within three minutes of a restart, the old one puts itself back; a version installed on quit that fails its first two starts is put back the same way.
 
 It updates itself where it can replace its own file:
 
@@ -1633,6 +1633,106 @@ Caution
 
 With an MTU below 1280, Linux removes the IPv6 address from `tailscale0`: this machine is then reachable over its Tailscale IPv4 address and MagicDNS name only, and HTTP/3 (QUIC) does not run over Tailscale. Traffic outside Tailscale is not affected. The setting lives in the system config, not in Termote, so set it again after moving to another machine or reinstalling Tailscale.
 
+# Privacy Policy
+
+> What the Termote website, server, PWA and desktop app collect, what leaves your machine and to whom, what stays on it, and how to reach the maintainer.
+
+**Effective date:** 2026-12-09
+
+Termote is self-hosted: the server, the PWA and the desktop app run on your own machines, and the maintainer receives nothing from your Termote. There is no account with the maintainer, no telemetry and no crash reporting. Your password, sessions, paired devices, files, settings and logs stay on the machine that runs the server.
+
+This page covers the website (termote.ohnice.app), the `termote` server and command, the PWA it serves, and the desktop app. It lists every connection they make to anyone other than you, and what the other side sees. Each service named here has its own privacy policy, linked under [Third-party services](#third-party-services).
+
+## Website
+
+[Section titled “Website”](#website)
+
+The site is hosted on GitHub Pages. Like any web host, GitHub receives every request: your IP address, your browser’s User-Agent and the page asked for.
+
+The site counts page views and four kinds of click (opening the demo, copying an install command, downloading the desktop app, going to the GitHub repository) with [GoatCounter](https://www.goatcounter.com/). Its script loads from `gc.zgo.at` and reports to `termote.goatcounter.com`; on each count GoatCounter receives your IP address, User-Agent, the referring page and your screen size. It sets no cookie, does not run on localhost, and counts nothing in the [demo](/demo/). The maintainer sees GoatCounter’s totals, never who you are.
+
+The website has no forms, no sign-in and no other third-party scripts or fonts.
+
+## Server and PWA
+
+[Section titled “Server and PWA”](#server-and-pwa)
+
+What the server keeps, it keeps on your machine: its config and saved password, the signed-in browsers and paired devices, the push subscriptions, and its logs. The logs include an `audit:` line for each sign-in and pairing, with the IP address it came from.
+
+The server and the command connect out only for the following:
+
+* **Update checks and downloads:** `termote update`, the installer and the PWA’s update check ask GitHub (`api.github.com`) for the newest release, and download it from `github.com`. The PWA’s check runs in your browser when the app opens, at most once an hour, or when you press **Check for updates**; it is the only outside host the PWA’s Content Security Policy allows. In the desktop app, the app answers it instead.
+* **Container mode:** `termote container up` has podman or docker pull Termote’s image from the GitHub Container Registry (`ghcr.io`).
+* **Terminal backend updates:** while the update settings are open, the server checks the newest version of your backend, at most once an hour, with `User-Agent: termote/<version>`: GitHub for Zellij and psmux, `herdr.dev` for Herdr, `releases.herdr.dev` for herdr-core, and Homebrew for a Homebrew install. Its **Update … in a new tab** button runs the backend’s own updater (`brew upgrade`, `herdr update`, `hc update`, or, for an install from crates.io, `cargo install`), which connects to the same places.
+* **Jobs:** a job’s GitHub issue, pull requests and CI status are read with your own `gh` command, as your GitHub account.
+* **Machines:** another computer in **Machines** is reached over your own `ssh`, with keys on your machine. Adding one can install Termote there with the online installer, which downloads from GitHub.
+* **Tailscale and Cloudflare:** only when you start Termote with `--tailscale` or `--cloudflare`. With Cloudflare, `termote start`, `status`, `url` and `panel` request your tunnel’s hostname from outside, without a password or cookie, to see whether Cloudflare Access stands in front of it.
+
+## Plan Limits
+
+[Section titled “Plan Limits”](#plan-limits)
+
+Plan limits shows how much of your Claude or ChatGPT plan is left. It is off until someone with full access turns it on in the PWA. Once on, the server reads the login that Claude Code or Codex already keeps on your machine:
+
+* **Claude Code:** `~/.claude/.credentials.json` (or the directory `CLAUDE_CONFIG_DIR` names), or on macOS the Keychain item Claude Code keeps it in; the account’s email comes from `.claude.json`.
+* **Codex:** `~/.codex/auth.json` (or `CODEX_HOME`); a login Codex keeps in the OS keyring is not read.
+
+The token goes, for that one request, only to the service it came from: Anthropic (`api.anthropic.com`) for Claude Code, OpenAI (`chatgpt.com`) for Codex, with `User-Agent: termote/<version>`. That service learns that your account asked for its usage, from your server’s IP address. The token is not saved by Termote. Turning plan limits off, `termote start --fresh` or `termote uninstall` takes the consent back.
+
+## Notifications
+
+[Section titled “Notifications”](#notifications)
+
+Notifications are off until you turn them on in a browser. Your browser then gives the server an address at its push service, run by the browser’s maker: Google for Chrome, Apple for Safari, Mozilla for Firefox, Microsoft for Edge. When an agent needs you, the server sends the notification there.
+
+The content is encrypted end to end: only your browser can read it. The push service still sees your server’s IP address, when each notification is sent and its size, how long it may wait to be delivered (one hour) and its urgency, an opaque hash that stands for one pane and kind of alert without naming them, and the server’s signing key, whose contact names `https://termote.ohnice.app`. Turning notifications off in that browser, or signing out, removes its address from the server.
+
+## Desktop App
+
+[Section titled “Desktop App”](#desktop-app)
+
+The desktop app talks to the Termote on the same computer, or on Windows to one in a WSL distro through `wsl.exe`. Beyond that it connects out only to:
+
+* **GitHub,** to download its own update (`User-Agent: termote-desktop`); the newest version comes from the server’s update check above.
+* **Install Termote:** after you confirm, it runs the installer it carries, which downloads the release from GitHub.
+* **Machines:** adding one runs your own `ssh` and `ssh-keygen`; after you confirm each step it adds a key to that computer and may install or update Termote there.
+
+Its notifications come from the server over the same local link and are shown by your operating system; they do not go through a push service.
+
+## Third-Party Services
+
+[Section titled “Third-Party Services”](#third-party-services)
+
+Each of these sees only what the sections above say, and only when that feature is in use. Their own policies apply:
+
+* GitHub, GitHub Pages and the GitHub Container Registry: [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
+* GoatCounter: [GoatCounter privacy policy](https://www.goatcounter.com/help/privacy)
+* Push services: [Google](https://policies.google.com/privacy), [Apple](https://www.apple.com/legal/privacy/), [Mozilla](https://www.mozilla.org/privacy/firefox/), [Microsoft](https://privacy.microsoft.com/privacystatement)
+* Anthropic: [Privacy Policy](https://www.anthropic.com/legal/privacy)
+* OpenAI: [Privacy Policy](https://openai.com/policies/privacy-policy/)
+* Herdr (`herdr.dev`), Homebrew and crates.io, for backend updates
+* Your own SSH hosts, and Tailscale or Cloudflare when you use them
+
+## Children
+
+[Section titled “Children”](#children)
+
+Termote is a developer tool and is not directed at children. It collects nothing from anyone for the maintainer.
+
+## Changes to This Policy
+
+[Section titled “Changes to This Policy”](#changes-to-this-policy)
+
+A change to what Termote sends, or to whom, updates this page in the same change, and the effective date above when the substance changes. Every change is in the website’s history on [GitHub](https://github.com/lamngockhuong/termote/commits/main/website/src/content/docs/privacy.mdx).
+
+## Contact
+
+[Section titled “Contact”](#contact)
+
+* Email: <termote@ohnice.app>
+* A question: open a [GitHub issue](https://github.com/lamngockhuong/termote/issues).
+* Anything sensitive, such as a vulnerability: report it privately, as the [security policy](https://github.com/lamngockhuong/termote/blob/main/SECURITY.md) explains.
+
 # Agent Chat
 
 > Read and answer Claude Code, Codex and OpenCode from a chat view on your phone instead of the terminal: messages, images, slash commands and permission dialogs.
@@ -1717,6 +1817,12 @@ The images are stored on the host as described in [Attach an Image](/usage/keybo
 
 In a sent message each image shows small, with its number (`#N`) on it. Images load as you scroll to them, one at a time; one that cannot be loaded shows as a chip (`[image #N]`) instead. Click an image (or its chip) to open it full screen: zoom with pinch, the wheel, the buttons or `+` `-` `0`, open it in a new tab or download it. When the message holds several images, the bar at the bottom (`Image 2 of 3`) and the `←` `→` keys go to the one before or after it, without closing the viewer.
 
+### Dropping Files
+
+[Section titled “Dropping Files”](#dropping-files)
+
+In the desktop app, drop files from your file manager on the message box. Each one shows as a chip above the box, with its name and type (`PDF`, `HTML`); the message ends with their paths, and the agent reads each file where it is: nothing is uploaded. Up to 20 files go with one message, with or without text. Click a chip to open the file in Files: under the pane’s folder or a [Place](/usage/files/#places), or, once the message is sent, read only as a file the agent named. A file elsewhere says which folder to add with `termote restart --allow-path`. Remove a chip with its cross. As on the terminal, a Windows path is turned into the WSL server’s. A dropped image is attached as above in a browser and in the desktop app on Windows (a browser takes only images); on macOS and Linux it goes as a chip like any other file. A file or folder dragged from [Files](/usage/files/#dragging-to-the-terminal-or-chat) becomes a chip too, in a browser and on any machine.
+
 ## Slash Commands
 
 [Section titled “Slash Commands”](#slash-commands)
@@ -1759,6 +1865,16 @@ A question in several parts (a row of tabs such as `Size · Drink · Submit`) is
 When several choices can be ticked at once, each button ticks or unticks one option, and **Next** moves on with the options you ticked. **Other…** there adds your text as one more option, already ticked; its button unticks it like the others.
 
 A question that shows a preview beside its options is answered the same way: one tap picks the option. The preview itself is only shown in the terminal.
+
+### Claude Code Questions as Data
+
+[Section titled “Claude Code Questions as Data”](#claude-code-questions-as-data)
+
+On a native server you can let Claude Code hand its questions to Termote directly instead of having them read off the screen: turn on **Settings > Claude Code questions**. A dialog first names what changes: Termote adds three entries to the `hooks` of Claude Code’s `settings.json` (a `PermissionRequest` and a `PostToolUse` for `AskUserQuestion`, and a `Stop`), each running `termote claude-hook`, and keeps a copy as `settings.json.termote-bak` until its last change there is undone. It needs Claude Code 2.1.330 or later where Termote runs (on its `PATH`). Only a browser signed in with the password or a paired device turns it on; any full device turns it off. A pane whose Claude Code uses its own config folder is listed there, and gets the hook only once you turn it on for it.
+
+While a question waits, its card comes from Claude Code’s own data, however the terminal draws it: one question keeps the buttons above, several questions come as one form with a field each, an optional note per question, and previews shown under their options. The terminal still shows its dialog, so you can answer on either side: answered in the terminal first, the card closes, and an answer sent from the card after that says the question was already answered there. **Answer in the terminal** leaves the question to the terminal. Permission dialogs are still read from the screen.
+
+Outside a Termote pane, or while Termote is stopped, `termote claude-hook` ends at once and Claude Code asks in its own dialog as before; your own hooks keep running. Turning the switch off, or `termote uninstall`, removes only Termote’s entries (one you changed since stays); if you remove Termote with `brew uninstall`, turn it off first.
 
 ### Trust Dialogs at Start
 
@@ -2534,7 +2650,7 @@ A file can be found by name in Files (see [Finding a File](#finding-a-file)). A 
 * **Desktop**: the **Files** and **Changes** buttons in the header open a panel to the right of the terminal. The terminal stays on screen and keeps working. One panel shows at a time; press its button again to close it.
 
   * Drag the panel’s left edge to make it wider or narrower (it always leaves room for the terminal); double-click the edge to go back to the default width. With the keyboard, focus the edge and use the Left/Right arrows, Home and End. The width is remembered on this device. The terminal is resized once, when you let go.
-  * The **Maximize panel** button at the top of the panel lets it cover the terminal or the Chat view for a while; press it again, or Escape, to put it back. The terminal keeps its size underneath, so other devices on the same window see no change.
+  * The **Maximize panel** button at the top of the panel lets it cover the terminal or the Chat view for a while; press it again, or Escape, to put it back. The terminal keeps its size underneath, so other devices on the same window see no change. Each pane remembers it: back on a pane, from another tab, machine or workspace, its panel is maximized again.
   * The **Hide sidebar and tabs** button to its right maximizes the panel and hides the sidebar, the header’s tabs and the pane strip too, so the panel takes the whole window but the right bar. Press it again to bring them back with the panel still maximized; Escape restores everything.
 
 * **Phone**: Files and Changes are views in the header’s view menu, alongside Terminal (and Chat, when Claude Code runs in the pane). The button shows the current view’s icon; tap it to pick another view. Each view takes the whole screen.
@@ -2589,6 +2705,12 @@ Termote refuses your home folder itself and any folder above it, `~/.ssh`, `~/.g
 | `Not previewable (binary, special file or larger than 4 MiB)` | A binary file that is not an image or a document, a file over 4 MiB, or something that is not a regular file |
 | `This file can't be shown`                                    | A path Termote never serves (see below)                                                                      |
 
+## Dragging to the Terminal or Chat
+
+[Section titled “Dragging to the Terminal or Chat”](#dragging-to-the-terminal-or-chat)
+
+With a mouse, drag a file or folder from the tree onto the terminal or the Chat message box, with Files open in the side panel: the terminal gets its absolute path typed, and Chat a chip, as for [a file dropped from your computer](/usage/keyboard/#drop-files-on-the-terminal). Nothing is uploaded, and it works on another [machine](/usage/machines/) too, since the path is that machine’s own. A touch screen drags no row: a long press opens the row’s menu.
+
 ## Right-Click Menus
 
 [Section titled “Right-Click Menus”](#right-click-menus)
@@ -2636,6 +2758,17 @@ Opening a file keeps the ones already open: each has a tab, and going back to a 
 * A file that may contain secrets asks again in every new tab. A tab where you chose to show it keeps it shown until the tab closes.
 * Tabs live only in the page’s memory: reloading the app starts with none.
 
+## The Files List Beside a File
+
+[Section titled “The Files List Beside a File”](#the-files-list-beside-a-file)
+
+With a file open, the tree stays on the left of the file, with its **Files | Search** switch, so another file opens without going back to the **Files** tab.
+
+* It shows as a column where Files is at least 640 px wide: maximize the Files panel or drag it wider. Drag the column’s right edge to resize it; the arrow keys step it, Home and End go to the narrowest and widest, a double-click goes back to the default width.
+* The **Files list** button at the start of the file’s bar hides or shows the column. Whether it shows and its width are remembered on this device.
+* In a narrower Files panel, and on a phone, the same button opens the list over the file. Picking a file closes it, as do its **Close** button, Escape and a tap on the file.
+* A click on a file opens it in the preview tab and a double-click keeps it open, as in the tree. The file shown is marked in the list. The right-click menus, uploads and files dropped on a folder work there too.
+
 ## Finding a File
 
 [Section titled “Finding a File”](#finding-a-file)
@@ -2658,7 +2791,7 @@ Paths Termote never serves (see [Never Shown](/usage/security/#never-shown)) nev
 
 [Section titled “Searching File Contents”](#searching-file-contents)
 
-The **Files | Search** switch at the top of Files shows the **Search** tab, which searches the text of the files under the root. On a desktop, Ctrl+Shift+F (Cmd+Shift+F on a Mac) opens it and puts the cursor in the box, from anywhere in Files or elsewhere in the app (the Files panel opens first); from the terminal the keys stay the terminal’s. The key can be changed in [Settings > Shortcuts](/usage/keyboard-shortcuts/#changing-keys).
+The **Files | Search** switch at the top of Files shows the **Search** tab, which searches the text of the files under the root. On a desktop, Ctrl+Shift+F (Cmd+Shift+F on a Mac) opens it and puts the cursor in the box, from anywhere in Files or elsewhere in the app (the Files panel opens first); from the terminal the keys stay the terminal’s. With a file open, the search shows in the [files list beside it](#the-files-list-beside-a-file) and the file stays open. The key can be changed in [Settings > Shortcuts](/usage/keyboard-shortcuts/#changing-keys).
 
 * The search runs as you type, after a short pause, once the box holds at least 2 characters. The text is searched as typed: spaces at either end count.
 * **Match case**, **Whole word** and **Regular expression** (the buttons next to the box) change how the text matches; they are remembered on this device. Without Match case, case is ignored. A regular expression uses Go’s syntax (RE2); whole words are made of the letters `A`–`Z`, `a`–`z`, digits and `_`. A regular expression that can match empty text, such as `a*`, is refused (`This pattern matches empty text`): write `a+` instead.
@@ -3162,6 +3295,14 @@ PNG, JPEG, GIF and WebP up to 10 MB are accepted. iOS normally sends a photo as 
 
 The images are saved on the host in the user’s cache directory (`~/.cache/termote/uploads` on Linux, `~/Library/Caches/termote/uploads` on macOS, `%LOCALAPPDATA%\termote\uploads` on Windows), readable only by that user. They are deleted after 7 days, or sooner, oldest first, when they take more than 200 MB. The image key is hidden when the server cannot store uploads, and for a view-only session.
 
+## Drop Files on the Terminal
+
+[Section titled “Drop Files on the Terminal”](#drop-files-on-the-terminal)
+
+In the desktop app, drag files from your file manager onto the terminal: Termote types their paths into the pane, a space apart and each one in single quotes when it holds a space or a character a shell would read, and the agent reads each file where it is. Nothing is uploaded. When the server runs in WSL, a Windows path is typed as WSL sees it (`C:\Users\me\a.pdf` becomes `/mnt/c/Users/me/a.pdf`); a file on another computer’s share cannot be reached and is refused. On Windows a dropped image is uploaded instead, as described above; on macOS and Linux its path is typed like any other file’s.
+
+A browser never tells a page where a dropped file is, so there only images can be dropped: each one is uploaded as described above. A file dropped while another [machine](/usage/machines/) is open is refused, since that machine cannot see your computer’s files. A view-only device takes no drop. A file or folder dragged from [Files](/usage/files/#dragging-to-the-terminal-or-chat) types its path too, in a browser and on any machine.
+
 ## Editing a File
 
 [Section titled “Editing a File”](#editing-a-file)
@@ -3526,7 +3667,7 @@ Termote keeps a ledger of the work the orchestrator hands out, so neither of you
 
 `wait --job <id>...` reports a turn the orchestrator has not read however long ago it ended (even before the wait started, or while the server was down), a dialog once even if you keep it open, and a job whose agent is gone (tmux restarted, the pane closed). When every job’s agent is idle, its last turn was read and no shell it started still runs, it says there is nothing to wait for instead of waiting out the timeout. Termote tells a job’s agent from another one at the same pane address by its process, so an agent that took over a reused tmux pane id is never taken for it. When an agent is done the orchestrator sets the job to `review` with a note, and you get a push; it never marks a job `done` for you.
 
-When Termote knows the orchestrator’s own pane (`self`), the orchestrator waits with `wait --mine` instead of naming jobs: every job made from its pane that is not finished, `review` ones included, read again from the ledger at each check. A job you added in the PWA counts as its own once it took the job up with `start --job`, so it can also ask about it and finish it; a later start from another pane, or from one Termote cannot tell, takes the job over. A job it starts while the `wait` runs, or one it gives more work after setting `review`, is followed without it having to remember to; after each report it reads the pane and runs `wait --mine` again. A job with no agent, or whose lost agent was already reported once, never holds up the others, and the `wait` says there is nothing to wait for only when no job left has an agent that can end a turn. Where Termote cannot tell its pane (`herdr-core`, psmux, Windows), `wait --mine` is refused and the orchestrator names the jobs with `--job`.
+When Termote knows the orchestrator’s own pane (`self`), the orchestrator waits with `wait --mine` instead of naming jobs: every job made from its pane that is not finished, `review` ones included, read again from the ledger at each check. A job you added in the PWA counts as its own once it took the job up with `start --job`, so it can also ask about it and finish it; a later start from another pane, or from one Termote cannot tell, takes the job over. A job it starts while the `wait` runs, or one it gives more work after setting `review`, is followed without it having to remember to; after each report it reads the pane and runs `wait --mine` again. A job with no agent, or whose lost agent was already reported once, never holds up the others, and the `wait` says there is nothing to wait for only when no job left has an agent that can end a turn. Where Termote cannot tell its pane (psmux), `wait --mine` is refused and the orchestrator names the jobs with `--job`.
 
 ### Priority, order and workspace
 
@@ -3599,7 +3740,7 @@ From the command line, an option that stops a dialog from asking again (“don�
 
 [Section titled “Pull requests and CI”](#pull-requests-and-ci)
 
-The agent pushes its branch and opens the pull request; Termote never opens, merges or closes one. On a native install, the server follows each unfinished job’s pull requests with the GitHub CLI you signed in on that machine (`gh auth login`; Termote keeps no token): those of the job’s branch (on the `upstream` remote when the branch is pushed to a fork), and any attached by number with `termote agents job set <id> --pr <number>` or from the job’s details. A pull request closed before the job was made, and the repository’s default branch, are left out.
+The agent pushes its branch and opens the pull request; Termote never opens, merges or closes one. On a native install, the server follows each unfinished job’s pull requests with the GitHub CLI you signed in on that machine (`gh auth login`; Termote keeps no token): those of the job’s branch (on the `upstream` remote when the branch is pushed to a fork), and any attached by number with `termote agents job set <id> --pr <number>` or from the job’s details. A pull request closed before the job was made, and the repository’s default branch, are left out. Any pull request can be detached with **Detach** in the job’s details or `--no-pr <number>`: one of the branch stays out (the branch’s others are still followed) until you attach it again by number.
 
 Each job’s card shows a chip coloured by its worst pull request: checks failed, running, passed, draft, or all merged. View-only devices see the chip and the numbers, never a check’s name. The job’s details list each pull request with its failed checks and a link to it. Pull requests are read every 20 seconds while checks run, every minute otherwise, and again when you press Check again. When checks fail anew, or every pull request is merged or closed, you get a push.
 
@@ -3647,7 +3788,7 @@ A tab opened or replaced after your yes refuses the cleanup and nothing closes, 
 
 When a `.env` file is only in the worktree, or differs from the main checkout’s, the command is refused and names the files (never their contents). The job’s details in the PWA then show them: with **Review files** you confirm that they are deleted, and the job is cleaned up there as the orchestrator asked (**Review tabs and files** when tabs wait too, answering both at once); **Dismiss** drops the request. Only a browser signed in with the password or a paired device can confirm; the orchestrator’s own command has no way to skip the check.
 
-Files git ignores in the worktree (local databases, `node_modules`, build output) are removed with it. The branch is deleted only when a merged pull request of the job has the worktree’s head; otherwise it stays and the command says why. A remove that fails after the tab closed says so; the same command run again removes the rest. On psmux and herdr-core Termote cannot tell which pane the command runs in, so it refuses: close the tab and remove the worktree in the PWA.
+Files git ignores in the worktree (local databases, `node_modules`, build output) are removed with it. The branch is deleted only when a merged pull request of the job has the worktree’s head; otherwise it stays and the command says why. A remove that fails after the tab closed says so; the same command run again removes the rest. On psmux, Termote cannot tell which pane the command runs in, so it refuses: close the tab and remove the worktree in the PWA.
 
 Termote also removes finished jobs on its own: one not changed for 30 days goes at the next change to the ledger (changing it keeps it), and when the ledger holds 200 jobs, adding one removes the oldest finished job first. `job remove` and `jobs prune` remove them sooner.
 
@@ -3749,7 +3890,7 @@ The agent overview shows every pane running a coding agent (Claude Code, Codex, 
 * **Phone**: the view menu in the header, then **Agent overview**.
 * **Address**: `#/overview` after your Termote address. A reload keeps it, and **Copy link** copies it.
 
-It covers the panes without closing them: leave with its close button, `Esc`, the browser’s Back button, or by picking a session. Back and Forward move between the overview and the pane you came from.
+It covers the panes without closing them: leave with its close button, `Esc`, the browser’s Back button, or by picking a session. A session picked over it brings the overview back when you return to the pane it was left on. Back and Forward move between the overview and the pane you came from.
 
 ## Agents and Plan
 
@@ -3834,7 +3975,7 @@ The chip at the bottom of the sidebar shows how much of your Claude and Codex pl
 The numbers come from three places:
 
 * **The transcript** (Codex): what its rows record, always on, as above.
-* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew, and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back). While it reported in the last 30 minutes, the usage API below is not asked for that account.
+* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew, and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). While it reported in the last 30 minutes, the usage API below is not asked for that account.
 * **The usage API**: turn on **Read the sign-ins for plan limits**. Termote then reads the sign-in tokens of Claude Code and Codex on the server’s machine and asks each provider’s own usage API. It asks at most every 15 minutes per account, and only while a browser that shows plan limits is open and visible; opening the chip or the overview shows the numbers kept from the last answer. **Refresh** asks at once (once a minute at most). With **Settings > Plan limits** set to **Off**, that browser makes the server ask nothing.
 
 #### Where the sign-ins are read
@@ -4575,6 +4716,8 @@ Sessions are managed via Termote’s `/api/mux/*` endpoints:
 > Every Termote setting: interface style, toolbar, terminal font, agent notifications, sidebar, editor, updates, and where the settings are saved.
 
 Open settings from the **More** (⋯) menu in the header → **Settings**. Settings are grouped: **Appearance**, **Keyboard**, **Terminal**, **Sessions**, **Files** and **Data & help**. On desktop it is a two-column dialog with a group list on the left. On a phone, or in a window narrower than 768 px, it is a full-screen sheet that opens at the list of groups; Appearance and Keyboard show their current values under their names. Tap a group to open it, and **‹** or the phone’s Back to return to the list; the close button or Esc closes Settings from anywhere. Help & gestures and About open in the same kind of sheet from the **More** menu.
+
+The search box at the top of the group list finds a setting by its name, its hint or another word for it, in English or Vietnamese, with or without diacritics. The settings found show under their group; press the group’s name to open it at the first one. On desktop the box has focus when Settings opens; **Ctrl+F** (**⌘F** on a Mac), or **/** outside a text field, goes back to it, and Esc empties it before it closes Settings. On a phone, Back empties the search too, and from a group opened from the results returns to the same results.
 
 ## Interface Style
 

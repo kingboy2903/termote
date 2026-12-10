@@ -652,6 +652,22 @@ nothing runs headless. Both agents take a message and a dialog answer under the 
 (`agentScreenReaders`: `agent_claude_prompt.go`, `agent_codex_prompt.go`); `commands` lists
 Claude Code's custom commands and skills, or Codex's skills (see Custom commands below).
 
+Claude Code's questions (AskUserQuestion) can also arrive as data, beside the screen reader. Once a
+signed-in browser turns "Claude Code questions" on in Settings, Termote adds three hook entries to the
+`hooks` of Claude Code's `settings.json` (`claude_hook_install.go`, manifest in
+`<stateDir>/claude-hook/manifest.json`): `PermissionRequest` and `PostToolUse` for `AskUserQuestion`, and
+`Stop`, each running `<stableExe> claude-hook` in exec form. The command (`cli_claude_hook.go`) relays the
+event to `POST /api/mux/claude-hook` over the local socket; the server holds a `PermissionRequest` of
+exactly one Claude pane's session (`claude_hook.go`) and, while it is held, `agent/prompt` gives a card
+built from its JSON (`agent_claude_hook_card.go`: one question a `select`/`multiselect` card, several a
+`form`), whatever the screen shows. `agent/answer` sends the answer back as the hook's output, keyed by
+each question's words as the terminal sends them; no key goes to the pane. The terminal draws its own
+dialog all along: answered there first, the `PostToolUse` releases the request and the card falls back
+to the screen. A release (Esc, the hook's timeout, `Stop`, another session, 24 h) prints nothing, which
+leaves Claude Code's dialog as it was. Permission dialogs stay on the screen reader. Routes:
+`GET /api/mux/claude-hook/state`, `POST /api/mux/claude-hook/settings`. Invariants:
+[`security-invariants/agent-chat.md`](security-invariants/agent-chat.md), Claude Code questions through its hook.
+
 The snapshot lags an agent's start and exit: on tmux a pane's process walk is cached for 3 s
 (`agentTreeTTL`), so a Claude Code that just started runs before its agent is reported; on Herdr
 the foreground process name is cached for 5 s (`herdrProcFresh`), so one that just quit still
@@ -887,7 +903,7 @@ the Chat view shows it waiting (OpenCode, whose queue is not read: the composer 
 messages waiting in the agent's queue, read off its screen (`server/agent_queued.go`: Claude Code's
 `❯` blocks on a background above the "… to send now" row, Codex's rows under "Queued follow-up
 inputs"), which the Chat view shows at the end of the conversation until the transcript has them
-(`pwa/src/components/chat-queued.tsx`). A message (no command or `!` line) leaves the composer's box, its images too,
+(`pwa/src/components/chat-queued.tsx`). A message (no built-in or unknown command, no `!` line; the agent's own command or skill is one) leaves the composer's box, its images too,
 the moment it is sent and shows at the end of the conversation at once, its images from the composer's previews ("Sending…" only if the send takes over 0.6s),
 then the agent's working row, until the transcript has a user message after the one last when it was sent; a refused
 send puts the box and its images back, a queued one moves to the queue (`pwa/src/utils/chat-outgoing.ts`). A `blocked` agent is still refused. On psmux `paste-buffer -b` finds no buffer (3.3.8), so `Paste` types the
@@ -1720,7 +1736,7 @@ The server also follows each unfinished job's pull requests (`server/job_ci.go`,
 with the `gh` the user signed in on the server's machine (`server/gh_runner.go`, the only place
 `gh` runs, with one `--repo=` the server works out from the job's worktree or agent folder
 through `gitRunner`, never in a repository), it reads the pull requests of the job's branch,
-those of an `upstream` remote for a fork, and any attached by number, every 20 s to 5 minutes,
+those of an `upstream` remote for a fork (but none the user detached), and any attached by number, every 20 s to 5 minutes,
 and keeps a summary on the job. A new set of failed checks or every pull request merged is
 pushed by the job's id. `POST /api/mux/jobs/{id}/ci` reads them again or sends the failed checks'
 names to the job's agent (`server/job_ci_send.go`); a `ci` grant given in the PWA lets the server

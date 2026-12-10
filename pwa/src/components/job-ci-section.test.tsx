@@ -357,6 +357,22 @@ describe('JobCISection', () => {
     expect(mockPin).toHaveBeenLastCalledWith(expect.anything(), [], [15])
   })
 
+  it('detaches a pull request found by the branch, not only one attached', async () => {
+    mockPin.mockResolvedValue(job())
+    render(<JobCISection job={job()} now={NOW} />)
+    // #12 and #20 were found by the branch, #15 attached by number
+    for (const n of [12, 15, 20])
+      expect(
+        screen.getByRole('button', { name: `Detach pull request #${n}` }),
+      ).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Detach pull request #12' }),
+      )
+    })
+    expect(mockPin).toHaveBeenCalledWith(expect.anything(), [], [12])
+  })
+
   it('offers setting the job done once every pull request is merged', async () => {
     mockChange.mockResolvedValue(job())
     const merged = job({
@@ -371,6 +387,28 @@ describe('JobCISection', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Set done' }))
     })
     expect(mockChange).toHaveBeenCalledWith(merged, { state: 'done' })
+  })
+
+  it('no longer asks for done once the job is finished', () => {
+    render(
+      <JobCISection
+        job={job({
+          state: 'done',
+          ci: {
+            prs: [{ number: 12, repo: 'github.com/o/r', state: 'merged' }],
+          },
+          ciSummary: {
+            worst: 'merged',
+            count: 1,
+            allMerged: true,
+            numbers: [12],
+          },
+        })}
+        now={NOW}
+      />,
+    )
+    expect(screen.queryByText(/Every pull request is merged/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
   })
 
   it('lists an attached number gh found nothing for, to detach it', async () => {

@@ -8,6 +8,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/App.tsx`                                 | Main app with gestures, toolbar, settings, sessions            |
 | `pwa/src/components/keyboard-toolbar.tsx`         | Virtual keyboard for mobile                                    |
 | `pwa/src/components/settings-modal.tsx`           | Settings dialog (IME, paste source, toolbar, etc.)             |
+| `pwa/src/components/settings-search.tsx`          | Settings search: the box, rows that match themselves, gates    |
 | `pwa/src/components/welcome-host.tsx`             | Welcome screen: once per device, from the app's real state     |
 | `pwa/src/components/welcome-sheet.tsx`            | Welcome screen: setup, next actions, areas, EN/VI switch       |
 | `pwa/src/components/spotlight-tour.tsx`           | Tour: dims the app, lights one part (`data-tour`) per step     |
@@ -59,17 +60,19 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/brand-mark.tsx`               | Prompt Owl symbol inline (sidebar, header when collapsed)      |
 | `pwa/src/components/session-switcher-chip.tsx`    | Mobile header chip that opens the sessions sheet               |
 | `pwa/src/utils/reorder.ts`                        | Move up/down and drop indexes, groups that can move            |
-| `pwa/src/utils/session-search.ts`                 | Search terms; which sessions and agent cards a search matches  |
+| `pwa/src/utils/text-fold.ts`                      | Search terms: lower case, no diacritics, `đ` as `d`            |
+| `pwa/src/utils/session-search.ts`                 | Which sessions and agent cards a search matches                |
 | `pwa/src/components/session-search-field.tsx`     | Search box and magnifier (sidebar, sessions sheet, overview)   |
 | `pwa/src/utils/pane-remap.ts`                     | Tab keys: state by pane id follows a shifted tmux id           |
 | `pwa/src/utils/chat-draft.ts`                     | Chat view drafts per pane (sessionStorage), remapped           |
-| `pwa/src/utils/pane-view.ts`                      | View and side panel each pane was left on, kept on the device  |
+| `pwa/src/utils/pane-view.ts`                      | View and side panel (maximized or not) each pane was left on   |
 | `pwa/src/utils/files-persist.ts`                  | Files/Changes tabs, drafts, views, recent files on the device  |
 | `pwa/src/utils/persisted-tabs.ts`                 | Which tab fields are kept, checked when read back              |
 | `pwa/src/utils/deep-link.ts`                      | Links: `#/s/…`, `#/overview`, `solo`, `file`, `staged`, `orig` |
 | `pwa/src/utils/focus-mode.ts`                     | Focus window (`solo=1`): read once, keeps nothing on device    |
 | `pwa/src/utils/open-window.ts`                    | Open in new window: `window.open`, Shift for a popup           |
 | `pwa/src/components/ui/`                          | Shared UI primitives (Button, Sheet, Menu, Switch, ...)        |
+| `pwa/src/components/ui/resize-handle.tsx`         | Drag/arrow-key handle that resizes the side panel, files list  |
 | `pwa/src/app-views.ts`                            | Views of a pane (terminal, chat, files, changes)               |
 | `pwa/src/utils/lazy-retry.tsx`                    | `lazy()` whose failed import can be retried (`retry()`)        |
 | `pwa/src/components/lazy-boundary.tsx`            | Error boundary for lazy chunks: fallback and Try again         |
@@ -99,11 +102,14 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/desktop-save.ts`                   | Desktop: downloads saved through the app's save dialog         |
 | `pwa/src/utils/desktop-windows.ts`                | Desktop: Open in new / main window through the app's Go side   |
 | `desktop/main.go`                                 | Desktop app: Wails window, menu, dialogs, notifications        |
-| `desktop/windows.go`                              | Desktop: windows Go opens for the page, their titles           |
+| `desktop/windows.go`                              | Desktop: windows Go opens for the page, titles, file drops     |
 | `desktop/internal/core/windows.go`                | Desktop: window and title routes, link grammar, title filter   |
 | `desktop/internal/core/runtime_filter.go`         | Desktop: the Wails runtime calls the page may make             |
 | `desktop/internal/core/proxy.go`                  | Desktop: token and Origin checks, `/api/*` to the server       |
 | `desktop/internal/core/opgate.go`                 | Desktop: one change per target (web, update, server)           |
+| `desktop/internal/core/update_page.go`            | Desktop: update routes, its page, the status the PWA reads     |
+| `desktop/internal/core/self_update.go`            | Desktop: the app's own update: download, ready, restart, quit  |
+| `pwa/src/components/update-progress-bar.tsx`      | Desktop: the update's bar in the sidebar or the header         |
 | `desktop/internal/core/server_control.go`         | Desktop: Start, Stop, Restart through the target's CLI         |
 | `desktop/internal/core/server_page.go`            | Desktop: `/desktop/server*` routes, offline Start, its page    |
 | `desktop/internal/core/userpath.go`               | Desktop: the user's shell PATH read before the first start     |
@@ -134,6 +140,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/file-position.ts`                  | `:line[:col]`, `:start-end` or `:a,b` after a name; find query |
 | `pwa/src/utils/line-diff.ts`                      | Line diff of an edit's old and new text, its summary           |
 | `pwa/src/components/chat-attachments.tsx`         | Images attached to the next Chat message, above the box        |
+| `pwa/src/components/chat-file-chips.tsx`          | Files dropped on the Chat composer, a chip each                |
 | `pwa/src/utils/chat-image-tokens.ts`              | `[Image #n]` tokens that place a message's images in its text  |
 | `pwa/src/chat-agents.ts`                          | Agents with a Chat view (claude, codex, opencode), with input  |
 | `pwa/src/components/start-composer.tsx`           | Idle pane's Chat composer: the first message starts the agent  |
@@ -152,6 +159,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/read-only-bar.tsx`            | Bottom bar without input (View only, a read-only chat)         |
 | `pwa/src/components/prompt-card.tsx`              | Agent dialog as a card (answer buttons or read-only)           |
 | `pwa/src/components/prompt-form.tsx`              | OpenCode form on that card: its fields, checked, sent at once  |
+| `pwa/src/components/claude-hook-section.tsx`      | Settings: Claude Code questions through its hook, consent      |
 | `pwa/src/components/overview-screen.tsx`          | Agent overview: Agents and Plan tabs, sections by status       |
 | `pwa/src/components/overview-tabs.tsx`            | Overview tabs with counts; the last tab kept on the device     |
 | `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening totals and limits     |
@@ -215,6 +223,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-agent-prompt.ts`               | Polls a pane's dialog and working line, one store per pane     |
 | `pwa/src/hooks/use-agent-stop.ts`                 | A Stop of a pane's agent, held until its status changes        |
 | `pwa/src/components/files-view.tsx`               | Files view: the pane's directory as a tree, opens a file       |
+| `pwa/src/utils/files-tree-width.ts`               | Files list beside an open file: width limits, column threshold |
 | `pwa/src/components/places-menu.tsx`              | Files next to its root: the pane's folder or an allowed Place  |
 | `pwa/src/utils/file-tabs.ts`                      | Open files as tabs: preview tab, pin, close, cap of 10 (LRU)   |
 | `pwa/src/components/file-tab-bar.tsx`             | Desktop tab bar of open files (keys, middle click, pin, drag)  |
@@ -313,9 +322,12 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-git-changes.ts`                | Polls a pane's git status, the Changes tabs, one store a pane  |
 | `pwa/src/utils/highlight.ts`                      | Syntax highlighting through a Shiki worker, with a timeout     |
 | `pwa/src/utils/upload-image.ts`                   | Uploads an image to the host (Chat, Markdown), error messages  |
+| `pwa/src/utils/file-drop.ts`                      | Dropped files: desktop paths, WSL mapping, quoting             |
 | `pwa/src/utils/upload-file.ts`                    | Files upload: `check=1`, the bytes over XHR, reasons, drops    |
 | `pwa/src/hooks/use-file-uploads.ts`               | Upload queue that outlives the view: ask, busy wait, summary   |
 | `pwa/src/hooks/use-chat-attachments.ts`           | Images attached to a Chat view message (upload, ids, errors)   |
+| `pwa/src/hooks/use-chat-files.ts`                 | Paths of files dropped on a Chat message (no upload)           |
+| `pwa/src/hooks/use-file-drop.ts`                  | Makes the terminal or the composer take dropped files          |
 | `pwa/src/hooks/use-agent-commands.ts`             | A pane's custom slash commands, read once and cached           |
 | `server/main.go`                                  | Entry point (`serve` runs the server, no args opens the menu)  |
 | `server/serve.go`                                 | Server (PWA static files, auth, guards)                        |
@@ -389,6 +401,11 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/plan_limits_routes.go`                    | `/api/mux/plan-limits` routes                                  |
 | `server/statusline.go`                            | Status line wrapper: manifest, install, restore, settings.json |
 | `server/cli_statusline.go`                        | `termote statusline`: runs the user's line, reports the limits |
+| `server/claude_hook.go`                           | Claude Code questions held for its hook, their release, answer |
+| `server/claude_hook_routes.go`                    | `/api/mux/claude-hook` routes (hook relay, state, settings)    |
+| `server/claude_hook_install.go`                   | Hook entries in settings.json: manifest, install, uninstall    |
+| `server/cli_claude_hook.go`                       | `termote claude-hook`: relays a hook event, prints the answer  |
+| `server/agent_claude_hook_card.go`                | Card of a held question and its answer through the hook        |
 | `server/agent_claude_model.go`                    | Last model a Claude Code transcript names                      |
 | `server/agent_subagents.go`                       | `agent/subagents`: a Claude session's subagent tree            |
 | `server/agent_subagent_transcript.go`             | `agent/subagents/{agentId}/transcript`: its own file           |

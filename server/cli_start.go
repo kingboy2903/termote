@@ -1595,6 +1595,7 @@ func (c *cli) cmdUninstall(args []string) error {
 	if !otherInstall {
 		c.removeInstalledSkills()
 		c.restoreStatuslines()
+		c.restoreClaudeHooks()
 		c.revokePlanLimits()
 	}
 	if purge && !otherInstall {

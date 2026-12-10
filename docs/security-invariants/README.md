@@ -8,6 +8,11 @@ protects for a user, and what it does not: [`security-model.md`](../security-mod
 Each area has its own file. A new entry goes into the file of its area, and its name goes into the
 list under that file below, in the same change.
 
+A change that adds an outbound connection (an HTTP request, a host it names, a dialer, or a program it runs that
+reaches the network, such as `brew`, `ssh` or `gh`), or that reads a credential, updates the Privacy Policy in the
+same change: [`website/src/content/docs/privacy.mdx`](../../website/src/content/docs/privacy.mdx) and
+[`website/src/content/docs/vi/privacy.mdx`](../../website/src/content/docs/vi/privacy.mdx), and their effective date.
+
 ## [Access](access.md)
 
 Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles, local connections. Code: `server/serve.go`, `server/guard.go`, `server/login.go`, `server/auth_role.go`, `server/device_*.go`, `server/pair_page.go`, `server/stream.go`, `server/signin*.go`, `server/local_*.go`, `server/desktop_*.go`, `server/peer*.go`, `server/listener*.go`, `server/security_headers.go`, `server/tailscale*.go`, the Cloudflare options.
@@ -62,7 +67,7 @@ Covers tmux, psmux, Herdr, Zellij and herdr-core, panes, groups and worktrees. C
 
 ## [Agent chat](agent-chat.md)
 
-Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.go` behind the Chat routes, the Codex and OpenCode readers and the OpenCode service client.
+Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.go` behind the Chat routes, the Codex and OpenCode readers, the OpenCode service client and Claude Code's question hook (`server/claude_hook*.go`, `server/cli_claude_hook.go`).
 
 - Agent chat
 - Agent interrupt
@@ -71,6 +76,7 @@ Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.g
 - Startup trust dialogs
 - OpenCode service client
 - OpenCode chat
+- Claude Code questions through its hook
 
 ## [Agents](agents.md)
 
@@ -150,6 +156,7 @@ Covers the desktop app and its proxy between the webview and the desktop socket.
 - Desktop proxy
 - Desktop windows and device permissions
 - Desktop window titles
+- Desktop file drop
 - Desktop device cookie
 - Desktop Content-Security-Policy
 - Desktop terminal relay

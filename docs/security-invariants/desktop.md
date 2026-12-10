@@ -25,7 +25,7 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   (or when the page sent one) and `Sec-Fetch-Site: same-origin`, so the server's `writeGuard` and
   `crossSiteRejection` run unchanged. `/wails/*` (runtime calls and Streams) is refused to another
   Origin, so the sandbox frame's `null` gets 403 without resting on Wails' own checks. `/wails/runtime`
-  takes no token, so it reaches Wails only for the calls the PWA makes (`runtime_filter.go`): Clipboard `SetText` and `Text`, Browser `OpenURL` for an http, https or mailto link only (its `args` read as Wails reads them, a map's `url` key); any other object or method (a window's title, closing or hiding
+  takes no token, so it reaches Wails only for the calls the PWA makes (`runtime_filter.go`): Clipboard `SetText` and `Text`, Browser `OpenURL` for an http, https or mailto link only (its `args` read as Wails reads them, a map's `url` key), Window `FilesDropped` (what the runtime sends for a file dropped on the window), whose paths come back only to the window that sent it (Wails sets `x-wails-window-name` to that window's own name on every request, over the page's); any other object or method (a window's title, closing or hiding
   it, events, dialogs, bound calls), any method but POST, and anything the proxy cannot read answer 403
   `desktop_refused`, closed by default, logging the object and method numbers only. The call is read as
   Wails reads it: `json.Unmarshal` of the whole body (a key given twice keeps its last value, as for
@@ -103,6 +103,29 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   for a window Go finds by ID then, never into JS or HTML, and is never logged. This is the only way a page
   changes a window's title: the runtime filter refuses `Window.SetTitle` (Desktop proxy), and Wails'
   native message channel has no title command.
+- **Desktop file drop** (`desktop/windows.go`, `pwa/src/utils/file-drop.ts`, `pwa/src/hooks/use-file-drop.ts`,
+  `server/files_wsl.go`): every window takes a file drop (`EnableFileDrop`), acted on only over an element marked
+  `data-file-drop-target` (the terminal, the Chat composer). Go hands the dropped paths and that mark to the page
+  with `ExecJS` only when the page is on the app's own origin (as the token), both as JSON data, never as code
+  (`fileDropScript`); the drop passes through the runtime's `FilesDropped` call, which the Desktop
+  proxy lets through. The page takes them as text the user typed: the terminal types them (quoted as below), the Chat
+  composer shows a chip each and adds them to the message. Termote uploads, reads or opens
+  none of them from its path: the agent reads the file itself. Where the page's own drop event carries the files
+  (WebView2, Windows), the images among them are uploaded as a browser's are, and the paths with their names in that
+  drop's next path event (within 5 s) are left out; Go reads no file for it. A view-only client takes no drop, and a page showing another
+  machine refuses one (that machine cannot see this computer's files). A forged event only puts text into the page's
+  own input, which the page can do anyway. The terminal types a path as it is only when it holds no character a shell
+  treats specially, else single-quoted (POSIX `'\''`; PowerShell `''` for a drive or share path), never inside double
+  quotes (`$(...)`, backticks and `$var` still expand there); a path with a control character is refused, in the
+  composer too. Under WSL the snapshot's caps carry `wslMounts` and `wslShare` (the
+  drives' mount and the distribution's share `detectWSLWindows` read), never to a view-only client or over the
+  machine bridge; a drive path maps under the mount, a path in the distribution's own share loses the share, any
+  other share is refused. A chip opens its file in Files only through the existing routes (the pane's root, a
+  Place, or `files/mentioned` once the transcript names it). A row dragged from the Files tree
+  (`setDraggedPaths`, its own type `application/x-termote-paths`, mouse only) carries the server's absolute path
+  the tree already shows, in any client and machine: taken without the WSL mapping or the other-machine refusal,
+  never with a control character, never read or uploaded. A browser learns no dropped file's path: only images
+  go up, through Image uploads ([`files-write.md`](files-write.md)).
 - **Desktop device cookie** (`desktop/internal/core/pairing.go`, `autopair.go`, `device_name.go`,
   `targets.go`): the app signs in through the server's own `/pair` (a code from
   `termote pair --role full --expires never`; the form's `name`, kept only when the code has none, is the
@@ -432,18 +455,25 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   matching `X.Y.Z[-pre]`, a known install kind, and a command equal to `termote update` or
   `brew upgrade termote && termote restart` (any other is dropped). A 2.38.x CLI's `flag provided but not
   defined: -check` answers `tooOld`. The answer adds the app's own part (`app`: its version, whether it can
-  update itself and why not), computed at each answer and never kept with the target's. The app's own updater
-  runs only where the PWA's task cannot: the
+  update itself and why not), computed at each answer and never kept with the target's. In the desktop app
+  the server's update always runs through the app's own Updater, in the background, never as the PWA's task in
+  a tab (the browser keeps the task): from the
   old-termote page (`GET /desktop/update?start=1`, a link with no token, taken only on GET while the
   target's offline state is `Old` from 1.10.0 on, whose `update` checks signatures, else back to the
-  old-termote page `/desktop/offline` while `Old`, `/` otherwise), and
-  `POST /desktop/update` (token) when the task answered `unsupported_shell` or `no_client` (body
-  `{"fallback":true}`), or Settings' button where the backend runs no tasks (psmux). The body is optional
-  JSON of at most 1 KB (400 otherwise), `{"task":true}` when the page can run the task itself; where the app
-  can update itself the same request asks in the dialog of Desktop self-update instead, and the answer adds
-  `choice` and `serverStep` (`task`: the page runs the task, `updater`: the app runs `termote update`,
-  `none`: only the app updates); a body names nothing that runs, only which of the user's choices the page
-  can carry out. The Updater holds the target in the operation gate (Desktop server control) from its
+  old-termote page `/desktop/offline` while `Old`, `/` otherwise), and from Settings by
+  `POST /desktop/update` (token). The body is optional JSON of at most 1 KB (400 otherwise) and nothing in it
+  is read; where the app can update itself the same request asks in the dialog of Desktop self-update
+  instead, and the answer adds `choice` and `serverStep` (`updater`: the app runs `termote update`, `none`:
+  only the app updates). While the app's new version waits ready (Desktop self-update), `POST` starts nothing
+  and answers 409 `update_ready`, showing the ready update again. The PWA's bar reads
+  `GET /desktop/update-status` (token, same origin, `no-store`): the state, the app's version, its
+  download's bytes, a message (plain text, escaped by React) and whether `/desktop/update` has more to show;
+  a ready update the user hid reads as idle. `POST /desktop/update-restart` and `POST /desktop/update-cancel`
+  (token, same origin, an empty or `{}` body of at most 1 KB, else 400) answer 204, or 409 with a code
+  (`update_not_ready`, `update_failed` when the restart did not go on, its reason in the status, `update_running`). Cancel never stops the server's part (the Updater never kills
+  `termote update`) nor a restart: it cancels the app's download, hides a ready update (it still installs
+  on quit), or clears a run that ended (`SelfUpdater.Clear`, `Updater.Clear`, which drops finished runs
+  only). The Updater holds the target in the operation gate (Desktop server control) from its
   `Begin` until its run ended, and the update of the app holds it while it is asked or runs; while web
   access or a server action holds the target, `Begin` refuses (409). Either only
   asks: nothing runs before Yes in a native dialog a page cannot click; a pending dialog counts as a run
@@ -454,7 +484,9 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   `{"started":false}` (the PWA stays where it was) and `start=1` goes back to `/desktop/offline`. `start=1`
   and a reached `/desktop/retry` never answer a 3xx, which WebKitGTK does not follow from the
   app's scheme handler: a 200 page under `pagePolicy` whose `0;url=` meta refresh names a fixed path of the
-  app (`writeGoTo`), so nothing of the request picks where it goes. The wait changes no state. It runs the target's
+  app (`writeGoTo`), so nothing of the request picks where it goes. The wait changes no state. A run the PWA
+  started leaves the windows alone at its end (only the link starts again; the PWA's own health check reloads
+  it); only a run the old-termote page started, where no PWA loads, sends the main window back to `/`. It runs the target's
   `termote update`; on its Homebrew refusal a second native dialog, then `brew upgrade termote` and
   `termote restart` by absolute path from the prefix of the Termote it runs (`<prefix>/Cellar/termote/<v>/
   bin/termote` or `<prefix>/opt/termote/bin/termote`, `<prefix>/bin/brew` must exist; inside WSL by name
@@ -467,7 +499,11 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   version that holds for two reads 5 s apart (an update that rolls back changes it twice), the app starts
   its link again under the link's start lock. A server whose `apiVersion` differs from the page's makes the
   desktop page open `/desktop/app-old` (the app is older than Termote there; `?termote=older` when the
-  server's is the older API: Termote needs the update) instead of reloading the same embedded page. The app
+  server's is the older API: Termote needs the update) instead of reloading the same embedded page. While the
+  app's own update runs or waits ready (`server`, `app`, `cancelling`, `ready`, `restarting`),
+  `/desktop/app-old` sends the window to `/desktop/update` instead (`writeGoTo`): a release that bumps the API
+  leaves the PWA once the server restarts, and the progress and the restart stay reachable, with no
+  app-old ⇄ `/` loop. The app
   adds no runner for the terminal backend: its update is the PWA's `mux-update` task on the target's
   server (Mux backend update in [mux.md](mux.md)), and where no tab can run it (`unsupported_shell`,
   `no_client`, psmux) Settings shows the command, never `POST /desktop/update`.
@@ -475,21 +511,43 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   `self_swap.go`, `self_swap_<os>.go`, `instance_lock*.go`, `version_compare.go`, `desktop/main.go`,
   `scripts/package-desktop.sh`): the app replaces itself only after the user's click in a native dialog a
   page cannot click: "Update server and app" (the target's check says a newer release exists, or could not
-  tell), "App only" (the server already runs a release newer than the app, 1.10.0 or later), or Cancel, the
+  tell, and names an install that updates itself: never a `checkout` or an `unknown` one, which `termote update`
+  refuses, and never a check of another Termote than the server the app reaches (`ServerInstall`: the CLI the app
+  runs reports another version than that server, or no command for a release or Homebrew install, its service
+  running another binary), which counts as `unknown`; for those no server update dialog opens at all), "App only" (to the newest release the target's own
+  `update --check` reports (the target's own claim, taken only as a signed release newer than the app: `Stage`
+  checks the signed listing), or the server's version when newer or the check is unknown, when that is a release
+  newer than the app, 1.10.0 or later, whatever version the server runs: the PWA's `apiVersion` check catches a
+  server the app no longer speaks to, and the dialog says the server stays on its version), or Cancel, the
   default. Each dialog answers only the update it was shown for (an id): once the request that asked gave up
   (Cancel, its context, 10 min), that update is dropped and a later click of the dialog does nothing. The
-  server goes first (the PWA's task or the Updater above; a task the PWA could not make hands it to the
-  Updater, so the app never waits for a task that will not run); the app then moves to exactly the version
-  the server reports through its health, read twice 5 s apart (an update that rolls back changes it twice),
-  or, when the Updater ran it, as its run's end found it (its run already checks the new version holds; not
-  reached, the page offers to read it again), never past it and never back (`compareVersions`, the server's own, a test compares the bodies), and waits for it at most 15 min (a
-  Homebrew server updates by `brew`, the app waits for it the same way); a failed or rolled back server
-  update leaves the app as it is. `GET /desktop/app-old?start=app&key=<k>` (no token, a link) takes only a
+  server goes first (the Updater above, never a task in a tab; a Homebrew server updates by `brew` the same
+  way); the app then moves to exactly the version the Updater's run found at its end (its run already checks
+  the new version holds; not reached, the page offers to read it again, and a version then read twice 5 s
+  apart counts: an update that rolls back changes it twice), never back (`compareVersions`, the server's own,
+  a test compares the bodies; `Stage` refuses a version at or below the app's); a failed or rolled back server
+  update leaves the app as it is. The app's part runs in the background: its download reports its bytes over
+  the answer's `Content-Length` (-1 when absent or past the limit), and once the package is downloaded,
+  checked and unpacked beside the app (the stage; macOS's `ditto` and `codesign --verify` included), the
+  update waits ready and replaces nothing until the user's Restart (the bar's `POST /desktop/update-restart`,
+  or the details page's `GET /desktop/update?restart=1&key=<k>`, a link with no token taking only the
+  ready update's own key: 32 hex digits Go made when that update became ready, compared in constant time and
+  used up by the restart, never valid for another update, so content of the window that loads a link cannot
+  restart the app) or the app's quit. Cancel
+  during the download cancels it and removes the stage. The staged copy has one owner
+  (staged → committing → committed or discarded): a commit, an install on quit and a discard each act only
+  while it is staged, and a discard during a commit waits for it and does nothing, so a quit during a restart
+  never discards half a swap; a new update, or the Updater's server-only update, is refused while it waits
+  (`update_ready`), and nothing drops it but cancel, quit or its commit's failure. A commit another copy of the
+  app refuses (`ErrOtherCopies`, before the marker or any rename: nothing swapped) keeps it staged, the update
+  lock still held and `running.lock` back to shared: the update waits ready again with the reason, a new restart
+  key, and still installs on quit; any other commit failure discards it. While it waits the update
+  holds no operation gate on the target: web access and server actions go on. `GET /desktop/app-old?start=app&key=<k>` (no token, a link) takes only a
   one-time key: 32 hex digits Go made for the app-old page it served last (a new one each time, none when the
   page offers no button), compared in constant time and used up, so content of the window that loads a
   link (an image in a message) cannot raise the dialog. Nothing else of the request counts: it goes on only
-  when the app reads the target's health itself at that moment and finds a newer
-  server, the app is a release build, 2 s passed and no update runs, then asks the same dialog with "App
+  when the app reads the target's health itself at that moment and finds a signed release newer than the app
+  to go to (the same rule as "App only"), the app is a release build, 2 s passed and no update runs, then asks the same dialog with "App
   only" and Cancel; a 200 `writeGoTo` page, never a 3xx. A development build (version `dev`) never updates
   itself. The version is stamped by `scripts/package-desktop.sh` (`-X main.versionStamp=termote-desktop-version=<v>`,
   which the script checks in each binary it built). The app downloads only
@@ -500,8 +558,9 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   the package at 200 MiB. The listing's Ed25519 signature is checked with the pinned `releasePublicKey`
   (equal to the server's, a test compares) before anything is read from it, and the package's sha256 is
   computed as it is written (a new file, `O_EXCL`, 0600) and must equal the signed listing's, else the file is
-  removed. Just before the swap the app reads the server's version again and stops when it is not that
-  version any more. Every path renamed or removed comes from `os.Executable` and its OS rule, never from the page, the
+  removed. At the end of the stage (while the app is up, never at the restart or at quit), for "Update server
+  and app" only, the app reads the server's version again and stops when it is not that version any more
+  ("App only" may go past the server). Every path renamed or removed comes from `os.Executable` and its OS rule, never from the page, the
   server or the marker (the one exception, the update's temporary directory named in the marker, is removed
   only when it sits beside that path and its name starts with `.termote-desktop-update-`): Linux only when the exe is `$APPDIR/usr/bin/termote-desktop`, `$APPDIR` is a FUSE
   mount and `$APPIMAGE` a regular file whose sha256 is the running version's in its signed listing (the
@@ -513,9 +572,12 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   too; `darwinSwapEnabled` stays as the switch); elsewhere the app only says a newer version exists. The running copy is renamed to
   `<it>.old` and the new one, prepared beside it in a `.termote-desktop-update-*` directory, takes its name; a
   failed second rename puts the old one back at once. Every running copy holds `running.lock` shared
-  (flock, `LockFileEx` on Windows); an update needs `self-update.lock` and `running.lock` exclusively
-  (another copy running refuses it: close the other windows first), lets go of `running.lock` only to start
-  the new copy, and keeps `self-update.lock` until it ends. Before the first rename it writes
+  (flock, `LockFileEx` on Windows); an update takes `self-update.lock` exclusively from its stage (once no
+  other copy runs, checked once) until it is restarted, installed on quit or discarded (the uninstaller
+  refuses meanwhile), and `running.lock` exclusively only from its commit: while it downloads and waits
+  ready `running.lock` stays shared, so another launch opens normally, and a copy started meanwhile makes the
+  commit refuse (close the other windows first, then Restart again; the staged copy is kept). It lets go of `running.lock`
+  only to start the new copy, and keeps `self-update.lock` until it ends. Before the first rename it writes
   `update-pending.json` (the paths, both versions, a random 128-bit nonce, a deadline) in the app's config
   dir; the new copy gets the nonce (`TERMOTE_DESKTOP_UPDATE_NONCE`, on macOS `--termote-update-nonce=`) and
   once its main window exists creates `update-<nonce>.result` with `ok`; the old copy, after 180 s or when
@@ -529,7 +591,21 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   `abandoned` ends while the old copy runs (it holds the update lock); alone, it puts the old version back
   and starts it itself, or, with nothing to go back to, removes the marker and runs on, so the app never
   ends at every start. Putting the old version back never leaves no file at `<it>`. A start after the deadline with no
-  result (the old copy died) tries the new version once more, then puts the old one back. The settings,
+  result (the old copy died) tries the new version once more, then puts the old one back. Install on quit:
+  when the app quits (its windows and tray icon gone, no handoff stored) while an update waits ready, even
+  hidden, it swaps the staged copy in with renames only (no network; on Windows each rename is retried for
+  about 1 s in all, not 5 s, and a failure leaves `<it>` as it was and discards), writes a deferred marker
+  (`deferred`, its deadline the quit's time) and starts nothing; a download going on is cancelled and its
+  stage removed (the quit waits 5 s at most), a restart going on is waited for (5 s at most) and nothing more
+  installed. The end of the session discards instead: Windows' `WM_QUERYENDSESSION`/`WM_ENDSESSION` (seen
+  through Wails' `WndProcInterceptor`); Wails v3 tells no such event on macOS or Linux, where an install at
+  the session's end rests on those renames being short. The next launch runs the new version and confirms
+  it as a handed-over start does (`ok` once its main window exists); `<it>.old` goes at the start after that,
+  once alone. A deferred version that never confirmed is put back at its second start, but only while no
+  other copy holds `running.lock` (a hung new copy: it logs and runs on, never two versions on one data
+  folder). The old version meeting a deferred marker (killed between the marker and the swap) removes the
+  marker and the stage. A stage a killed process left (a `.termote-desktop-update-*` directory beside
+  `<it>` that no marker names) goes at a later start, once that copy is alone. The settings,
   sign-ins and cookies stay: they live in the config dir, not beside the exe. Manual rollback: rename
   `<it>.old` back over `<it>` (`termote-desktop.exe.old`, `Termote.app.old`, `<name>.AppImage.old`).
 - **Desktop installers** (`scripts/package-desktop-installer.sh`, `desktop/build/windows/installer.nsi`,

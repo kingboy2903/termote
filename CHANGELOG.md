@@ -1,5 +1,54 @@
 # Changelog
 
+## [2.46.0](https://github.com/lamngockhuong/termote/compare/v2.45.0...v2.46.0) (2026-12-09)
+
+
+### Features
+
+* **desktop:** update the app to the newest release, whatever its server runs ([#1259](https://github.com/lamngockhuong/termote/issues/1259)) ([475cc2a](https://github.com/lamngockhuong/termote/commit/475cc2aea7fba979c10c6e6b18db27720e081879))
+* **desktop:** update the server and the app in the background ([#1262](https://github.com/lamngockhuong/termote/issues/1262)) ([0b4d0ba](https://github.com/lamngockhuong/termote/commit/0b4d0ba5e8de914aa5552734a8c0d9338aea578a))
+
+
+### Bug Fixes
+
+* **deps:** update dependency lucide-react to v1.88.0 ([#1247](https://github.com/lamngockhuong/termote/issues/1247)) ([6b954fc](https://github.com/lamngockhuong/termote/commit/6b954fc6bc6728d4a750460a050bf6f04f963516))
+* **deps:** update dependency mammoth to v1.13.1 ([#1258](https://github.com/lamngockhuong/termote/issues/1258)) ([a238237](https://github.com/lamngockhuong/termote/commit/a238237247e1b03935bc40eb58f73f395b5e9910))
+* **pwa:** show a message running the agent's own command or skill at once ([#1263](https://github.com/lamngockhuong/termote/issues/1263)) ([0e59ecc](https://github.com/lamngockhuong/termote/commit/0e59eccba1cf96f2295ec5740f04694d88cc46c9))
+* **pwa:** tidy the job panel: buttons, field groups, times and history in words ([#1260](https://github.com/lamngockhuong/termote/issues/1260)) ([7e0ad84](https://github.com/lamngockhuong/termote/commit/7e0ad84539a52d90cc87317e4c3001be2ff0afd0))
+* **pwa:** type Vietnamese with the macOS Telex input methods in Safari and the desktop app ([#1254](https://github.com/lamngockhuong/termote/issues/1254)) ([7b08150](https://github.com/lamngockhuong/termote/commit/7b08150f60e69c70cdeda53cbd36357c6fa62f0b))
+
+## [2.45.0](https://github.com/lamngockhuong/termote/compare/v2.44.0...v2.45.0) (2026-12-08)
+
+
+### Features
+
+* **pwa:** search in Settings, in English and Vietnamese ([#1248](https://github.com/lamngockhuong/termote/issues/1248)) ([3551cec](https://github.com/lamngockhuong/termote/commit/3551cec214ae8480e5d43858ea97391191c88e2e))
+* **server:** tell the CLI's own pane on herdr-core ([#1250](https://github.com/lamngockhuong/termote/issues/1250)) ([1118590](https://github.com/lamngockhuong/termote/commit/11185905c0d2bc6ac567fda0f3d910be166b1429))
+* take Claude Code questions through its hook ([#1251](https://github.com/lamngockhuong/termote/issues/1251)) ([d8c4c04](https://github.com/lamngockhuong/termote/commit/d8c4c04061e9ff9db10ef106070056aed5038cf2))
+
+
+### Bug Fixes
+
+* **pwa:** remember a maximized panel and the agent overview per pane ([#1253](https://github.com/lamngockhuong/termote/issues/1253)) ([2bcd069](https://github.com/lamngockhuong/termote/commit/2bcd069d1f069fb3f6d6173bedd2a87a9e0cdd13))
+
+## [2.44.0](https://github.com/lamngockhuong/termote/compare/v2.43.0...v2.44.0) (2026-12-08)
+
+
+### Features
+
+* **desktop:** choose the terminal backend on the first start ([#1241](https://github.com/lamngockhuong/termote/issues/1241)) ([30f4e1c](https://github.com/lamngockhuong/termote/commit/30f4e1c3feae3883c226bc65e5846bdbad700902))
+* **pwa:** show an icon before each settings group ([#1245](https://github.com/lamngockhuong/termote/issues/1245)) ([6308d4e](https://github.com/lamngockhuong/termote/commit/6308d4e7f5ed40185ec745efd38deac2841299e4))
+* update a machine's Termote from the CLI and the PWA ([#1240](https://github.com/lamngockhuong/termote/issues/1240)) ([4c16326](https://github.com/lamngockhuong/termote/commit/4c163268713504c5fa47c080a211cf11d4a5a9e4))
+
+
+### Bug Fixes
+
+* clearer update hints for an unknown install and a blocked app update ([#1238](https://github.com/lamngockhuong/termote/issues/1238)) ([13e7c0d](https://github.com/lamngockhuong/termote/commit/13e7c0da63553ff0c8a1bed3273ec60598f3c2e9))
+* **desktop:** turn web access off with LAN and show progress ([#1243](https://github.com/lamngockhuong/termote/issues/1243)) ([3a555d9](https://github.com/lamngockhuong/termote/commit/3a555d992ad4a04f78c078d1380dca634c5573d5))
+* **pwa:** show a sent image where its token was in the message ([#1242](https://github.com/lamngockhuong/termote/issues/1242)) ([e1c58db](https://github.com/lamngockhuong/termote/commit/e1c58dbfd4e6463f72c348141ed1b00a4eaebd94))
+* **pwa:** show the images of a queued message, and no guessed number ([#1244](https://github.com/lamngockhuong/termote/issues/1244)) ([90dc4f0](https://github.com/lamngockhuong/termote/commit/90dc4f019a72215af4289e90eb2e3475e6629a8e))
+* **server:** read the AskUserQuestion dialogs of Claude Code 2.1.339 ([#1237](https://github.com/lamngockhuong/termote/issues/1237)) ([f4a7caf](https://github.com/lamngockhuong/termote/commit/f4a7cafe396609e0723b1162512fcdc0a990751a))
+
 ## [2.43.0](https://github.com/lamngockhuong/termote/compare/v2.42.0...v2.43.0) (2026-12-07)
 
 

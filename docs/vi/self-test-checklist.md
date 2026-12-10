@@ -543,6 +543,8 @@ orchestrator.
       Thay cho `--close-tabs`, **Xem các tab** trong chi tiết của việc xác nhận đúng các tab đó. Khi tab đó
       đang chạy `sleep 600` thì lệnh bị từ chối và không đóng gì
 - [ ] `jobs prune --dry-run` chỉ liệt kê các việc đã xong, và không xóa gì
+- [ ] herdr-core (`--mux hc`, Linux hoặc macOS): `agents list --json` của một agent ghi đúng pane của
+      chính nó vào `self`, và `job finish` chạy từ pane đó không bị từ chối vì không rõ pane
 
 ### Số liệu server
 
@@ -1541,6 +1543,28 @@ các mục dưới đây cần người kiểm trên hệ thống thật.
       không tích ô thì bản portable vẫn giữ đăng nhập, tích ô thì lần khởi động sau phải ghép cặp lại
 - [ ] Linux (Ubuntu 24.04): `sudo apt install ./<deb>`, khởi động từ menu ứng dụng (có icon),
       Cài đặt > Cập nhật ghi tên gói cần tải; `sudo apt remove termote-desktop` không để lại file nào
+- [ ] Ứng dụng cũ hơn bản phát hành mới nhất, server chạy từ mã nguồn: hộp thoại chỉ có "Chỉ ứng dụng", lên bản mới
+      nhất, và báo server vẫn ở phiên bản hiện tại; ứng dụng mở lại ở phiên bản đó và vẫn dùng được với server
+      chạy từ mã nguồn (hoặc hiện trang hướng dẫn cập nhật Termote)
+- [ ] Server đã cài, cũ hơn bản phát hành mới nhất: hộp thoại có "Cập nhật server và ứng dụng" và "Chỉ ứng dụng";
+      chọn "Chỉ ứng dụng" thì ứng dụng mới hơn server, và Cài đặt > Cập nhật báo ứng dụng mới hơn Termote
+- [ ] Server chạy từ mã nguồn: không hộp thoại nào đề nghị cập nhật server (`termote update` từ chối trường hợp này)
+- [ ] Cài đặt > Cập nhật > Cập nhật Termote trong ứng dụng: không mở tab nào, Cài đặt đóng lại, thanh ở thanh bên
+      hiện "Đang cập nhật server", rồi "Đang tải v…" với phần trăm tăng dần, rồi "Đã sẵn sàng v…" kèm nút Khởi động
+      lại; bấm vào thì bản mới mở ra; terminal vẫn dùng được suốt quá trình đó
+- [ ] Làm lại trong cửa sổ hẹp và trong cửa sổ tập trung: thanh thành một biểu tượng trên header, bấm vào để mở
+- [ ] Bấm ✕ khi đang tải: hiện "Đang hủy…", rồi thanh biến mất, cạnh ứng dụng không còn thư mục
+      `.termote-desktop-update-*` nào; bấm Cập nhật Termote lại thì tải từ đầu
+- [ ] Đã sẵn sàng, thoát ứng dụng thay vì Khởi động lại: lần mở sau chạy bản mới, và `<it>.old` mất đi ở lần mở
+      kế tiếp
+- [ ] Đã sẵn sàng, bấm ✕ (ẩn), rồi bấm Cập nhật Termote lại: thanh đã sẵn sàng hiện lại, không tải lại gì
+- [ ] Đã sẵn sàng, rồi mở thêm một bản ứng dụng khác: bấm Khởi động lại không có tác dụng, thanh vẫn ở trạng thái
+      sẵn sàng và nhắc đóng bản kia trước; đóng xong bấm Khởi động lại thì bản mới mở ra, không phải tải lại
+- [ ] Đã sẵn sàng, Khởi động lại bị bản kia chặn, rồi thoát cả hai: lần mở sau chạy bản mới
+- [ ] Cập nhật lên một bản đổi API: sau khi server khởi động lại, cửa sổ hiện `/desktop/update` (không bao giờ là
+      trang ứng dụng cũ) với tiến trình và nút Khởi động lại
+- [ ] Windows: đã sẵn sàng, rồi đăng xuất khỏi Windows: lần mở sau vẫn chạy bản cũ, không còn marker nào
+- [ ] Cập nhật server thất bại: thanh báo cập nhật không hoàn tất, Chi tiết mở `/desktop/update` với output của lệnh
 
 ---
 

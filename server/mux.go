@@ -124,6 +124,13 @@ type Caps struct {
 	// Uploads: the server has a usable upload dir (/api/mux/uploads). Set
 	// by the snapshot route, not by the backend.
 	Uploads bool `json:"uploads"`
+	// WSLMounts and WSLShare: how a path Windows names reaches this server
+	// under WSL ("/mnt/", `\\wsl.localhost\Ubuntu`), so the desktop app types
+	// the path of a file dropped on it as the pane sees it. Empty elsewhere,
+	// to a view-only client and over the machine bridge. Set by the snapshot
+	// route.
+	WSLMounts string `json:"wslMounts,omitempty"`
+	WSLShare  string `json:"wslShare,omitempty"`
 	// Trash: the server has a usable trash (files/delete, files/restore).
 	// Set by the snapshot route, not by the backend.
 	Trash bool `json:"trash"`
@@ -252,6 +259,10 @@ func peekSnapshot(ctx context.Context, m Mux) (Snapshot, error) {
 	return m.Snapshot(ctx)
 }
 
+// selfEndpointer is a backend whose panes can tell their own core's
+// endpoint (herdr-core): the snapshot reports it to the local socket.
+type selfEndpointer interface{ selfEndpoint() string }
+
 type Snapshot struct {
 	APIVersion int     `json:"apiVersion"`
 	Backend    string  `json:"backend"`
@@ -273,6 +284,11 @@ type Snapshot struct {
 	// setup, which a full client reads; never through the machine bridge or
 	// to a view-only device (it holds commands).
 	WorktreeSetupProposal *settingsProposalRef `json:"worktreeSetupProposal,omitempty"`
+	// HcEndpoint: herdr-core's socket the live connection reached
+	// (hcMux.selfEndpoint), for the CLI to tell its own pane by
+	// HC_TERMINAL_SOCKET. Only over the local socket; never over TCP, the
+	// machine bridge or the desktop socket.
+	HcEndpoint string `json:"hcEndpoint,omitempty"`
 	// viewers: the panes (by paneKey) a terminal client of the backend's own
 	// shows, a user active there lately (tmux, Zellij list-clients); the
 	// activity tracker counts them as seen. Never sent.
@@ -532,6 +548,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		snap.Caps = m.Caps()
 		snap.Caps.Uploads = uploads != nil
 		snap.Caps.Trash = agent.files != nil && agent.files.trash != nil
+		snap.Caps.WSLMounts, snap.Caps.WSLShare = agent.files.dropPaths(r)
 		snap.Caps.Places = agent.files != nil && len(agent.files.places) > 0 && snap.Caps.Files && !isViewOnly(r)
 		snap.Caps.RenamePane = snap.Caps.RenamePane && !isViewOnly(r)
 		snap.Caps.PaneArrange = snap.Caps.PaneArrange && !isViewOnly(r)
@@ -563,6 +580,9 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		snap.Caps.WorktreeSetup = agent.setup != nil && agent.wm != nil && snap.Caps.Worktrees && !isViewOnly(r)
 		if snap.Caps.WorktreeSetup && !isBridge(r.Context()) {
 			snap.WorktreeSetupProposal = agent.setupProposals.ref()
+		}
+		if se, ok := m.(selfEndpointer); ok && isLocalSocket(r.Context()) {
+			snap.HcEndpoint = se.selfEndpoint()
 		}
 		if snap.Groups == nil {
 			snap.Groups = []Group{}

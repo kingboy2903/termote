@@ -355,6 +355,13 @@ export default {
   'chat.composer.useSuggestion': 'Use the suggestion',
   'chat.composer.hintSuggestion': 'Tab to use the suggestion',
   'chat.composer.hintEnter': 'Enter to send, Shift+Enter for a new line',
+  'chat.files.list': 'Dropped files',
+  'chat.files.sent': 'Files of this message',
+  'chat.files.open': 'Open in Files: {path}',
+  'chat.files.remove': 'Remove {name}',
+  'chat.files.outside':
+    'This file is outside the pane\'s folder and every Place. To open it here, add its folder: termote restart --allow-path "{dir}". The agent reads it from its path either way.',
+  'chat.files.tooMany': 'At most {max} files per message.',
   'chat.attach.list': 'Attached images',
   'chat.attach.item': 'Attachment {n}, {state}',
   'chat.attach.uploading': 'uploading',
@@ -371,6 +378,9 @@ export default {
   'chat.prompt.stepNotConfirmed': 'That tab did not open; check the dialog.',
   'chat.prompt.zellijBusy': 'Zellij is busy; try again.',
   'chat.prompt.expired': 'This dialog was already answered.',
+  'chat.prompt.answeredElsewhere':
+    'This question was already answered in the terminal.',
+  'chat.prompt.answerInTerminal': 'Answer in the terminal',
   'chat.prompt.answerNotConfirmed':
     'The answer was sent but the dialog is still open; check it in the terminal.',
   'chat.prompt.unconfirmed': 'Could not confirm the answer; check the dialog.',
@@ -414,6 +424,8 @@ export default {
   'chat.form.atMostChars': 'Enter at most {max} characters.',
   'chat.form.otherAnswer': 'Other answer',
   'chat.form.add': 'Add',
+  'chat.form.note': 'Note (optional)',
+  'chat.form.noteFor': 'Note for {field}',
   'chat.form.problems_one': '{count} field needs a fix before sending.',
   'chat.form.problems_other': '{count} fields need a fix before sending.',
 

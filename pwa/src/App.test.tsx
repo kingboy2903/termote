@@ -136,18 +136,20 @@ const mockRunMuxUpdate = vi.fn(
     reused: false,
   }),
 )
-const mockStartAppUpdate = vi.fn(async (..._args: unknown[]) => false)
 const mockAskAppUpdate = vi.fn(
   async (
     _body?: unknown,
   ): Promise<import('./utils/desktop-update').AppUpdateAnswer | null> => null,
 )
-const mockOpenAppUpdatePage = vi.fn()
+const mockReadUpdateStatus = vi.fn(
+  async (): Promise<
+    import('./utils/desktop-update').DesktopUpdateStatus | null
+  > => null,
+)
 vi.mock('./utils/desktop-update', async (orig) => ({
   ...(await orig<typeof import('./utils/desktop-update')>()),
-  startAppUpdate: (...args: unknown[]) => mockStartAppUpdate(...args),
   askAppUpdate: (body?: unknown) => mockAskAppUpdate(body),
-  openAppUpdatePage: () => mockOpenAppUpdatePage(),
+  readUpdateStatus: () => mockReadUpdateStatus(),
 }))
 vi.mock('./hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('./hooks/use-mux-api')>()),
@@ -3735,6 +3737,7 @@ describe('App', () => {
         reloading: false,
       }
       mockRunTermoteUpdate.mockClear()
+      mockAskAppUpdate.mockClear()
     })
     afterEach(() => {
       mockAppUpdate = { server: null, stale: false, reloading: false }
@@ -4051,58 +4054,56 @@ describe('App', () => {
       }
     })
 
-    // A shell the task cannot type into: the desktop app runs the update
-    it('hands the update to the desktop app where no tab can type it', async () => {
+    // A shell the task cannot type into, in the browser: said as before
+    it('says a refusal of the tab in the browser', async () => {
       withTasks()
-      const refusal = new RequestError(409, 'unsupported_shell', 'cannot type')
-      mockRunTermoteUpdate
-        .mockRejectedValueOnce(refusal)
-        .mockRejectedValueOnce(refusal)
-      mockStartAppUpdate.mockResolvedValueOnce(true)
-      render(<App />)
-      await openSettings()
-      const button = screen.getByRole('button', { name: 'RunUpdate' })
-      fireEvent.click(button)
-      await waitFor(() => expect(button.dataset.refused).toBe(''))
-      expect(mockStartAppUpdate).toHaveBeenCalledTimes(1)
-      // Not in the app (or it refused): the refusal is said as before
-      fireEvent.click(button)
-      await waitFor(() => expect(button.dataset.refused).toBeTruthy())
-      expect(mockStartAppUpdate).toHaveBeenCalledTimes(2)
-    })
-
-    // In the desktop app a backend that runs tasks still types the update
-    // into a tab; with no open pane, the app runs it itself
-    it('types the update into a tab in the desktop app where tasks run', async () => {
-      vi.stubEnv('MODE', 'desktop')
-      withTasks()
+      mockRunTermoteUpdate.mockRejectedValueOnce(
+        new RequestError(409, 'unsupported_shell', 'cannot type'),
+      )
       render(<App />)
       await openSettings()
       const button = screen.getByRole('button', { name: 'RunUpdate' })
       expect(button.dataset.runInApp).toBe('false')
       fireEvent.click(button)
-      await waitFor(() => expect(mockRunTermoteUpdate).toHaveBeenCalled())
-      expect(mockStartAppUpdate).not.toHaveBeenCalled()
-      vi.unstubAllEnvs()
+      await waitFor(() => expect(button.dataset.refused).toBeTruthy())
+      expect(mockAskAppUpdate).not.toHaveBeenCalled()
     })
 
-    it('asks the desktop app to update where tasks run but no pane is open', async () => {
+    // The desktop app runs the update itself, in the background, never in a
+    // tab, whether the backend runs tasks or not (psmux runs none)
+    it.each([
+      ['runs tasks', true],
+      ['runs none', false],
+    ])('asks the desktop app where the backend %s', async (_, tasks) => {
       vi.stubEnv('MODE', 'desktop')
-      const base = mockUseLocalSessions()
-      withTasks({ activeSession: { ...base.activeSession, paneId: '' } })
-      mockStartAppUpdate.mockResolvedValueOnce(true)
+      if (tasks) withTasks()
+      mockAskAppUpdate
+        .mockResolvedValueOnce({ started: true, serverStep: 'updater' })
+        .mockResolvedValueOnce(null)
       render(<App />)
       await openSettings()
       const button = screen.getByRole('button', { name: 'RunUpdate' })
       expect(button.dataset.runInApp).toBe('true')
       fireEvent.click(button)
-      await waitFor(() => expect(mockStartAppUpdate).toHaveBeenCalledTimes(1))
+      // Started: Settings closes on the bar, the page stays
+      await waitFor(() =>
+        expect(screen.queryByTestId('settings-modal')).toBeNull(),
+      )
+      expect(mockAskAppUpdate).toHaveBeenCalledWith(undefined)
       expect(mockRunTermoteUpdate).not.toHaveBeenCalled()
+      // The app refused: said in Settings
+      await openSettings()
+      const again = screen.getByRole('button', { name: 'RunUpdate' })
+      fireEvent.click(again)
+      await waitFor(() =>
+        expect(again.dataset.refused).toBe(
+          'Could not start the update: the desktop app could not start it',
+        ),
+      )
       vi.unstubAllEnvs()
     })
 
-    // A desktop app that updates itself asks first, then the server's part
-    // runs as the answer says
+    // A desktop app that updates itself asks first; its answer decides
     describe('with a desktop app that updates itself', () => {
       beforeEach(() => {
         vi.stubEnv('MODE', 'desktop')
@@ -4113,124 +4114,42 @@ describe('App', () => {
         vi.unstubAllEnvs()
       })
 
-      it('types the server part into a tab when the app says so', async () => {
+      it('stays in Settings after Cancel, and shows a ready update', async () => {
         withTasks()
-        mockAskAppUpdate.mockResolvedValueOnce({
-          started: true,
-          choice: 'both',
-          serverStep: 'task',
-        })
-        render(<App />)
-        await openSettings()
-        const button = screen.getByRole('button', { name: 'RunUpdate' })
-        expect(button.dataset.runInApp).toBe('true')
-        fireEvent.click(button)
-        await waitFor(() => expect(mockRunTermoteUpdate).toHaveBeenCalled())
-        expect(mockAskAppUpdate).toHaveBeenCalledWith({ task: true })
-        expect(mockOpenAppUpdatePage).not.toHaveBeenCalled()
-      })
-
-      // The tab cannot type it: the app takes over without asking again
-      it('hands the server part to the app when the task cannot run', async () => {
-        withTasks()
-        mockAskAppUpdate.mockResolvedValueOnce({
-          started: true,
-          serverStep: 'task',
-        })
-        mockRunTermoteUpdate.mockRejectedValueOnce(
-          new RequestError(409, 'unsupported_shell', 'cannot type'),
-        )
-        mockStartAppUpdate.mockResolvedValueOnce(true)
-        render(<App />)
-        await openSettings()
-        const button = screen.getByRole('button', { name: 'RunUpdate' })
-        fireEvent.click(button)
-        await waitFor(() => expect(button.dataset.refused).toBe(''))
-        expect(mockStartAppUpdate).toHaveBeenCalledWith(undefined, {
-          fallback: true,
-        })
-      })
-
-      // Any other reason the tab cannot run it: the app runs it, never
-      // waiting for a task that will not come
-      it('hands the server part to the app whatever kept the tab from it', async () => {
-        withTasks()
-        mockAskAppUpdate.mockResolvedValueOnce({
-          started: true,
-          serverStep: 'task',
-        })
-        mockRunTermoteUpdate.mockRejectedValueOnce(new Error('network'))
-        mockStartAppUpdate.mockResolvedValueOnce(true)
-        render(<App />)
-        await openSettings()
-        const button = screen.getByRole('button', { name: 'RunUpdate' })
-        fireEvent.click(button)
-        await waitFor(() => expect(button.dataset.refused).toBe(''))
-        expect(mockStartAppUpdate).toHaveBeenCalledWith(undefined, {
-          fallback: true,
-        })
-      })
-
-      // The update already runs in a tab: that is the task the app waits for
-      it('keeps the running update when the app follows', async () => {
-        withTasks()
-        mockAskAppUpdate.mockResolvedValueOnce({
-          started: true,
-          serverStep: 'task',
-        })
-        mockRunTermoteUpdate.mockRejectedValueOnce(
-          new RequestError(409, 'task_running', 'the task is running', {
-            tabId: 't1',
-          }),
-        )
-        render(<App />)
-        await openSettings()
-        fireEvent.click(screen.getByRole('button', { name: 'RunUpdate' }))
-        await waitFor(() => expect(mockRunTermoteUpdate).toHaveBeenCalled())
-        expect(mockStartAppUpdate).not.toHaveBeenCalled()
-      })
-
-      it('opens the app page when it runs the update itself', async () => {
         mockAskAppUpdate
-          .mockResolvedValueOnce({ started: true, serverStep: 'updater' })
           .mockResolvedValueOnce({ started: false })
-          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ started: false, ready: true })
         render(<App />)
         await openSettings()
         const button = screen.getByRole('button', { name: 'RunUpdate' })
         fireEvent.click(button)
-        await waitFor(() => expect(mockOpenAppUpdatePage).toHaveBeenCalled())
-        expect(mockAskAppUpdate).toHaveBeenCalledWith({ task: false })
-        // Cancel: nothing said
-        fireEvent.click(button)
-        await waitFor(() => expect(mockAskAppUpdate).toHaveBeenCalledTimes(2))
+        await waitFor(() => expect(mockAskAppUpdate).toHaveBeenCalledTimes(1))
         expect(button.dataset.refused).toBe('')
-        // Refused
+        expect(screen.getByTestId('settings-modal')).toBeInTheDocument()
+        // Ready already: Settings closes on the bar
         fireEvent.click(button)
         await waitFor(() =>
-          expect(button.dataset.refused).toBe(
-            'Could not start the update: the desktop app could not start it',
-          ),
+          expect(screen.queryByTestId('settings-modal')).toBeNull(),
         )
         expect(mockRunTermoteUpdate).not.toHaveBeenCalled()
-        expect(mockOpenAppUpdatePage).toHaveBeenCalledTimes(1)
       })
 
       it('offers the app alone', async () => {
-        mockStartAppUpdate
-          .mockResolvedValueOnce(true)
-          .mockResolvedValueOnce(false)
+        mockAskAppUpdate
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ started: true, serverStep: 'none' })
         render(<App />)
         await openSettings()
         const button = screen.getByRole('button', { name: 'UpdateApp' })
         fireEvent.click(button)
-        await waitFor(() => expect(mockStartAppUpdate).toHaveBeenCalledTimes(1))
-        expect(button.dataset.refused).toBe('')
-        fireEvent.click(button)
         await waitFor(() =>
           expect(button.dataset.refused).toBe(
             'Could not start the update: the desktop app could not start it',
           ),
+        )
+        fireEvent.click(button)
+        await waitFor(() =>
+          expect(screen.queryByTestId('settings-modal')).toBeNull(),
         )
       })
     })
@@ -4241,28 +4160,27 @@ describe('App', () => {
       expect(screen.queryByRole('button', { name: 'UpdateApp' })).toBeNull()
     })
 
-    // psmux runs no tasks: in the desktop app the button asks the app
-    it('asks the desktop app to update where no tab can run it', async () => {
+    // A narrow window has no sidebar: the desktop app's update shows in
+    // the header (the sidebar's footer: sidebar-footer.test.tsx)
+    it('shows the desktop update in a narrow window', async () => {
       vi.stubEnv('MODE', 'desktop')
-      mockStartAppUpdate
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(false)
-      render(<App />)
-      await openSettings()
-      const button = screen.getByRole('button', { name: 'RunUpdate' })
-      expect(button.dataset.runInApp).toBe('true')
-      fireEvent.click(button)
-      await waitFor(() => expect(button.dataset.refused).toBe(''))
-      expect(mockRunTermoteUpdate).not.toHaveBeenCalled()
-      // The app refused: said in Settings
-      fireEvent.click(button)
-      await waitFor(() =>
-        expect(button.dataset.refused).toBe(
-          'Could not start the update: the desktop app could not start it',
-        ),
-      )
-      expect(mockStartAppUpdate).toHaveBeenCalledTimes(2)
-      vi.unstubAllEnvs()
+      mockIsMobile.mockReturnValue(true)
+      mockReadUpdateStatus.mockResolvedValue({
+        state: 'app',
+        to: '2.46.0',
+        done: 5,
+        total: 10,
+      })
+      try {
+        render(<App />)
+        expect(
+          await screen.findByTestId('update-progress-chip'),
+        ).toHaveAttribute('data-state', 'app')
+      } finally {
+        mockReadUpdateStatus.mockResolvedValue(null)
+        mockIsMobile.mockReturnValue(false)
+        vi.unstubAllEnvs()
+      }
     })
   })
 
@@ -4293,7 +4211,10 @@ describe('App', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
       return screen.findByTestId('settings-modal')
     }
-    beforeEach(() => mockRunMuxUpdate.mockClear())
+    beforeEach(() => {
+      mockRunMuxUpdate.mockClear()
+      mockAskAppUpdate.mockClear()
+    })
     afterEach(() => setCurrentMachineForTest(''))
 
     it('shows the block to a full client of this server only', async () => {
@@ -4437,7 +4358,7 @@ describe('App', () => {
           'Could not start the update: Could not run the task',
         ),
       )
-      expect(mockStartAppUpdate).not.toHaveBeenCalled()
+      expect(mockAskAppUpdate).not.toHaveBeenCalled()
     })
   })
 
@@ -4455,6 +4376,125 @@ describe('App', () => {
         ...extra,
       } as typeof base)
     }
+
+    describe('dropped files', () => {
+      afterEach(() => {
+        vi.unstubAllEnvs()
+        terminalHandle = null
+      })
+      const desktopDrop = async (paths: string[], target = 'terminal') => {
+        await act(async () => {
+          window.dispatchEvent(
+            new CustomEvent('termote-file-drop', {
+              detail: { paths, target },
+            }),
+          )
+        })
+      }
+      const dropZone = () =>
+        document.querySelector('[data-file-drop-target="terminal"]') as Element
+
+      it('the desktop app types their paths into the pane', async () => {
+        vi.stubEnv('MODE', 'desktop')
+        const paste = vi.fn(() => true)
+        terminalHandle = { paste }
+        render(<App />)
+        await screen.findByTestId('terminal-view')
+        await desktopDrop(['/home/u/a.pdf', '/home/u/my notes/b.html'])
+        await desktopDrop(['/x.txt'], 'chat')
+        expect(paste).toHaveBeenCalledTimes(1)
+        expect(paste).toHaveBeenCalledWith(
+          "/home/u/a.pdf '/home/u/my notes/b.html' ",
+        )
+      })
+
+      it('types the path of a file dragged from Files, on another machine too', async () => {
+        const paste = vi.fn(() => true)
+        terminalHandle = { paste }
+        render(<App />)
+        await screen.findByTestId('terminal-view')
+        const type = 'application/x-termote-paths'
+        setCurrentMachineForTest('0123456789abcdef')
+        try {
+          await act(async () => {
+            fireEvent.drop(dropZone(), {
+              dataTransfer: {
+                types: [type, 'text/plain'],
+                files: [],
+                getData: (t: string) =>
+                  t === type ? JSON.stringify(['/srv/my app/a.md']) : '',
+              },
+            })
+          })
+        } finally {
+          setCurrentMachineForTest('')
+        }
+        expect(paste).toHaveBeenCalledWith("'/srv/my app/a.md' ")
+      })
+
+      it('types nothing for a view-only client', async () => {
+        vi.stubEnv('MODE', 'desktop')
+        const paste = vi.fn(() => true)
+        terminalHandle = { paste }
+        render(<App readOnly />)
+        await screen.findByTestId('terminal-view')
+        await desktopDrop(['/home/u/a.pdf'])
+        expect(paste).not.toHaveBeenCalled()
+      })
+
+      it('types nothing for another machine or a path its panes cannot reach', async () => {
+        vi.stubEnv('MODE', 'desktop')
+        const paste = vi.fn(() => true)
+        terminalHandle = { paste }
+        render(<App />)
+        await screen.findByTestId('terminal-view')
+        setCurrentMachineForTest('0123456789abcdef')
+        try {
+          await desktopDrop(['/home/u/a.pdf'])
+        } finally {
+          setCurrentMachineForTest('')
+        }
+        await screen.findByText(/The machine open here cannot see files/)
+        await desktopDrop(['/home/u/ok.pdf', '/home/u/bad\u0007.pdf'])
+        await screen.findByText(/Termote's panes cannot reach this file/)
+        expect(paste).not.toHaveBeenCalled()
+      })
+
+      it('a browser without uploads refuses dropped images; dragged files light the pane', async () => {
+        render(<App />)
+        await screen.findByTestId('terminal-view')
+        fireEvent.dragEnter(dropZone(), {
+          dataTransfer: { types: ['Files'], files: [] },
+        })
+        expect(dropZone()).toHaveClass('file-drop-target-active')
+        await act(async () => {
+          fireEvent.drop(dropZone(), {
+            dataTransfer: { types: ['Files'], files: [image] },
+          })
+        })
+        await screen.findByText('This server cannot take image uploads')
+        expect(mockAttachImageToTerminal).not.toHaveBeenCalled()
+        expect(screen.queryByText(/A browser can only drop images/)).toBeNull()
+      })
+
+      it('a browser uploads dropped images and refuses other files', async () => {
+        withUploads()
+        mockAttachImageToTerminal.mockResolvedValue({ status: 'inserted' })
+        render(<App />)
+        await screen.findByTestId('terminal-view')
+        const pdf = new File(['x'], 'a.pdf', { type: 'application/pdf' })
+        await act(async () => {
+          fireEvent.drop(dropZone(), {
+            dataTransfer: { types: ['Files'], files: [image, pdf] },
+          })
+        })
+        await waitFor(() =>
+          expect(mockAttachImageToTerminal).toHaveBeenCalledTimes(1),
+        )
+        expect(mockAttachImageToTerminal.mock.calls[0][1]).toBe(image)
+        await screen.findByText(/A browser can only drop images/)
+      })
+    })
 
     it('offers nothing without the uploads capability', async () => {
       mockIsMobile.mockReturnValue(true)
@@ -6379,6 +6419,53 @@ describe('App views, view-only and deep links', () => {
       expect(screen.getByTestId('files-panel')).toBeInTheDocument()
     })
 
+    it('each pane comes back with its side panel maximized or not', async () => {
+      const views = [
+        ...APP_VIEWS,
+        CHAT,
+        {
+          ...FILES,
+          Panel: () => (
+            <div data-testid="files-panel">
+              <PanelMaximizeButton />
+            </div>
+          ),
+        },
+      ]
+      const maximized = () =>
+        screen
+          .getByRole('complementary', { name: 'Files' })
+          .classList.contains('absolute')
+      const { rerender } = render(<App views={views} />)
+      fireEvent.click(await screen.findByRole('tab', { name: 'Chat' }))
+      fireEvent.click(filesToggle())
+      fireEvent.click(screen.getByRole('button', { name: 'Maximize panel' }))
+      expect(maximized()).toBe(true)
+      // Another pane has a panel of its own, not maximized
+      showTab(1)
+      rerender(<App views={views} />)
+      expect(screen.queryByTestId('files-panel')).toBeNull()
+      fireEvent.click(filesToggle())
+      expect(maximized()).toBe(false)
+      showTab(0)
+      rerender(<App views={views} />)
+      expect(maximized()).toBe(true)
+      showTab(1)
+      rerender(<App views={views} />)
+      expect(maximized()).toBe(false)
+      // Closed, the panel opens again at its width
+      showTab(0)
+      rerender(<App views={views} />)
+      fireEvent.click(filesToggle())
+      showTab(1)
+      rerender(<App views={views} />)
+      showTab(0)
+      rerender(<App views={views} />)
+      expect(screen.queryByTestId('files-panel')).toBeNull()
+      fireEvent.click(filesToggle())
+      expect(maximized()).toBe(false)
+    })
+
     it('a pane picked in the layout view stays on the terminal', async () => {
       for (const shown of [false, true]) {
         localStorage.clear()
@@ -8226,6 +8313,38 @@ describe('App views, view-only and deep links', () => {
       fireEvent.click(screen.getByRole('button', { name: 'SBSelectW2' }))
       await waitFor(() => expect(overview()).toBeNull())
       expect(switchSession).toHaveBeenCalledWith('w2:t1', undefined)
+    })
+
+    it('comes back with the tab it was left on for another', async () => {
+      const showTab = (i: number) => {
+        const base = mockUseLocalSessions()
+        mockUseLocalSessions.mockReturnValue({
+          ...base,
+          activeSession: base.sessions[i],
+        } as any)
+      }
+      window.history.replaceState(null, '', '/#/overview')
+      const { rerender } = render(<App />)
+      await screen.findByRole('region', { name: 'Agents' })
+      fireEvent.click(screen.getByRole('button', { name: 'SBSelectW2' }))
+      await waitFor(() => expect(overview()).toBeNull())
+      showTab(1)
+      rerender(<App />)
+      expect(overview()).toBeNull()
+      showTab(0)
+      rerender(<App />)
+      expect(
+        await screen.findByRole('region', { name: 'Agents' }),
+      ).toBeInTheDocument()
+      // Closed, it stays closed when the tab comes back
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await waitFor(() => expect(overview()).toBeNull())
+      showTab(1)
+      rerender(<App />)
+      showTab(0)
+      rerender(<App />)
+      await act(async () => {})
+      expect(overview()).toBeNull()
     })
 
     it('Copy link copies the overview while it shows', async () => {

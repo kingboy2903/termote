@@ -85,6 +85,7 @@ import type { TouchedTarget } from './components/touched-files-list'
 import { Banner } from './components/ui/banner'
 import { Button } from './components/ui/button'
 import { ConfirmDialog } from './components/ui/confirm-dialog'
+import { UpdateProgressBar } from './components/update-progress-bar'
 import { HeaderUsageChip } from './components/usage-chip'
 import { WelcomeHost } from './components/welcome-host'
 import {
@@ -104,7 +105,9 @@ import {
 import { useAppBadge } from './hooks/use-app-badge'
 import { useChatHold } from './hooks/use-chat-hold'
 import { useCommandHistory } from './hooks/use-command-history'
+import { useDesktopUpdateStatus } from './hooks/use-desktop-update-status'
 import { useExitTransition } from './hooks/use-exit-transition'
+import { type DropSource, useFileDrop } from './hooks/use-file-drop'
 import {
   FOLLOW_NOTICES,
   followInFiles,
@@ -184,16 +187,12 @@ import {
 } from './utils/deep-link'
 import { isDesktop } from './utils/desktop'
 import { onDesktopProgress } from './utils/desktop-progress'
-import {
-  APP_UPDATE_CODES,
-  askAppUpdate,
-  openAppUpdatePage,
-  startAppUpdate,
-} from './utils/desktop-update'
+import { APP_UPDATE_CODES, askAppUpdate } from './utils/desktop-update'
 import {
   type DesktopWindowResult,
   openInMainDesktop,
 } from './utils/desktop-windows'
+import { hasControlChar, serverPath, shellQuotedPath } from './utils/file-drop'
 import { signOutPage } from './utils/files-persist'
 import { isFocusWindow } from './utils/focus-mode'
 import { visibleGroups, visibleSessions } from './utils/hidden-workspaces'
@@ -215,7 +214,7 @@ import {
   openMachineInWindow,
 } from './utils/open-window'
 import { agentTitle, pageTitle } from './utils/page-title'
-import { loadPaneView, savePaneView } from './utils/pane-view'
+import { loadPaneView, savePaneMainView, savePaneView } from './utils/pane-view'
 import { pickGroupTab } from './utils/pick-group-tab'
 import { isApplePlatform } from './utils/platform'
 import { formatRunning, uniqueNames } from './utils/running-commands'
@@ -943,6 +942,13 @@ export default function App({
   const [viewId, setViewId] = useState(TERMINAL_VIEW_ID)
   // A view's content in the desktop side panel, next to the terminal
   const [sidePanelId, setSidePanelId] = useState<string | null>(null)
+  // That panel over the whole main area, kept with it for the pane: it is
+  // still maximized when the pane comes back, or when its view is offered
+  // again (another machine, a workspace still loading). Closed, it is not.
+  const [panelMaximizedOn, setPanelMaximizedOn] = useState(false)
+  useEffect(() => {
+    if (!sidePanelId) setPanelMaximizedOn(false)
+  }, [sidePanelId])
   // The terminal is the way out of every view. tmux shares its current
   // window between clients, so the window is selected again first: another
   // device may have moved it while this one showed the chat.
@@ -1097,20 +1103,29 @@ export default function App({
       keepTerminalRef.current = null
       const loaded =
         asked?.paneId === viewPaneId
-          ? { view: asked.view, panel: null }
+          ? { view: asked.view, panel: null, maximized: false }
           : loadPaneView(viewPaneId)
       // Kept for the pane too: the view on screen is saved only when it
       // changes, and the terminal may already be the one shown
       const saved = keepTerminal
-        ? { view: TERMINAL_VIEW_ID, panel: loaded?.panel ?? null }
+        ? {
+            view: TERMINAL_VIEW_ID,
+            panel: loaded?.panel ?? null,
+            maximized: loaded?.maximized === true,
+          }
         : loaded
       if (keepTerminal && saved) savePaneView(viewPaneId, saved)
       setViewId(saved?.view ?? TERMINAL_VIEW_ID)
       setSidePanelId(saved?.panel ?? null)
+      setPanelMaximizedOn(saved?.maximized ?? false)
       return
     }
-    savePaneView(viewPaneId, { view: viewId, panel: sidePanelId })
-  }, [viewPaneId, viewId, sidePanelId])
+    savePaneView(viewPaneId, {
+      view: viewId,
+      panel: sidePanelId,
+      maximized: !!sidePanelId && panelMaximizedOn,
+    })
+  }, [viewPaneId, viewId, sidePanelId, panelMaximizedOn])
   // A panel view follows the layout: to the side panel when the screen
   // grows to desktop (or a link opens one there), back to the main area when
   // it shrinks to mobile.
@@ -1304,6 +1319,11 @@ export default function App({
   const showOverview = useCallback(() => {
     if (showOverviewAddress()) overviewComingRef.current = true
   }, [])
+  // The pane the overview was left on for another tab, then the one to open
+  // it again on: coming back to that pane shows the overview again (on this
+  // device, in memory). Opening or closing the overview forgets them.
+  const overviewLeftRef = useRef<string | null>(null)
+  const overviewReturnRef = useRef<string | null>(null)
   // An orchestrator's mark or chip opens it on the Plan, filtered to that
   // pane (declared before the views, whose Chat header has the chip)
   const openOverviewPlanFor = useCallback(
@@ -1338,25 +1358,24 @@ export default function App({
   const coverProps = lastViewPropsRef.current
   const sidePanelView = panelViews.find((v) => v.id === sidePanelId && v.Panel)
   const hasSidePanel = !!sidePanelView
-  // Neither is kept once the panel goes: it opens again at its saved width.
-  const [panelMaximized, setPanelMaximized] = useState(false)
+  const panelMaximized = hasSidePanel && panelMaximizedOn
+  // Not kept once the panel goes: it opens again at its saved width.
   const [panelResizing, setPanelResizing] = useState(false)
   // Maximized with the sidebar, the header and the pane strip hidden: the
   // panel takes the whole window but the right bar. It implies maximized.
   const [panelFullWindowOn, setPanelFullWindowOn] = useState(false)
   useEffect(() => {
     if (hasSidePanel) return
-    setPanelMaximized(false)
     setPanelResizing(false)
     setPanelFullWindowOn(false)
   }, [hasSidePanel])
   const changePanelMaximized = useCallback((maximized: boolean) => {
-    setPanelMaximized(maximized)
+    setPanelMaximizedOn(maximized)
     if (!maximized) setPanelFullWindowOn(false)
   }, [])
   const changePanelFullWindow = useCallback((fullWindow: boolean) => {
     setPanelFullWindowOn(fullWindow)
-    if (fullWindow) setPanelMaximized(true)
+    if (fullWindow) setPanelMaximizedOn(true)
   }, [])
   const panelFullWindow = hasSidePanel && panelFullWindowOn
   // The maximized panel covers the input area: the history dropdown over it
@@ -1367,10 +1386,10 @@ export default function App({
   // The sidebar's edge being dragged: fitted once on release
   const [sidebarResizing, setSidebarResizing] = useState(false)
   const holdTerminalSize =
-    sidebarResizing || (hasSidePanel && (panelResizing || panelMaximized))
+    sidebarResizing || panelMaximized || (hasSidePanel && panelResizing)
   // A focus window's file covers the terminal: no stream there, which would
   // only take one of the server's
-  const streamOff = focus && hasSidePanel && panelMaximized
+  const streamOff = focus && panelMaximized
   const setSidePanelWidth = useCallback(
     (width: number) => updateSetting('sidePanelWidth', width),
     [updateSetting],
@@ -1396,6 +1415,9 @@ export default function App({
     toggleFullscreen,
   } = useFullscreen()
   const appUpdate = useAppUpdate()
+  // The desktop app's update in the background: its bar in the sidebar's
+  // footer, or the header where there is no sidebar
+  const desktopUpdate = useDesktopUpdateStatus()
   // The newest release on GitHub (asked at most once an hour), named in About
   // while the server runs an older one. The header's menu marks it only for
   // whoever can act on it: not a viewer, nor a checkout (pulled by hand).
@@ -1494,9 +1516,9 @@ export default function App({
 
   // Types an uploaded path into the current pane, or offers to copy it.
   const insertUploadedPath = useCallback(
-    (insert: string) => {
+    (insert: string, notInserted: MessageKey = 'shell.image.notInserted') => {
       if (getTerminal()?.paste(`${insert} `)) return
-      showToast(t('shell.image.notInserted', { path: insert }), 'warning', {
+      showToast(t(notInserted, { path: insert }), 'warning', {
         label: t('shell.selectText.copy'),
         // No clipboard API over plain HTTP: that throws, and is caught too.
         onClick: () => {
@@ -1556,6 +1578,54 @@ export default function App({
     const file = await pickImageFile()
     if (file) await attachImage(file)
   }, [attachImage])
+
+  // Files dropped on the terminal. The desktop app types their paths, as
+  // this server's panes see them, quoted as a shell needs them, and the
+  // agent reads each file where it is: nothing is uploaded. A browser never learns a dropped file's path:
+  // its images go up as a paste would, any other file is refused.
+  const typeDroppedPaths = useCallback(
+    (paths: string[], from: DropSource) => {
+      // Another machine's panes cannot see this computer's files; the Files
+      // tree's are already the server's own
+      if (from === 'os' && currentMachine()) {
+        showToast(t('shell.drop.otherMachine'), 'warning')
+        return
+      }
+      const typed: string[] = []
+      for (const p of paths) {
+        const s = hasControlChar(p)
+          ? null
+          : from === 'files'
+            ? p
+            : serverPath(p, mux.caps)
+        if (s === null) {
+          showToast(t('shell.drop.unreachable', { path: p }), 'warning')
+          return
+        }
+        typed.push(shellQuotedPath(s))
+      }
+      insertUploadedPath(typed.join(' '), 'shell.drop.notInserted')
+    },
+    [mux.caps, showToast, insertUploadedPath, t],
+  )
+  const uploadDroppedFiles = useCallback(
+    async (files: File[]) => {
+      const images = files.filter((f) => f.type.startsWith('image/'))
+      if (images.length < files.length)
+        showToast(t('shell.drop.notImage'), 'warning')
+      if (images.length && !uploadsOn) {
+        showToast(uploadErrorMessage('uploads_unavailable', t), 'danger')
+        return
+      }
+      for (const image of images) await attachImage(image)
+    },
+    [uploadsOn, attachImage, showToast, t],
+  )
+  const terminalDrop = useFileDrop('terminal', {
+    enabled: !readOnly,
+    onPaths: typeDroppedPaths,
+    onFiles: (files) => void uploadDroppedFiles(files),
+  })
 
   // Pastes the clipboard's text; an image without text is uploaded instead
   // when the server takes uploads. Long press gets its own error wording.
@@ -1814,16 +1884,14 @@ export default function App({
   // its current window).
   openTabRef.current = (id, paneId, view = TERMINAL_VIEW_ID) => {
     const target = paneId ?? id
-    savePaneView(target, {
-      view,
-      panel: loadPaneView(target)?.panel ?? null,
-    })
+    savePaneMainView(target, view)
     if (target === viewPaneRef.current) setViewId(view)
     void selectSession(id, paneId)
   }
 
   // The sheet stays open on a tab a view-only device cannot watch.
   const handleMobileSelect = async (id: string) => {
+    leaveOverviewForTab(id !== activeSession.id)
     setOverviewOpen(false)
     if (await selectSession(id)) setSidebarOpen(false)
   }
@@ -1960,7 +2028,7 @@ export default function App({
         ...(link.orig && { orig: link.orig }),
         ...(link.place && { place: link.place }),
       })
-      setPanelMaximized(true)
+      setPanelMaximizedOn(true)
     }
     if (link.view === CHANGES_VIEW_ID) {
       void openChangeFromLink(paneId, {
@@ -2055,10 +2123,7 @@ export default function App({
         : (target.paneId ?? target.id)
     if (link.view) {
       // Kept for the pane too: switching to it restores its saved view.
-      savePaneView(paneId, {
-        view: link.view,
-        panel: loadPaneView(paneId)?.panel ?? null,
-      })
+      savePaneMainView(paneId, link.view)
       // A focus window keeps none: the pane takes it from here once shown
       if (focus) linkViewRef.current = { paneId, view: link.view }
       // Another pane picks it up from there once selected; setting it now
@@ -2265,6 +2330,7 @@ export default function App({
       window.location.hash = currentLink
       return
     }
+    overviewLeftRef.current = null
     // No link names the pane: the address drops the overview's
     setOverviewOpen(false)
     const { pathname, search } = window.location
@@ -2273,17 +2339,40 @@ export default function App({
   // Leaves the overview for the pane on screen in place (its entry becomes
   // the pane's), without a hashchange that would restore the view saved in
   // the address.
-  const leaveOverview = useCallback(() => setOverviewOpen(false), [])
+  const leaveOverview = useCallback(() => {
+    overviewLeftRef.current = null
+    setOverviewOpen(false)
+  }, [])
+  // Another tab picked over the overview: it opens again once the pane on
+  // screen comes back, as a pane's side panel does
+  const leaveOverviewForTab = useCallback(
+    (otherTab: boolean) => {
+      overviewLeftRef.current = overviewOpen && otherTab ? viewPaneId : null
+    },
+    [overviewOpen, viewPaneId],
+  )
+  useEffect(() => {
+    if (overviewOpen) overviewReturnRef.current = null
+  }, [overviewOpen])
+  const overviewPaneRef = useRef(viewPaneId)
+  useEffect(() => {
+    const left = overviewPaneRef.current
+    if (left === viewPaneId) return
+    overviewPaneRef.current = viewPaneId
+    if (overviewLeftRef.current === left) overviewReturnRef.current = left
+    overviewLeftRef.current = null
+    if (overviewReturnRef.current !== viewPaneId) return
+    overviewReturnRef.current = null
+    showOverview()
+  }, [viewPaneId, showOverview])
   // A card opens its pane, on the Chat view or the terminal, as a link does.
   const openFromOverview = useCallback(
     (session: Session, pane: SessionPane, view: 'chat' | 'terminal') => {
       // Kept for the pane before it shows: a link leaves the terminal out
       // (the default), and a pane left on its Chat view would come back on
       // it rather than on the terminal asked for
-      savePaneView(pane.id, {
-        view,
-        panel: loadPaneView(pane.id)?.panel ?? null,
-      })
+      savePaneMainView(pane.id, view)
+      leaveOverviewForTab(pane.id !== viewPaneRef.current)
       if (pane.id === viewPaneRef.current) setViewId(view)
       if (!session.groupId) {
         // No link names it: picked in place
@@ -2300,7 +2389,7 @@ export default function App({
         ...(focus && { solo: true as const }),
       })
     },
-    [selectSession, focus],
+    [selectSession, focus, leaveOverviewForTab],
   )
   const overviewOpensChat = useCallback(
     (pane: SessionPane) => !!mux.caps.agentChat && chatAgent(pane.agentName),
@@ -2358,13 +2447,15 @@ export default function App({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [overviewOpen, closeOverview])
-  // Picking a session anywhere leaves the overview for it.
+  // Picking a session anywhere leaves the overview for it; coming back to
+  // the pane it was left on opens it again.
   const selectFromList = useCallback(
     (id: string) => {
+      leaveOverviewForTab(id !== activeSession.id)
       setOverviewOpen(false)
       return selectSession(id)
     },
-    [selectSession],
+    [selectSession, leaveOverviewForTab, activeSession.id],
   )
 
   // The tab last shown in each group on this device (kept in memory only):
@@ -2642,15 +2733,24 @@ export default function App({
   // Settings' Run in a new tab: this server's own update typed into a new
   // tab of the open pane's group, then that tab shown. Only on this server
   // (a machine's update is its own), for a full client, an install that
-  // updates itself and a backend that runs tasks. In the desktop app, where
-  // no tab can run it (psmux runs no tasks), the app updates it itself; a
-  // desktop app that updates itself asks first (its native dialog), then
-  // follows the server to its new version.
+  // updates itself and a backend that runs tasks. The desktop app updates it
+  // itself, in the background, never in a tab: it asks first (its native
+  // dialog), and, when it updates itself too, follows the server to its new
+  // version; its bar shows how it goes.
   const updatePaneId = activeSession.paneId
   const install = appUpdate.server?.install
   const canTask = !!(mux.caps.tasks && updatePaneId)
-  const appFollows = isDesktop() && !!desktopApp?.canUpdate
-  const updateInApp = isDesktop() && (!canTask || appFollows)
+  const updateInApp = isDesktop()
+  // The app's dialog answered: Settings closes on the bar
+  const askDesktopUpdate = async (): Promise<string | undefined> => {
+    const answer = await askAppUpdate()
+    if (!answer) return appRefused()
+    if (answer.started || answer.ready) {
+      setSettingsOpen(false)
+      desktopUpdate.kick()
+    }
+    return undefined
+  }
   const appRefused = () =>
     t('settings.updates.runFailed', {
       message: t('settings.updates.appRefused'),
@@ -2666,65 +2766,44 @@ export default function App({
     void refreshSessions()
     notify(message, { variant: 'success' })
   }
-  const runUpdate =
+  const updatable =
     !readOnly &&
     !currentMachine() &&
-    (updateInApp || canTask) &&
     (install === 'release' || install === 'homebrew')
-      ? async (): Promise<string | undefined> => {
-          if (appFollows) {
-            const answer = await askAppUpdate({ task: canTask })
-            if (!answer) return appRefused()
-            if (!answer.started) return undefined
-            if (answer.serverStep !== 'task' || !updatePaneId) {
-              openAppUpdatePage()
-              return undefined
-            }
-          } else if (updateInApp || !updatePaneId)
-            return (await startAppUpdate()) ? undefined : appRefused()
-          let tabId: string | undefined
-          let paneId: string | undefined
-          let message: string
-          try {
-            ;({ tabId, paneId } = await runTermoteUpdate(updatePaneId))
-            message = t('settings.updates.runStarted', {
-              name: 'task:termote:update',
-            })
-          } catch (err) {
-            // The desktop app runs it itself where no tab can type it (an
-            // update it just asked for moves on without asking again). An
-            // update of the server and the app the user said yes to goes on
-            // the same way whatever kept the tab from running it: the app
-            // would otherwise wait for a task that never runs. One already
-            // running is that task.
-            const running =
-              err instanceof RequestError && err.code === 'task_running'
-            if (
-              ((err instanceof RequestError &&
-                APP_UPDATE_CODES.has(err.code)) ||
-                (appFollows && !running)) &&
-              (await startAppUpdate(
-                undefined,
-                appFollows ? { fallback: true } : undefined,
-              ))
-            )
-              return undefined
-            // The update already runs: its tab, as a new one would be
-            if (!running || !(err instanceof RequestError))
-              // Said in Settings, over which a toast would not show
-              return t('settings.updates.runFailed', {
-                message:
-                  err instanceof RequestError
-                    ? serverErrorText(err, t)
-                    : t('tasks.runFailed'),
+  // The desktop app's updater, else the task in a new tab of the pane
+  const runUpdate = !updatable
+    ? undefined
+    : updateInApp
+      ? askDesktopUpdate
+      : canTask
+        ? async (): Promise<string | undefined> => {
+            let tabId: string | undefined
+            let paneId: string | undefined
+            let message: string
+            try {
+              ;({ tabId, paneId } = await runTermoteUpdate(updatePaneId))
+              message = t('settings.updates.runStarted', {
+                name: 'task:termote:update',
               })
-            tabId = err.tabId
-            message = t('settings.updates.runAlready')
+            } catch (err) {
+              // The update already runs: its tab, as a new one would be
+              const running =
+                err instanceof RequestError && err.code === 'task_running'
+              if (!running || !(err instanceof RequestError))
+                // Said in Settings, over which a toast would not show
+                return t('settings.updates.runFailed', {
+                  message:
+                    err instanceof RequestError
+                      ? serverErrorText(err, t)
+                      : t('tasks.runFailed'),
+                })
+              tabId = err.tabId
+              message = t('settings.updates.runAlready')
+            }
+            showUpdateTab(tabId, paneId, message)
+            return undefined
           }
-          showUpdateTab(tabId, paneId, message)
-          return undefined
-        }
-      : undefined
+        : undefined
 
   // Settings' update of the open machine: that machine's own update task,
   // through this server's proxy, in a new tab of the open pane's group
@@ -2867,16 +2946,22 @@ export default function App({
             activePaneId={activeSession.paneId}
             clockOffset={clockOffset}
             footer={
-              <PlanLimitsChip
-                variant="full"
-                pollInterval={settings.pollInterval * 1000}
-              />
+              <>
+                <PlanLimitsChip
+                  variant="full"
+                  pollInterval={settings.pollInterval * 1000}
+                />
+                <UpdateProgressBar variant="full" update={desktopUpdate} />
+              </>
             }
             railFooter={
-              <PlanLimitsChip
-                variant="rail"
-                pollInterval={settings.pollInterval * 1000}
-              />
+              <>
+                <PlanLimitsChip
+                  variant="rail"
+                  pollInterval={settings.pollInterval * 1000}
+                />
+                <UpdateProgressBar variant="rail" update={desktopUpdate} />
+              </>
             }
           />
         )}
@@ -2990,20 +3075,30 @@ export default function App({
             }
             usageChip={
               isMobile ? (
-                <HeaderStatusMenu
-                  paneId={activeSession.paneId}
-                  hasAgent={activeSession.hasAgent}
-                  pollInterval={settings.pollInterval * 1000}
-                  onOpenPane={openOverviewOn}
-                />
+                <>
+                  {/* A narrow window has no sidebar: the update shows here */}
+                  <UpdateProgressBar variant="header" update={desktopUpdate} />
+                  <HeaderStatusMenu
+                    paneId={activeSession.paneId}
+                    hasAgent={activeSession.hasAgent}
+                    pollInterval={settings.pollInterval * 1000}
+                    onOpenPane={openOverviewOn}
+                  />
+                </>
               ) : (
                 <>
-                  {/* Without a sidebar (a focus window) the plan limits sit
-                    here */}
+                  {/* Without a sidebar (a focus window) the plan limits and
+                    the update sit here */}
                   {focus && (
                     <PlanLimitsChip
                       variant="header"
                       pollInterval={settings.pollInterval * 1000}
+                    />
+                  )}
+                  {focus && (
+                    <UpdateProgressBar
+                      variant="header"
+                      update={desktopUpdate}
                     />
                   )}
                   <HeaderUsageChip
@@ -3177,7 +3272,7 @@ export default function App({
                 <div
                   // Under the maximized side panel or the overview nothing here
                   // takes focus
-                  inert={overviewOpen || (hasSidePanel && panelMaximized)}
+                  inert={overviewOpen || panelMaximized}
                   className="relative min-h-0 flex-1 bg-term"
                 >
                   {/* Another view covers the terminal instead of unmounting or
@@ -3194,7 +3289,10 @@ export default function App({
                     {/* isolate: xterm.js's own layers keep their z-index in
                       here (the WebGL renderer's link layer is z-index 2 and
                       takes touches), under the gesture overlay below */}
-                    <div className="isolate h-full">
+                    <div
+                      {...terminalDrop.props}
+                      className={`isolate h-full ${terminalDrop.over ? 'file-drop-target-active' : ''}`}
+                    >
                       <TerminalStack
                         terminalRef={terminalRef}
                         panes={activeSession.panes ?? []}
@@ -3275,7 +3373,7 @@ export default function App({
                             !readOnly &&
                             !overviewOpen &&
                             (isTerminalView
-                              ? !(hasSidePanel && panelMaximized)
+                              ? !panelMaximized
                               : currentView.id === CHAT_VIEW_ID),
                           onConnectionStateChange: setStreamState,
                           onPasteImage: uploadsOn ? attachImage : undefined,
@@ -3319,10 +3417,7 @@ export default function App({
                   )}
                 </div>
                 {/* The maximized side panel covers the input area too */}
-                <div
-                  inert={hasSidePanel && panelMaximized}
-                  className="shrink-0"
-                >
+                <div inert={panelMaximized} className="shrink-0">
                   {/* The bottom input area belongs to the view: the key
                     toolbar for the terminal. View-only has no input at all. */}
                   {overviewOpen ? null : readOnly ? (
@@ -3690,8 +3785,7 @@ export default function App({
           runInApp: updateInApp,
           onUpdateApp:
             !readOnly && !currentMachine() && desktopApp?.canUpdate
-              ? async () =>
-                  (await startAppUpdate()) ? undefined : appRefused()
+              ? askDesktopUpdate
               : undefined,
           backend: backendUpdate,
           machine: currentMachine()

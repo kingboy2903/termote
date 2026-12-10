@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -18,9 +19,11 @@ import (
 //     window id and session name, as the tmux that TMUX names reports them
 //     (argv only), are its tab's key and its workspace's name: a pane id
 //     alone is a small number another tmux server reuses. Not psmux.
-//
-// herdr-core is not named: its terminals carry no variable that a CLI can
-// compare with the snapshot's addresses.
+//   - herdr-core: HC_TERMINAL_ID the id (terminal address) of one pane of
+//     the snapshot, and HC_TERMINAL_SOCKET, absolute, the snapshot's
+//     hcEndpoint (sameHcEndpoint): the core the server reached, which only
+//     the local socket reports. An address alone is reused by another core.
+//     HC_SCOPE is not read.
 //
 // Under --machine it is "": the pane this command runs in is this server's,
 // never one of the machine's (originSelfInfo).
@@ -58,6 +61,19 @@ func (c *cli) selfPaneIn(s Snapshot) string {
 				found = append(found, p)
 			}
 		}
+	case "hc":
+		id, sock := c.getenv("HC_TERMINAL_ID"), c.getenv("HC_TERMINAL_SOCKET")
+		if id == "" || sock == "" || !filepath.IsAbs(sock) || s.HcEndpoint == "" {
+			return ""
+		}
+		if !sameHcEndpoint(c.goos, sock, s.HcEndpoint) {
+			return ""
+		}
+		for _, p := range panes {
+			if p.pane.ID == id {
+				found = append(found, p)
+			}
+		}
 	case "tmux":
 		pane := c.getenv("TMUX_PANE")
 		if c.goos == "windows" || c.getenv("TMUX") == "" || !tmuxPaneIDRe.MatchString(pane) {
@@ -84,4 +100,12 @@ func (c *cli) selfPaneIn(s Snapshot) string {
 		return ""
 	}
 	return found[0].pane.ID
+}
+
+// sameHcEndpoint reports whether a and b, both cleaned, name the same core
+// endpoint: equal, or on Windows equal without letter case, since named pipe
+// names are case-insensitive there (\\.\pipe\herdr-core-...).
+func sameHcEndpoint(goos, a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	return a == b || goos == "windows" && strings.EqualFold(a, b)
 }
