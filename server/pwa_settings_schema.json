@@ -93,6 +93,14 @@
       "description": "Chat view: the size of the conversation's text, in px"
     },
     {
+      "key": "sidebarScale",
+      "store": "settings",
+      "type": "enum",
+      "values": [80, 85, 90, 95, 100, 110],
+      "default": 100,
+      "description": "The sidebar's text and rows under its title bar, in percent"
+    },
+    {
       "key": "disableContextMenu",
       "store": "settings",
       "type": "boolean",

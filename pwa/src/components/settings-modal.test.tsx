@@ -114,6 +114,7 @@ const DEFAULT_SETTINGS: Settings = {
   uiFont: '',
   uiScale: 100,
   chatTextSize: 16,
+  sidebarScale: 100,
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,

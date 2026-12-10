@@ -641,6 +641,39 @@ describe('SessionSidebar — desktop expanded (default)', () => {
   })
 })
 
+describe('SessionSidebar — text size', () => {
+  afterEach(() => localStorage.removeItem('termote-settings'))
+  const props = {
+    activeId: '1',
+    onSelect: vi.fn(),
+    onAdd: vi.fn(),
+    onRemove: vi.fn(),
+    onUpdate: vi.fn(),
+  }
+
+  it('zooms what is under the title bar, the title bar kept', () => {
+    localStorage.setItem(
+      'termote-settings',
+      JSON.stringify({ sidebarScale: 85 }),
+    )
+    const { container } = render(
+      <SessionSidebar sessions={SESSIONS} {...props} />,
+    )
+    const body = container.querySelector('[data-sidebar-body]') as HTMLElement
+    expect(body.style.zoom).toBe('0.85')
+    expect(body.textContent).toContain(SESSIONS[0].name)
+    expect(body.querySelector('[data-titlebar]')).toBeNull()
+  })
+
+  it('leaves it alone at 100%', () => {
+    const { container } = render(
+      <SessionSidebar sessions={SESSIONS} {...props} />,
+    )
+    const body = container.querySelector('[data-sidebar-body]') as HTMLElement
+    expect(body.style.zoom).toBe('')
+  })
+})
+
 describe('SessionSidebar — desktop on a touch screen', () => {
   const matchMedia = window.matchMedia
   afterEach(() => {

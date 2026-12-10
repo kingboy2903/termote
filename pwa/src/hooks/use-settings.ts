@@ -57,6 +57,11 @@ import {
   resolveSidebarLayout,
   type SidebarLayout,
 } from '../utils/sidebar-layout'
+import {
+  DEFAULT_SIDEBAR_SCALE,
+  resolveSidebarScale,
+  type SidebarScale,
+} from '../utils/sidebar-scale'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from '../utils/sidebar-width'
 import {
   DEFAULT_TAB_GROUPS_LAYOUT,
@@ -273,6 +278,7 @@ export interface Settings {
   uiFont: string // the interface's font installed on this device; empty: the style's
   uiScale: UiScale // desktop app: the zoom of its windows, in percent
   chatTextSize: ChatTextSize // the Chat view's text, in px
+  sidebarScale: SidebarScale // the sidebar under its title bar, in percent
   uiStyle: UiStyle // visual style of the app chrome (tokens in index.css)
   uiAccent: UiAccent // accent color on every style; 'auto' keeps the style's own
   // Chat replies and Files previews: how rendered Markdown reads (markdown-style.ts)
@@ -342,6 +348,7 @@ export const DEFAULTS: Settings = {
   uiFont: '',
   uiScale: DEFAULT_UI_SCALE,
   chatTextSize: DEFAULT_CHAT_TEXT_SIZE,
+  sidebarScale: DEFAULT_SIDEBAR_SCALE,
   uiStyle: DEFAULT_UI_STYLE,
   uiAccent: DEFAULT_UI_ACCENT,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
@@ -439,6 +446,7 @@ export const SETTING_RESOLVERS: {
   uiFont: resolveTerminalFont,
   uiScale: resolveUiScale,
   chatTextSize: resolveChatTextSize,
+  sidebarScale: resolveSidebarScale,
   uiStyle: resolveUiStyle,
   uiAccent: resolveUiAccent,
   markdownStyle: resolveMarkdownStyle,
