@@ -110,9 +110,9 @@
       "key": "chatLayout",
       "store": "settings",
       "type": "enum",
-      "values": ["cards", "classic"],
-      "default": "cards",
-      "description": "Chat view: the agent's replies on cards in a centred reading column, or the timeline of dots across the whole width"
+      "values": ["bubbles", "cards", "classic"],
+      "default": "bubbles",
+      "description": "Chat view: each step of the agent a message of its own titled with its number and what it did, its replies on cards, or the timeline of dots"
     },
     {
       "key": "chatSendKey",

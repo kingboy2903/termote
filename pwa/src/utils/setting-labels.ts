@@ -168,6 +168,7 @@ export const VALUE_LABEL: Record<string, Record<string, MessageKey>> = {
     'send-enter': 'settings.ime.sendEnter',
   },
   chatLayout: {
+    bubbles: 'settings.chatLayout.bubbles',
     cards: 'settings.chatLayout.cards',
     classic: 'settings.chatLayout.classic',
   },

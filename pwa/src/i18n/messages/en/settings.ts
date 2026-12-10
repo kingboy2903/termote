@@ -207,7 +207,8 @@ export default {
   'settings.ime.sendEnterDesc': 'Send text then press Enter automatically',
   'settings.chatLayout': 'Chat layout',
   'settings.chatLayoutDesc':
-    "Cards puts the agent's replies on cards in a centred column, with its work as quiet rows between them. Classic shows everything on a line of dots across the whole width",
+    'Bubbles shows each step of the agent as a message of its own, titled with its number and what it did. Cards puts each reply on one card. Classic shows everything on a line of dots',
+  'settings.chatLayout.bubbles': 'Bubbles',
   'settings.chatLayout.cards': 'Cards',
   'settings.chatLayout.classic': 'Classic',
   'settings.uiScale': 'Interface size',

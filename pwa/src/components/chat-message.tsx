@@ -609,12 +609,16 @@ export const ChatMessage = memo(function ChatMessage({
   showTime,
   joinsNext,
   steps,
+  step,
   className = '',
 }: {
   entry: TranscriptEntry
   showTime?: boolean
   joinsNext?: boolean
   steps?: boolean
+  // The reply's title in the bubbles layout: its step in the turn and what
+  // the run before it did (chat-transcript-list.tsx, chat-cards.css)
+  step?: string
   className?: string
 }) {
   const { t } = useT()
@@ -720,6 +724,7 @@ export const ChatMessage = memo(function ChatMessage({
     <div
       data-role={entry.role}
       data-run-entry={onlySteps ? entry.id : undefined}
+      data-step={step}
       className={`group/msg relative flex flex-col ${steps ? '' : 'gap-3'} ${className}`}
     >
       {!answer && showTime && (
