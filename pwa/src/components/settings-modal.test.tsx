@@ -1156,11 +1156,19 @@ describe('SettingsModal', () => {
     const select = getByLabelText('Terminal font') as HTMLSelectElement
     expect([...select.options].map((o) => o.text)).toEqual([
       'Default',
+      'JetBrains Mono',
+      'Fira Code',
+      'Space Mono',
+      'IBM Plex Mono',
       'Cascadia Code',
       'Other…',
     ])
+    // The ones shipped with Termote, on every device, apart
+    expect(
+      [...select.querySelectorAll('optgroup')].map((g) => g.label),
+    ).toEqual(['Built into Termote', 'On this device'])
     // Each one shown in itself
-    expect(select.options[1].style.fontFamily).toMatch(
+    expect(select.options[5].style.fontFamily).toMatch(
       /Cascadia Code"?, monospace/,
     )
     fireEvent.change(select, { target: { value: 'Cascadia Code' } })
