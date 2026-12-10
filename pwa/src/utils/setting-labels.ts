@@ -21,6 +21,7 @@ export const SETTING_LABEL: Record<string, MessageKey> = {
   chatSendKey: 'settings.chatSend',
   chatLayout: 'settings.chatLayout',
   uiScale: 'settings.uiScale',
+  chatTextSize: 'settings.chatTextSize',
   uiFont: 'settings.uiFont',
   toolbarDefaultExpanded: 'settings.toolbarExpanded',
   toolbarPosition: 'settings.toolbarPosition',

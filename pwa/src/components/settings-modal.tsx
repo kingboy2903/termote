@@ -77,6 +77,7 @@ import { badgeSupported } from '../utils/app-badge'
 import type { AppCommand } from '../utils/app-commands'
 import type { ServerInfo } from '../utils/app-update'
 import { CHAT_LAYOUTS, type ChatLayout } from '../utils/chat-layout'
+import { CHAT_TEXT_SIZES, resolveChatTextSize } from '../utils/chat-text-size'
 import { isDesktop } from '../utils/desktop'
 import {
   BUNDLED_MONO_FONTS,
@@ -1592,6 +1593,25 @@ export function SettingsModal({
               }))}
               value={settings.chatLayout}
               onChange={(v) => onUpdateSetting('chatLayout', v)}
+              className="self-start"
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="settings.chatTextSize"
+            keywords="settings.keywords.chatTextSize"
+            desc={t('settings.chatTextSizeDesc')}
+            layout="stack"
+          >
+            <SegmentedControl
+              label={t('settings.chatTextSize')}
+              options={CHAT_TEXT_SIZES.map((s) => ({
+                value: String(s),
+                content: String(s),
+              }))}
+              value={String(settings.chatTextSize)}
+              onChange={(v) =>
+                onUpdateSetting('chatTextSize', resolveChatTextSize(Number(v)))
+              }
               className="self-start"
             />
           </SettingsRow>

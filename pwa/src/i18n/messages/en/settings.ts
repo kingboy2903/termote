@@ -225,6 +225,10 @@ export default {
     'The size of everything in this window, the terminal too: smaller shows more on the screen',
   'settings.keywords.uiScale':
     'zoom, text size, font size, scale, smaller, bigger',
+  'settings.chatTextSize': 'Chat text size',
+  'settings.chatTextSizeDesc':
+    "The size of the conversation's text in Chat, in px; 16 is the usual size. The terminal keeps its own (its font size in the menu)",
+  'settings.keywords.chatTextSize': 'font size, zoom, smaller, bigger',
   'settings.uiFont': 'Interface font',
   'settings.uiFontDesc':
     "A font installed on this device for menus, lists and Chat; Default keeps the style's, Other… takes any name. The terminal keeps its monospace font (Terminal font)",
