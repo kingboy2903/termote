@@ -236,7 +236,7 @@ export default {
     'font size, zoom, smaller, bigger, sessions list',
   'settings.uiFont': 'Interface font',
   'settings.uiFontDesc':
-    "A font installed on this device for menus, lists and Chat; Default keeps the style's, Other… takes any name. The terminal keeps its monospace font (Terminal font)",
+    "A font for menus, lists and Chat: one built into Termote (monospace) or one installed on this device; Default keeps the style's, Other… takes any name. The terminal keeps its monospace font (Terminal font)",
   'settings.keywords.uiFont': 'typeface, sans-serif',
   'settings.chatSend': 'Send messages and comments with',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',

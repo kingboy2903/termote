@@ -570,7 +570,6 @@ function PhoneBackButton({
 // is saved on blur or Enter, so the terminal is not re-measured (and the pane
 // resized) on every keystroke.
 const OTHER_FONT = '\u0000other'
-const NO_FONTS: readonly string[] = []
 
 function TerminalFontRow({
   value,
@@ -1664,7 +1663,8 @@ export function SettingsModal({
             // i18n-ignore: a font's name
             placeholder="Segoe UI"
             fonts={UI_FONTS}
-            bundled={NO_FONTS}
+            // The monospace fonts shipped with Termote suit the interface too
+            bundled={BUNDLED_MONO_FONTS}
             generic="sans-serif"
             value={settings.uiFont}
             onSave={(v) => onUpdateSetting('uiFont', v)}

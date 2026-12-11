@@ -1182,6 +1182,10 @@ describe('SettingsModal', () => {
     const ui = getByLabelText('Interface font') as HTMLSelectElement
     expect([...ui.options].map((o) => o.text)).toEqual([
       'Default',
+      'JetBrains Mono',
+      'Fira Code',
+      'Space Mono',
+      'IBM Plex Mono',
       'Inter',
       'Other…',
     ])
