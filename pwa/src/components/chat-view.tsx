@@ -51,12 +51,9 @@ import { tabName } from '../utils/tab-auto-name'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { FILES_VIEW_ID } from '../view-ids'
 import { AgentStatusBadge } from './agent-status-badge'
-import {
-  ChatActivity,
-  ChatActivityRow,
-  ChatBackground,
-} from './chat-activity-row'
+import { ChatActivity, ChatActivityRow } from './chat-activity-row'
 import { ChatAsks } from './chat-asks'
+import { ChatBackgroundBar } from './chat-background-bar'
 import { ChatFileLinkContext } from './chat-file-link'
 import { ChatImageViewer } from './chat-image-viewer'
 import { ChatCommandsContext, ChatMarkdownContext } from './chat-message'
@@ -782,15 +779,7 @@ function AgentChat({
                       // Sent, the agent not working yet: it starts reading
                       // it, so its working row shows at once
                       <ChatActivityRow activity={null} agent={agent} />
-                    ) : (
-                      chatInputAgent(session.agentName) &&
-                      session.paneId && (
-                        <ChatBackground
-                          paneId={session.paneId}
-                          status={status}
-                        />
-                      )
-                    )}
+                    ) : null}
                   </div>
                 </ChatCommandsContext.Provider>
               </ChatMarkdownContext.Provider>
@@ -827,6 +816,18 @@ function AgentChat({
           )
         )}
       </div>
+      {/* What the finished turn left running, kept in view (the list
+          scrolls, this bar does not) */}
+      {status !== 'working' &&
+        chatInputAgent(session.agentName) &&
+        session.paneId && (
+          <ChatBackgroundBar
+            paneId={session.paneId}
+            status={status}
+            entries={t.entries}
+            clockOffset={clockOffset ?? 0}
+          />
+        )}
       {/* Only Claude Code's and OpenCode's sessions have a subagent tree */}
       {subagentAgent(session.agentName) && paneId && (
         <ChatSubagents
