@@ -4,6 +4,7 @@ import { ENTER_FROM } from '../hooks/use-new-keys'
 import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
+import { withoutRepeatedCorrections } from '../utils/chat-corrections'
 import { ChatMessage, chatSide } from './chat-message'
 import {
   type ChatItem,
@@ -117,10 +118,15 @@ export function ChatTranscriptList({
   const layout = chatLayout(entries.slice(hidden))
   const items = chatItems(entries)
   const steps = stepTitles(entries, items, t)
+  const trimmed = useMemo(() => withoutRepeatedCorrections(entries), [entries])
   return items.flatMap((item, k) => {
     if (item.kind === 'entry') {
       if (item.index < hidden) return []
-      const e = entries[item.index]
+      // A correction of the reader's message said again: left out
+      const e = trimmed.has(item.index)
+        ? trimmed.get(item.index)
+        : entries[item.index]
+      if (!e) return []
       const l = layout[item.index - hidden]
       return [
         <ChatMessage
