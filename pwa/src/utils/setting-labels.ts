@@ -22,6 +22,7 @@ export const SETTING_LABEL: Record<string, MessageKey> = {
   chatLayout: 'settings.chatLayout',
   uiScale: 'settings.uiScale',
   chatTextSize: 'settings.chatTextSize',
+  newTabView: 'settings.newTabView',
   sidebarScale: 'settings.sidebarScale',
   uiFont: 'settings.uiFont',
   toolbarDefaultExpanded: 'settings.toolbarExpanded',
@@ -176,6 +177,7 @@ export const VALUE_LABEL: Record<string, Record<string, MessageKey>> = {
     'send-only': 'settings.ime.sendOnly',
     'send-enter': 'settings.ime.sendEnter',
   },
+  newTabView: { chat: 'common.chat', terminal: 'common.terminal' },
   chatLayout: {
     bubbles: 'settings.chatLayout.bubbles',
     cards: 'settings.chatLayout.cards',

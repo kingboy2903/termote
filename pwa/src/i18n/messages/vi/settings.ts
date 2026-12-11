@@ -217,6 +217,11 @@ export default {
   'settings.uiScaleDesc':
     'Cỡ của mọi thứ trong cửa sổ này, cả terminal: nhỏ hơn thì hiện được nhiều hơn trên màn hình',
   'settings.keywords.uiScale': 'thu phóng, cỡ chữ, phóng to, thu nhỏ',
+  'settings.newTabView': 'Tab mới mở ở',
+  'settings.newTabViewDesc':
+    'View mà một tab mở ra lần đầu bạn xem nó ở đây. Chat cho phép start Claude Code, Codex hoặc agent khác trong một shell trống; chuyển sang Terminal ở header bất cứ lúc nào. Tab bạn đã để ở view nào thì mở lại ở view đó',
+  'settings.keywords.newTabView':
+    'view mặc định, chế độ chat, chế độ terminal, phiên mới, thêm tab',
   'settings.chatTextSize': 'Cỡ chữ Chat',
   'settings.chatTextSizeDesc':
     'Cỡ chữ của cuộc trò chuyện trong Chat, tính bằng px; 16 là cỡ thường. Terminal giữ cỡ riêng (cỡ chữ trong menu)',

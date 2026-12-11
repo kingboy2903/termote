@@ -34,6 +34,11 @@ import {
   resolveFilesTreeWidth,
 } from '../utils/files-tree-width'
 import {
+  DEFAULT_NEW_TAB_VIEW,
+  type NewTabView,
+  resolveNewTabView,
+} from '../utils/new-tab-view'
+import {
   DEFAULT_PLAN_LIMITS_MODE,
   DEFAULT_PLAN_LIMITS_WINDOW,
   type PlanLimitsMode,
@@ -278,6 +283,7 @@ export interface Settings {
   uiFont: string // the interface's font installed on this device; empty: the style's
   uiScale: UiScale // desktop app: the zoom of its windows, in percent
   chatTextSize: ChatTextSize // the Chat view's text, in px
+  newTabView: NewTabView // the view a pane first shown on this device opens on
   sidebarScale: SidebarScale // the sidebar under its title bar, in percent
   uiStyle: UiStyle // visual style of the app chrome (tokens in index.css)
   uiAccent: UiAccent // accent color on every style; 'auto' keeps the style's own
@@ -348,6 +354,7 @@ export const DEFAULTS: Settings = {
   uiFont: '',
   uiScale: DEFAULT_UI_SCALE,
   chatTextSize: DEFAULT_CHAT_TEXT_SIZE,
+  newTabView: DEFAULT_NEW_TAB_VIEW,
   sidebarScale: DEFAULT_SIDEBAR_SCALE,
   uiStyle: DEFAULT_UI_STYLE,
   uiAccent: DEFAULT_UI_ACCENT,
@@ -446,6 +453,7 @@ export const SETTING_RESOLVERS: {
   uiFont: resolveTerminalFont,
   uiScale: resolveUiScale,
   chatTextSize: resolveChatTextSize,
+  newTabView: resolveNewTabView,
   sidebarScale: resolveSidebarScale,
   uiStyle: resolveUiStyle,
   uiAccent: resolveUiAccent,

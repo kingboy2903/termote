@@ -93,6 +93,14 @@
       "description": "Chat view: the size of the conversation's text, in px"
     },
     {
+      "key": "newTabView",
+      "store": "settings",
+      "type": "enum",
+      "values": ["chat", "terminal"],
+      "default": "chat",
+      "description": "The view a tab opens on the first time this device shows it: Chat (a plain shell offers to start an agent there) or the terminal"
+    },
+    {
       "key": "sidebarScale",
       "store": "settings",
       "type": "enum",

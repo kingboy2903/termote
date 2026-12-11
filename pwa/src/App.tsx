@@ -1068,9 +1068,12 @@ export default function App({
   if (viewShown) lastViewRef.current = currentView
   const coverView = lastViewRef.current
   // Each pane comes back on the view (and side panel) it was left on; one
-  // never shown opens on the terminal. Before paint, so the previous pane's
-  // view never flashes on the new one.
+  // never shown opens on the view Settings names (Chat by default, the
+  // terminal where Chat is not offered). Before paint, so the previous
+  // pane's view never flashes on the new one.
   const viewPaneRef = useRef(viewPaneId)
+  const newTabViewRef = useRef(settings.newTabView)
+  newTabViewRef.current = settings.newTabView
   // The view a link asked for a pane not on screen yet: a focus window
   // keeps no pane view to find it in once the pane shows
   const linkViewRef = useRef<{ paneId: string; view: string } | null>(null)
@@ -1118,7 +1121,10 @@ export default function App({
           }
         : loaded
       if (keepTerminal && saved) savePaneView(viewPaneId, saved)
-      setViewId(saved?.view ?? TERMINAL_VIEW_ID)
+      setViewId(
+        saved?.view ??
+          (newTabViewRef.current === 'chat' ? CHAT_VIEW_ID : TERMINAL_VIEW_ID),
+      )
       setSidePanelId(saved?.panel ?? null)
       setPanelMaximizedOn(saved?.maximized ?? false)
       return

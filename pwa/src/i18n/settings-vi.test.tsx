@@ -52,6 +52,7 @@ const SETTINGS: Settings = {
   uiScale: 100,
   chatTextSize: 16,
   sidebarScale: 100,
+  newTabView: 'chat',
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,

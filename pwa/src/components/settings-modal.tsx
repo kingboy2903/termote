@@ -85,6 +85,7 @@ import {
   MONO_FONTS,
   UI_FONTS,
 } from '../utils/font-detect'
+import { NEW_TAB_VIEWS } from '../utils/new-tab-view'
 import {
   needsHomeScreenApp,
   notificationSupport,
@@ -1593,6 +1594,23 @@ export function SettingsModal({
               }))}
               value={settings.chatLayout}
               onChange={(v) => onUpdateSetting('chatLayout', v)}
+              className="self-start"
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="settings.newTabView"
+            keywords="settings.keywords.newTabView"
+            desc={t('settings.newTabViewDesc')}
+            layout="stack"
+          >
+            <SegmentedControl
+              label={t('settings.newTabView')}
+              options={NEW_TAB_VIEWS.map((v) => ({
+                value: v,
+                content: t(v === 'chat' ? 'common.chat' : 'common.terminal'),
+              }))}
+              value={settings.newTabView}
+              onChange={(v) => onUpdateSetting('newTabView', v)}
               className="self-start"
             />
           </SettingsRow>
