@@ -45,6 +45,9 @@
 #               "writing" draws a reply row by row over the recorded
 #               working line (FAKE_CLAUDE_WRITE_STEP seconds apart, default
 #               1.5), then writes it to the transcript,
+#               "background" starts a command in the background and ends
+#               the turn while it runs (the recorded line "· 1 shell still
+#               running" from then on),
 #               "work" runs four commands one after another under the
 #               recorded working line, FAKE_CLAUDE_WORK_STEP seconds apart
 #               (default 2), the third failing, then answers,
@@ -419,6 +422,16 @@ Two things stand out:
         fi
       done
       say 'Worked through four steps.'
+      set_status idle
+      ;;
+    *background*)
+      # A command left running in the background: the turn ends while it
+      # runs, the screen's line saying so (the recorded one)
+      local b="${seq_n}_$$"
+      entry assistant "[{\"type\":\"tool_use\",\"id\":\"toolu_bg_$b\",\"name\":\"Bash\",\"input\":{\"command\":\"pnpm test:integration\",\"description\":\"Run the integration suite\",\"run_in_background\":true}}]"
+      entry user "[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_bg_$b\",\"content\":\"Command running in background with ID: bg$b\"}]"
+      say "The integration suite is still running. I'll wait for its notification before going further."
+      idle_screen="$screens/2.1.332-done-background-suggestion.txt"
       set_status idle
       ;;
     *touch\ files*)

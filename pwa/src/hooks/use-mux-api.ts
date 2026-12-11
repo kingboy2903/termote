@@ -1710,6 +1710,8 @@ export interface TranscriptPart {
   input?: string
   result?: string
   isError?: boolean
+  // Started in the background (Claude Code's run_in_background)
+  background?: boolean
   // The user declined the call in the agent's dialog: not an error
   declined?: boolean
   // What the user answered a question tool (Claude Code's AskUserQuestion)
