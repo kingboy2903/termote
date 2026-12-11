@@ -55,3 +55,22 @@ export function splitReply(text: string): string[] {
   })
   return parts.map((p) => p.map((b) => b.join('\n')).join('\n\n'))
 }
+
+// A reply's leading "Corrected message: …" block and the text after it, or
+// null when it does not start with one
+export function leadingCorrection(
+  text: string,
+): { key: string; rest: string } | null {
+  const bs = blocks(text)
+  if (!bs.length || !CORRECTED.test(bs[0][0].trim())) return null
+  return {
+    key: bs[0]
+      .join(' ')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ''),
+    rest: bs
+      .slice(1)
+      .map((b) => b.join('\n'))
+      .join('\n\n'),
+  }
+}
