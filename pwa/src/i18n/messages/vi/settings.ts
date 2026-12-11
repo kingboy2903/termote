@@ -228,7 +228,7 @@ export default {
     'cỡ chữ, thu phóng, nhỏ hơn, lớn hơn, danh sách phiên',
   'settings.uiFont': 'Phông chữ giao diện',
   'settings.uiFontDesc':
-    'Một phông chữ đã cài trên máy này cho menu, danh sách và Chat; Mặc định giữ phông của kiểu giao diện, Khác… để nhập tên bất kỳ. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',
+    'Một phông chữ cho menu, danh sách và Chat: có sẵn trong Termote (đơn cách) hoặc đã cài trên máy này; Mặc định giữ phông của kiểu giao diện, Khác… để nhập tên bất kỳ. Terminal vẫn dùng phông monospace riêng (Phông chữ terminal)',
   'settings.keywords.uiFont': 'font chữ, kiểu chữ',
   'settings.chatSend': 'Gửi tin nhắn và bình luận bằng',
   'settings.chatSend.ctrlEnter': 'Ctrl+Enter',
