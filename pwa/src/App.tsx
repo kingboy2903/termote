@@ -1218,6 +1218,12 @@ export default function App({
     },
     [getTerminal, isTerminalView, showView, isMobile],
   )
+  // A command typed from the Chat view of a pane with no agent: the view
+  // stays, the terminal under it takes the keys
+  const typeInTerminal = useCallback(
+    (data: string) => getTerminal()?.send(data) === true,
+    [getTerminal],
+  )
   // The session history of a pane: Resume here only on the pane on screen
   // when it shows its idle shell, or Claude Code or Codex waiting at its
   // prompt
@@ -1350,6 +1356,7 @@ export default function App({
     openTab,
     refreshSessions,
     insertText: readOnly ? undefined : insertText,
+    typeInTerminal: readOnly ? undefined : typeInTerminal,
     openHistory: mux.caps.files ? openHistory : undefined,
     onSessionResumed,
     openOrchestratorPlan: openOverviewPlanFor,
