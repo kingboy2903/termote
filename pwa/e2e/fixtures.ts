@@ -80,10 +80,12 @@ export async function settledBox(locator: Locator, timeout = 5000) {
 // The settings every spec starts with. The app opens with the compact sidebar
 // and the right bar; specs were written against the detailed sidebar and the
 // header's buttons, and keep them unless their own settings name another.
+// A tab opens on Chat by default; the specs were written against the terminal.
 export function specSettings(firstRunSeen = true, gpuRenderer = false): Record<string, unknown> {
   const defaults: Record<string, unknown> = {
     sidebarLayout: 'detailed',
     toolbarPosition: 'header',
+    newTabView: 'terminal',
   }
   if (firstRunSeen) defaults.welcomeSeenVersion = WELCOME_VERSION
   if (!gpuRenderer) defaults.gpuRenderer = false

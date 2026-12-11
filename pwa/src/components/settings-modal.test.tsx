@@ -115,6 +115,7 @@ const DEFAULT_SETTINGS: Settings = {
   uiScale: 100,
   chatTextSize: 16,
   sidebarScale: 100,
+  newTabView: 'chat',
   pasteSource: 'clipboard',
   toolbarDefaultExpanded: false,
   disableContextMenu: true,
@@ -878,8 +879,22 @@ describe('SettingsModal', () => {
 
   it('writes uiStyle when a style is picked', () => {
     const { onUpdateSetting } = renderModal()
-    fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Interface style' }),
+      ).getByRole('radio', { name: 'Terminal' }),
+    )
     expect(onUpdateSetting).toHaveBeenCalledWith('uiStyle', 'terminal')
+  })
+
+  it('offers Chat or Terminal for new tabs, Chat by default', () => {
+    const { onUpdateSetting } = renderModal()
+    const group = screen.getByRole('radiogroup', { name: 'New tabs open on' })
+    expect(
+      within(group).getByRole('radio', { name: 'Chat', checked: true }),
+    ).toBeInTheDocument()
+    fireEvent.click(within(group).getByRole('radio', { name: 'Terminal' }))
+    expect(onUpdateSetting).toHaveBeenCalledWith('newTabView', 'terminal')
   })
 
   it('marks the stored style as selected', () => {

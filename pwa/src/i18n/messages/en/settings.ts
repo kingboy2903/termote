@@ -225,6 +225,11 @@ export default {
     'The size of everything in this window, the terminal too: smaller shows more on the screen',
   'settings.keywords.uiScale':
     'zoom, text size, font size, scale, smaller, bigger',
+  'settings.newTabView': 'New tabs open on',
+  'settings.newTabViewDesc':
+    'The view a tab opens on the first time you show it here. Chat offers to start Claude Code, Codex or another agent in a plain shell; switch to Terminal from the header any time. A tab you left on a view comes back on it',
+  'settings.keywords.newTabView':
+    'default view, chat mode, terminal mode, new session, add tab',
   'settings.chatTextSize': 'Chat text size',
   'settings.chatTextSizeDesc':
     "The size of the conversation's text in Chat, in px; 16 is the usual size. The terminal keeps its own (its font size in the menu)",
