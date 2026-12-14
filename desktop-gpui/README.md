@@ -62,7 +62,9 @@ termote start --web=false
   a line), asks again before a message starting with `!`, and has Stop while the agent works. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
   the agent cut short only shows). "Show earlier
-  messages" loads older entries. The messages' text can be selected (drag, also from one block into the next;
+  messages" loads older entries and keeps your place. The list follows the newest message until you scroll up; a
+  scroll bar sits on its right edge, and a round ↓ button (or Ctrl+End) jumps back to the latest message, with a
+  dot when new ones came meanwhile. The messages' text can be selected (drag, also from one block into the next;
   double-click a word, triple-click a line; Shift+click extends) and copied with Ctrl+C, and each message has a copy
   button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
   button is released. A dialog the agent has open (a permission, a question with its options, tabs and

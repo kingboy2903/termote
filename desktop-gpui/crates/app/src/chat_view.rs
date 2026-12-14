@@ -7,6 +7,7 @@
 
 mod orchestra;
 mod prompt;
+mod scroll;
 
 use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
@@ -213,7 +214,7 @@ pub struct ChatView {
     composer: Entity<TextArea>,
     sending: bool,
     /// Messages sent but not in the transcript yet.
-    pending: Vec<String>,
+    pending: Vec<Pending>,
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
@@ -221,7 +222,10 @@ pub struct ChatView {
     open_steps: HashSet<String>,
     loading_older: bool,
     scroll: ScrollHandle,
+    /// The list follows its newest message; only the reader changes it
+    /// (chat_view/scroll.rs).
     stick: bool,
+    list_scroll: scroll::ListScroll,
     generation: u64,
     focus: FocusHandle,
     mono: SharedString,
@@ -288,6 +292,7 @@ impl ChatView {
             loading_older: false,
             scroll: ScrollHandle::new(),
             stick: true,
+            list_scroll: scroll::ListScroll::default(),
             generation: 0,
             focus,
             mono,
@@ -379,7 +384,9 @@ impl ChatView {
         self.pending.clear();
         self.open_runs.clear();
         self.open_steps.clear();
-        self.stick = true;
+        // Another conversation: its list starts at its newest message, not
+        // where the last one was scrolled to.
+        self.reset_scroll();
         self.orch = orchestra::Orchestra::default();
         self._tasks.clear();
         let generation = self.generation;
@@ -475,19 +482,26 @@ impl ChatView {
                 }
                 self.status = t.status;
                 self.agent = t.agent;
-                // A message sent shows once the transcript has it.
-                if self.entries.len() != before {
-                    let texts: Vec<String> = self
-                        .entries
-                        .iter()
-                        .filter(|e| side(e) == Side::User)
-                        .rev()
-                        .take(8)
-                        .map(|e| e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.trim()).collect::<Vec<_>>().join("\n"))
-                        .collect();
-                    self.pending.retain(|p| !texts.iter().any(|t| t.contains(p.trim())));
+                // A message sent shows once the transcript has a user
+                // message after the one that was last when it was sent,
+                // whatever its text (/new comes back as /clear).
+                if self.entries.len() != before || t.reset {
+                    let said = said_ids(&self.entries);
+                    let gone = arrived(&self.pending, &said);
+                    let mut i = 0;
+                    self.pending.retain(|_| {
+                        i += 1;
+                        !gone[i - 1]
+                    });
+                    // A conversation read anew (another session, /clear):
+                    // its newest message, not the old list's offset.
+                    if t.reset {
+                        self.stick = true;
+                    }
                     if self.stick {
                         self.scroll.scroll_to_bottom();
+                    } else {
+                        self.list_scroll.unseen = true;
                     }
                     cx.notify();
                 } else {
@@ -551,11 +565,16 @@ impl ChatView {
                     return;
                 }
                 if let Ok(t) = r {
+                    let added = !t.entries.is_empty();
                     let mut older = t.entries;
                     older.append(&mut this.entries);
                     this.entries = older;
                     this.before = t.before;
                     this.stick = false;
+                    // Keep the reader on the message they were reading.
+                    if added {
+                        this.list_scroll.anchor = Some(this.scroll.max_offset().y);
+                    }
                 }
                 cx.notify();
             });
@@ -606,7 +625,8 @@ impl ChatView {
     /// where restore says, with why.
     fn deliver(&mut self, text: String, restore: Restore, cx: &mut Context<Self>) {
         self.sending = true;
-        self.pending.push(text.clone());
+        let after = said_ids(&self.entries).pop();
+        self.pending.push(Pending { text: text.clone(), after });
         self.stick = true;
         self.scroll.scroll_to_bottom();
         let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
@@ -618,7 +638,7 @@ impl ChatView {
                     return;
                 }
                 if let Err(e) = r {
-                    this.pending.retain(|p| p != &text);
+                    this.pending.retain(|p| p.text != text);
                     let why = match e.code.as_deref() {
                         Some("session_changed") => "The conversation changed meanwhile: check it, then send again.".into(),
                         Some("input_has_draft") => "The agent's input holds a draft: send or clear it in the terminal first.".into(),
@@ -1248,9 +1268,8 @@ impl Render for ChatView {
         // The text blocks register again as this frame draws them.
         self.sel.update(cx, |s, _| s.begin_frame());
         let t = cx.global::<Theme>().clone();
-        // Whether the reader is at the bottom: new entries then keep it there.
-        let max = self.scroll.max_offset().y;
-        self.stick = max <= px(1.) || self.scroll.offset().y <= -(max - px(24.));
+        // Follow the newest message unless the reader scrolled away.
+        self.settle_scroll(window);
         let items = items(&self.entries);
         let mut list: Vec<AnyElement> = Vec::new();
         if !self.before.is_empty() {
@@ -1333,7 +1352,7 @@ impl Render for ChatView {
             }
         }
         for (pi, p) in self.pending.iter().enumerate() {
-            list.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.clone(), true, &t, cx));
+            list.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
         }
         if let Some(line) = self.running_line(&t) {
             list.push(line);
@@ -1359,12 +1378,31 @@ impl Render for ChatView {
             // A drag that started in a message's text runs on over the
             // whole Chat; the button's release ends it (or opens a link).
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-                if ev.pressed_button == Some(gpui::MouseButton::Left) && this.sel.update(cx, |s, _| s.drag_to(ev.position)) {
+                if ev.pressed_button != Some(gpui::MouseButton::Left) {
+                    this.end_bar_drag();
+                    return;
+                }
+                if this.bar_drag_to(ev.position.y, cx) {
+                    return;
+                }
+                if this.sel.update(cx, |s, _| s.drag_to(ev.position)) {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.selection_mouse_up(cx)))
-            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.selection_mouse_up(cx)))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.end_bar_drag() {
+                    cx.notify();
+                    return;
+                }
+                this.selection_mouse_up(cx)
+            }))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.end_bar_drag() {
+                    cx.notify();
+                    return;
+                }
+                this.selection_mouse_up(cx)
+            }))
             .relative()
             .size_full()
             .flex()
@@ -1376,11 +1414,29 @@ impl Render for ChatView {
                 if ev.keystroke.key == "escape" && this.orch.open {
                     this.close_orchestra(cx);
                 }
+                // Ctrl+End: back to the newest message, wherever the focus is.
+                if ev.keystroke.key == "end" && ev.keystroke.modifiers.control {
+                    this.jump_to_latest(cx);
+                    cx.stop_propagation();
+                }
             }))
             .child(self.header(&t, cx))
             .child(
                 div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                div()
                     .id("chat-list")
+                    // The reader scrolled: whether the list still follows
+                    // the newest message is read from where it lands.
+                    .on_scroll(cx.listener(|this, _, _, cx| {
+                        this.list_scroll.user_moved = true;
+                        cx.notify();
+                    }))
                     // A press outside the text (its blocks stop the press)
                     // drops the selection.
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
@@ -1405,6 +1461,9 @@ impl Render for ChatView {
                                 .children(list),
                         ),
                     ),
+                    )
+                    .children(self.scrollbar(&t, cx))
+                    .children(self.jump_button(&t, cx)),
             )
             .children(self.waiting_card(&t, cx).map(|c| self.column(c)))
             .child(self.column(match self.open_prompt().cloned() {
@@ -1428,6 +1487,44 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
     selected.filter(|t| enabled && !t.is_empty())
 }
 
+/// A message sent that the transcript does not show yet, and the user
+/// message that was last when it was sent.
+struct Pending {
+    text: String,
+    after: Option<String>,
+}
+
+/// The ids of the user's own messages, in order (a user entry of tool
+/// results only is the agent's). An entry without an id goes by its time.
+fn said_ids(entries: &[Entry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.role == "user" && e.parts.iter().any(|p| p.kind != "tool"))
+        .map(|e| if e.id.is_empty() { format!("ts:{}", e.ts) } else { e.id.clone() })
+        .collect()
+}
+
+/// Which pending messages the transcript shows now (chat-outgoing.ts
+/// matchOutgoing): each is the first user message after the one that was
+/// last when it was sent, not already another's. One sent after a message
+/// the transcript no longer has (a new session) starts from the first.
+fn arrived(pending: &[Pending], said: &[String]) -> Vec<bool> {
+    let mut next = 0;
+    pending
+        .iter()
+        .map(|p| {
+            let from = p.after.as_ref().and_then(|a| said.iter().position(|s| s == a)).map_or(0, |i| i + 1);
+            let start = next.max(from);
+            if start < said.len() {
+                next = start + 1;
+                true
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
 /// The column's max-width in px; None for full (chat-width.ts CHAT_WIDTH_PX).
 fn column_max(width: &str) -> Option<f32> {
     match width {
@@ -1449,6 +1546,21 @@ mod tests {
         assert_eq!(copy_on_release(false, Some("abc".into())), None);
         assert_eq!(copy_on_release(true, None), None);
         assert_eq!(copy_on_release(true, Some(String::new())), None);
+    }
+
+    #[test]
+    fn pending_matches_by_position() {
+        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string) };
+        let said: Vec<String> = ["u1", "u2"].iter().map(|s| s.to_string()).collect();
+        // /new sent after u1 comes back as "/clear" (u2): it has arrived.
+        assert_eq!(arrived(&[p("/new", Some("u1"))], &said), [true]);
+        // Sent after u2: nothing after it yet.
+        assert_eq!(arrived(&[p("hi", Some("u2"))], &said), [false]);
+        // Two sent after u1: only one message came.
+        assert_eq!(arrived(&[p("a", Some("u1")), p("b", Some("u1"))], &said), [true, false]);
+        // After /clear the old ids are gone: the first message of the new session.
+        assert_eq!(arrived(&[p("x", Some("old"))], &["n1".to_string()]), [true]);
+        assert_eq!(arrived(&[p("x", None)], &[]), [false]);
     }
 
     #[test]

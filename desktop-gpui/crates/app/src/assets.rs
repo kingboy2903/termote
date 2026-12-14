@@ -9,6 +9,7 @@ use std::borrow::Cow;
 macro_rules! files { ($($p:literal),* $(,)?) => { &[$(($p, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/", $p)) as &[u8])),*] } }
 
 static FILES: &[(&str, &[u8])] = files![
+    "icons/arrow-down.svg",
     "icons/bot.svg",
     "icons/check.svg",
     "icons/chevron-down.svg",
