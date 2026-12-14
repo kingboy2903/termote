@@ -1,0 +1,446 @@
+//! What the pane's agent has working for it, on the Chat's header line: one
+//! icon with a count while anything runs, opening a list of the jobs this
+//! pane made or started (the ledger's owners, as the PWA's
+//! orchestratorsByPane counts them) and the running subagents of its Claude
+//! Code session (chat-subagents.tsx). Beside it, "+" asks the agent for a
+//! new job.
+//!
+//! A new job is asked of the orchestrator as a Chat message: the server
+//! records which pane owns a job only when the pane's own CLI makes it (the
+//! local socket); one made over HTTP is the PWA's, and this list would not
+//! show it.
+
+use super::*;
+use crate::ui::{agent_logo, ago, status_badge_id};
+use gpui::{MouseButton, Subscription};
+use termote_client::jobs::{Job, SubagentNode, jobs_of, running_subagents};
+
+const POLL: Duration = Duration::from_secs(4);
+
+#[derive(Default)]
+pub(super) struct Orchestra {
+    /// This pane's unfinished jobs.
+    jobs: Vec<Job>,
+    kept_through: String,
+    /// The running subagents, flattened.
+    subagents: Vec<SubagentNode>,
+    pub(super) open: bool,
+    pub(super) modal: Option<NewAgent>,
+    /// The panes of this server's snapshot: a job's row opens its pane only
+    /// when it is one of them.
+    pub(super) known_panes: HashSet<String>,
+}
+
+pub(super) struct NewAgent {
+    input: Entity<TextArea>,
+    error: Option<String>,
+    _sub: Subscription,
+}
+
+/// A job's agent at work: working, blocked or waiting on background work.
+fn job_running(j: &Job) -> bool {
+    matches!(j.live.status.as_str(), "working" | "blocked" | "background")
+}
+
+/// "3" when all run, else "2/3".
+pub(super) fn count_text(running: usize, total: usize) -> String {
+    if running == total { total.to_string() } else { format!("{running}/{total}") }
+}
+
+/// The badge a job's agent gets (ui::status_badge_id's statuses).
+fn job_badge(status: &str) -> &'static str {
+    match status {
+        "working" | "background" => "working",
+        "blocked" => "blocked",
+        "gone" => "error",
+        _ => "idle",
+    }
+}
+
+fn subagent_badge(status: &str) -> &'static str {
+    match status {
+        "running" => "working",
+        "error" => "error",
+        "done" => "done",
+        _ => "idle",
+    }
+}
+
+/// What the agent is sent for a new job.
+pub(super) fn new_agent_message(task: &str) -> String {
+    format!("Start a new job (a new agent) for this task, and track it as you track the others:\n\n{}", task.trim())
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+impl ChatView {
+    /// The panes this server shows: which job rows can open their pane.
+    pub fn set_known_panes(&mut self, panes: HashSet<String>, cx: &mut Context<Self>) {
+        if self.orch.known_panes != panes {
+            self.orch.known_panes = panes;
+            if self.orch.open {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Polls the jobs ledger and the subagents while this Chat exists.
+    pub(super) fn start_orchestra(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                let kept = match this.update(cx, |this, _| (this.generation == generation).then(|| this.orch.kept_through.clone())) {
+                    Ok(Some(k)) => k,
+                    _ => break,
+                };
+                let r = client.jobs(&kept).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.generation != generation {
+                        return false;
+                    }
+                    if let Ok(l) = r {
+                        let mine: Vec<Job> = jobs_of(&l.jobs, &this.pane).into_iter().cloned().collect();
+                        this.orch.kept_through = l.kept_through;
+                        if mine != this.orch.jobs {
+                            this.orch.jobs = mine;
+                            cx.notify();
+                        }
+                    }
+                    true
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+                cx.background_executor().timer(POLL).await;
+            }
+        }));
+        let (client, pane) = (self.client.clone(), self.pane.clone());
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                // Only Claude Code reports subagents.
+                let claude = match this.update(cx, |this, _| (this.generation == generation).then(|| this.agent == "claude")) {
+                    Ok(Some(c)) => c,
+                    _ => break,
+                };
+                if claude {
+                    let r = client.subagents(&pane).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.generation != generation {
+                            return;
+                        }
+                        let running: Vec<SubagentNode> = match r {
+                            Ok(s) => running_subagents(&s.nodes).into_iter().cloned().collect(),
+                            Err(_) => Vec::new(),
+                        };
+                        if running != this.orch.subagents {
+                            this.orch.subagents = running;
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(POLL).await;
+            }
+        }));
+    }
+
+    pub(super) fn close_orchestra(&mut self, cx: &mut Context<Self>) {
+        if self.orch.open {
+            self.orch.open = false;
+            cx.notify();
+        }
+    }
+
+    fn open_new_agent(&mut self, text: &str, error: Option<String>, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut a = TextArea::new(cx, "What should the new agent do?");
+            if !text.is_empty() {
+                a.set_text(text.to_string(), cx);
+            }
+            a
+        });
+        let sub = cx.subscribe(&input, |this: &mut Self, _, ev: &TextAreaEvent, cx| match ev {
+            TextAreaEvent::Submit => this.submit_new_agent(cx),
+            TextAreaEvent::Cancel => {
+                this.orch.modal = None;
+                cx.notify();
+            }
+            TextAreaEvent::Changed => cx.notify(),
+            TextAreaEvent::TabEmpty => {}
+        });
+        if let Some(window) = window {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        self.orch.open = false;
+        self.orch.modal = Some(NewAgent { input, error, _sub: sub });
+        cx.notify();
+    }
+
+    fn submit_new_agent(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.orch.modal.as_mut() else { return };
+        let task = m.input.read(cx).text();
+        if task.trim().is_empty() || self.sending {
+            return;
+        }
+        if self.cursor.is_empty() {
+            m.error = Some("The conversation is not read yet; try again in a moment.".into());
+            cx.notify();
+            return;
+        }
+        let text = new_agent_message(&task);
+        if text.len() > TEXT_LIMIT {
+            m.error = Some("The task is too long (16 KB at most).".into());
+            cx.notify();
+            return;
+        }
+        self.orch.modal = None;
+        self.deliver(text, Restore::NewAgent(task), cx);
+    }
+
+    /// The message did not go: the dialog opens again with the task and why.
+    pub(super) fn new_agent_failed(&mut self, task: String, error: String, cx: &mut Context<Self>) {
+        self.open_new_agent(&task, Some(error), None, cx);
+    }
+
+    /// The icon and count (while anything runs) and "+" (while the pane runs
+    /// an agent), for the header line.
+    pub(super) fn orchestra_buttons(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.orch.jobs.len() + self.orch.subagents.len();
+        let running = self.orch.jobs.iter().filter(|j| job_running(j)).count() + self.orch.subagents.len();
+        let can_add = !self.agent.is_empty() && !self.no_session;
+        let open = self.orch.open;
+        div()
+            .flex()
+            .items_center()
+            .gap(u(2.))
+            .when(total > 0, |d| {
+                d.child(
+                    div()
+                        .id("orch-btn")
+                        .h(u(24.))
+                        .px(u(6.))
+                        .flex()
+                        .items_center()
+                        .gap(u(4.))
+                        .rounded(u(RADIUS_CONTROL))
+                        .cursor_pointer()
+                        .text_color(if running > 0 { t.accent_text_sel } else { t.muted })
+                        .when(open, |d| d.bg(t.raised))
+                        .hover(|s| s.bg(t.raised))
+                        .child(icon("workflow", 14., if running > 0 { t.accent } else { t.muted }))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(count_text(running, total)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.orch.open = !this.orch.open;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(can_add, |d| {
+                d.child(
+                    div()
+                        .id("orch-add")
+                        .size(u(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(u(RADIUS_CONTROL))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.raised))
+                        .child(icon("plus", 14., t.muted))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_new_agent("", None, Some(window), cx))),
+                )
+            })
+    }
+
+    fn orchestra_row(&self, id: SharedString, logo: Option<&str>, bot: bool, title: String, sub: String, badge: &str, when: Option<i64>, t: &Theme) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id.clone())
+            .h(u(32.))
+            .px(u(10.))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .child(status_badge_id(SharedString::from(format!("{id}-st")), badge, 14., t))
+            .map(|d| match logo.and_then(|l| agent_logo(l, 14.)) {
+                Some(img) => d.child(img),
+                None if bot => d.child(icon("bot", 14., t.muted)),
+                None => d,
+            })
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .when(!sub.is_empty(), |d| d.child(div().flex_none().max_w(u(120.)).truncate().text_size(u(12.)).text_color(t.subtle).child(sub)))
+            .children(when.map(|w| div().flex_none().text_size(u(12.)).text_color(t.subtle).child(ago(now_secs() - w))))
+    }
+
+    /// The list under the icon.
+    pub(super) fn orchestra_popover(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.orch.open {
+            return None;
+        }
+        let section = |label: &str| div().px(u(10.)).pt(u(8.)).pb(u(2.)).text_size(u(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.subtle).child(label.to_uppercase());
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if !self.orch.jobs.is_empty() {
+            rows.push(section("Jobs").into_any_element());
+            for j in &self.orch.jobs {
+                let kind = j.agent.as_ref().map(|a| a.kind.as_str()).unwrap_or("");
+                let title = if j.title.is_empty() { j.id.clone() } else { visible_unsafe(&j.title) };
+                // Its pane, when this server's snapshot has it: the row opens it.
+                let pane = j.pane().filter(|p| self.orch.known_panes.contains(*p)).map(str::to_string);
+                let sub = match j.live.status.as_str() {
+                    _ if pane.is_none() && j.pane().is_some() => "Pane not found".to_string(),
+                    "" => visible_unsafe(&j.state),
+                    "background" => format!("waits: {}", visible_unsafe(&j.live.background)),
+                    s => s.to_string(),
+                };
+                let when = parse_time(&j.live.last_ts).or_else(|| parse_time(&j.updated));
+                let row = self.orchestra_row(SharedString::from(format!("job-{}", j.id)), Some(kind), false, title, sub, job_badge(&j.live.status), when, t);
+                rows.push(match pane {
+                    Some(pane) => row
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.surface))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_orchestra(cx);
+                            cx.emit(ChatEvent::OpenPane { pane: pane.clone() });
+                        }))
+                        .into_any_element(),
+                    None => row.into_any_element(),
+                });
+            }
+        }
+        if !self.orch.subagents.is_empty() {
+            rows.push(section("Subagents").into_any_element());
+            for (i, n) in self.orch.subagents.iter().enumerate() {
+                let title = visible_unsafe(if n.description.is_empty() { &n.kind } else { &n.description });
+                let sub = if n.last_tool.is_empty() { visible_unsafe(&n.kind) } else { visible_unsafe(&n.last_tool) };
+                rows.push(self.orchestra_row(SharedString::from(format!("sub-{i}")), None, true, title, sub, subagent_badge(&n.status), parse_time(&n.start_ts), t).into_any_element());
+            }
+        }
+        Some(
+            div()
+                .id("orch-pop")
+                .absolute()
+                .top(u(34.))
+                .left(u(12.))
+                .w(u(380.))
+                .max_h(u(360.))
+                .overflow_y_scroll()
+                .pb(u(6.))
+                .rounded(u(10.))
+                .border_1()
+                .border_color(t.border_strong)
+                .bg(t.raised)
+                .shadow_lg()
+                .occlude()
+                .children(rows)
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_orchestra(cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// The "New agent" dialog over the Chat.
+    pub(super) fn new_agent_modal(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = self.orch.modal.as_ref()?;
+        let empty = m.input.read(cx).text().trim().is_empty();
+        let ok = !empty && !self.sending;
+        Some(
+            div()
+                .id("new-agent-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::black().opacity(0.4))
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.orch.modal = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("new-agent")
+                        .w(u(520.))
+                        .max_w(relative(0.9))
+                        .p(u(16.))
+                        .flex()
+                        .flex_col()
+                        .gap(u(12.))
+                        .rounded(u(10.))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.raised)
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child("New agent"))
+                        .child(div().text_size(u(13.)).text_color(t.muted).child(format!(
+                            "{} gets the task and starts a new agent for it, tracked under the icon.",
+                            self.label()
+                        )))
+                        .child(
+                            div()
+                                .id("new-agent-text")
+                                .px(u(10.))
+                                .py(u(8.))
+                                .min_h(u(14. * 1.5 * 3. + 16.))
+                                .max_h(u(14. * 1.5 * 8. + 16.))
+                                .overflow_y_scroll()
+                                .rounded(u(RADIUS_CONTROL))
+                                .border_1()
+                                .border_color(t.accent)
+                                .bg(t.bg)
+                                .text_size(u(14.))
+                                .line_height(relative(1.5))
+                                .child(m.input.clone()),
+                        )
+                        .children(m.error.clone().map(|e| div().text_size(u(13.)).text_color(t.danger).child(e)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(8.))
+                                .child(div().flex_1().text_size(u(12.)).text_color(t.subtle).child("Ctrl+Enter to start"))
+                                .child(button("new-agent-cancel", "Cancel", Kind::Ghost, cx).on_click(cx.listener(|this, _, _, cx| {
+                                    this.orch.modal = None;
+                                    cx.notify();
+                                })))
+                                .child(
+                                    button("new-agent-start", "Start", Kind::Primary, cx)
+                                        .when(!ok, |d| d.opacity(0.5))
+                                        .on_click(cx.listener(|this, _, _, cx| this.submit_new_agent(cx))),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use termote_client::jobs::JobLive;
+
+    #[test]
+    fn counts() {
+        assert_eq!(count_text(3, 3), "3");
+        assert_eq!(count_text(2, 3), "2/3");
+        let j = |s: &str| Job { live: JobLive { status: s.into(), ..Default::default() }, ..Default::default() };
+        assert!(job_running(&j("working")) && job_running(&j("blocked")) && job_running(&j("background")));
+        assert!(!job_running(&j("idle")) && !job_running(&j("gone")) && !job_running(&j("")));
+        assert_eq!(job_badge("background"), "working");
+        assert_eq!(subagent_badge("running"), "working");
+    }
+
+    #[test]
+    fn new_agent_text() {
+        let m = new_agent_message("  fix the login bug \n");
+        assert!(m.starts_with("Start a new job"));
+        assert!(m.ends_with("\n\nfix the login bug"));
+    }
+}

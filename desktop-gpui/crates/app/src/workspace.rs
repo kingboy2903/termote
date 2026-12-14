@@ -1,0 +1,1084 @@
+//! The signed-in window: sessions (groups) with their tabs and panes in the
+//! sidebar, the current session's tabs on top, its terminal, dialogs for
+//! renaming and closing, settings, and the paired devices.
+
+mod new_tab;
+mod settings_view;
+mod shell;
+mod tab_groups;
+
+use tab_groups::{GroupAction, GroupAsk};
+
+use crate::actions::*;
+use crate::chat_view::{ChatEvent, ChatView, agent_label};
+use crate::settings::Settings;
+use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::text_input::{TextInput, TextInputEvent};
+use crate::theme::Theme;
+use crate::ui::{Kind, button, field};
+use gpui::{
+    Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task, Window, div, prelude::*,
+    px,
+};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
+use termote_client::{ApiError, Client, Target};
+
+/// The tab to show once `current` is closed: the one after it in `order`
+/// (before it with `previous`), else the one on the other side; None when
+/// it is the only tab or not in the order.
+fn neighbour_tab(order: &[String], current: &str, previous: bool) -> Option<String> {
+    let i = order.iter().position(|id| id == current)?;
+    let after = order.get(i + 1);
+    let before = i.checked_sub(1).and_then(|j| order.get(j));
+    let (first, second) = if previous { (before, after) } else { (after, before) };
+    first.or(second).cloned()
+}
+
+#[cfg(test)]
+mod ctrl_w_tests {
+    use super::neighbour_tab;
+
+    #[test]
+    fn neighbour() {
+        let o: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(neighbour_tab(&o, "b", false).as_deref(), Some("c"));
+        assert_eq!(neighbour_tab(&o, "b", true).as_deref(), Some("a"));
+        // Nothing on that side: the other side.
+        assert_eq!(neighbour_tab(&o, "c", false).as_deref(), Some("b"));
+        assert_eq!(neighbour_tab(&o, "a", true).as_deref(), Some("b"));
+        assert_eq!(neighbour_tab(&o[..1], "a", false), None);
+        assert_eq!(neighbour_tab(&o, "x", false), None);
+    }
+}
+
+/// Where a pane is: its session (group) and tab.
+fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
+    s.groups.iter().find_map(|g| g.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).map(|t| (g.id.clone(), t.id.clone())))
+}
+
+#[cfg(test)]
+mod pane_location_tests {
+    use super::pane_location;
+    use termote_client::types::Snapshot;
+
+    #[test]
+    fn finds_session_and_tab() {
+        let s: Snapshot = serde_json::from_str(
+            r#"{"groups":[{"id":"g1","name":"a","tabs":[{"id":"t1","panes":[{"id":"%1"}]}]},
+                {"id":"g2","name":"b","tabs":[{"id":"t2","panes":[{"id":"%2"}]},{"id":"t3","panes":[{"id":"%3"},{"id":"%4"}]}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(pane_location(&s, "%4"), Some(("g2".into(), "t3".into())));
+        assert_eq!(pane_location(&s, "%1"), Some(("g1".into(), "t1".into())));
+        assert_eq!(pane_location(&s, "%9"), None);
+    }
+}
+
+pub enum WorkspaceEvent {
+    SignedOut,
+    Unauthorized,
+    LinkLost,
+    SwitchTarget(Target),
+    SettingsChanged(Settings),
+}
+
+#[derive(Clone)]
+enum Dialog {
+    RenameTab(Tab),
+    RenamePane(String),
+    RenameGroup(String),
+    NewGroup,
+    NewTab(String),
+    CloseTab(Tab),
+    ClosePane(String),
+    CloseGroup(String, String),
+    SendKeys(String),
+    Settings,
+    /// A tab group's name: a new group for a tab, or a group renamed.
+    TabGroupName(GroupAsk),
+}
+
+/// What the main area shows for a pane (the PWA's views; Files, Changes and
+/// Tasks are not drawn here).
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Terminal,
+    Chat,
+}
+
+/// What a context menu item does.
+#[derive(Clone)]
+enum MenuItem {
+    NewTab(String),
+    RenameGroup(String),
+    CloseGroup(String, String),
+    RenameTab(Tab),
+    CloseTab(Tab),
+    RenamePane(String),
+    SplitRight,
+    SplitDown,
+    Zoom,
+    ClosePane(String),
+    SendKeys(String),
+    Settings,
+    Devices,
+    Reconnect,
+    Refresh,
+    SignOut,
+    TabGroup(GroupAction),
+}
+
+/// An open context menu: where, and its items.
+#[derive(Clone)]
+struct Menu {
+    pos: gpui::Point<gpui::Pixels>,
+    items: Vec<(SharedString, MenuItem)>,
+}
+
+pub struct Workspace {
+    client: Client,
+    settings: Settings,
+    targets: Vec<Target>,
+    snapshot: Option<Snapshot>,
+    current_group: Option<String>,
+    terminals: HashMap<String, Entity<TerminalView>>,
+    dialog: Option<Dialog>,
+    input: Entity<TextInput>,
+    input2: Entity<TextInput>,
+    devices: Vec<Device>,
+    error: Option<String>,
+    focus: FocusHandle,
+    refresh_task: Option<Task<()>>,
+    refreshing: bool,
+    refresh_again: bool,
+    /// Every agent pane's summary and the kept plan limits (overview).
+    overview: Option<Overview>,
+    host: Option<HostStats>,
+    /// Checkouts whose worktrees are folded away.
+    collapsed: HashSet<String>,
+    agents_open: bool,
+    menu: Option<Menu>,
+    /// Each session's selected tab and pane, kept here when the server
+    /// leaves selection to the client (caps.clientSideSelect: Herdr).
+    local_sel: HashMap<String, (String, Option<String>)>,
+    /// The view each pane was left on; a pane not in it opens on Chat when
+    /// Chat is offered (the PWA's newTabView default).
+    views: HashMap<String, View>,
+    /// The current session's Chat, while it is shown (it polls).
+    chats: HashMap<String, Entity<ChatView>>,
+    /// Dragging the sidebar's edge.
+    resizing: bool,
+    /// Each session's terminal title, for the window's.
+    titles: HashMap<String, String>,
+    /// The Settings dialog's page, its open dropdown, the device asked to
+    /// be revoked, and the fonts installed here (read when it opens).
+    settings_page: settings_view::Page,
+    settings_menu: Option<&'static str>,
+    revoking: Option<String>,
+    font_names: Vec<String>,
+    /// "Other…" picked for the terminal font [0] or the interface font [1]:
+    /// its name field shows.
+    font_other: [bool; 2],
+    /// The tab last shown in each tab group of a session (session id,
+    /// group), which picking the group in the row layout opens again.
+    row_last_shown: HashMap<(String, Option<String>), String>,
+    /// Ctrl+W asked to close a tab: (session, the tab, the tab to show once
+    /// it is closed).
+    after_close: Option<(String, String, String)>,
+    /// A tab to show at the next frame (which has the window selecting needs).
+    pending_select: Option<(String, String)>,
+    /// A pane to show at the next frame (a job's, from the Chat's
+    /// orchestrator list): its session and the pane.
+    pending_pane: Option<(String, String)>,
+    /// The new-tab dialog's pick: claude, codex, opencode or terminal.
+    new_tab_kind: String,
+    /// Panes whose agent this app is starting, with its kind.
+    starting: HashMap<String, String>,
+    _subs: Vec<Subscription>,
+    _tasks: Vec<Task<()>>,
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Workspace {
+    pub fn new(client: Client, settings: Settings, targets: Vec<Target>, cx: &mut Context<Self>) -> Workspace {
+        let input = cx.new(|cx| TextInput::new(cx, "", false));
+        let input2 = cx.new(|cx| TextInput::new(cx, "", false));
+        let subs = vec![
+            cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
+                TextInputEvent::Submit => this.confirm_dialog(cx),
+                TextInputEvent::Cancel => this.close_dialog(cx),
+                TextInputEvent::Changed => {}
+            }),
+            cx.subscribe(&input2, |this, _, ev: &TextInputEvent, cx| match ev {
+                TextInputEvent::Submit => this.confirm_dialog(cx),
+                TextInputEvent::Cancel => this.close_dialog(cx),
+                TextInputEvent::Changed => {}
+            }),
+        ];
+        let mut ws = Workspace {
+            client,
+            settings,
+            targets,
+            snapshot: None,
+            current_group: None,
+            terminals: HashMap::new(),
+            dialog: None,
+            input,
+            input2,
+            devices: Vec::new(),
+            error: None,
+            focus: cx.focus_handle(),
+            refresh_task: None,
+            refreshing: false,
+            refresh_again: false,
+            overview: None,
+            host: None,
+            collapsed: HashSet::new(),
+            agents_open: true,
+            menu: None,
+            resizing: false,
+            local_sel: HashMap::new(),
+            after_close: None,
+            pending_select: None,
+            pending_pane: None,
+            new_tab_kind: "terminal".into(),
+            starting: HashMap::new(),
+            views: HashMap::new(),
+            chats: HashMap::new(),
+            titles: HashMap::new(),
+            settings_page: settings_view::Page::Appearance,
+            settings_menu: None,
+            revoking: None,
+            font_names: Vec::new(),
+            font_other: [false; 2],
+            row_last_shown: HashMap::new(),
+            _subs: subs,
+            _tasks: Vec::new(),
+        };
+        ws.refresh(cx);
+        ws.follow_events(cx);
+        ws.poll(cx);
+        ws.poll_extras(cx);
+        ws
+    }
+
+    // --- data ------------------------------------------------------------------
+
+    /// Reads the snapshot now (one at a time; a request meanwhile runs once
+    /// more after it).
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing {
+            self.refresh_again = true;
+            return;
+        }
+        self.refreshing = true;
+        let client = self.client.clone();
+        self.refresh_task = Some(cx.spawn(async move |this, cx| {
+            let r = client.snapshot().await;
+            let _ = this.update(cx, |this, cx| {
+                this.refreshing = false;
+                match r {
+                    Ok(s) => this.apply(s, cx),
+                    Err(e) => this.api_failed(e, cx),
+                }
+                if std::mem::take(&mut this.refresh_again) {
+                    this.refresh(cx);
+                }
+            });
+        }));
+    }
+
+    fn api_failed(&mut self, e: ApiError, cx: &mut Context<Self>) {
+        if e.unauthorized() {
+            cx.emit(WorkspaceEvent::Unauthorized);
+        } else if e.unreachable() && self.client.link().is_closed() {
+            cx.emit(WorkspaceEvent::LinkLost);
+        } else {
+            self.error = Some(e.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Runs an action against the server, then reads the snapshot again.
+    fn act<F>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(Client) -> F + 'static)
+    where
+        F: std::future::Future<Output = Result<(), ApiError>> + 'static,
+    {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let r = f(client).await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(()) => this.error = None,
+                    Err(e) => this.api_failed(e, cx),
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn apply(&mut self, s: Snapshot, cx: &mut Context<Self>) {
+        let groups: Vec<&Group> = s.groups.iter().collect();
+        // Keep the current session, else the first.
+        if !self.current_group.as_ref().is_some_and(|id| groups.iter().any(|g| &g.id == id)) {
+            self.current_group = groups.first().map(|g| g.id.clone());
+        }
+        // Drop the terminals of sessions that are gone.
+        self.terminals.retain(|id, _| groups.iter().any(|g| &g.id == id));
+        let mut s = s;
+        if s.caps.client_side_select {
+            Self::overlay_selection(&mut s, &self.local_sel);
+        }
+        let changed = self.snapshot.as_ref() != Some(&s);
+        self.snapshot = Some(s);
+        self.ensure_terminal(cx);
+        self.sync_terminals(cx);
+        self.sync_chat(cx);
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Marks the selection kept here as the active tab and pane.
+    fn overlay_selection(s: &mut Snapshot, sel: &HashMap<String, (String, Option<String>)>) {
+        for g in s.groups.iter_mut() {
+            let Some((tab, pane)) = sel.get(&g.id) else { continue };
+            if !g.tabs.iter().any(|t| &t.id == tab) {
+                continue;
+            }
+            for t in g.tabs.iter_mut() {
+                t.active = &t.id == tab;
+                if t.active {
+                    if let Some(p) = pane.as_ref().filter(|p| t.panes.iter().any(|x| &x.id == *p)) {
+                        for x in t.panes.iter_mut() {
+                            x.active = &x.id == p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Points each session's terminal at the pane it should show.
+    fn sync_terminals(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.snapshot.as_ref() else { return };
+        let wanted: Vec<(String, String)> = s
+            .groups
+            .iter()
+            .filter_map(|g| {
+                let tab = g.tabs.iter().find(|t| t.active).or(g.tabs.first())?;
+                Some((g.id.clone(), tab.active_pane()?.id.clone()))
+            })
+            .collect();
+        for (gid, pane) in wanted {
+            if let Some(t) = self.terminals.get(&gid) {
+                if t.read(cx).pane_id() != pane {
+                    t.update(cx, |t, cx| t.set_pane(pane, cx));
+                }
+            }
+        }
+    }
+
+    fn follow_events(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        let reader = cx.background_executor().spawn(async move {
+            // The server's events (desktop socket only); the poll covers an
+            // older server that has none.
+            let _ = client
+                .follow_events(|_| {
+                    let _ = tx.try_send(());
+                    true
+                })
+                .await;
+        });
+        self._tasks.push(reader);
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            while rx.recv().await.is_ok() {
+                // Several events in a row make one read.
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                while rx.try_recv().is_ok() {}
+                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                let secs = match this.update(cx, |this, _| this.settings.poll_seconds) {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                cx.background_executor().timer(Duration::from_secs(secs)).await;
+                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Reads the overview (agents' usage, plan limits) and the host's load
+    /// every 5 s, as the PWA's header and sidebar do.
+    fn poll_extras(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                let (o, h) = futures::join!(client.overview(None), client.host_stats());
+                let alive = this.update(cx, |this, cx| {
+                    // A failed read keeps the last one, as the chips do.
+                    if let Ok(o) = o {
+                        this.overview = Some(o);
+                    }
+                    if let Ok(h) = h {
+                        this.host = Some(h);
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+            }
+        }));
+    }
+
+    /// Turns the working badges, 8 steps a second, while an agent works.
+    /// Whether the Chat view is offered for a pane: the backend reads agent
+    /// sessions and the pane runs an agent the Chat knows.
+    fn chat_offered(&self, pane: &str) -> bool {
+        let Some(s) = self.snapshot.as_ref() else { return false };
+        if s.caps.agent_chat && self.starting.contains_key(pane) {
+            return true;
+        }
+        s.caps.agent_chat
+            && s.groups
+                .iter()
+                .flat_map(|g| &g.tabs)
+                .flat_map(|t| &t.panes)
+                .find(|p| p.id == pane)
+                .and_then(|p| p.agent.as_ref())
+                .is_some_and(|a| agent_label(&a.name.to_ascii_lowercase()).is_some())
+    }
+
+    fn current_view(&self) -> View {
+        let Some(pane) = self.current_pane() else { return View::Terminal };
+        let offered = self.chat_offered(&pane);
+        match self.views.get(&pane) {
+            Some(View::Chat) if offered => View::Chat,
+            Some(_) => View::Terminal,
+            None if offered && self.settings.new_tab_view == "chat" => View::Chat,
+            None => View::Terminal,
+        }
+    }
+
+    fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.current_pane() else { return };
+        self.views.insert(pane, view);
+        self.sync_chat(cx);
+        match view {
+            View::Chat => {
+                if let Some(c) = self.current_group.as_ref().and_then(|g| self.chats.get(g)) {
+                    window.focus(&c.focus_handle(cx), cx);
+                }
+            }
+            View::Terminal => self.focus_terminal(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Keeps a Chat for the current session while its pane shows Chat, on
+    /// that pane; any other Chat goes (and stops polling).
+    fn sync_chat(&mut self, cx: &mut Context<Self>) {
+        let gid = self.current_group.clone();
+        let want = match (&gid, self.current_pane()) {
+            (Some(g), Some(p)) if self.current_view() == View::Chat => Some((g.clone(), p)),
+            _ => None,
+        };
+        self.chats.retain(|g, _| want.as_ref().is_some_and(|(w, _)| w == g));
+        let Some((gid, pane)) = want else { return };
+        let mono = SharedString::from(self.settings.font_family.clone());
+        if let Some(c) = self.chats.get(&gid).cloned() {
+            if c.read(cx).pane() != pane {
+                c.update(cx, |c, cx| c.set_pane(pane, cx));
+            }
+            self.push_chat_options(&c, cx);
+            return;
+        }
+        let client = self.client.clone();
+        let chat = cx.new(|cx| ChatView::new(client, pane, mono, cx));
+        self.push_chat_options(&chat, cx);
+        self._subs.push(cx.subscribe(&chat, |this, chat, ev: &ChatEvent, cx| match ev {
+            ChatEvent::Unauthorized => cx.emit(WorkspaceEvent::Unauthorized),
+            ChatEvent::ShowTerminal => {
+                let pane = chat.read(cx).pane().to_string();
+                this.views.insert(pane, View::Terminal);
+                this.sync_chat(cx);
+                cx.notify();
+            }
+            // Selecting needs the window: done at the next frame.
+            ChatEvent::OpenPane { pane } => {
+                if let Some((gid, _)) = this.snapshot.as_ref().and_then(|s| pane_location(s, pane)) {
+                    this.pending_pane = Some((gid, pane.clone()));
+                    cx.notify();
+                }
+            }
+        }));
+        self.chats.insert(gid, chat);
+    }
+
+    /// The terminal's font size: the setting at the window's zoom.
+    fn term_font_size(&self) -> f32 {
+        self.settings.font_size * self.settings.ui_scale as f32 / 100.0
+    }
+
+    fn run_menu(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        match item {
+            MenuItem::NewTab(g) => self.open_dialog(Dialog::NewTab(g), window, cx),
+            MenuItem::RenameGroup(g) => self.open_dialog(Dialog::RenameGroup(g), window, cx),
+            MenuItem::CloseGroup(g, n) => self.open_dialog(Dialog::CloseGroup(g, n), window, cx),
+            MenuItem::RenameTab(t) => self.open_dialog(Dialog::RenameTab(t), window, cx),
+            MenuItem::CloseTab(t) => self.open_dialog(Dialog::CloseTab(t), window, cx),
+            MenuItem::RenamePane(p) => self.open_dialog(Dialog::RenamePane(p), window, cx),
+            MenuItem::SplitRight => self.on_split_right(&SplitRight, window, cx),
+            MenuItem::SplitDown => self.on_split_down(&SplitDown, window, cx),
+            MenuItem::Zoom => self.on_zoom(&ToggleZoom, window, cx),
+            MenuItem::ClosePane(p) => self.open_dialog(Dialog::ClosePane(p), window, cx),
+            MenuItem::SendKeys(p) => self.open_dialog(Dialog::SendKeys(p), window, cx),
+            MenuItem::Settings => self.open_dialog(Dialog::Settings, window, cx),
+            MenuItem::Devices => {
+                self.settings_page = settings_view::Page::Devices;
+                self.open_dialog(Dialog::Settings, window, cx)
+            }
+            MenuItem::Reconnect => self.on_reconnect(&Reconnect, window, cx),
+            MenuItem::Refresh => self.refresh(cx),
+            MenuItem::SignOut => self.sign_out(cx),
+            MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
+        }
+        cx.notify();
+    }
+
+    // --- selection ---------------------------------------------------------------
+
+    fn group(&self, id: &str) -> Option<&Group> {
+        self.snapshot.as_ref()?.groups.iter().find(|g| g.id == id)
+    }
+
+    fn current(&self) -> Option<&Group> {
+        self.group(self.current_group.as_deref()?)
+    }
+
+    fn current_tab(&self) -> Option<&Tab> {
+        let g = self.current()?;
+        g.tabs.iter().find(|t| t.active).or(g.tabs.first())
+    }
+
+    fn current_pane(&self) -> Option<String> {
+        self.current_tab()?.active_pane().map(|p| p.id.clone())
+    }
+
+    fn can_write(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.caps.can_write())
+    }
+
+    /// Makes the current session's terminal, once it has a pane.
+    fn ensure_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(gid) = self.current_group.clone() else { return };
+        if self.terminals.contains_key(&gid) {
+            return;
+        }
+        let Some(pane) = self.current_pane() else { return };
+        let client = self.client.clone();
+        let (family, size) = (SharedString::from(self.settings.font_family.clone()), self.term_font_size());
+        let gid2 = gid.clone();
+        let term = cx.new(|cx| TerminalView::new(client, gid2, pane, family, size, cx));
+        let gid3 = gid.clone();
+        let sub = cx.subscribe(&term, move |this, _, ev: &TerminalEvent, cx| match ev {
+            TerminalEvent::Title(title) => {
+                this.titles.insert(gid3.clone(), title.clone());
+                cx.notify();
+            }
+            TerminalEvent::Ended(msg) => {
+                if msg.starts_with("Signed out") {
+                    cx.emit(WorkspaceEvent::Unauthorized);
+                }
+            }
+        });
+        self._subs.push(sub);
+        self.terminals.insert(gid, term);
+        cx.notify();
+    }
+
+    fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
+            window.focus(&t.focus_handle(cx), cx);
+        }
+    }
+
+    fn select_group(&mut self, gid: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.current_group = Some(gid);
+        self.ensure_terminal(cx);
+        self.sync_chat(cx);
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    /// Selects a tab, or a pane (its tab, then the pane): here when the
+    /// server leaves it to the client, else on the server. The session's
+    /// terminal follows.
+    fn select(&mut self, gid: String, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_group(gid.clone(), window, cx);
+        let client_side = self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select);
+        // Show it at once; the snapshot confirms.
+        if let Some(g) = self.snapshot.as_mut().and_then(|s| s.groups.iter_mut().find(|g| g.id == gid)) {
+            let tab_of = g.tabs.iter().position(|t| t.id == id || t.panes.iter().any(|p| p.id == id));
+            if let Some(i) = tab_of {
+                for (j, t) in g.tabs.iter_mut().enumerate() {
+                    t.active = j == i;
+                }
+                let tab = &mut g.tabs[i];
+                if tab.id != id {
+                    for p in tab.panes.iter_mut() {
+                        p.active = p.id == id;
+                    }
+                }
+            }
+        }
+        if client_side {
+            if let Some(g) = self.group(&gid) {
+                if let Some(tab) = g.tabs.iter().find(|t| t.id == id || t.panes.iter().any(|p| p.id == id)) {
+                    let pane = tab.active_pane().map(|p| p.id.clone());
+                    self.local_sel.insert(gid.clone(), (tab.id.clone(), pane));
+                }
+            }
+        }
+        self.sync_terminals(cx);
+        self.sync_chat(cx);
+        if self.current_view() == View::Chat {
+            if let Some(c) = self.chats.get(&gid) {
+                window.focus(&c.focus_handle(cx), cx);
+            }
+        }
+        cx.notify();
+        if !client_side {
+            self.act(cx, move |c| async move { c.select(&id).await });
+        }
+    }
+
+    fn step_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.current() else { return };
+        // In the order the header shows the tabs (sorted by name unless
+        // Settings says otherwise), so Ctrl+Tab goes to the tab on its right.
+        let gid = g.id.clone();
+        let active = g.tabs.iter().find(|t| t.active).map(|t| t.id.clone());
+        let mut ids = self.displayed_tab_order(&gid);
+        if ids.is_empty() {
+            ids = g.tabs.iter().map(|t| t.id.clone()).collect();
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let i = active.and_then(|a| ids.iter().position(|id| *id == a)).unwrap_or(0) as isize;
+        let n = ids.len() as isize;
+        let next = ids[((i + delta) % n + n) as usize % n as usize].clone();
+        self.select(gid, next, window, cx);
+    }
+
+    // --- dialogs -----------------------------------------------------------------
+
+    fn open_dialog(&mut self, d: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, text2) = match &d {
+            // Grouped, a tab's label is renamed; it stays in its group.
+            Dialog::RenameTab(t) if self.settings.tab_groups => (tab_groups::split(&t.name).1.to_string(), String::new()),
+            Dialog::RenameTab(t) => (t.name.clone(), String::new()),
+            Dialog::RenamePane(p) => (self.pane_name(p), String::new()),
+            Dialog::RenameGroup(g) => (self.group(g).map(|g| g.name.clone()).unwrap_or_default(), String::new()),
+            Dialog::NewGroup => (String::new(), "~".to_string()),
+            Dialog::NewTab(_) => {
+                self.reset_new_tab_kind();
+                (String::new(), String::new())
+            }
+            Dialog::Settings => (self.settings.font_family.clone(), self.settings.ui_font.clone()),
+            _ => (String::new(), String::new()),
+        };
+        self.input.update(cx, |i, cx| i.set_text(text, cx));
+        self.input2.update(cx, |i, cx| i.set_text(text2, cx));
+        let focus_input = matches!(
+            d,
+            Dialog::RenameTab(_)
+                | Dialog::RenamePane(_)
+                | Dialog::RenameGroup(_)
+                | Dialog::NewGroup
+                | Dialog::NewTab(_)
+                | Dialog::SendKeys(_)
+                | Dialog::TabGroupName(_)
+        );
+        if matches!(d, Dialog::Settings) {
+            self.settings_menu = None;
+            self.revoking = None;
+            self.load_devices(cx);
+            self.font_names = cx.text_system().all_font_names();
+        }
+        self.dialog = Some(d);
+        if focus_input {
+            window.focus(&self.input.focus_handle(cx), cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.notify();
+    }
+
+    fn pane_name(&self, pane: &str) -> String {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).find(|p| p.id == pane))
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    }
+
+    fn confirm_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.dialog.take() else { return };
+        let text = self.input.read(cx).text().trim().to_string();
+        let text2 = self.input2.read(cx).text().trim().to_string();
+        match d {
+            Dialog::RenameTab(t) => {
+                let text = if self.settings.tab_groups && !text.is_empty() { tab_groups::renamed(&t.name, &text) } else { text };
+                self.act(cx, move |c| async move { c.rename_tab(&t, &text).await })
+            }
+            Dialog::TabGroupName(ask) => self.confirm_group_name(ask, text, cx),
+            Dialog::RenamePane(p) => self.act(cx, move |c| async move { c.rename_pane(&p, &text).await }),
+            Dialog::RenameGroup(g) if !text.is_empty() => self.act(cx, move |c| async move { c.rename_group(&g, &text).await }),
+            Dialog::NewGroup if !text.is_empty() => {
+                let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
+                self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
+            }
+            Dialog::NewTab(g) => self.create_tab(g, text, text2, cx),
+            Dialog::CloseTab(t) => {
+                // Closed with Ctrl+W: once it is gone, the tab beside it.
+                let then = self.after_close.take().filter(|(_, closing, _)| *closing == t.id);
+                let client = self.client.clone();
+                cx.spawn(async move |this, cx| {
+                    let r = client.close_tab(&t).await;
+                    let _ = this.update(cx, |this, cx| {
+                        match r {
+                            Ok(()) => {
+                                this.error = None;
+                                this.pending_select = then.map(|(gid, _, next)| (gid, next));
+                            }
+                            Err(e) => this.api_failed(e, cx),
+                        }
+                        this.refresh(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Dialog::ClosePane(p) => self.act(cx, move |c| async move { c.close_pane(&p).await }),
+            Dialog::CloseGroup(g, _) => self.act(cx, move |c| async move { c.close_group(&g).await }),
+            Dialog::SendKeys(p) if !text.is_empty() => {
+                self.act(cx, move |c| async move { c.send_keys(&p, &text).await })
+            }
+            Dialog::Settings => {
+                // Enter in a font's name saves it; Settings stays open.
+                self.dialog = Some(Dialog::Settings);
+                if !text2.is_empty() && text2 != self.settings.ui_font {
+                    self.settings.ui_font = text2;
+                    cx.emit(WorkspaceEvent::SettingsChanged(self.settings.clone()));
+                }
+                if !text.is_empty() && text != self.settings.font_family {
+                    self.settings.font_family = text;
+                    self.apply_font(cx);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn load_devices(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let r = client.devices().await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(d) => this.devices = d,
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Hands the Chat settings to a Chat view (it skips an unchanged set).
+    fn push_chat_options(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
+        let (size, width, enter) = (self.settings.chat_text_size, self.settings.chat_width.clone(), self.settings.chat_send_key == "enter");
+        let copy = self.settings.chat_copy_on_select;
+        chat.update(cx, |c, cx| {
+            c.set_options(size, &width, enter, cx);
+            c.set_copy_on_select(copy);
+        });
+        let panes: HashSet<String> =
+            self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();
+        chat.update(cx, |c, cx| c.set_known_panes(panes, cx));
+        let starting = self.starting.get(chat.read(cx).pane()).map(|k| new_tab::kind_label(k).to_string());
+        chat.update(cx, |c, cx| c.set_starting(starting, cx));
+    }
+
+    /// After a change in Settings: every Chat takes the new set.
+    pub(super) fn push_all_chat_options(&self, cx: &mut Context<Self>) {
+        for c in self.chats.values() {
+            self.push_chat_options(c, cx);
+        }
+    }
+
+    fn apply_font(&mut self, cx: &mut Context<Self>) {
+        let (family, size) = (SharedString::from(self.settings.font_family.clone()), self.term_font_size());
+        for t in self.terminals.values() {
+            let family = family.clone();
+            t.update(cx, |t, cx| t.set_font(family, size, cx));
+        }
+        for c in self.chats.values() {
+            let family = family.clone();
+            c.update(cx, |c, cx| c.set_mono(family, cx));
+        }
+        cx.emit(WorkspaceEvent::SettingsChanged(self.settings.clone()));
+        cx.notify();
+    }
+
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let _ = client.logout().await;
+            let _ = this.update(cx, |_, cx| cx.emit(WorkspaceEvent::SignedOut));
+        })
+        .detach();
+    }
+
+    // --- actions -------------------------------------------------------------------
+
+    fn on_new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(g) = self.current_group.clone() {
+            // Into the tab group of the tab on screen, as the PWA does.
+            let group = self.active_tab_group();
+            self.open_new_tab(g, group, window, cx);
+        }
+    }
+    fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.after_close = None;
+        if let Some(t) = self.current_tab().cloned() {
+            self.open_dialog(Dialog::CloseTab(t), window, cx);
+        }
+    }
+    /// Ctrl+W: off in Settings, it goes on to the terminal (^W). On, it
+    /// closes the tab on screen as Ctrl+Shift+W does, after the same
+    /// question, then shows the tab beside it.
+    fn on_ctrl_w(&mut self, _: &CloseTabCtrlW, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.ctrl_w_closes_tab {
+            cx.propagate();
+            return;
+        }
+        let (Some(gid), Some(t)) = (self.current_group.clone(), self.current_tab().cloned()) else { return };
+        // The order the header shows; the snapshot's when the tab is not in
+        // it (a folded group).
+        let mut order = self.displayed_tab_order(&gid);
+        if !order.contains(&t.id) {
+            order = self.group(&gid).map(|g| g.tabs.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
+        }
+        let previous = self.settings.after_close_tab == "previous";
+        self.after_close = neighbour_tab(&order, &t.id, previous).map(|next| (gid, t.id.clone(), next));
+        self.open_dialog(Dialog::CloseTab(t), window, cx);
+    }
+    fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_tab(1, window, cx);
+    }
+    fn on_prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_tab(-1, window, cx);
+    }
+    fn on_split_right(&mut self, _: &SplitRight, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.current_pane() {
+            self.act(cx, move |c| async move { c.split(&p, "right").await });
+        }
+    }
+    fn on_split_down(&mut self, _: &SplitDown, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.current_pane() {
+            self.act(cx, move |c| async move { c.split(&p, "down").await });
+        }
+    }
+    fn on_zoom(&mut self, _: &ToggleZoom, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.current_pane() {
+            self.act(cx, move |c| async move { c.zoom(&p).await });
+        }
+    }
+    fn on_close_pane(&mut self, _: &ClosePane, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.current_pane() {
+            self.open_dialog(Dialog::ClosePane(p), window, cx);
+        }
+    }
+    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings.sidebar = !self.settings.sidebar;
+        cx.emit(WorkspaceEvent::SettingsChanged(self.settings.clone()));
+        cx.notify();
+    }
+    fn on_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(Dialog::Settings, window, cx);
+    }
+    fn on_font_bigger(&mut self, _: &FontBigger, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings.font_size = (self.settings.font_size + 1.0).min(32.0);
+        self.apply_font(cx);
+    }
+    fn on_font_smaller(&mut self, _: &FontSmaller, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings.font_size = (self.settings.font_size - 1.0).max(8.0);
+        self.apply_font(cx);
+    }
+    fn on_font_reset(&mut self, _: &FontReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings.font_size = Settings::default().font_size;
+        self.apply_font(cx);
+    }
+    fn on_refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.refresh(cx);
+    }
+    fn on_reconnect(&mut self, _: &Reconnect, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
+            t.update(cx, |t, cx| t.reconnect(cx));
+        }
+    }
+    fn on_escape(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() || self.settings_menu.take().is_some() {
+            cx.notify();
+        } else if self.dialog.is_some() {
+            self.close_dialog(cx);
+            self.focus_terminal(window, cx);
+        }
+    }
+
+    // --- views: the shell is in shell.rs ------------------------------------------
+
+    fn dialog_view(&self, d: &Dialog, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if matches!(d, Dialog::Settings) {
+            return self.settings_dialog(cx);
+        }
+        let t = cx.global::<Theme>().clone();
+        let (title, body, confirm, danger): (String, gpui::AnyElement, Option<&'static str>, bool) = match d {
+            Dialog::RenameTab(_) => ("Rename tab".into(), field("Name (empty: automatic)", self.input.clone(), cx).into_any_element(), Some("Rename"), false),
+            Dialog::RenamePane(_) => ("Rename pane".into(), field("Name (empty: clears it)", self.input.clone(), cx).into_any_element(), Some("Rename"), false),
+            Dialog::RenameGroup(_) => ("Rename session".into(), field("Name", self.input.clone(), cx).into_any_element(), Some("Rename"), false),
+            Dialog::NewTab(_) => ("New tab".into(), self.new_tab_body(cx), Some("OK"), false),
+            Dialog::NewGroup => (
+                "New session".into(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(field("Name", self.input.clone(), cx))
+                    .child(field("Folder", self.input2.clone(), cx))
+                    .into_any_element(),
+                Some("Create"),
+                false,
+            ),
+            Dialog::SendKeys(_) => (
+                "Send keys".into(),
+                field("tmux keys, e.g. C-c or Enter (no leading -)", self.input.clone(), cx).into_any_element(),
+                Some("Send"),
+                false,
+            ),
+            Dialog::CloseTab(tab) => (
+                format!("Close tab \"{}\"?", tab.name),
+                div().text_sm().text_color(t.muted).child("Its panes and the programs in them end.").into_any_element(),
+                Some("Close"),
+                true,
+            ),
+            Dialog::ClosePane(_) => (
+                "Close this pane?".into(),
+                div().text_sm().text_color(t.muted).child("The program in it ends.").into_any_element(),
+                Some("Close"),
+                true,
+            ),
+            Dialog::CloseGroup(_, name) => (
+                format!("Close session \"{name}\"?"),
+                div().text_sm().text_color(t.muted).child("Every tab in it and the programs in them end.").into_any_element(),
+                Some("Close"),
+                true,
+            ),
+            Dialog::TabGroupName(ask) => self.group_name_dialog(ask, cx),
+            Dialog::Settings => unreachable!("drawn by settings_dialog"),
+        };
+        div()
+            .absolute()
+            .inset_0()
+            // Takes the mouse, the wheel included: nothing under the dialog
+            // (the Chat, the terminal) reacts while it is open.
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.45 })
+            .child(
+                div()
+                    .id("dialog")
+                    .w(px(if matches!(d, Dialog::NewTab(_)) { 640. } else { 460. }))
+                    // Up and Down pick in the new-tab dialog's list.
+                    .when(matches!(d, Dialog::NewTab(_)), |d| {
+                        d.on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                            if this.new_tab_key(ev, cx) {
+                                cx.stop_propagation();
+                            }
+                        }))
+                    })
+                    .max_h(px(560.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_5()
+                    .rounded_lg()
+                    .bg(t.sidebar_bg)
+                    .border_1()
+                    .border_color(t.border)
+                    .text_color(t.text)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(body)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(button("cancel", if confirm.is_some() { "Cancel" } else { "Close" }, Kind::Plain, cx).on_click(
+                                cx.listener(|this, _, w, cx| {
+                                    this.close_dialog(cx);
+                                    this.focus_terminal(w, cx);
+                                }),
+                            ))
+                            .children(confirm.map(|label| {
+                                button("confirm", label, if danger { Kind::Danger } else { Kind::Primary }, cx).on_click(cx.listener(
+                                    |this, _, w, cx| {
+                                        this.confirm_dialog(cx);
+                                        this.focus_terminal(w, cx);
+                                    },
+                                ))
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+

@@ -1,0 +1,162 @@
+# Termote desktop app (GPUI)
+
+An experimental second desktop app for Windows. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
+framework, instead of showing the PWA in a webview as the Wails app in [`../desktop`](../desktop/README.md) does.
+It stands apart from the rest of the repository: its own Cargo workspace, no file of `server/`, `pwa/` or
+`desktop/` changed, no CI job, not in the pnpm workspace.
+
+It reaches the server the same way as the Wails app, with no web port: it runs `termote desktop-link` (natively, or
+through `wsl.exe` for a Termote inside WSL) and speaks HTTP and WebSocket over the yamux session on its stdio. The
+server needs no change; run it as usual, best without a TCP port:
+
+```sh
+termote start --web=false
+```
+
+## What it does
+
+- Picks the Termote to reach: this computer, or a WSL distro. On a first run with no Termote on Windows, it tries
+  the first WSL distro.
+- Signs in like the Wails app: on the first run it pairs itself as a full device (`termote pair --json --role=full
+  --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
+  password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
+- Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
+  worktrees folded under their checkout), the Agents panel and the plan limits; the header with the tabs (agent
+  logo, status, close), the host's load, the pane's usage and the connection; the pane strip of a split tab; the
+  right-hand rail. Right click a workspace or a tab, or use the `…` and pane buttons, for their actions. The
+  sidebar's edge drags (208 to 560 px). The tree follows the server's desktop events, plus a poll (3 to 60 s).
+- One terminal per session, as the PWA has: alacritty's terminal model, drawn cell by cell on the GPU. It supports
+  256 and true colour, bold, italic, underline, wide characters, mouse reporting, and bracketed paste. Typed text
+  goes through the IME, so Vietnamese Telex and other IMEs work.
+- Copy and paste: select with the mouse (double click for a word, triple click for a line). Ctrl+C copies when there
+  is a selection, Ctrl+V or Ctrl+Shift+V pastes, and a right click copies or pastes.
+- The wheel scrolls tmux's history (as the PWA does). Full-screen programs get arrow keys, and programs that ask for
+  the mouse get wheel events.
+- Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
+  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
+  Down move in it), with the name and an agent's first message on the right; OK makes the tab, starts the agent in
+  its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
+  remembered.
+- Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the
+  groups in a row above the tab bar), which folds and unfolds; its menu adds a tab to the group, renames or ungroups
+  it, and a tab's menu moves the tab between groups (a rename on the server, so every device shows the same groups).
+- Tabs follow one rule, with no dragging: the tabs in no group and the groups together by name (a group by its group
+  name), then a group's tabs by their label; names compare naturally with case ignored (`PR 2` before `PR 10`), and
+  equal names keep the server's order. The header, Ctrl+Tab and Ctrl+W's next or previous tab all use this order.
+  "Sort tabs by name" in Settings (on by default) turns it off, for the order the tabs were made in.
+- Panes: split right or down, zoom, rename, close, send tmux keys.
+- Sessions: new (name and folder), rename, close.
+- Reconnects a lost stream with backoff. It stops when another window took the session (4001) or the device was
+  signed out.
+- Settings, laid out as the PWA's and the Wails app's (pages in a rail, rows with their hints): Appearance (accent,
+  light or dark theme, interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
+  host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (Ctrl+W
+  closes the tab, off by default, and whether the next or the previous tab shows then), Termote on
+  this computer (the Termote to reach), Devices & sign-in (paired devices, revoke, log out) and About.
+
+- Chat, for a pane running Claude Code, Codex or OpenCode when the server reads agent sessions
+  (`caps.agentChat`). It opens on Chat, as the PWA does, and the rail switches between Terminal and Chat for each
+  pane. It shows the conversation (answers as cards in Markdown, your messages as bubbles, tool steps folded into
+  runs that open to each step's input and output), what the agent is doing now and its queued messages. It reads
+  the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
+  a line), asks again before a message starting with `!`, and has Stop while the agent works. The message the agent
+  proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
+  the agent cut short only shows). "Show earlier
+  messages" loads older entries. The messages' text can be selected (drag, also from one block into the next;
+  double-click a word, triple-click a line; Shift+click extends) and copied with Ctrl+C, and each message has a copy
+  button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
+  button is released. A dialog the agent has open (a permission, a question with its options, tabs and
+  typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
+  as a card in the composer's place and is answered there; one the server cannot answer, or an agent waiting while
+  the server reads no dialog, is shown with a button that opens the terminal.
+- Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
+  Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
+  asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own).
+
+| Keys           | Action                                                  |
+| -------------- | ------------------------------------------------------- |
+| Ctrl+Shift+T   | New tab                                                 |
+| Ctrl+Shift+W   | Close tab                                               |
+| Ctrl+W         | Close tab, then the one beside it (when on in Settings) |
+| Ctrl+Tab       | Next tab (Shift: back)                                  |
+| Ctrl+Shift+D/E | Split right / down                                      |
+| Ctrl+Shift+Z   | Zoom the pane                                           |
+| Ctrl+Shift+X   | Close the pane                                          |
+| Ctrl+Shift+B   | Show or hide sidebar                                    |
+| Ctrl+,         | Settings                                                |
+| Ctrl+= / - / 0 | Font bigger / smaller                                   |
+| Ctrl+Shift+R   | Reconnect the terminal                                  |
+| Shift+PgUp/Dn  | Scroll the local screen                                 |
+
+## Not done yet
+
+These are in the PWA but not drawn here. They need their own native screens, and some need GPUI widgets that do
+not exist yet:
+
+- Chat's pictures (shown as `[image]`), slash commands, file mentions, attachments, a Claude Code question's
+  notes, and editing a queued message.
+- Files, Changes (git) and HTML preview.
+- Tasks and jobs, the orchestrator's questions, and agent start.
+- Machines (other Termotes over SSH).
+- Worktrees, uploads, plan limits, settings proposals.
+- Updating Termote or itself.
+- The PWA's other views on the rail (Files, Changes, Tasks) are drawn dimmed.
+  So is the sidebar's search, the overview and the list of hidden workspaces.
+- Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
+  to the window.
+- The Wails app's tray, badge, notifications and global shortcuts. Notifications are left out on purpose.
+
+## Layout
+
+| Crate           | What                                                                           | Tests                    |
+| --------------- | ------------------------------------------------------------------------------ | ------------------------ |
+| `crates/client` | The link, HTTP over its streams, cookies, the server's API and terminal stream | `cargo test`, smoke test |
+| `crates/term`   | The terminal model (alacritty), what to draw, key, mouse and paste encoding    | `cargo test`             |
+| `crates/app`    | The GPUI app (Windows): screens, terminal view, text fields, theme             | builds for Windows only  |
+
+`client` and `term` have no GPUI and build and test on Linux. `crates/client/examples/smoke.rs` runs the link,
+pairing, the snapshot, a tab, its stream (an echo round trip), the pane text, a split and closing against a running
+server. Use a throwaway server, started with its own `HOME` and XDG dirs, as CI's `e2e-machines` job does:
+
+```sh
+cargo build -p termote_client --example smoke
+HOME=... XDG_CONFIG_HOME=... XDG_STATE_HOME=... ./target/debug/examples/smoke
+```
+
+## Build for Windows
+
+From WSL or Linux, with nothing installed on Windows:
+
+```sh
+rustup update stable                      # GPUI tracks the newest stable Rust
+rustup target add x86_64-pc-windows-gnullvm
+# llvm-mingw links it: unpack a release from https://github.com/mstorsjo/llvm-mingw/releases
+# (llvm-mingw-<date>-ucrt-ubuntu-22.04-x86_64.tar.xz) under ~/.local/toolchains, or set LLVM_MINGW
+./build-windows.sh --out /mnt/c/Users/<you>/termote-gpui
+```
+
+GPUI's Direct3D 11 shaders need `fxc.exe` from the Windows SDK. Instead, `scripts/compile-shaders.ps1` compiles them
+with `d3dcompiler_47.dll`, which every Windows 10 and 11 has, through `powershell.exe`. It uses the same entry
+points, profile (`4_1`) and `/O3`. The build hands the result to GPUI as `GPUI_SHADERS_DIR`. Outside WSL, set
+`GPUI_SHADERS_DIR` to `.cso` files built on Windows.
+
+A Rust build fills the disk quickly, so after each build `build-windows.sh` deletes what the next build does not
+need: the exe it replaced (a copy still running stays until the next build), `target/debug` and `target/release`
+(`cargo test` and `cargo check` make them again), the older builds of this workspace's own crates and the
+incremental cache. The newest build of each crate stays, so the next build takes a few minutes, not a full one.
+`--no-prune` keeps everything.
+
+`gpui` is pinned to an exact version (`=0.3.0`): it is before 1.0 and breaks between releases.
+
+## Bundled assets
+
+`crates/app/assets`, built into the exe: [Lucide](https://lucide.dev) icons (ISC, `icons/LICENSE-lucide`), made from
+the `lucide-react` the PWA uses; the agent logos the PWA draws (lobe-icons, MIT); and
+[Fira Code](https://github.com/tonsky/FiraCode) 6.2 (OFL, `fonts/LICENSE-fira-code.txt`), the interface font.
+
+The app's icon, `app-icon.svg` and `app-icon.ico`, is Termote's owl inside a rust-coloured cog: a plain gear, not
+the Rust project's logo. `node scripts/make-app-icon.mjs [preview-dir]` makes both again (with sharp, from the
+repository's `node_modules`); the sizes up to 32 px use broader teeth and a bigger owl. On Windows `crates/app/build.rs`
+compiles it into the exe as icon 1, with its version, using the windres `build-windows.sh` names in
+`RC_x86_64_pc_windows_gnullvm`; GPUI loads that same icon for its windows, so Explorer, the taskbar and the title
+bar all show it.
