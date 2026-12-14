@@ -52,7 +52,7 @@ by every style.
 
 ### Markdown style
 
-Settings → Appearance → Markdown (setting `markdownStyle`, `pwa/src/markdown-style.ts`) picks how
+Settings → Chat → Markdown (setting `markdownStyle`, `pwa/src/markdown-style.ts`) picks how
 rendered Markdown reads: `plain` (default), `editorial`, `tinted` or `colorful`.
 
 - `data-markdown-style` on `<html>` selects the rules in `index.css`; only a body with the
@@ -65,6 +65,20 @@ rendered Markdown reads: `plain` (default), `editorial`, `tinted` or `colorful`.
   (`heading`, `subheading`, `strong`, `emphasis`, `code`) that every style sets in light and dark;
   `tinted` mixes each one 45% toward `--tm-fg`. `theme-tokens.test.ts` checks 4.5:1 for both the
   color and the mix on `bg`, `surface` and `surface-raised`.
+
+### Chat width
+
+Settings → Chat → Chat width (setting `chatWidth`, `pwa/src/chat-width.ts`) caps the Chat
+view's column: `narrow` 640px, `default` 768px, `wide` 960px (default) or `full` (no cap).
+
+- Every part that holds the column takes `useChatColumn()`'s classes (`mx-auto w-full max-w-[…]`, none
+  at `full`) on an element inside its full-width strip: the transcript's content, the first message
+  of a start, the subagents row, the orchestrator's questions, the composer and the prompt card or
+  waiting card in its place. Borders and backgrounds stay full width; only the content is centered.
+- The transcript's list reserves its scrollbar's room on both sides (`scrollbar-gutter: stable
+  both-edges`) while the column is capped, so its column stays in line with the composer's.
+- Wide content scrolls inside its own block (a Markdown table's `overflow-x-auto` wrapper); a diff
+  wraps its lines.
 
 ### Token groups
 
@@ -166,7 +180,7 @@ There is no bottom navigation: the terminal takes that height.
   have room for the labels plus 24px, so a width near the edge does not flip them.
 - The command palette and fullscreen are items of the More menu (with their keys), not header
   buttons; the tour's palette step lights that menu.
-- Settings → Sessions → "Toolbar position" → Right bar (desktop only, the default) moves the view switcher, the
+- Settings → Sidebar & tabs → "Toolbar position" → Right bar (desktop only, the default) moves the view switcher, the
   side panel toggles and the Pane menu (top), fullscreen and the palette (foot) to a 40px bar
   (`ToolbarRail`, `<nav>` "Toolbar") down the right edge; the header keeps the tabs, the chips, font
   size, the connection and More. The bar sits beside the views' isolated row, not in it: a maximized
@@ -189,7 +203,11 @@ There is no bottom navigation: the terminal takes that height.
 - An open menu sits in the top layer (Popover API), so a scrolling list such as the sidebar never
   cuts it; near the bottom of the screen it opens upward, and scrolling the list under it closes it.
 - A tab is a `role="tab"` button with a sibling close button; Delete closes the focused tab.
-- Settings uses a two-column dialog with a group rail; on a phone it is a full-screen sheet.
+- Settings uses a two-column dialog with a group rail; on a phone it is a full-screen sheet. Its pages
+  come in four runs (`cluster` in `settings-modal.tsx`): the first and the last have no heading,
+  Agents and Connections have a small uppercase one (`aria-hidden`, never focused). On a phone each
+  run is a card of its own under its heading; a run with no page left shows no heading, and a
+  search hides the headings, since its results name their pages.
 
 ### Views
 
@@ -234,13 +252,13 @@ Codex, the fullest window), its border and text coloured by the fuller part (the
 style, which draws no border), framed and sized like the view switcher beside it; on a phone only the fuller part. It opens the overview with focus on its pane's card, bordered in accent until focus leaves
 the card, and reads only its own pane (`/api/mux/overview?pane=`, never
 while it is off or the pane has no agent). Limits older than 30 minutes, or of a window past its
-reset, are left out. It is turned off in Settings → Sessions → "Agent usage in the header".
+reset, are left out. It is turned off in Settings → Usage → "Agent usage in the header".
 
 A card's **History** button (`aria-expanded`) opens its last hour as a strip of statuses, cut from the
 activity log by the pane's key so a moved tmux window or a renamed Zellij session keeps its own; the
 time before the first event, or after the agent went, stays blank. Blocked is striped and idle hollow,
 and the legend names each with its status icon. A Claude card also lists its subagents (read every 3 s,
-only while open): an icon per status, a running one glowing by opacity under `motion-safe:` only, a
+only while open): an icon per status, a running one glowing by opacity in steps under `motion-safe:` only, a
 guess marked "(guessed)", 20 at most; closed, the button keeps the count. The Chat view shows the
 running ones of the same tree in a strip above the composer (a toggle with the count, the list under it
 at most 30vh high), drawn only while one runs. The header's **Activity**
@@ -320,6 +338,12 @@ There is no Quick actions sheet and no floating button.
 - Durations and easing come from the motion tokens (`duration-fast`, `duration-base`,
   `ease-standard`, `ease-emphasized`); Terminal is the fastest style and Native the slowest
 - Animate opacity, transform and colours
+- An icon that keeps moving while something runs (an agent working, a subagent running, a setup
+  run) goes in `IconMotion` (`ui/icon-motion.tsx`), never `animate-spin` or `animate-pulse` on the
+  icon itself: Chromium animates an `<svg>` on the main thread and paints the page every frame, which
+  kept half a CPU core busy in a desktop window left open. The span around the icon moves instead, in
+  8 steps a cycle (`animate-icon-spin`, `animate-icon-pulse`), so the compositor draws 8 frames a
+  second instead of 60. A short spinner on a button while it waits keeps `animate-spin`
 - Closing animates too: a sheet, dialog, menu, the command history and the image viewer stay in the
   page for a `duration-fast` fade out (shorter than their way in), then leave. `useExitTransition`
   keeps them; meanwhile they are `inert` and `aria-hidden`, take no clicks (`pointer-events-none`),

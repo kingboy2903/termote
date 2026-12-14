@@ -392,6 +392,44 @@ func TestClaudeHookCancel(t *testing.T) {
 	}
 }
 
+// Once the card lets the question go, the dialog Claude Code (2.1.341) draws
+// in the terminal is the card, answered with keys one tab at a time; a
+// delegated answer is refused before: a question is no permission dialog.
+func TestClaudeHookCancelThenScreen(t *testing.T) {
+	e := newClaudeHookEnv(t)
+	b, err := os.ReadFile(filepath.Join("testdata", "claude", "screens", "2.1.341-ask-wizard.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.f.screen = string(b)
+	got := e.hook(context.Background(), e.event(t, "permission-request-three"))
+	p := e.heldPrompt(t)
+	if p == nil || p.Kind != "form" {
+		t.Fatalf("card = %+v", p)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/mux/panes/0/agent/answer",
+		strings.NewReader(`{"promptId":"`+p.PromptID+`","delegated":true}`))
+	req = onLocalSocket(req)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, req)
+	var body map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &body)
+	if code := rec.Code; code != http.StatusConflict || body["code"] != "delegation_out_of_scope" || body["reason"] != "unparsed" {
+		t.Fatalf("delegated = %d %v", code, body)
+	}
+	if code, body := e.answer(t, p.PromptID, "cancel"); code != http.StatusNoContent {
+		t.Fatalf("cancel = %d %v", code, body)
+	}
+	if b := waitBody(t, got); b != "{}" {
+		t.Errorf("hook = %q", b)
+	}
+	p = e.prompt(t)
+	if p == nil || p.Kind != "select" || p.Title != "Which size do you want?" || len(p.Steps) != 3 || p.PromptID == "" {
+		t.Fatalf("screen card = %+v", p)
+	}
+}
+
 // A view-only client sees what is asked, without a promptId or the options.
 func TestClaudeHookViewOnly(t *testing.T) {
 	e := newClaudeHookEnv(t)
@@ -448,6 +486,7 @@ func TestClaudeHookInstall(t *testing.T) {
 	s := newClaudeHookInstaller(filepath.Join(t.TempDir(), "claude-hook"), "/opt/termote/bin/termote", "release")
 	s.claudeVersion = func() string { return "2.1.339" }
 	s.managed = nil
+	s.goos = "linux"
 	if err := s.install(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -487,6 +526,48 @@ func TestClaudeHookInstall(t *testing.T) {
 	}
 	if len(s.installedDirs()) != 0 {
 		t.Errorf("still listed")
+	}
+}
+
+// On Windows the launcher is a .cmd, which exec form cannot spawn: the entry
+// runs it through PowerShell, and the exec-form entry an older Termote added
+// is replaced, not left beside it.
+func TestClaudeHookInstallWindows(t *testing.T) {
+	dir := t.TempDir()
+	exe := `C:\Users\a b's\AppData\Local\termote\bin\termote.cmd`
+	s := newClaudeHookInstaller(filepath.Join(t.TempDir(), "claude-hook"), exe, "release")
+	s.goos = "windows"
+	s.managed = nil
+	old := compactJSON(map[string]any{"hooks": []any{map[string]any{"type": "command", "command": exe,
+		"args": []string{claudeHookArg}, "timeout": 10}}})
+	settings := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify"}]},` + string(old) + `]}}`
+	os.WriteFile(filepath.Join(dir, claudeSettingsFile), []byte(settings), 0o600)
+	if err := s.saveManifest(claudeHookManifest{Entries: []claudeHookDirEntry{{Dir: dir, HooksExisted: true,
+		Added: []claudeHookAdded{{Event: "Stop", Entry: old}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.install(dir); err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Hooks map[string][]json.RawMessage `json:"hooks"`
+	}
+	got := readSettingsJSON(t, dir)
+	if err := json.Unmarshal([]byte(got), &v); err != nil {
+		t.Fatal(err)
+	}
+	want := canonicalJSON(json.RawMessage(`{"hooks":[{"command":"& 'C:\\Users\\a b''s\\AppData\\Local\\termote\\bin\\termote.cmd' claude-hook; exit $LASTEXITCODE","shell":"powershell","timeout":10,"type":"command"}]}`))
+	if len(v.Hooks["Stop"]) != 2 || !strings.Contains(string(v.Hooks["Stop"][0]), "notify") || canonicalJSON(v.Hooks["Stop"][1]) != want {
+		t.Fatalf("hooks = %s", got)
+	}
+	if err := s.install(dir); err != nil || readSettingsJSON(t, dir) != got {
+		t.Errorf("second install changed it: %v", err)
+	}
+	if o, err := s.uninstall(dir); err != nil || o != claudeHookRemoved {
+		t.Fatalf("uninstall = %v %v", o, err)
+	}
+	if got := readSettingsJSON(t, dir); strings.Contains(got, "termote") || !strings.Contains(got, "notify") {
+		t.Errorf("after uninstall = %s", got)
 	}
 }
 

@@ -389,6 +389,15 @@ func (in *agentInput) promptIs(pane, id, sig string, s AgentSession) bool {
 	return ok && r.pane == pane && time.Now().Before(r.expires) && r.sig == sig && sameAgent(r.session, s)
 }
 
+// promptHeldQuestion reports whether id is a live promptId of pane for a
+// question held for Claude Code's hook.
+func (in *agentInput) promptHeldQuestion(pane, id string) bool {
+	in.promptsMu.Lock()
+	defer in.promptsMu.Unlock()
+	r, ok := in.prompts[id]
+	return ok && r.pane == pane && time.Now().Before(r.expires) && r.prompt.claudeHeld != nil
+}
+
 // restorePrompt makes a consumed promptId usable again: an answer the agent
 // refused without taking it (an OpenCode form it found invalid), so the
 // card keeps its id and what the user typed.
@@ -539,6 +548,9 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 		// ReplaceDraft: the user chose to clear a draft typed in the
 		// terminal's box (refused input_has_draft before) for this message.
 		ReplaceDraft bool `json:"replaceDraft"`
+		// Starting: the first message of a Codex that has no session yet
+		// (startingSend), sent without a cursor.
+		Starting bool `json:"starting"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, agentMessageBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -556,10 +568,11 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cli := cliRequest(r)
-	// What reaches the input box first is parts[0]: a "!" there makes the
-	// agent run the rest as a shell command, past every permission dialog
-	// and grant. The CLI (an orchestrator agent, maybe steered by what it
-	// read) never sends one; the PWA's user still can.
+	// A "!" at the start of the message's first text, whatever images come
+	// before it, can make the agent run the rest as a shell command, past
+	// every permission dialog and grant. The CLI (an orchestrator agent,
+	// maybe steered by what it read) never sends one; the PWA's user still
+	// can.
 	if cli && shellEscape(parts) {
 		a.writeFailure(w, errShellFromCLI)
 		return
@@ -578,16 +591,23 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 		a.writeFailure(w, err)
 		return
 	}
-	if body.Cursor == "" {
+	var c agentCursor
+	switch {
+	case body.Starting:
+		if body.Cursor != "" || len(paths) > 0 || body.ReplaceDraft {
+			a.writeFailure(w, fail(http.StatusBadRequest, "invalid_request", "a first message to a starting agent is text alone, without a cursor"))
+			return
+		}
+	case body.Cursor == "":
 		a.writeFailure(w, fail(http.StatusBadRequest, "invalid_request", "cursor is required"))
 		return
-	}
-	// A cursor the server cannot verify was issued before a restart: the
-	// client reloads the conversation, as for a changed session.
-	c, ok := decodeCursor(body.Cursor)
-	if !ok {
-		a.writeFailure(w, errSessionChanged)
-		return
+	default:
+		// A cursor the server cannot verify was issued before a restart: the
+		// client reloads the conversation, as for a changed session.
+		if c, ok = decodeCursor(body.Cursor); !ok {
+			a.writeFailure(w, errSessionChanged)
+			return
+		}
 	}
 	// The text's longest wait for any agent: an upper bound of what
 	// sendMessage waits for it.
@@ -606,7 +626,7 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 	// the pane's lock and the pastes, which may pass requestReadTimeout.
 	holdForLock(w)
 	paneID := r.PathValue("id")
-	unlock, err := a.lockPane(r.Context(), paneID, budget)
+	unlock, err := a.lockPaneFor(r.Context(), paneID, budget, body.Starting)
 	if err != nil {
 		a.writeFailure(w, err)
 		return
@@ -616,13 +636,17 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 	// away, or the text stays stranded in the input box.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), budget)
 	defer cancel()
-	err = a.sendMessage(ctx, wr, paneID, c.Session, parts, paths, body.ReplaceDraft)
+	if body.Starting {
+		err = a.startingSend(ctx, wr, paneID, text)
+	} else {
+		err = a.sendMessage(ctx, wr, paneID, c.Session, parts, paths, body.ReplaceDraft)
+	}
 	if cli {
 		// Every message the CLI sends, as every answer: its hash and size,
 		// never its text, and who sent it.
 		sum := sha256.Sum256([]byte(text))
 		auditf("agent_message", "pane", paneID, "text_sha256", hex.EncodeToString(sum[:]), "chars", len(text),
-			"images", len(paths), "sent", err == nil || errors.Is(err, errQueued), "by", cliAuditBy(r), "peer_pid", localPeerPID(r.Context()))
+			"images", len(paths), "starting", body.Starting, "sent", err == nil || errors.Is(err, errQueued), "by", cliAuditBy(r), "peer_pid", localPeerPID(r.Context()))
 	}
 	switch {
 	case errors.Is(err, errQueued):
@@ -640,7 +664,8 @@ func (a *agentAPI) handleMessage(w http.ResponseWriter, r *http.Request) {
 // messageParts splits a message's text at the offsets its n images go to:
 // parts[i] goes before image i, the last part after the last image. Without
 // offsets every image goes first, as for text that starts with "!": after an
-// image token it is text, never a shell escape. A "/" command keeps its
+// image token it is meant as text, not a shell escape (the CLI never sends
+// such text at all, shellEscape). A "/" command keeps its
 // images where they are, in its arguments, as the agent takes them. Each
 // part is cleaned (cleanText). ok is false for offsets that are not one per
 // image, in order, on a character boundary of text.
@@ -1305,11 +1330,17 @@ func cliAuditBy(r *http.Request) string {
 	return auditBy(auth)
 }
 
-// shellEscape: the first text of parts (what the agent's input box gets
-// first) starts with "!", after any blank: Claude Code, Codex and OpenCode
-// each run such a line as a shell command.
+// shellEscape: the first text of parts that is not blank starts with "!",
+// after any blank: Claude Code, Codex and OpenCode each run such a line as a
+// shell command. Images that come before it do not count: an agent may drop
+// their placeholders from the line before it looks for the "!".
 func shellEscape(parts []string) bool {
-	return len(parts) > 0 && strings.HasPrefix(strings.TrimLeftFunc(parts[0], unicode.IsSpace), "!")
+	for _, p := range parts {
+		if t := strings.TrimLeftFunc(p, unicode.IsSpace); t != "" {
+			return strings.HasPrefix(t, "!")
+		}
+	}
+	return false
 }
 
 // viewPrompt is the card a view-only client gets for a screen's dialog.

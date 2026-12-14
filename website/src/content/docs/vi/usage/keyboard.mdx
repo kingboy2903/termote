@@ -252,12 +252,12 @@ chỉ xem.
 
 ## Thả file vào terminal
 
-Trong app desktop, hãy kéo file từ trình quản lý file thả vào terminal: Termote gõ đường dẫn của chúng
+Trong ứng dụng desktop, hãy kéo file từ trình quản lý file thả vào terminal: Termote gõ đường dẫn của chúng
 vào pane, cách nhau một dấu cách; đường dẫn nào có dấu cách hoặc ký tự mà shell sẽ hiểu theo nghĩa riêng
 thì được đặt trong dấu nháy đơn, rồi agent tự
 đọc file ngay tại chỗ. Không có gì được tải lên. Khi server chạy trong WSL, đường dẫn Windows được gõ theo
 cách WSL thấy nó (`C:\Users\me\a.pdf` thành `/mnt/c/Users/me/a.pdf`); file nằm trên thư mục chia sẻ
-của máy khác thì không với tới được nên bị từ chối. Trên Windows, ảnh được thả vào sẽ được tải lên như mô
+của máy khác thì không với tới được nên bị từ chối. Trên Windows, ảnh thả vào được tải lên như mô
 tả ở trên; trên macOS và Linux, đường dẫn của ảnh được gõ vào như mọi file khác.
 
 Trình duyệt không bao giờ cho trang web biết file được thả nằm ở đâu, nên ở đó chỉ thả được ảnh: mỗi ảnh
@@ -277,6 +277,19 @@ dành cho terminal; danh sách đầy đủ ở [Sửa file](/vi/usage/file-edit
 | Ctrl+F (Cmd+F trên máy Mac)   | Tìm trong file    |
 | Ctrl+H                        | Tìm và thay       |
 | Ctrl+G                        | Nhảy tới một dòng |
+
+## Tìm trong file
+
+Bấm vào một bản xem trước Markdown, một tài liệu Word hay một file hiện dạng code trong chế độ xem
+File, rồi dùng các phím này để tìm; mô tả đầy đủ ở
+[Tìm trong file](/vi/usage/file-previews/#tìm-trong-file).
+
+| Phím                          | Tác dụng                      |
+| ----------------------------- | ----------------------------- |
+| Ctrl+F (Cmd+F trên máy Mac)   | Mở ô tìm, hoặc quay lại ô tìm |
+| Enter hoặc F3                 | Chỗ khớp kế tiếp              |
+| Shift+Enter hoặc Shift+F3     | Chỗ khớp trước đó             |
+| Escape                        | Đóng ô tìm                    |
 
 ## Mẹo
 

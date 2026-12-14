@@ -1036,6 +1036,7 @@ vi.mock('./components/settings-menu', () => ({
     onCopyLink,
     onOpenWindow,
     onLogout,
+    onLogoutClear,
     updateVersion,
     onOpenUpdates,
     onOpenPalette,
@@ -1049,6 +1050,7 @@ vi.mock('./components/settings-menu', () => ({
     onCopyLink?: () => void
     onOpenWindow?: (e: { shiftKey: boolean }) => void
     onLogout?: () => void
+    onLogoutClear?: () => void
     updateVersion?: string | null
     onOpenUpdates?: () => void
     onOpenPalette?: () => void
@@ -1095,6 +1097,7 @@ vi.mock('./components/settings-menu', () => ({
         </button>
       )}
       {onLogout && <button onClick={onLogout}>LogOut</button>}
+      {onLogoutClear && <button onClick={onLogoutClear}>LogOutClear</button>}
     </div>
   ),
 }))
@@ -1564,6 +1567,21 @@ describe('App', () => {
     vi.unstubAllEnvs()
   })
 
+  // The desktop app's next-waiting shortcut: no agent of the mocked
+  // server waits, so the page says so
+  it('says no agent waits on the desktop app shortcut', async () => {
+    vi.stubEnv('MODE', 'desktop')
+    render(<App />)
+    await waitFor(() =>
+      expect(screen.getByTestId('session-sidebar')).toBeInTheDocument(),
+    )
+    act(() => {
+      window.dispatchEvent(new Event('termote-desktop-next-waiting'))
+    })
+    expect(await screen.findByText('No agent is waiting')).toBeTruthy()
+    vi.unstubAllEnvs()
+  })
+
   it('renders desktop sidebar (not mobile)', async () => {
     render(<App />)
     await waitFor(() => {
@@ -1607,7 +1625,7 @@ describe('App', () => {
     expect(screen.queryByTestId('toast')).not.toBeInTheDocument()
   })
 
-  // No toast at start any more: the banner and Settings > Updates say it.
+  // No toast at start any more: the banner and Settings > About say it.
   it('shows the reload banner while the page is older than the server', async () => {
     mockAppUpdate = {
       server: { version: '9.9.9', install: 'release' },
@@ -1673,7 +1691,7 @@ describe('App', () => {
       )
       expect(screen.getByTestId('settings-modal')).toHaveAttribute(
         'data-initial-group',
-        'updates',
+        'about',
       )
     })
 
@@ -2003,6 +2021,19 @@ describe('App', () => {
       expect(screen.queryByRole('button', { name: 'LogOut' })).toBeNull()
     })
 
+    it('is not in the header in the desktop app (Settings has it)', async () => {
+      withAuth()
+      vi.stubEnv('MODE', 'desktop')
+      try {
+        render(<App />)
+        await screen.findByRole('button', { name: 'About' })
+        expect(screen.queryByRole('button', { name: 'LogOut' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'LogOutClear' })).toBeNull()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('ends the session, then opens the sign-in page', async () => {
       withAuth()
       mockLogout.mockResolvedValueOnce(true)
@@ -2011,8 +2042,22 @@ describe('App', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'LogOut' }))
       await waitFor(() => expect(assign).toHaveBeenCalledWith('/login'))
       expect(mockLogout).toHaveBeenCalledTimes(1)
-      // What the PWA kept on the device goes with the session
+      // What the PWA kept on the device stays for the next sign-in
+      expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBe('{}')
+    })
+
+    it('and clearing this device removes what the PWA kept there', async () => {
+      withAuth()
+      mockLogout.mockResolvedValueOnce(true)
+      localStorage.setItem('termote-file-drafts:i1:@1:a', '{}')
+      render(<App />)
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'LogOutClear' }),
+      )
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/login'))
+      expect(mockLogout).toHaveBeenCalledTimes(1)
       expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBeNull()
+      expect(localStorage.getItem('termote-sessions')).toBeNull()
     })
 
     it.each([
@@ -2045,14 +2090,14 @@ describe('App', () => {
     expect(screen.queryByTestId('about-modal')).not.toBeInTheDocument()
   })
 
-  it('opens Settings at Updates from About, and plainly from the menu', async () => {
+  it('opens Settings at its About page from the About dialog, and plainly from the menu', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'About' }))
     fireEvent.click(screen.getByRole('button', { name: 'CheckUpdates' }))
     expect(screen.queryByTestId('about-modal')).not.toBeInTheDocument()
     expect(screen.getByTestId('settings-modal')).toHaveAttribute(
       'data-initial-group',
-      'updates',
+      'about',
     )
     fireEvent.click(screen.getByRole('button', { name: 'CloseSettings' }))
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
@@ -3207,7 +3252,7 @@ describe('App', () => {
     const settings = mockUseSettings()
     mockUseSettings.mockReturnValue({
       ...settings,
-      settings: { ...settings.settings, driveTerminalSize: true },
+      settings: { ...settings.settings, fitPaneToDevice: true },
     } as any)
     render(<App />)
     await screen.findByTestId('terminal-view')
@@ -3299,7 +3344,7 @@ describe('App', () => {
     const settings = mockUseSettings()
     mockUseSettings.mockReturnValue({
       ...settings,
-      settings: { ...settings.settings, driveTerminalSize: true },
+      settings: { ...settings.settings, fitPaneToDevice: true },
     } as any)
     render(<App />)
     await screen.findByTestId('terminal-view')
@@ -4013,13 +4058,13 @@ describe('App', () => {
       }
     })
 
-    it('opens Settings on Updates from its address once, and drops it', async () => {
+    it('opens Settings on About from its address once, and drops it', async () => {
       window.history.replaceState(null, '', '/#/settings/updates')
       try {
         render(<App />)
         expect(await screen.findByTestId('settings-modal')).toHaveAttribute(
           'data-initial-group',
-          'updates',
+          'about',
         )
         expect(window.location.hash).toBe('')
       } finally {
@@ -4045,7 +4090,7 @@ describe('App', () => {
         fireEvent.click(badges[0])
         expect(await screen.findByTestId('settings-modal')).toHaveAttribute(
           'data-initial-group',
-          'updates',
+          'about',
         )
       } finally {
         mockMachines = []
@@ -6419,6 +6464,87 @@ describe('App views, view-only and deep links', () => {
       expect(screen.getByTestId('files-panel')).toBeInTheDocument()
     })
 
+    it('a pane never shown opens on the view Settings names, the terminal by default', async () => {
+      for (const newTabView of ['terminal', 'chat'] as const) {
+        localStorage.clear()
+        const settings = mockUseSettings()
+        mockUseSettings.mockReturnValue({
+          ...settings,
+          settings: { ...settings.settings, newTabView },
+        } as any)
+        const { rerender, unmount } = render(<App views={PANEL_VIEWS} />)
+        await screen.findByRole('tab', { name: 'Chat' })
+        showTab(1)
+        rerender(<App views={PANEL_VIEWS} />)
+        if (newTabView === 'chat') {
+          expect(screen.getByTestId('chat-main')).toBeInTheDocument()
+        } else {
+          expect(screen.queryByTestId('chat-main')).toBeNull()
+          expect(screen.getByTestId('keyboard-toolbar')).toBeInTheDocument()
+        }
+        unmount()
+        mockUseSettings.mockReturnValue(settings)
+        showTab(0)
+      }
+    })
+
+    // Settings → New tabs open on: Chat, for one test
+    const withNewTabChat = () => {
+      const settings = mockUseSettings()
+      mockUseSettings.mockReturnValue({
+        ...settings,
+        settings: { ...settings.settings, newTabView: 'chat' },
+      } as any)
+      return () => mockUseSettings.mockReturnValue(settings)
+    }
+
+    it('a pane split or picked in the same tab stays on the terminal with Chat for new tabs', async () => {
+      const restore = withNewTabChat()
+      try {
+        const { rerender } = render(<App views={PANEL_VIEWS} />)
+        await screen.findByRole('tab', { name: 'Chat' })
+        const base = mockUseLocalSessions()
+        mockUseLocalSessions.mockReturnValue({
+          ...base,
+          activeSession: { ...base.sessions[0], paneId: 'w1:t1:p2' },
+        } as any)
+        rerender(<App views={PANEL_VIEWS} />)
+        expect(screen.queryByTestId('chat-main')).toBeNull()
+        expect(screen.getByTestId('keyboard-toolbar')).toBeInTheDocument()
+      } finally {
+        restore()
+      }
+    })
+
+    it('a new tab where Chat is not offered stays on the terminal once Chat is', async () => {
+      const restore = withNewTabChat()
+      const offered = { current: true }
+      // A new list each render: the offered views are worked out again
+      const views = () => [
+        ...APP_VIEWS,
+        { ...CHAT, available: () => offered.current },
+      ]
+      try {
+        const { rerender } = render(<App views={views()} />)
+        await screen.findByRole('tab', { name: 'Chat' })
+        offered.current = false
+        showTab(1)
+        rerender(<App views={views()} />)
+        expect(screen.queryByTestId('chat-main')).toBeNull()
+        // The program there exits: Chat is offered, the terminal stays
+        offered.current = true
+        rerender(<App views={views()} />)
+        expect(
+          await screen.findByRole('tab', { name: 'Chat' }),
+        ).toBeInTheDocument()
+        expect(screen.queryByTestId('chat-main')).toBeNull()
+        expect(screen.getByTestId('keyboard-toolbar')).toBeInTheDocument()
+      } finally {
+        restore()
+        showTab(0)
+      }
+    })
+
     it('each pane comes back with its side panel maximized or not', async () => {
       const views = [
         ...APP_VIEWS,
@@ -6570,7 +6696,7 @@ describe('App views, view-only and deep links', () => {
     const settings = mockUseSettings()
     mockUseSettings.mockReturnValue({
       ...settings,
-      settings: { ...settings.settings, driveTerminalSize: true },
+      settings: { ...settings.settings, fitPaneToDevice: true },
     } as any)
     const driving = () =>
       (vi.mocked(TerminalView).mock.lastCall![0] as { driveSize: boolean })

@@ -375,7 +375,7 @@ Run Claude Code inside [tmux](https://github.com/tmux/tmux) on the computer, the
 
 6. **Answer it in Chat.** Switch the pane to **Chat**: Claude Code’s messages show as a conversation, and its permission dialogs and questions as buttons. Type the next message at the bottom.
 
-7. **Turn on notifications.** Settings → Sessions → **Notify when an agent needs me**: the phone gets a push when an agent finishes or waits on a dialog, even with the app closed.
+7. **Turn on notifications.** Settings → Notifications → **Notify when an agent needs me**: the phone gets a push when an agent finishes or waits on a dialog, even with the app closed.
 
 ![Termote's Chat view on a phone: Claude Code's edit of login.go as a diff, its answer, and the message box](/_astro/phone-chat.CIbSQ2eN_1b0R4Q.webp)
 
@@ -522,7 +522,7 @@ To sign a phone in without typing the password, run `termote pair --role full` y
 
 [Section titled “Settings the agent proposes”](#settings-the-agent-proposes)
 
-Termote’s settings live in each browser, not on the server. Ask the agent for a change, such as “use Vim keys in Termote’s editor”: it runs `termote settings propose`, and every browser open on Termote shows a bar to review the change, setting by setting, and apply or dismiss it. Nothing changes until you apply it, and then only in that browser. Notifications and the count on the app icon ask for a permission, so you turn them on in Settings yourself. The container install has no way for the agent to propose: move settings between browsers with Settings → Export & import ([Settings](/usage/settings/#export-and-import)).
+Termote’s settings live in each browser, not on the server. Ask the agent for a change, such as “use Vim keys in Termote’s editor”: it runs `termote settings propose`, and every browser open on Termote shows a bar to review the change, setting by setting, and apply or dismiss it. Nothing changes until you apply it, and then only in that browser. Notifications and the count on the app icon ask for a permission, so you turn them on in Settings yourself. The container install has no way for the agent to propose: move settings between browsers with Settings → Data ([Settings](/usage/settings/#export-and-import)).
 
 ## For agents and tools
 
@@ -644,6 +644,8 @@ It needs the [native server](/installation/native/) on the same computer (or, on
 
 [Download the app](/download/) for your computer: the page picks the installer for your system, and shows how to open it the first time.
 
+On Windows 11 you can also [get Termote from the Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7) instead: the Store installs it without a SmartScreen warning and keeps it up to date.
+
 Each release lists the app among its files: an installer per system, and a portable file, which is also the one the app updates itself from:
 
 | System  | Installer (recommended)                                                                    | Portable                                         |
@@ -723,7 +725,9 @@ The app is not signed with an Apple or Microsoft certificate yet, so macOS and W
 
 * Windows
 
-  Run the setup. It installs for your account only, without asking for administrator rights, into `%LOCALAPPDATA%\Programs\Termote`, and adds Termote to the Start menu (a Desktop shortcut if you tick it) and to **Settings → Apps → Installed apps**. 64-bit Windows only: the `arm64` setup is for Windows on Arm, which also runs the `amd64` one. The setup speaks English or Vietnamese, following Windows. Or unzip the zip anywhere you can write and open `termote-desktop.exe` (portable). It uses WebView2, part of Windows 10 and 11.
+  On Windows 11, the simplest is the [Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7): click **Get**, then open Termote from the Start menu. SmartScreen does not ask, and the Store updates the app. The Store copy keeps its own settings and sign-ins, apart from a setup or zip install, so it pairs with your server once more as a device of its own.
+
+  Otherwise run the setup. It installs for your account only, without asking for administrator rights, into `%LOCALAPPDATA%\Programs\Termote`, and adds Termote to the Start menu (a Desktop shortcut if you tick it) and to **Settings → Apps → Installed apps**. 64-bit Windows only: the `arm64` setup is for Windows on Arm, which also runs the `amd64` one. The setup speaks English or Vietnamese, following Windows. Or unzip the zip anywhere you can write and open `termote-desktop.exe` (portable). It uses WebView2, part of Windows 10 and 11.
 
   1. SmartScreen shows `Windows protected your PC`. Click **More info**.
   2. Click `Run anyway`. Later launches open without asking.
@@ -739,7 +743,9 @@ The app signs in as a [paired device](/usage/devices/), once per server, by itse
 1. Start the server, with or without its web port (see [Web access](#web-access)), for example `termote start --web=false`.
 2. Open the app. On its first run against that server it runs the server’s own `termote pair` and signs in, with no code to type. The app keeps the device in its own config folder, readable by your user only; `termote devices` lists it after the computer the app runs on, for example `Desktop (studio)` (plain `Desktop` when that name gives nothing usable), and `termote devices revoke <id>` signs it out.
 
-A second copy of the app on the same computer (after a reinstall, or with a fresh config folder) pairs as a new device with the same name. When each was paired and last used tells them apart (the `PAIRED` and `LAST USED` columns of `termote devices`), and Settings > Devices in the app marks its own as **This device**: revoke the other.
+A second copy of the app on the same computer (after a reinstall, or with a fresh config folder) pairs as a new device with the same name. When each was paired and last used tells them apart (the `PAIRED` and `LAST USED` columns of `termote devices`), and Settings > Devices & sign-in in the app marks its own as **This device**: revoke the other.
+
+To log out, open **Settings > Devices & sign-in > Sign out** (the header’s menu has no Log out in the app: the app pairs itself again in one press, so logging out is for signing in as another user or pairing anew).
 
 After you log out or revoke the device, the app does not pair again on its own: its sign-in page says so and offers **Pair automatically**, the manual form behind a small **Sign in another way** link. When pairing by itself fails, the page says why and shows the manual form: type a code from `termote pair --role full --expires never` (the app names the device the same way), or sign in with the password.
 
@@ -785,7 +791,7 @@ When the server does not answer with the new options, the app starts it again wi
 
 [Section titled “Opening Termote on your phone”](#opening-termote-on-your-phone)
 
-The app reaches Termote by a name no other device opens, so in the app **Settings → Devices → Pair a device** first lists the addresses a phone can open the server at, read from the target’s own `termote status --json --no-probe`: Tailscale HTTPS, a Cloudflare Tunnel, a Tailscale address, then your network (named by the interface that holds the address). Tailscale comes first: it is encrypted and reaches only your own devices, also away from home, where the LAN address is plain `http` that anyone on the same network can reach. Addresses of virtual networks (Docker, a VM, a VPN) are left out. Pick one, then:
+The app reaches Termote by a name no other device opens, so in the app **Settings → Devices & sign-in → Pair a device** first lists the addresses a phone can open the server at, read from the target’s own `termote status --json --no-probe`: Tailscale HTTPS, a Cloudflare Tunnel, a Tailscale address, then your network (named by the interface that holds the address). Tailscale comes first: it is encrypted and reaches only your own devices, also away from home, where the LAN address is plain `http` that anyone on the same network can reach. Addresses of virtual networks (Docker, a VM, a VPN) are left out. Pick one, then:
 
 * **Pair it**: choose the access (full by default; view only watches without typing), how long the phone stays signed in (30 days by default) and a name, and press **Make the QR code**. The app asks first in a dialog; for full access the dialog warns that whoever scans the code can type in every terminal, and Cancel is the default. It then runs `termote pair --json` on the target and shows the code’s QR code and link (`<address>/pair?code=<code>`) until it expires, 5 minutes later. At most 5 codes per 10 minutes.
 * **Link only**: the QR code of the address alone; the phone then signs in with the password.
@@ -798,7 +804,7 @@ Both need the app to be signed in with full access: a view-only app cannot make 
 
 [Section titled “Machines, logs and skills”](#machines-logs-and-skills)
 
-Three more groups of **Settings** exist only in the app, each run with the target’s own CLI.
+Three more parts of **Settings** exist only in the app, each run with the target’s own CLI: the **Machines** and **Skills** groups, and the **Logs** card of **Termote on this computer**.
 
 **Machines** lists the [machines](/usage/machines/) this Termote reaches and their status, and adds or removes one. **Add a machine** takes a `Host` of your `~/.ssh/config` or a host name, then goes step by step, each step in a dialog of the app that a page cannot answer:
 
@@ -811,7 +817,7 @@ A machine that takes only a password: the app never types an SSH password. **Sho
 
 **Remove** asks whether Termote’s key leaves the machine too (`termote machine remove --yes`) or stays there (`--keep-remote-key`). The sidebar shows the change at once.
 
-**Logs** shows the end of the server log (or all logs), 200 to 2000 lines, at most 256 KB of each file. **Follow** reads them again every 3 seconds while the window shows, and less often (up to 15 seconds) while nothing changes. **Save as a file** uses the save dialog; **Empty the logs** asks first, then empties them (`termote logs clean`), while the server keeps writing to them. The logs stay in the app unless you save them.
+**Settings → Termote on this computer → Logs** shows the end of the server log (or all logs), 200 to 2000 lines, at most 256 KB of each file. **Follow** reads them again every 3 seconds while the window shows, and less often (up to 15 seconds) while nothing changes. **Save as a file** uses the save dialog; **Empty the logs** asks first, then empties them (`termote logs clean`), while the server keeps writing to them. The logs stay in the app unless you save them.
 
 **Skills** installs, updates or removes the [orchestrator skill](/usage/orchestrator/) for Claude Code and Codex (`termote skills install --agent=claude`, …). An agent not set up on the computer cannot get it, and a folder of the skill’s name that Termote did not write is left alone.
 
@@ -819,7 +825,7 @@ A machine that takes only a password: the app never types an SSH password. **Sho
 
 [Section titled “The Termote menu”](#the-termote-menu)
 
-The **Termote** menu holds Target, Web access, the server’s version, Reload and Quit.
+The **Termote** menu holds Target, Web access, the server’s version, Keep Computer Awake While Agents Work, Also on Battery, Reload and Quit.
 
 * **Windows**: right-click the Termote icon in the notification area; a left click brings the window forward. The window has no menu bar.
 * **Linux**: the same tray icon when the desktop shows tray icons (KDE, or GNOME with the AppIndicator extension); otherwise the window keeps a **Termote** menu bar.
@@ -827,17 +833,50 @@ The **Termote** menu holds Target, Web access, the server’s version, Reload an
 
 Reload is `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) and Quit is `Ctrl+Shift+Q`: `Ctrl+R` and `Ctrl+Q` stay with the terminal.
 
+## Running in the background
+
+[Section titled “Running in the background”](#running-in-the-background)
+
+Closing the main window does not quit the app: the window hides, and notifications and the count of waiting agents go on. The tray icon (a click, or **Open Termote** at the top of its menu) or, on macOS, the Dock icon shows the window again, as does a click on a notification. To quit for good, choose **Quit Termote** in the tray icon’s menu, press `Ctrl+Shift+Q` in a window, or on macOS press `Cmd+Q` or choose Quit in the Dock icon’s menu. The first time the window hides, a notification tells you once.
+
+Turn this off in **Settings > Desktop app**: closing the window then quits the app, as before. On Linux without a tray icon (GNOME without the AppIndicator extension) nothing could show the window again, so closing it always quits there and the switch is locked.
+
+Only one copy of the app runs. Opening Termote again (from the Start menu, the Dock, your launcher or the command line) while it runs, even hidden, brings its window forward instead of starting a second copy. The Microsoft Store copy and a setup or zip install are separate apps, so each can run once side by side.
+
+## Keeping the computer awake
+
+[Section titled “Keeping the computer awake”](#keeping-the-computer-awake)
+
+While an agent of the Termote the app opens works (this computer’s, or the WSL distro’s; not an agent on a machine reached over SSH), the app keeps the computer from going to sleep on its own. The display can still turn off, and closing a laptop still puts it to sleep. By default this holds while plugged in only; turn on **Also on battery** to hold on battery too. An agent in a workspace hidden on this device counts as well. As soon as no agent works, the server cannot be reached, or the app quits, the computer may sleep again.
+
+Turn it on or off in **Settings > Desktop app** or in the **Termote** menu. While it holds, the menu shows a line such as “Keeping this computer awake: 2 agents working”, as does the tray icon’s tooltip; Settings says why it does not hold otherwise (on battery, no agent working, not available on this desktop).
+
+To check it with the system’s own tools: `pmset -g assertions` on macOS, `powercfg /requests` in an administrator terminal on Windows, `systemd-inhibit --list` on Linux. Each shows `Termote: coding agents are working`. On Linux this needs the desktop portal (GNOME, KDE) or logind; WSLg has neither.
+
+## Global shortcuts
+
+[Section titled “Global shortcuts”](#global-shortcuts)
+
+Two shortcuts work while another app is in front or the Termote window is hidden:
+
+* **Show or hide Termote**: brings the window forward, or puts it away when it is already in front (on macOS the app hides and the app you used before comes back; on Linux without a tray icon the window is minimised).
+* **Next waiting agent**: brings the window forward and opens the next pane whose agent is waiting on you (blocked, or with a finished turn), after the one on screen in the sidebar’s order, round to the first again. It never opens a workspace hidden on this device, nor a machine’s pane. With no agent waiting, a message says so.
+
+Neither has a key until you choose one in **Settings > Desktop app**: press **Change**, then the keys. A key needs Ctrl or the Windows key (Cmd or Control on macOS), with Alt or Shift if you like, and cannot be the app’s Reload or Quit key. When another app or the system already uses it, the previous key stays and Settings says so; a key taken by another app since the last run gets a notification when the app starts.
+
+On Linux under Wayland the desktop decides the final key: it may ask the first time, and you confirm or change it in the system’s keyboard settings. A desktop without the GlobalShortcuts portal (GNOME before 48, WSLg) cannot give the app a global shortcut, and Settings says so. Under X11 the keys work as on Windows and macOS.
+
 ## More windows
 
 [Section titled “More windows”](#more-windows)
 
-**Open in new window** (and Shift+Click for a smaller one) opens a session, the overview or another machine in a window of the app, as in the browser; at most 8 open at once. Each window’s title follows its page. Reload reloads the window in front only. Closing the main window quits the app; changing the target, or the server going offline, closes the other windows. A notification opens its session in the main window.
+**Open in new window** (and Shift+Click for a smaller one) opens a session, the overview or another machine in a window of the app, as in the browser; at most 8 open at once. Each window’s title follows its page. Reload reloads the window in front only. Closing the main window hides it and leaves the other windows open (see Running in the background); changing the target, or the server going offline, closes the other windows. A notification opens its session in the main window.
 
 ## Updating Termote
 
 [Section titled “Updating Termote”](#updating-termote)
 
-**Settings → Updates** shows when a newer Termote release exists: the app asks the server’s own `termote update --check`, never GitHub, at most once an hour. **Update Termote** asks first, then the app runs `termote update` itself in the background, never in a tab (the browser opens one); a Homebrew install updates with brew. Settings closes and Termote stays on screen: a bar at the bottom of the sidebar shows **Updating the server** (in a narrow window, or a focus window, the bar sits in the header as a small icon that opens it). The terminals reconnect after the server’s restart, and the app starts its link again once the new version answers. The app never stops an update that is still running (✕ only hides the bar): a failed one rolls itself back, and the bar’s **Details** opens what it said.
+**Settings → About** shows when a newer Termote release exists: the app asks the server’s own `termote update --check`, never GitHub, at most once an hour. **Update Termote** asks first, then the app runs `termote update` itself in the background, never in a tab (the browser opens one); a Homebrew install updates with brew. Settings closes and Termote stays on screen: a bar at the bottom of the sidebar shows **Updating the server** (in a narrow window, or a focus window, the bar sits in the header as a small icon that opens it). The terminals reconnect after the server’s restart, and the app starts its link again once the new version answers. The app never stops an update that is still running (✕ only hides the bar): a failed one rolls itself back, and the bar’s **Details** opens what it said.
 
 A Termote 2.38.x cannot check from the app: Settings says so and still offers the update button, which tells when it is already on the newest release. When the server is much newer than the app, the app shows a page asking you to update the app itself.
 
@@ -845,15 +884,17 @@ A Termote 2.38.x cannot check from the app: Settings says so and still offers th
 
 [Section titled “Updating the app itself”](#updating-the-app-itself)
 
-Settings → Updates shows the app’s version next to the server’s, and says when the app is newer than the server. When either is behind the newest release, the update button asks in one dialog:
+Settings → About shows the app’s version next to the server’s, and says when the app is newer than the server. When either is behind the newest release, the update button asks in one dialog:
 
 * **Update server and app**: the server updates first (by the app, in the background), then the app moves to the version the server now runs. A Homebrew server updates with brew; the app waits for it. Not offered for a server run from a source checkout: update that one with `git pull` and a rebuild.
 * **App only**: the app moves to the newest release, whatever version the server runs. When that leaves the server behind, the dialog says so: the app usually keeps working with it, but some new features may need the server updated. If the two no longer speak the same API, the app shows a page that says how to update Termote.
 * **Cancel**: nothing changes.
 
-The app downloads its new version from the release in the background, the bar showing how far it got (`v2.46.0 ▬▬▬ 57% ✕`; ✕ cancels the download), checks the signature of `checksums.txt` and the file’s sha256, and unpacks it. Then the bar says the new version is ready, with a **Restart** button: the app closes its windows and opens again as the new version only when you click it. If you quit the app instead, it installs the new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts down: the app asks again next time). ✕ on the ready bar hides it; the new version still installs when you quit. Close the app’s other windows before you restart: while another copy of the app runs, the restart stops and says so, and the new version stays ready: close the other copy, then press **Restart** again (another copy may run while it downloads). Your settings, targets and sign-ins stay. The app never goes back to an older version and never takes an unsigned release. If the new version does not start within three minutes of a restart, the old one puts itself back; a version installed on quit that fails its first two starts is put back the same way.
+The app downloads its new version from the release in the background, the bar showing how far it got (`v2.46.0 ▬▬▬ 57% ✕`; ✕ cancels the download), checks the signature of `checksums.txt` and the file’s sha256, and unpacks it. Then the bar says the new version is ready, with a **Restart** button: the app closes its windows and opens again as the new version only when you click it. If you quit the app instead (Quit Termote, not closing its window, which only hides it), it installs the new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts down: the app asks again next time). ✕ on the ready bar hides it; the new version still installs when you quit. Opening the app again while it downloads or waits only brings its window forward, and after **Restart** the new version takes over as the one running copy. Your settings, targets and sign-ins stay. The app never goes back to an older version and never takes an unsigned release. If the new version does not start within three minutes of a restart, the old one puts itself back; a version installed on quit that fails its first two starts is put back the same way.
 
-It updates itself where it can replace its own file:
+A copy from the Microsoft Store never updates itself: the Store does, usually a few days after each release, once the Store has reviewed it. Settings says so, and after the server updates, the app may say it is too old until the Store brings the new version.
+
+Elsewhere it updates itself where it can replace its own file:
 
 * **Linux**: the AppImage, run as one (not extracted). A `.deb` or `.rpm` install does not update itself: Settings says so, and you install the new package the way you installed the first one (`sudo apt install ./<new>.deb`, `sudo dnf install ./<new>.rpm`).
 * **Windows**: the installed app, and `termote-desktop.exe` from the zip under that name, in a folder you can write (not Program Files), with Smart App Control off. **Installed apps** then shows the new version too. Running a newer setup over the installed app also updates it, and keeps your Desktop shortcut choice.
@@ -867,7 +908,7 @@ The terminal backend’s update is the server’s own as well: **Terminal backen
 
 [Section titled “Removing the app”](#removing-the-app)
 
-* **Windows**: **Settings → Apps → Installed apps → Termote → Uninstall** (or the zip’s folder, deleted). The uninstaller removes the app, its shortcuts and what its updates left beside it. It keeps your settings and sign-ins (`%LOCALAPPDATA%\termote-desktop` and WebView2’s `%AppData%\termote-desktop.exe`) unless you tick the box to delete them; they are shared with any portable copy of the app on this computer. The Termote server and its `%LOCALAPPDATA%\termote` are never touched.
+* **Windows**: **Settings → Apps → Installed apps → Termote → Uninstall** (or the zip’s folder, deleted). The uninstaller removes the app, its shortcuts and what its updates left beside it. It keeps your settings and sign-ins (`%LOCALAPPDATA%\termote-desktop` and WebView2’s `%AppData%\termote-desktop.exe`) unless you tick the box to delete them; they are shared with any portable copy of the app on this computer. The Termote server and its `%LOCALAPPDATA%\termote` are never touched. A copy from the Microsoft Store is uninstalled the same way, or from its Start menu entry; Windows removes its settings and sign-ins with it.
 * **macOS**: drag `Termote.app` to the Trash.
 * **Linux**: `sudo apt remove termote-desktop` or `sudo dnf remove termote-desktop`, or delete the AppImage.
 
@@ -1764,11 +1805,12 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
 
 * The whole conversation of the current session, read from the transcript Claude Code writes to disk: your messages, replies rendered as markdown, and tool calls. A command shows as `$ command` with its output folded behind `Output · N lines` (opened, the last 10 lines; a failed one is open already). The agent’s steps in a row, a single command too, fold into one line such as `Worked for 15s · 3 commands, 2 reads · 1 failed`, the count of failures never cut. The steps the agent is running now stay open on the newest ones under `Working… · 15s`, counting the seconds (`Needs you`, the count stopped, while the agent waits on a permission or a question for you), and fold once the turn ends while you are at the bottom of the conversation; reading further up, they wait until you are back, and a group you clicked or focused in stays open. A tap on that line folds them at once; the next tap opens every step of the group. Opened, each step is one line, such as `Ran npm test`, that a tap opens to its full card. A skill Claude Code runs is never folded into a group: it shows between them as a chip with its name and `Skill invoked`, so you see which one took the turn and can stop a wrong one; a tap on the chip shows what the skill was asked to do.
 * New turns within about two seconds. After `/clear` or a resume, the view switches to the new session without mixing the two.
-* While a turn runs, a row under the conversation shows what the terminal’s working line says: the agent’s word for it (`Incubating…`, `Working…`), whether it is thinking or running hooks, how long the turn has run and the tokens received. The agent writes a reply to its transcript only once the reply is complete, and never writes its thinking, so this row is what moves until then. When the line cannot be read, the row still says the agent is working and for how long. Once Claude Code ends a turn with background commands still running, a slim bar above the composer says so until they finish and the agent carries on, wherever the conversation is scrolled: how many (`1 shell running`), the newest one’s description or command and how long it has run. With several, `+1 more` opens the list of them.
-* While a Claude Code or OpenCode session has subagents running, a strip above the composer says how many (`2 subagents running`) and lists them as the terminal does: each one’s type, description, the last tool it called, how long it has run and the tokens of its last request. A subagent started by another is indented under it. Tap the strip to fold it; it goes away once none runs. The [overview](/usage/overview/) lists the finished ones too. Tap a Claude Code subagent, here or in an overview card’s history, to read its own conversation, read only: it follows the subagent while it runs and stays open when it ends. OpenCode’s subagents and a view-only device do not have it.
+* While a turn runs, a row under the conversation shows what the terminal’s working line says: the agent’s word for it (`Incubating…`, `Working…`), whether it is thinking or running hooks, how long the turn has run and the tokens received. The agent writes a reply to its transcript only once the reply is complete, and never writes its thinking, so this row is what moves until then. When the line cannot be read, the row still says the agent is working and for how long.
+* What still runs beside the conversation shows as one chip among the composer’s buttons (`● 1 shell · 2 subagents`): the commands a finished Claude Code turn left running in the background (`shell`, `monitor`, `workflow`, as the terminal counts them) and the subagents of a Claude Code or OpenCode session at work. Tap it for a card above the composer: each command’s description or command, its kind and how long it has run, then the subagents as the terminal lists them (each one’s type, description, the last tool it called, how long it has run and the tokens of its last request, a subagent started by another indented under it). Esc, the card’s close button or the chip closes it; once nothing runs, the chip stays, dimmed (`3 ended`), and its card says so, then lists the last 10 commands and subagents to end, each with its status and how long it ran. While a dialog or the waiting card takes the composer’s place, the chip sits just above it. A command is named once Claude Code has answered its call (`run_in_background`, Ctrl+B, or a call moved to the background past its timeout) and is left out once its end is written. With Settings → Chat → **Running work in the composer** turned off, a row at the end of the conversation says what is left (`Turn done · 2 shells still running`) until the commands finish, and a strip above the composer lists the subagents (tap it to fold it). The [overview](/usage/overview/) lists finished subagents too. Tap a Claude Code subagent, here or in an overview card’s history, to read its own conversation, read only: it follows the subagent while it runs and stays open when it ends. OpenCode’s subagents and a view-only device do not have it.
 * Each message’s time and a Copy button: under the agent’s messages (at the right, over the steps that follow, when the agent goes on), to the left of yours. With a mouse they show when you hover over or focus the message; on a phone the Copy button is always there under the answer that ends a turn, and the time shows at the start of each turn.
 * A long message of yours (more than 12 lines, counting a long line as the lines it wraps over) is folded to its first lines; **Show more** opens it and **Show less** folds it again.
 * Code blocks framed with their language, highlighted, with a Copy button. A ` ```mermaid ` block is drawn as a diagram, with the same Show source, export and full-screen buttons as the [Markdown preview](/usage/file-previews/#markdown-preview); one that cannot be drawn stays code with the reason.
+* Tables with **MD** and **CSV** buttons under them: **MD** copies the table as a Markdown table, **CSV** as CSV to paste into a spreadsheet. Both keep each cell’s text without its formatting. With a mouse they show when you hover over or focus the table; on a phone they are always there.
 * File paths as links to the pane’s [Files view](/usage/files/): the path on a tool card, inline code that names a file (`src/app.ts`, `./run.sh`, `src/app.ts:42`, `src/app.ts#L42`) and a relative Markdown link. Tapping one opens that file in Files, at the line when one is given; a range (`src/app.ts:42-50`, `src/app.ts#L42-L50`) opens at its first line with the whole range highlighted, and a list (`src/app.ts:42,57`) with each line in it highlighted, as in [Quick Open](/usage/keyboard-shortcuts/#going-to-a-file). A relative path is taken from the pane’s directory, then from its root. A file named alone (`menu.tsx`, `menu.tsx:42`, as agents often write it) is a link when it ends in a code, docs or config extension; when it is in neither place, Files looks for that name under the root: one file opens at its line, and several are listed in Files’ file search, with the line kept, to pick one. An absolute path outside the root, such as a note the agent wrote in its scratchpad under `/tmp`, opens read only in a Files tab of its own, beside the pane’s files, when the agent’s own conversation names it: the server checks the path is in that pane’s transcript and then serves that one file alone (no folder listing, no other file beside it, no edit, its links not followed). The tab is kept open (pinned), so a second such file opens beside it; its title is the whole path, the tree stays on the pane’s folder, and the tab stays open when the pane moves, until you close it or reload the page. The same works from an old session in the History: the path is looked up in that session’s transcript. A path the agent never wrote says it is outside the pane’s folder. A view-only device, and a pane without a Files view, get plain text. On desktop the file opens in the side panel and the Chat stays where it is. A single name under `/`, such as `/clear`, is a slash command, not a file.
 * Images in a reply as text links. They are never loaded, so a reply cannot make your browser contact another site.
 * Your own messages exactly as you typed them, line breaks kept and never read as markdown. An `http`/`https` link in one opens in a new tab, and a command or skill the agent knows (`/model`, `/my-skill`, a Codex `$skill`) shows as a chip, its description on hover. A word naming none, such as a path, stays plain text.
@@ -1777,7 +1819,7 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
 
 [Section titled “Sending a Message”](#sending-a-message)
 
-Type in the box at the bottom and tap the send button (Ctrl+Enter on desktop). To send with Enter alone, pick **Enter** under **Settings → Keyboard → Send messages and comments with**; Shift+Enter then starts a new line. Multi-line messages arrive as one turn, exactly as written.
+Type in the box at the bottom and tap the send button (Ctrl+Enter on desktop). To send with Enter alone, pick **Enter** under **Settings → Chat → Send messages and comments with**; Shift+Enter then starts a new line. Multi-line messages arrive as one turn, exactly as written.
 
 When a turn ends, Claude Code often proposes your next message, drawn faint in its own input box. The chat box shows the same text in place of its placeholder; press Tab in the empty box to take it, as in the terminal, or tap the **Use the suggestion** button beside the box (a phone keyboard has no Tab key), then edit or send it. In a narrow pane Claude Code shows only the start of a long suggestion, ending in “…”: the chat box shows it the same way but does not take it, since the rest would be missing. Once the pane is wide enough again, the whole suggestion comes back.
 
@@ -2134,7 +2176,7 @@ Some changes are applied as a whole file only, or not at all:
 Instead of typing a file name and line numbers into Chat, comment on the lines themselves and send the whole review to the agent at once.
 
 * **Pick lines**: click a line number in a diff, or in a file open in Files. Shift+click another number to extend the range; on a touch screen, tap a second number. Tapping the only line picked again clears it. A range stays inside one hunk of a diff. In the editor, select the lines (or put the cursor on one) and press **Comment on lines** in the header.
-* **Comment**: press **Comment** under the code, write the comment and press **Add** (Ctrl/Cmd+Enter, or Enter alone when **Settings → Keyboard** says so). A line with a comment has a mark next to its number.
+* **Comment**: press **Comment** under the code, write the comment and press **Add** (Ctrl/Cmd+Enter, or Enter alone when **Settings → Chat** says so). A line with a comment has a mark next to its number.
 * **Review**: the **Review** button in the header shows how many comments are waiting. It lists them by file, each with its lines and where they were read (`unstaged diff`, `staged diff`, `file`, or `file (unsaved edits)` from an editor with changes not saved yet). Click one to open its diff or file at that line, or edit or delete it. **Clear** deletes them all.
 * **Send**: the review goes as one message: each comment under its file and lines, with the lines quoted as they were when you commented. When the pane runs Claude Code or Codex, it goes to that agent. Otherwise pick a pane running one; Termote remembers the pick for the tabs of that group, the same pick as Tasks’ [Send to agent](/usage/tasks/#send-to-agent).
 
@@ -2149,7 +2191,7 @@ The comments are cleared only once the agent took the message (or queued it whil
 
 Each comment holds up to 4 KiB, and quotes up to 60 lines (the rest is counted). Characters that change or hide text without showing are written out as `⟨U+200B⟩`, as for Tasks.
 
-The review lives in this browser tab only (like an unsent Chat message): it stays across a reload and when you switch tabs, and is gone when the browser tab closes or you sign out. A window of its own (**Open in new window**) and a view-only device have no review comments. A file that may contain secrets can be commented on once shown, but its lines are never quoted, neither in the message nor in what the tab keeps: only the file and line numbers go.
+The review lives in this browser tab only (like an unsent Chat message): it stays across a reload and when you switch tabs, and is gone when the browser tab closes or you choose **Log out and clear this device**. A window of its own (**Open in new window**) and a view-only device have no review comments. A file that may contain secrets can be commented on once shown, but its lines are never quoted, neither in the message nor in what the tab keeps: only the file and line numbers go.
 
 ## Blame
 
@@ -2187,7 +2229,7 @@ It prints a code like `ABCDE-FGHJK`, a link and a QR code. The code works once a
 
 [Section titled “Pair from a signed-in device”](#pair-from-a-signed-in-device)
 
-On a device with full access, open **Settings > Devices > Pair a device**, pick **View only** or full access, how long it **Stays signed in for** (30 days unless you pick another, or **Never**), optionally name it, and show the code or QR code to the new device. The same list shows each paired device with its role, when it was last used, who paired it and until when it is valid, with a **Revoke** button.
+On a device with full access, open **Settings > Devices & sign-in > Pair a device**, pick **View only** or full access, how long it **Stays signed in for** (30 days unless you pick another, or **Never**), optionally name it, and show the code or QR code to the new device. The same list shows each paired device with its role, when it was last used, who paired it and until when it is valid, with a **Revoke** button.
 
 Only the password pairs a full device: signed in with it, or `termote pair` on the server. A paired device pairs view-only devices only, and a device with a time limit pairs none that outlasts it (no **Never**).
 
@@ -2204,7 +2246,7 @@ termote devices                   # id, name, role, paired, last used, valid unt
 termote devices revoke <id>       # sign it out and close its open terminals
 ```
 
-Revoking takes effect at once, and also revokes every device the revoked one paired. Logging out on a paired device revokes only that device: the devices it paired stay, listed as paired by a removed device. Signing out a browser in Settings > Signed-in browsers (or `termote signins revoke`) revokes the devices it paired, listed as paired by a signed-in browser. A device a browser paired before 2.0.1 is listed as paired with the password, and stays when that browser signs out: revoke it by hand. A new password (`termote start --fresh`) signs out every paired device. After revoking a full device, also run `termote start --fresh`: it had a shell (see [Security Model](/usage/security/#if-a-device-is-lost)).
+Revoking takes effect at once, and also revokes every device the revoked one paired. Logging out on a paired device revokes only that device: the devices it paired stay, listed as paired by a removed device. Signing out a browser in Settings > Devices & sign-in (or `termote signins revoke`) revokes the devices it paired, listed as paired by a signed-in browser. A device a browser paired before 2.0.1 is listed as paired with the password, and stays when that browser signs out: revoke it by hand. A new password (`termote start --fresh`) signs out every paired device. After revoking a full device, also run `termote start --fresh`: it had a shell (see [Security Model](/usage/security/#if-a-device-is-lost)).
 
 A device paired with **Never** stays signed in until you revoke it, so give Termote a host name of its own: a cookie is shared by every service on the same host name.
 
@@ -2472,6 +2514,22 @@ Links:
 
 In **Changes**, a changed Markdown file has the same eye button over its diff: it shows the current version of the file, rendered with the same rules, with its outline. A deleted file has no preview. Its links open in Files.
 
+## Finding in a File
+
+[Section titled “Finding in a File”](#finding-in-a-file)
+
+A Markdown preview, a Word document and a file shown as code (read, not being edited) have a find of their own: Ctrl+F (Cmd+F on a Mac) after a click in the file, F3, or **Find in file** in the file’s bar (in its **⋯** menu on a phone, where the browser has no find of its own once Termote is installed) opens a box under the bar.
+
+* Every match is tinted, the current one stronger, and the box counts them (`2 of 9`). Enter and Shift+Enter in the box, or F3 and Shift+F3, go to the next or previous match, round from the last to the first, scrolling it into the middle of the view. A match inside a closed section is opened.
+* The search ignores case and matches part of a word. **Aa** matches case and **.\*** reads what you type as a regular expression (JavaScript, Unicode); one that does not compile shows `Invalid pattern`. A match never runs from one paragraph, list item or table cell into the next.
+* Only the text the file shows is searched: not a diagram’s labels, not a code block’s language, not the line numbers or who changed each line. A long file shown as code puts only the lines near the view in the page, so the browser’s find misses the rest; this one finds them and brings the line into the view. A file over 400,000 lines shows, and finds in, its first 400,000.
+* The page changing under it (a diagram drawn, the file read again) finds again, keeping the current match where it was.
+* Escape or the close button closes the box, clears the tint and gives the focus back. Another view of the file (its source, its preview) closes it too.
+
+A browser without the CSS Custom Highlight API (older Safari and Firefox) still counts the matches and scrolls to them, with a box around the current one and no tint on the others. A regular expression, and any search of a file over 256 KiB, runs apart from the page, so it never freezes; one still running after 10 seconds (30 for the first search) is stopped and the box says `Search took too long`. At most 100,000 matches are counted (`100000+`).
+
+Tables, PDFs and Excel workbooks have their own find (below), and the editor its own. An HTML page shown as a page has none: it runs apart from Termote, which cannot read it, so find in its source.
+
 ## CSV and TSV as a Table
 
 [Section titled “CSV and TSV as a Table”](#csv-and-tsv-as-a-table)
@@ -2593,7 +2651,7 @@ A `.pdf`, `.xlsx` or `.docx` file opens as a read-only preview. Nothing can be e
 
 * **PDF**: the pages scroll one after another and are drawn as they come into view. The bar above shows the page you are on, the zoom with **−** and **+**, **Fit width**, and **Find** (Enter and Shift+Enter go to the next and previous match, **Aa** matches case). Text can be selected and copied. A link to a web page opens in a new tab; a link inside the document goes to its page. Forms, scripts and attachments in the PDF are not run.
 * **Excel**: each sheet shown in Excel has a tab (the arrow keys move between tabs); hidden sheets have none, and a note counts them. A sheet opens in the same table as a CSV file, with filter, sort, find and records, but without editing. A cell shows its value as Excel shows it: dates and percentages formatted, a formula as its value when the file was last saved (a formula never calculated by Excel shows empty), an error as `#DIV/0!`. A merged cell has its value in its first cell. A sheet whose text is over 1 MiB, or wider than 200 columns, shows its first rows or columns, with a note and Download.
-* **Word**: the text with its headings, bold, italic, lists, tables (merged cells included), links to web pages and images. Text boxes, columns, headers, footers, comments and tracked changes are not shown. Links inside the document and footnote marks show as plain text. Find with the browser’s own find (Ctrl+F or the browser menu).
+* **Word**: the text with its headings, bold, italic, lists, tables (merged cells included), links to web pages and images. Text boxes, columns, headers, footers, comments and tracked changes are not shown. Links inside the document and footnote marks show as plain text. [Find in file](#finding-in-a-file) searches its text.
 
 On a phone the same views show, with buttons to zoom a PDF (no pinch).
 
@@ -2616,7 +2674,7 @@ Older formats (`.xls`, `.doc`, `.ppt`, `.pptx`) are not previewed: they show as 
 An `.html` or `.htm` file opens as its source. The eye button in its bar shows the page as a browser draws it, in a frame below a bar that says it is the file’s content, not Termote. The choice holds for that file in that tab until the page is reloaded; it is not remembered on the device.
 
 * **Scripts are off.** The page shows its text, styles and inline images (`data:`), nothing else: its scripts do not run, and it cannot load anything, not even a stylesheet or an image beside it in the folder. A page that needs its scripts to show something shows that part empty.
-* **Run scripts** turns them on for that file in that tab only, until **Stop scripts**, another file, or a reload. The bar and the frame’s border turn orange while they run. Even then the page runs apart from Termote: it cannot read Termote’s sign-in, its other pages or the pane, it cannot make requests, open a window or move Termote’s page. It can still go to another address by itself, and a script could take the file’s content with it there: run scripts only in a file you trust.
+* **Run scripts** turns them on for that file in that tab only, until **Stop scripts**, another file, or a reload. The bar and the frame’s border turn orange while they run. Even then the page runs apart from Termote: it cannot read Termote’s sign-in, its other pages or the pane, it cannot make requests, open a window or move Termote’s page. It can still go to another address by itself, and a script could take the file’s content with it there: run scripts only in a file you trust. A page that keeps something in `localStorage` or `sessionStorage` (its theme, say) gets a storage of its own that starts empty and is lost when the frame reloads.
 * **A link** followed in the page replaces the frame with a note that the page went elsewhere, and **Reload** shows the file again. Forms are not sent.
 
 | Shown                                         | Why                                                     |
@@ -2902,7 +2960,7 @@ Termote supports touch gestures for common terminal operations.
 
 [Section titled “First-Time Tutorial”](#first-time-tutorial)
 
-On your first visit, the **welcome screen** sums up the gestures, and its **1-minute tour** ends on the terminal with the main ones. Open either again from **Settings → Data & help** (**Show welcome screen**, **Take the tour**); the full list is in **Help & gestures** in the **More** menu.
+On your first visit, the **welcome screen** sums up the gestures, and its **1-minute tour** ends on the terminal with the main ones. Open either again from **Settings → About** (**Show welcome screen**, **Take the tour**); the full list is in **Help & gestures** in the **More** menu.
 
 ## Gesture Reference
 
@@ -3333,6 +3391,19 @@ These keys are for the editor of Files and Changes on a computer with a mouse, n
 | Ctrl+H                  | Find and replace |
 | Ctrl+G                  | Go to a line     |
 
+## Finding in a File
+
+[Section titled “Finding in a File”](#finding-in-a-file)
+
+These keys find in a Markdown preview, a Word document or a file shown as code in Files, after a click in the file; the full description is in [Finding in a File](/usage/file-previews/#finding-in-a-file).
+
+| Keys                    | What they do                |
+| ----------------------- | --------------------------- |
+| Ctrl+F (Cmd+F on a Mac) | Open find, or go back to it |
+| Enter or F3             | Next match                  |
+| Shift+Enter or Shift+F3 | Previous match              |
+| Escape                  | Close find                  |
+
 ## Tips
 
 [Section titled “Tips”](#tips)
@@ -3380,7 +3451,7 @@ What the palette lists depends on the first character typed in its box; delete i
 * With nothing typed, the list holds the files you opened lately in this pane, latest first (the one on screen left out), then the other open tabs. **Ctrl+P, Enter** goes back to the file before.
 * Type part of a name: the pane’s files are found as in the Files search, the ones you opened lately first. Enter opens the file in the Files panel; Ctrl+Enter (Cmd+Enter) opens it in a tab that stays. Enter pressed before the list arrives opens the first file found.
 * Add a line, and a column, after the name, as compilers and agents print them: `repo.ts:519` or `repo.ts:519:7` finds `repo.ts` and opens it at line 519 (column 7). A range, `repo.ts:391-398`, opens at line 391 with lines 391 to 398 highlighted in the viewer and selected in the editor; an end before the start is left out, and one past the last line stops there. A list, `repo.ts:176,183` (ranges too: `repo.ts:12-20,40`), opens at its first line with each line or range in it highlighted, and not the lines between. Only numbers of 1 or more after the last `:` count, so a Windows drive (`C:\src\repo.ts`) or a name holding a `:` is searched as typed.
-* The files opened lately are kept on this device for each pane: at most 20, for 14 days, removed when you log out. A sensitive file you chose to show is not kept in the list.
+* The files opened lately are kept on this device for each pane: at most 20, for 14 days, removed when you choose **Log out and clear this device**. A sensitive file you chose to show is not kept in the list.
 
 ## Commands
 
@@ -3531,7 +3602,7 @@ It runs `termote update` on that computer over your own SSH login, with its outp
 
 It only updates an install made by the installer. A computer with Termote from Homebrew or from a git checkout gets the command to run there instead, and a Windows machine is updated there (`termote update`) or from the app.
 
-In the app, with a machine open, **Settings > Updates** shows that machine’s Termote first, apart from this computer’s: its version, the newest release, and the command for its install. A device with full access gets a button that runs the update in a new tab on that machine. In the sidebar, a machine behind the newest release has an update badge next to it; it opens **Settings > Updates** on that machine.
+In the app, with a machine open, **Settings > About** shows that machine’s Termote first, apart from this computer’s: its version, the newest release, and the command for its install. A device with full access gets a button that runs the update in a new tab on that machine. In the sidebar, a machine behind the newest release has an update badge next to it; it opens **Settings > About** on that machine.
 
 A machine updated past this computer’s Termote may speak another API version (**Another Termote release**): `termote machine update` and Settings both warn about it. Update this computer too (`termote update`).
 
@@ -3644,6 +3715,7 @@ termote agents send <pane> 'Run the tests'   # one message; queued when the agen
 termote agents wait <pane>@<seq>...          # until one of them ends a turn or needs an answer
 termote agents answer <pane>                 # show the dialog it waits on
 termote agents answer <pane> 1               # or: cancel | next | --text 'an answer'
+termote agents answer <pane> 1,2 1 --field 3='an answer'   # a form: one answer per question, in order
 termote agents diff <pane> [--stat]          # its commits since the base, then what is not committed
 termote agents stop <pane> --cursor <cursor> # end the turn it runs, as Esc (cursor from read --json)
 termote agents start --workspace <id> --kind claude --name tests 'Write the tests'
@@ -3881,7 +3953,7 @@ A message waits when the agent’s input box holds text you typed in the termina
 
 [Section titled “Which pane orchestrates”](#which-pane-orchestrates)
 
-A pane whose agent made or started a job that is not finished yet, or asked a question still waiting, is an orchestrator: in the compact sidebar’s **Agents** list and in the pane strip of a split tab, a branch mark shows beside its status, and its tab in the tab strip shows the same mark. Hover it for what it holds (*Orchestrator: 2 jobs · 1 question waiting*); jobs it made or started on [your machines](#agents-on-your-machines) count on a line of their own (*1 job on other machines*), as this Termote cannot tell whether those are finished. Click the mark to open the [Overview](/usage/overview/#plan) on the Plan with only that pane’s jobs and questions; the chip above them clears the filter.
+A pane whose agent made or started a job that is not finished yet, or asked a question still waiting, is an orchestrator: in the compact sidebar’s **Agents** list and in the pane strip of a split tab, a branch mark shows beside its status, and its tab in the tab strip shows the same mark. Hover it for what it holds (*Orchestrator: 2 jobs · 1 question waiting*); jobs it made or started on [your machines](#agents-on-your-machines) count on a line of their own (*1 job on other machines*). This Termote asks no machine about them: a job leaves that count once the orchestrator finishes it (`job finish`), sets it done, failed or abandoned, or lists that machine’s jobs and finds it finished. A job finished there by its own agent or by you still counts until then. Click the mark to open the [Overview](/usage/overview/#plan) on the Plan with only that pane’s jobs and questions; the chip above them clears the filter.
 
 The orchestrator also shows as a chip with the same branch mark, in the accent colour. In its [Chat view](/usage/agent-chat/) the chip follows the agent’s name in the header and says what it holds (only the number of its jobs where the header is narrow). On a job’s card it names the pane that assigned the job (*web/claude*), beside the job’s workspace. Click either chip to open the Plan filtered to that pane, as the mark does; the card’s chip does not open the job’s details. The details say who assigned the job: the orchestrator’s pane, an orchestrator no longer running, or one on another Termote. A card whose orchestrator has stopped shows no chip.
 
@@ -3979,7 +4051,7 @@ For Claude Code the window follows the model it runs, as its transcript records 
 
 With a Codex pane signed in to a ChatGPT plan, an **Accounts** strip behind the header’s token button (see [Tokens and cost](#tokens-and-cost)) shows that account’s limits: a bar for the session and the weekly window, when each resets, and when Codex last recorded them. Numbers older than 30 minutes are dimmed, since the account may have been used elsewhere since. Claude Code accounts, and Codex accounts read from their own sign-in, join the strip once [plan limits](#plan-limits) are on.
 
-The header also shows a small chip for the pane you have open, such as `ctx 72% · 7d 95%` (the limit once its account has limits). Tap it to open the overview on that pane’s card. Turn it off in **Settings > Sessions > Agent usage in the header**. A phone’s header has no room for every chip: one gauge button, its dot coloured by the fullest, opens the host, this pane’s usage and the plan limits together.
+The header also shows a small chip for the pane you have open, such as `ctx 72% · 7d 95%` (the limit once its account has limits). Tap it to open the overview on that pane’s card. Turn it off in **Settings > Usage > Agent usage in the header**. A phone’s header has no room for every chip: one gauge button, its dot coloured by the fullest, opens the host, this pane’s usage and the plan limits together.
 
 []()
 
@@ -3987,13 +4059,13 @@ The header also shows a small chip for the pane you have open, such as `ctx 72% 
 
 [Section titled “Plan limits”](#plan-limits)
 
-The chip at the bottom of the sidebar shows how much of your Claude and Codex plans you have used: one bar per agent for the weekly or the session window. Click it for every account, with a bar per window (session, weekly, and a weekly window of one model such as **Weekly · Opus** when the plan has one), when each resets, its plan and email, and a **Refresh** button. With the sidebar collapsed the chip is an icon with a coloured dot; in a focus window it sits in the header, and on a phone behind the header’s gauge button. **Settings > Plan limits** chooses **Off**, **Used** or **Remaining** for every place a limit shows (Off hides them, it takes nothing back), and the window the chip shows.
+The chip at the bottom of the sidebar shows how much of your Claude and Codex plans you have used: one bar per agent for the weekly or the session window. Click it for every account, with a bar per window (session, weekly, and a weekly window of one model such as **Weekly · Opus** when the plan has one), when each resets, its plan and email, and a **Refresh** button. With the sidebar collapsed the chip is an icon with a coloured dot; in a focus window it sits in the header, and on a phone behind the header’s gauge button. **Settings > Usage > Plan limits** chooses **Off**, **Used** or **Remaining** for every place a limit shows (Off hides them, it takes nothing back), and the window the chip shows.
 
 The numbers come from three places:
 
 * **The transcript** (Codex): what its rows record, always on, as above.
 * **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew (or run from a checkout), and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). While it reported in the last 30 minutes, the usage API below is not asked for that account.
-* **The usage API**: turn on **Read the sign-ins for plan limits**. Termote then reads the sign-in tokens of Claude Code and Codex on the server’s machine and asks each provider’s own usage API. It asks at most every 15 minutes per account, and only while a browser that shows plan limits is open and visible; opening the chip or the overview shows the numbers kept from the last answer. **Refresh** asks at once (once a minute at most). With **Settings > Plan limits** set to **Off**, that browser makes the server ask nothing.
+* **The usage API**: turn on **Read the sign-ins for plan limits**. Termote then reads the sign-in tokens of Claude Code and Codex on the server’s machine and asks each provider’s own usage API. It asks at most every 15 minutes per account, and only while a browser that shows plan limits is open and visible; opening the chip or the overview shows the numbers kept from the last answer. **Refresh** asks at once (once a minute at most). With **Settings > Usage > Plan limits** set to **Off**, that browser makes the server ask nothing.
 
 #### Where the sign-ins are read
 
@@ -4028,7 +4100,7 @@ Only a browser signed in with the password or a paired device with full access t
 
 Each card of a Claude Code, Codex or OpenCode session shows how many tokens the session has used so far and what they would cost at API list prices, such as `1.2M tokens · ~$3.40`, with its subagents’ share on a line of its own. The overview’s header shows today’s tokens of every agent together, never a cost; tap them for a strip that adds up every session of the server’s user, today and over the last 7 days, one line per agent with its cost, and the Codex accounts’ limits. The days are your device’s own; `Esc` closes the strip and leaves the overview open. The same strip at the top of [Session history](/usage/agent-chat/#resuming-an-old-session) covers the sessions of the pane’s folder, and an old session shows its own total under its title.
 
-The numbers come from the agents’ own files (Claude Code transcripts, Codex rollouts), never from the terminal. Each request counts once, subagents included. The cost is an estimate from the list prices built into Termote, dated in the tooltip: a subscription (Claude Pro or Max, a ChatGPT plan) is not billed by the token, and fast, batch or regional pricing is not counted. A model Termote has no price for shows its tokens only (`no price`), and a total that leaves some out is marked `+`. Turn the cost off in **Settings > Sessions > Estimated cost**; the tokens stay.
+The numbers come from the agents’ own files (Claude Code transcripts, Codex rollouts), never from the terminal. Each request counts once, subagents included. The cost is an estimate from the list prices built into Termote, dated in the tooltip: a subscription (Claude Pro or Max, a ChatGPT plan) is not billed by the token, and fast, batch or regional pricing is not counted. A model Termote has no price for shows its tokens only (`no price`), and a total that leaves some out is marked `+`. Turn the cost off in **Settings > Usage > Estimated cost**; the tokens stay.
 
 OpenCode’s numbers come from its background service, and its cost is the one OpenCode recorded at the prices of the provider you use (your own providers included), not Termote’s list prices, so the two are worked out differently. A model OpenCode records no cost for (a local or free one) shows its tokens only. A session’s total is OpenCode’s own, the request that names the session included; the strip adds up the answers by when they came, so it leaves that request out. A forked OpenCode session starts from 0. When the service is not running, OpenCode adds nothing and the other agents still show.
 
@@ -4054,7 +4126,7 @@ A [view-only device](/usage/devices/#view-only) sees the dialogs without buttons
 
 [Section titled “Stuck agents”](#stuck-agents)
 
-An agent that says it is working but has written nothing for a while gets an hourglass line: “May be stuck: no new activity for 14 min”. Set how long in **Settings > Sessions > Stuck agent** (3 to 60 minutes, 10 by default). Writes of its running subagents count as activity. It is only a hint on the card: no notification is sent.
+An agent that says it is working but has written nothing for a while gets an hourglass line: “May be stuck: no new activity for 14 min”. Set how long in **Settings > Notifications > Stuck agent** (3 to 60 minutes, 10 by default). Writes of its running subagents count as activity. It is only a hint on the card: no notification is sent.
 
 Caution
 
@@ -4158,7 +4230,7 @@ No setting turns a full-access client into something less. The real boundary is 
 
 * The CLI reaches the native server over a socket only its own OS user can open (a `0600` Unix socket in a `0700` dir, or a named pipe whose ACL names that user and SYSTEM), after checking the server end runs as that user or root/SYSTEM (on Windows, that the pipe is owned by that user or SYSTEM). It sends no password there; `termote status` says `Via: socket`. Without the socket (the container, an older server) it falls back to TCP and the password, except to the native server on Windows, which gets the password over its pipe only.
 
-* Settings > Signed-in browsers and `termote signins` list the browsers signed in with the password (the sign-in form, Basic auth, a CLI link); each can be signed out, or every one but the current. A sign-out closes that browser’s open terminals, one still opening included, drops the pairing codes it made, and revokes the devices it paired (and the devices those paired). Logging out of a browser only drops its codes. A full device sees the list but signs no one out.
+* Settings > Devices & sign-in and `termote signins` list the browsers signed in with the password (the sign-in form, Basic auth, a CLI link); each can be signed out, or every one but the current. A sign-out closes that browser’s open terminals, one still opening included, drops the pairing codes it made, and revokes the devices it paired (and the devices those paired). Logging out of a browser only drops its codes. A full device sees the list but signs no one out.
 
 * `termote url --open` (and the Herdr panel) opens the app already signed in: the CLI asks the server for a single-use token (30 s), writes it into an HTML page only its user can read (`0600` in a `0700` dir; an owner-only ACL on Windows), and opens that page, which posts the token. The token is never in a command line, a URL, the output or the history; only a client signed in with the password itself (Basic auth, as the CLI) or over the local socket gets one, never a session cookie or a device.
 
@@ -4222,7 +4294,7 @@ No setting turns a full-access client into something less. The real boundary is 
 * **The container and `termote serve` configured from the environment.** Neither checks the local user of a connection, and the container has no CLI socket.
 * **Sessions live in memory.** Restarting the server signs every browser out (devices stay paired).
 * **A sign-out ends the cookie, not the password.** A client that sends the password with every request (Basic auth) is signed in again at once; change the password for that.
-* **What the app keeps on the device.** So that closing the app loses nothing, it keeps in the browser’s storage the files open in Files and Changes and the unsaved text of files being edited, never a file shown as sensitive. Log out and Clear cache & reload remove it, in every tab (unsaved text included). A device revoked from elsewhere, or whose session ended, still holds it until the app is opened there again or 14 days pass: a file not marked sensitive can still hold a secret.
+* **What the app keeps on the device.** So that closing the app loses nothing, it keeps in the browser’s storage the files open in Files and Changes and the unsaved text of files being edited, never a file shown as sensitive. Log out keeps it, so the next sign-in on this browser finds it again. On a shared computer, choose **Log out and clear this device** instead: it removes it in every tab (unsaved text included), with the tab list and the hidden workspaces, as **Clear cache & reload** does. A device revoked from elsewhere, or whose session ended, still holds it until the app is opened there again or 14 days pass: a file not marked sensitive can still hold a secret.
 * **Two servers on one state dir** (the service and a `termote serve` started by hand). A revoke in one does not close the terminals open in the other; the other refuses the device from its next request. Writes to the paired devices take a lock first, so neither brings back a device the other revoked (an older release running beside it does not take the lock).
 
 ## Files and Changes
@@ -4267,7 +4339,7 @@ Termote runs `git status` and `git diff` itself to fill Changes, `git rev-parse`
 
 * Use Termote from a browser profile without extensions. Installing the PWA does not keep them out: on desktop Chrome and Edge, the extensions of the profile it was installed from run in its window too.
 * A reverse proxy running as another OS user needs `termote start --allow-local-user <name>`; until then its connections are refused and the log says so.
-* Look at Settings > Signed-in browsers (or `termote signins`) from time to time.
+* Look at Settings > Devices & sign-in (or `termote signins`) from time to time.
 * Use HTTPS: `termote start --tailscale <host>` (see [Tailscale](/installation/tailscale/)), or a proxy with a certificate.
 * Give Termote a host name no other service uses.
 * Pair a device view-only unless it must type.
@@ -4279,9 +4351,9 @@ Termote runs `git status` and `git diff` itself to fill Changes, `git rev-parse`
 
 [Section titled “If a device is lost”](#if-a-device-is-lost)
 
-* **A browser signed in with the password:** sign it out in Settings > Signed-in browsers, or `termote signins` then `termote signins revoke <id>`. That also revokes every device it paired. If the browser is no longer listed (the server restarted, it logged out), find its id in `termote devices` (`a signed-in browser (<id>)`) or Settings > Devices, and `termote signins revoke <id>` still revokes those devices; if one was full, check what it could have left behind, as below. A device a browser paired before 2.0.1 is listed as paired with the password instead, and signing that browser out leaves it: revoke it by hand in Settings > Devices or with `termote devices revoke`. If the password itself may be known (saved in that browser for Basic auth, written down), run `termote start --fresh` instead.
-* **Unsaved text of files.** A full device keeps the files it had open and their unsaved text in its browser storage (never a file shown as sensitive), for 14 days after the last edit. Revoking it does not remove them: if you get the device back, open the app there and Log out, or clear the site’s data in the browser.
-* **View-only:** revoke it in Settings > Devices or with `termote devices revoke <id>`.
+* **A browser signed in with the password:** sign it out in Settings > Devices & sign-in, or `termote signins` then `termote signins revoke <id>`. That also revokes every device it paired. If the browser is no longer listed (the server restarted, it logged out), find its id in `termote devices` (`a signed-in browser (<id>)`) or Settings > Devices & sign-in, and `termote signins revoke <id>` still revokes those devices; if one was full, check what it could have left behind, as below. A device a browser paired before 2.0.1 is listed as paired with the password instead, and signing that browser out leaves it: revoke it by hand in Settings > Devices & sign-in or with `termote devices revoke`. If the password itself may be known (saved in that browser for Basic auth, written down), run `termote start --fresh` instead.
+* **Unsaved text of files.** A full device keeps the files it had open and their unsaved text in its browser storage (never a file shown as sensitive), for 14 days after the last edit. Revoking it does not remove them, nor does Log out: if you get the device back, open the app there and choose **Log out and clear this device**, or clear the site’s data in the browser.
+* **View-only:** revoke it in Settings > Devices & sign-in or with `termote devices revoke <id>`.
 * **Full:** revoke it, then run `termote start --fresh`: it sets a new password, which signs out every device and every session. A full device had a shell, so also check what it could have left behind: `~/.ssh/authorized_keys`, `crontab -l`, and the service units and login scripts of your user.
 
 ## Reporting a vulnerability
@@ -4325,7 +4397,7 @@ Fresh installs start with a single **Shell** session (group). Create additional 
 * **Sidebar width**: Drag the sidebar’s right edge to widen it when a name is cut short, or to narrow it (**←**, **→**, **Home** and **End** with the edge focused, a double-click resets it). The width stays on this device.
 * **Fullscreen**: Click the fullscreen button in the header to enter fullscreen mode (not shown where the browser cannot go fullscreen, such as iPhone)
 * **Title bar**: In Termote installed as an app with Chrome or Edge on a computer, the arrow beside the window’s minimize button folds the title bar away: the sidebar’s top and the header move up beside the window buttons, and their empty space drags the window. The same arrow brings the title bar back. An app installed before this version may only show the arrow once it is installed again
-* **Session tabs**: Browser-like tabs that share the header row, for quick tab switching on desktop. Can be toggled via Settings → Sessions → “Show session tabs”
+* **Session tabs**: Browser-like tabs that share the header row, for quick tab switching on desktop. Can be toggled via Settings → Sidebar & tabs → “Show session tabs”
 * **Compact layout**: One line per workspace instead of every tab, for many projects at once. See [Compact Layout](#compact-layout)
 
 ### Mobile
@@ -4343,7 +4415,7 @@ Fresh installs start with a single **Shell** session (group). Create additional 
 
 [Section titled “Compact Layout”](#compact-layout)
 
-With many workspaces open, the sidebar’s list of every tab gets long. The compact layout gives each workspace one line and moves its tabs to the header. It is the default on desktop (a phone keeps its sessions sheet); Settings → Sessions → **Sidebar layout** → **Detailed** brings the full list back.
+With many workspaces open, the sidebar’s list of every tab gets long. The compact layout gives each workspace one line and moves its tabs to the header. It is the default on desktop (a phone keeps its sessions sheet); Settings → Sidebar & tabs → **Sidebar layout** → **Detailed** brings the full list back.
 
 * **A workspace’s line**: a coloured letter, its name, the first chip of its [metadata](#naming-a-pane) (then **+N**), its branch on the right when known, and the badge of its agents. Its tab count and its menu (rename, move, worktrees, close) show on hover or focus; double-click the line to rename it.
 * **Picking a workspace** opens the tab you last looked at in it on this device, or else the tab the backend has current. Its tabs are in the header’s tab bar, which the compact layout always shows, with the [tab menu](#desktop) for everything the sidebar’s tabs offer in the detailed layout. The “+” there asks for the new tab’s name and icon.
@@ -4369,7 +4441,7 @@ A tab group gathers tabs of one workspace under a coloured name in the tab bar, 
 * **Rename a tab**: **F2** edits its name without the group’s.
 * **Close a tab**: a tab of a group (in the “Row above” layout, of “No group” too) gives way to the tab before it in its group, else the one after it; once its group has no tab left, the first tab of the group before it (or after it, for the first group). A tab in no group of the “Inline” layout gives way to the tab after it, as any tab does with tab groups off.
 
-Every move in or out renames the tab, so a backend that cannot rename tabs offers none. A group belongs to one workspace and exists while a tab is named with it, so every device shows the same groups, in the same colours; the sidebar, the mobile sessions sheet and the backend’s own tab bar show the whole name (`review/PR 1`). A name that starts with `/`, `~/`, `./` or `../` is a plain name. Settings → Sessions → **Tab groups** turns the groups off: every tab then shows by its whole name. **Tab groups layout** → **Row above** puts the groups on a line above the tab bar instead, which then shows the tabs of the picked group only (see [Settings](/usage/settings/#tab-groups-layout-desktop-only)). **Sort tabs in a group by name** shows each group’s tabs in the order of their names (see [Settings](/usage/settings/#sort-tabs-in-a-group-by-name-desktop-only)).
+Every move in or out renames the tab, so a backend that cannot rename tabs offers none. A group belongs to one workspace and exists while a tab is named with it, so every device shows the same groups, in the same colours; the sidebar, the mobile sessions sheet and the backend’s own tab bar show the whole name (`review/PR 1`). A name that starts with `/`, `~/`, `./` or `../` is a plain name. Settings → Sidebar & tabs → **Tab groups** turns the groups off: every tab then shows by its whole name. **Tab groups layout** → **Row above** puts the groups on a line above the tab bar instead, which then shows the tabs of the picked group only (see [Settings](/usage/settings/#tab-groups-layout-desktop-only)). **Sort tabs in a group by name** shows each group’s tabs in the order of their names (see [Settings](/usage/settings/#sort-tabs-in-a-group-by-name-desktop-only)).
 
 ### What runs in a session
 
@@ -4465,7 +4537,7 @@ To keep the list short, or to keep a project’s name out of a screenshot, choos
 * A line under the list says how many are hidden. **Show** brings them back in their places, each marked with a struck-through eye, until you choose **Hide again** or reload the page. **Unhide** in the menu of one shown that way keeps it shown for good.
 * The workspace on screen stays open: the header names it **Hidden** instead.
 * **Hide** is offered on a view-only device too, and moving the other workspaces still keeps the hidden ones where they are.
-* Agents in a hidden workspace still notify, but neither the page’s notification nor a Web Push names the workspace, even while it is shown; a notification of it already on screen is closed when you hide it.
+* Agents in a hidden workspace still notify, but neither the page’s notification nor a Web Push names the workspace, even while it is shown; a notification of it already on screen is closed when you hide it. A Web Push or a desktop app notification about one of its jobs says a job needs a look, without the job’s title.
 
 Hiding is a setting of this browser, not of the server: each browser and device keeps its own list, and on iOS a Safari tab and the app added to the Home Screen keep separate ones.
 
@@ -4475,10 +4547,9 @@ Hiding only takes the name off the screen. It does not blur the terminal, nor st
 
 * The list remembers a workspace by its name (and the machine it is on). Two workspaces of the same name are hidden together, and a new workspace given a hidden one’s name is shown.
 * A workspace renamed while a page of Termote is open stays hidden under its new name; one renamed while none is open shows again. An unnamed herdr-core space takes its folder’s name, so it can show again when that folder changes with no page open. A Zellij session renamed outside Termote shows again too, since its id changes with its name.
-* A job’s title still shows in a job’s notification.
 * An orchestrator’s question about no job is always shown.
 * With Zellij, the address bar holds the session’s id, which is its name encoded in base64.
-* A Web Push leaves the name out only once the browser runs the new service worker: choose **Reload** when Termote says a new version is ready.
+* A Web Push leaves the name (or a job’s title) out only once the browser runs the new service worker: choose **Reload** when Termote says a new version is ready.
 
 ### Searching Sessions
 
@@ -4575,7 +4646,7 @@ Each window that shows a terminal holds one terminal stream; a focus window on a
 Native installs ([`termote start --mux herdr`](/installation/native/#herdr-backend)) and the container ([`termote container up --mux herdr`](/installation/docker/#terminal-backend)) can use Herdr instead of tmux. It changes the session model in two ways:
 
 * **Panes**: a Herdr tab can have more than one pane. When it does, a **pane strip** appears below the tab bar to switch between them. On a computer, a tab of 2 to 4 panes also shows its panes side by side, in the Herdr desktop’s layout, all at one font size that fits the window: click a pane (or pick it in the pane strip) to type into it; Herdr’s own focus does not move. A zoom, a split or a resize made on the desktop shows within a second. A pane closed by a newer window shows **Reconnect** in its own box. Termote shows one pane at a time instead on a phone, on a view-only device, with more than 4 panes, on Herdr older than 0.9.3 or on Windows, when the panes would be too small to read, or with **Show herdr panes side by side** off (Settings → Terminal). A tab past 4 panes says so in a notice: when it goes past, or when it opens past them, once per tab until the page reloads. Each pane shows the command it runs under its name. To close a pane, click the X next to its name (shown on the streamed pane, and on the others on hover or on touch screens), then confirm with “Close pane”. The other panes of the tab stay open; a tab’s last pane is closed by closing the tab.
-* **Agent status badges**: each pane can show a small icon — idle, working, blocked, or done — reflecting the coding agent Herdr detected in that pane. Badges refresh at most once per the configured **Session poll interval** (Settings → Sessions), not instantly.
+* **Agent status badges**: each pane can show a small icon — idle, working, blocked, or done — reflecting the coding agent Herdr detected in that pane. Badges refresh at most once per the configured **Session poll interval** (Settings → Sidebar & tabs), not instantly.
 
 Caution
 
@@ -4732,9 +4803,62 @@ Sessions are managed via Termote’s `/api/mux/*` endpoints:
 
 > Every Termote setting: interface style, toolbar, terminal font, agent notifications, sidebar, editor, updates, and where the settings are saved.
 
-Open settings from the **More** (⋯) menu in the header → **Settings**. Settings are grouped: **Appearance**, **Keyboard**, **Terminal**, **Sessions**, **Files** and **Data & help**. On desktop it is a two-column dialog with a group list on the left. On a phone, or in a window narrower than 768 px, it is a full-screen sheet that opens at the list of groups; Appearance and Keyboard show their current values under their names. Tap a group to open it, and **‹** or the phone’s Back to return to the list; the close button or Esc closes Settings from anywhere. Help & gestures and About open in the same kind of sheet from the **More** menu.
+Open settings from the **More** (⋯) menu in the header → **Settings**. Its groups come in four runs, listed under [Groups](#groups): how this browser looks and behaves, then **Agents**, then **Connections**, then **Data** and **About**; the two runs in the middle have a heading over them. On desktop it is a two-column dialog with a group list on the left. On a phone, or in a window narrower than 768 px, it is a full-screen sheet that opens at the list of groups; Appearance and Keyboard show their current values under their names. Tap a group to open it, and **‹** or the phone’s Back to return to the list; the close button or Esc closes Settings from anywhere. Help & gestures and About open in the same kind of sheet from the **More** menu.
 
 The search box at the top of the group list finds a setting by its name, its hint or another word for it, in English or Vietnamese, with or without diacritics. The settings found show under their group; press the group’s name to open it at the first one. On desktop the box has focus when Settings opens; **Ctrl+F** (**⌘F** on a Mac), or **/** outside a text field, goes back to it, and Esc empties it before it closes Settings. On a phone, Back empties the search too, and from a group opened from the results returns to the same results.
+
+## Groups
+
+[Section titled “Groups”](#groups)
+
+A group shows only where it can do something: the desktop app’s own groups are not in a browser, a view-only device has no Claude Code questions or Tasks, and a run with no group left loses its heading.
+
+### This browser
+
+[Section titled “This browser”](#this-browser)
+
+| Group              | What it holds                                                                                                                                                                                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Appearance**     | [Interface style](#interface-style), [accent color](#accent-color), the color mode and the [language](#language)                                                                                                                                                                                                                                             |
+| **Sidebar & tabs** | [Sidebar layout](#sidebar-layout-desktop-only), [session tabs](#show-session-tabs-desktop-only), [tab groups](#tab-groups-desktop-only), [toolbar position](#toolbar-position-desktop-only), [blocked sessions first](#blocked-sessions-first), [new tabs open on](#new-tabs-open-on), the host chip and the [session poll interval](#session-poll-interval) |
+| **Chat**           | [Chat width](#chat-width), [Markdown](#markdown), [running work in the composer](#running-work-in-the-composer) and, on desktop, the key that sends a message                                                                                                                                                                                                |
+| **Terminal**       | [Terminal font](#terminal-font), [right-click menu](#disable-right-click-menu), [copy on select](#copy-on-select), [the GPU](#draw-the-terminal-with-the-gpu) and the Herdr and herdr-core rows                                                                                                                                                              |
+| **Keyboard**       | [Text input send behavior](#text-input-send-behavior), [paste button source](#paste-button-source), [toolbar default expanded](#toolbar-default-expanded) and, on desktop, the key toolbar                                                                                                                                                                   |
+| **Shortcuts**      | The keys of the app’s commands, on desktop ([Keyboard shortcuts](/usage/keyboard-shortcuts/))                                                                                                                                                                                                                                                                |
+| **Notifications**  | [Notify when an agent needs me](#notify-when-an-agent-needs-me), [alert in the app](#alert-in-the-app), [when a turn finishes](#when-a-turn-finishes), [count on the app icon](#count-on-the-app-icon), [tab in the page title](#tab-in-the-page-title) and the stuck agent’s time                                                                           |
+| **Files**          | [Excluded folders](#excluded-folders) and the [editor](#editor)                                                                                                                                                                                                                                                                                              |
+
+### Agents
+
+[Section titled “Agents”](#agents)
+
+| Group                     | What it holds                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------- |
+| **Usage**                 | The agent usage chip in the header, the [estimated cost](#estimated-cost) and the plan limits |
+| **Claude Code questions** | Whether Claude Code’s questions reach the app                                                 |
+| **Prompt templates**      | The server’s [prompt templates](#prompt-templates)                                            |
+| **Tasks**                 | The [tasks](#tasks) and the lines read for Send to agent                                      |
+| **Skills**                | The orchestrator skill, in the [desktop app](/installation/desktop/)                          |
+
+### Connections
+
+[Section titled “Connections”](#connections)
+
+| Group                        | What it holds                                                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Termote on this computer** | The server the [desktop app](/installation/desktop/) runs: its start options and its logs                             |
+| **Machines**                 | The [machines](/usage/machines/) reached over SSH, in the desktop app                                                 |
+| **Devices & sign-in**        | The [paired devices](/usage/devices/), the browsers signed in with the password and, in the desktop app, **Sign out** |
+| **Desktop app**              | What the desktop app itself does                                                                                      |
+
+### Data and About
+
+[Section titled “Data and About”](#data-and-about)
+
+| Group     | What it holds                                                                               |
+| --------- | ------------------------------------------------------------------------------------------- |
+| **Data**  | [Export and import](#export-and-import) and [clear command history](#clear-command-history) |
+| **About** | [Updates](#updates) and the [welcome screen and tour](#welcome-screen-and-tour)             |
 
 ## Interface Style
 
@@ -4760,19 +4884,13 @@ Settings → Appearance → **Accent color**, right below the style, picks the c
 
 [Section titled “Chat Layout”](#chat-layout)
 
-Settings → Appearance → **Chat layout** picks how the Chat view lays out a conversation. **Bubbles** (the default) reads like a messaging app: each step of the agent is a message of its own, a rounded box as wide as what it holds, titled with the agent, the step’s number in the turn and what it did just before (for example `✦ CLAUDE CODE · STEP 3 · 2 READS, 1 COMMAND`); its tables and code stay inside it, and its work stays a quiet row between the boxes. A reply is cut into several boxes where its subject changes: a leading “Corrected message: …” in a quiet dashed box of its own, then a new box at each heading, at each short lead-in ending with “:” (with the list or table under it), and for a closing question. While Claude Code is writing a reply, a dashed box “✦ Claude Code is writing…” shows the text its terminal already shows, until the reply reaches the conversation; only the terminal is read. **Cards** puts each reply of the agent on a card, with the agent’s name over the first one of a turn, its work (“Worked for 42s · 2 commands”) as a quiet row between the cards, and your own messages in a bubble tinted with the accent. **Classic** shows everything on a line of dots down the left. Both use the view’s whole width, a maximised window too. The change applies at once and is saved in this browser.
+Settings → Chat → **Chat layout** picks how the Chat view lays out a conversation. **Bubbles** (the default) reads like a messaging app: each step of the agent is a message of its own, a rounded box as wide as what it holds, titled with the agent, the step’s number in the turn and what it did just before (for example `✦ CLAUDE CODE · STEP 3 · 2 READS, 1 COMMAND`); its tables and code stay inside it, and its work stays a quiet row between the boxes. A reply is cut into several boxes where its subject changes: a leading “Corrected message: …” in a quiet dashed box of its own, then a new box at each heading, at each short lead-in ending with “:” (with the list or table under it), and for a closing question. While Claude Code is writing a reply, a dashed box “✦ Claude Code is writing…” shows the text its terminal already shows, until the reply reaches the conversation; only the terminal is read. **Cards** puts each reply of the agent on a card, with the agent’s name over the first one of a turn, its work (“Worked for 42s · 2 commands”) as a quiet row between the cards, and your own messages in a bubble tinted with the accent. **Classic** shows everything on a line of dots down the left. Both use the view’s whole width, a maximised window too. The change applies at once and is saved in this browser.
 
 ## Chat Text Size
 
 [Section titled “Chat Text Size”](#chat-text-size)
 
-Settings → Appearance → **Chat text size** sets the size of the conversation’s text in the Chat view, from 12 to 18 px (16, the default, is the size it always had). It changes only Chat: the terminal keeps its own size (its font size in the menu), and on every device, not only in the desktop app.
-
-## New Tabs Open On
-
-[Section titled “New Tabs Open On”](#new-tabs-open-on)
-
-Settings → Appearance → **New tabs open on** picks the view a tab opens on the first time this device shows it: **Chat** (the default) or **Terminal**. On a plain shell, Chat offers to start Claude Code, Codex or OpenCode; on a tab where Chat is not offered (a program other than the shell or an agent runs there), the terminal shows. The header switches either way at any time, and a tab you left on a view comes back on that view.
+Settings → Chat → **Chat text size** sets the size of the conversation’s text in the Chat view, from 12 to 18 px (16, the default, is the size it always had). It changes only Chat: the terminal keeps its own size (its font size in the menu), and on every device, not only in the desktop app.
 
 ## Sidebar Text Size
 
@@ -4796,7 +4914,25 @@ Settings → Appearance → **Interface font** is a font installed on this devic
 
 [Section titled “Markdown”](#markdown)
 
-Settings → Appearance → **Markdown**, below the color mode, sets how an agent’s replies in Chat and a Markdown or Word preview in Files look. **Plain** (the default) keeps the look they always had. **Editorial** adds touches of the accent color: a line under the main headings, accent bullets, a tinted quote and inline code in a framed pill. **Tinted** gives headings, quotes and inline code a soft shade of color, and **Colorful** colors headings, bold, italic and inline code outright. The colors follow the interface style and the color mode, and every one reads clearly on its background. Each card pictures its style. Your own messages and code blocks keep their look. The change applies at once and is saved in this browser.
+Settings → Chat → **Markdown**, below Chat width, sets how an agent’s replies in Chat and a Markdown or Word preview in Files look. **Plain** (the default) keeps the look they always had. **Editorial** adds touches of the accent color: a line under the main headings, accent bullets, a tinted quote and inline code in a framed pill. **Tinted** gives headings, quotes and inline code a soft shade of color, and **Colorful** colors headings, bold, italic and inline code outright. The colors follow the interface style and the color mode, and every one reads clearly on its background. Each card pictures its style. Your own messages and code blocks keep their look. The change applies at once and is saved in this browser.
+
+## Chat Width
+
+[Section titled “Chat Width”](#chat-width)
+
+Settings → Chat → **Chat width**, at the top of the group, sets how wide the Chat view reads on a wide screen. The conversation, the messages waiting to be sent, the questions under it and the message box share one column, centered, so their edges line up: **Narrow** (640 px), **Default** (768 px), **Wide** (960 px, the default) or **Full**, which uses the whole width of the view as before. On a screen narrower than the width chosen, nothing changes. A wide table or a long diff in a reply scrolls sideways inside its own block. The change applies at once and is saved in this browser.
+
+## New Tabs Open On
+
+[Section titled “New Tabs Open On”](#new-tabs-open-on)
+
+Settings → Sidebar & tabs → **New tabs open on** picks the view a tab opens on the first time this device shows it: **Chat** (the default) or **Terminal**. On a plain shell, Chat offers to start Claude Code, Codex or OpenCode. A tab where Chat is not offered when it opens (a program other than the shell or an agent runs there) opens on the terminal and stays there when that program exits, and a pane split or picked in the tab you are on opens on the terminal too. The header switches either way at any time, and a tab you left on a view comes back on that view.
+
+## Running Work in the Composer
+
+[Section titled “Running Work in the Composer”](#running-work-in-the-composer)
+
+Settings → Chat → **Running work in the composer**, below Markdown, is on by default. In Chat, a chip among the message box’s buttons says what still runs (`● 1 shell · 2 subagents`): the commands a finished Claude Code turn left running in the background and the subagents at work. Tap it for a card that names each one and how long it has run, then the last ones to end; with only those left, the chip stays, dimmed. Off, a row at the end of the conversation says how many commands still run (`Turn done · 1 shell still running`) and a strip above the message box lists the subagents. The change applies at once and is saved in this browser.
 
 ## Text Input Send Behavior
 
@@ -4889,16 +5025,16 @@ This setting only appears with Herdr 0.9.3 or later, not on Windows, or with her
 
 [Section titled “Fit Herdr Pane to This Device (Herdr Only)”](#fit-herdr-pane-to-this-device-herdr-only)
 
-A Herdr pane has one size, shared by the desktop and every device that shows it. By default the PWA shows the pane at the desktop’s size: the font buttons then zoom in and out, and a pane larger than the screen can be dragged.
+A Herdr pane has one size, shared by the desktop and every device that shows it. With this switch off, the PWA shows the pane at the desktop’s size: the font buttons then zoom in and out, and a pane larger than the screen can be dragged.
 
 With this switch on, the PWA sets the pane’s size to fit its own screen while the page shows the terminal, as it does with tmux: the font buttons change how many columns and rows the pane has. The pane on the desktop takes the same size until the page is hidden or closed, another view such as Chat opens, the connection is lost (after up to about 30 seconds), or another device with the switch on takes over. Under the Chat view the pane keeps the desktop’s size, so a Claude Code dialog taller than a phone’s screen is still shown whole and can be answered there. A device that lost the size shows a toast and keeps showing the pane at the desktop’s size; it takes the size back the next time the page is shown.
 
-| Option | Behavior                                | Default |
-| ------ | --------------------------------------- | ------- |
-| Off    | Pane keeps the desktop’s size           | ✓       |
-| On     | Pane fits this device while it is shown |         |
+| Option | Behavior                                | Default                       |
+| ------ | --------------------------------------- | ----------------------------- |
+| Off    | Pane keeps the desktop’s size           | ✓ on a touch screen (a phone) |
+| On     | Pane fits this device while it is shown | ✓ with a mouse or trackpad    |
 
-This setting only appears with the Herdr and herdr-core backends. On macOS, if the server is killed (`kill -9`) while a device drives the size, the pane keeps that size until the service starts again.
+The default is off on a phone or tablet, where fitting would shrink the pane on the desktop to a few dozen columns each time the phone shows it. The setting stays with this device: Export and Import do not carry it. This setting only appears with the Herdr and herdr-core backends. On macOS, if the server is killed (`kill -9`) while a device drives the size, the pane keeps that size until the service starts again.
 
 ## Restore Screen After a Lost Terminal (herdr-core Only)
 
@@ -4930,7 +5066,7 @@ The choice is saved in the core, not in the browser: every Termote on the same c
 
 [Section titled “Sidebar Layout (Desktop Only)”](#sidebar-layout-desktop-only)
 
-How the desktop sidebar lists your sessions. Settings → Sessions → **Sidebar layout**.
+How the desktop sidebar lists your sessions. Settings → Sidebar & tabs → **Sidebar layout**.
 
 | Option   | Behavior                                                                      | Default |
 | -------- | ----------------------------------------------------------------------------- | ------- |
@@ -4997,7 +5133,7 @@ When the tabs no longer fit, the view and panel buttons beside them drop their l
 
 [Section titled “Toolbar Position (Desktop Only)”](#toolbar-position-desktop-only)
 
-Where the buttons that change what the pane shows go. Settings → Sessions → **Toolbar position**.
+Where the buttons that change what the pane shows go. Settings → Sidebar & tabs → **Toolbar position**.
 
 | Option    | Behavior                                                                                     | Default |
 | --------- | -------------------------------------------------------------------------------------------- | ------- |
@@ -5034,7 +5170,7 @@ Shows what an agent’s tokens would cost at API list prices beside the token co
 
 [Section titled “Notify When an Agent Needs Me”](#notify-when-an-agent-needs-me)
 
-Settings → Sessions → **Notify when an agent needs me** shows a notification when an agent’s dialog waits for an answer, or when it finishes a turn. Tapping the notification opens that pane. While you look at the app, an agent of another pane shows the in-app banner instead (see [Alert in the App](#alert-in-the-app)), and the pane you are looking at never alerts. With Web Push, the push for a pane shows no notification while a window of the app is on screen and takes it as a banner, or wants no alert for it; Safari (iPhone, iPad, Mac) always shows the notification too, as it turns off the push of a site whose push shows nothing. The notification names the agent, the group and the tab, and never holds screen or transcript text.
+Settings → Notifications → **Notify when an agent needs me** shows a notification when an agent’s dialog waits for an answer, or when it finishes a turn. Tapping the notification opens that pane. While you look at the app, an agent of another pane shows the in-app banner instead (see [Alert in the App](#alert-in-the-app)), and the pane you are looking at never alerts. With Web Push, the push for a pane shows no notification while a window of the app is on screen and takes it as a banner, or wants no alert for it; Safari (iPhone, iPad, Mac) always shows the notification too, as it turns off the push of a site whose push shows nothing. The notification names the agent, the group and the tab, and never holds screen or transcript text.
 
 Turning it on asks the browser for permission to show notifications. If the browser blocks them, the row reads **Blocked in browser settings**. Allow notifications for the site there, then turn it on again. If the row reads **Reload to turn on**, the page is still running an older version of the app: reload it first.
 
@@ -5061,7 +5197,7 @@ Limits:
 
 [Section titled “Alert in the App”](#alert-in-the-app)
 
-Settings → Sessions → **Alert in the app** shows a banner under the header when an agent in another pane needs you while you look at the app: its dialog waits for an answer, or it finished a turn. A drop falls from the header and spreads into the banner; with reduced motion it only fades in. Tap it to open that pane, swipe it up or press × to dismiss it; it leaves by itself after about four seconds, and stays while your finger is on it. A newer alert replaces it. It shows above Settings and the other panels too.
+Settings → Notifications → **Alert in the app** shows a banner under the header when an agent in another pane needs you while you look at the app: its dialog waits for an answer, or it finished a turn. A drop falls from the header and spreads into the banner; with reduced motion it only fades in. Tap it to open that pane, swipe it up or press × to dismiss it; it leaves by itself after about four seconds, and stays while your finger is on it. A newer alert replaces it. It shows above Settings and the other panels too.
 
 The banner needs no notification permission and no HTTPS, so it also works on a plain `http://` LAN address and on a view-only device. Without Web Push it covers the machine open in the app; with Web Push, a pane of another machine shows it too.
 
@@ -5074,7 +5210,7 @@ The banner needs no notification permission and no HTTPS, so it also works on a 
 
 [Section titled “When a Turn Finishes”](#when-a-turn-finishes)
 
-Settings → Sessions → **When a turn finishes** picks which finished turns alert you, by the banner, by the page’s notification and by Web Push to this device. A dialog waiting for an answer always alerts. A long turn is one the agent worked for 1 minute or more, not counting the time it waited for your answer; a turn whose length the server does not know (an agent it first saw already working) still alerts. The choice is saved with this device’s push subscription, so it holds with the app closed.
+Settings → Notifications → **When a turn finishes** picks which finished turns alert you, by the banner, by the page’s notification and by Web Push to this device. A dialog waiting for an answer always alerts. A long turn is one the agent worked for 1 minute or more, not counting the time it waited for your answer; a turn whose length the server does not know (an agent it first saw already working) still alerts. The choice is saved with this device’s push subscription, so it holds with the app closed.
 
 | Option     | Behavior                        | Default |
 | ---------- | ------------------------------- | ------- |
@@ -5086,7 +5222,7 @@ Settings → Sessions → **When a turn finishes** picks which finished turns al
 
 [Section titled “Count on the App Icon”](#count-on-the-app-icon)
 
-Settings → Sessions → **Count on the app icon** shows a number on the icon of the installed app: how many agents wait on you. An agent counts when its dialog waits for an answer, or when it finished a turn that no one has seen yet. The count goes down when you answer the agent, or when you open its pane on any device signed in with full rights, or when you read it in a tmux or Zellij terminal on the desktop. A device with view-only rights shows the count but never lowers it.
+Settings → Notifications → **Count on the app icon** shows a number on the icon of the installed app: how many agents wait on you. An agent counts when its dialog waits for an answer, or when it finished a turn that no one has seen yet. The count goes down when you answer the agent, or when you open its pane on any device signed in with full rights, or when you read it in a tmux or Zellij terminal on the desktop. A device with view-only rights shows the count but never lowers it.
 
 The server remembers which turns were seen, for every device at once. On tmux, a pane counts as seen while its window is the one shown. A desktop terminal counts for every pane of the window (tmux) or tab (Zellij) it shows. One attached to tmux counts only while you typed in it in the last 5 minutes; one attached to Zellij always counts. With Herdr, a turn seen in Termote shows as finished but read, even if the Herdr app still marks it.
 
@@ -5108,7 +5244,7 @@ Limits:
 
 [Section titled “Tab in the Page Title”](#tab-in-the-page-title)
 
-Settings → Sessions → **Tab in the page title** names the open tab in the title of the browser tab and of the installed app’s window (its taskbar entry and the window switcher), for example `Tab 5 · Termote`. While an agent waits on you, counted as for the app icon above, the title starts with `●`. The Overview shows as `Overview`, and another machine open adds its name: `Tab 5 · pi · Termote`.
+Settings → Notifications → **Tab in the page title** names the open tab in the title of the browser tab and of the installed app’s window (its taskbar entry and the window switcher), for example `Tab 5 · Termote`. While an agent waits on you, counted as for the app icon above, the title starts with `●`. The Overview shows as `Overview`, and another machine open adds its name: `Tab 5 · pi · Termote`.
 
 When the open pane runs an agent, the title names what the agent is doing instead of the tab: the title the agent gives its terminal, such as Claude Code’s summary of its task (`Fix the login bug · Termote`), without the spinner it leads with. A pane without an agent, or an agent that sets no title, keeps the tab’s name. This works with every backend: tmux, Herdr, Zellij and herdr-core.
 
@@ -5186,7 +5322,7 @@ Settings → Tasks keeps the commands you run from a pane’s Tasks view: make, 
 
 [Section titled “Updates”](#updates)
 
-Shows the version the server runs and the newest stable release on GitHub (the one `termote update` installs). The browser asks `api.github.com` itself when the app opens or is shown again, at most once an hour (ten minutes after a failed ask); **Check for updates** asks again. When the server is older, this group shows the command for this install with a **Copy** button and a link to the release notes, About names the version on its **Check for updates** row, and a dot marks the header’s **⋯** menu, whose **Update to vX.Y.Z** item opens this group (not for a view-only device or a git checkout):
+In the **About** group: the version the server runs and the newest stable release on GitHub (the one `termote update` installs). The browser asks `api.github.com` itself when the app opens or is shown again, at most once an hour (ten minutes after a failed ask); **Check for updates** asks again. When the server is older, About shows the command for this install with a **Copy** button and a link to the release notes, the About dialog names the version on its **Check for updates** row, and a dot marks the header’s **⋯** menu, whose **Update to vX.Y.Z** item opens this page (not for a view-only device or a git checkout):
 
 | Install                    | Command                                                |
 | -------------------------- | ------------------------------------------------------ |
@@ -5220,13 +5356,13 @@ Every other install shows its command with a **Copy** button (`sudo apt install 
 
 [Section titled “Reloading after an update”](#reloading-after-an-update)
 
-The page comes from the server, so once the server runs a new version a banner reads **Termote vX.Y.Z is ready** with a **Reload** button (also offered in **Updates**). Termote never reloads on its own for a new release, since an unsaved edit in Files would be lost. It notices the new version when the app opens, when the terminal reconnects after the server restarted, and when the app is shown again. There is no need for **Clear cache & reload**. Only a server whose API changed in a way this page cannot use reloads it at once. With several tabs open, **Reload** reloads only its own tab; the others show the banner.
+The page comes from the server, so once the server runs a new version a banner reads **Termote vX.Y.Z is ready** with a **Reload** button (also offered in **About**). Termote never reloads on its own for a new release, since an unsaved edit in Files would be lost. It notices the new version when the app opens, when the terminal reconnects after the server restarted, and when the app is shown again. There is no need for **Clear cache & reload**. Only a server whose API changed in a way this page cannot use reloads it at once. With several tabs open, **Reload** reloads only its own tab; the others show the banner.
 
 Updating from 1.13 or older
 
 Pages of those versions do not know this banner yet. After the first update past them, close every Termote tab (on a phone, quit the installed app) once; the new version loads when it opens again.
 
-Once this browser runs a newer stable version than the last one it ran, **Updates** asks once whether you would star Termote on GitHub, with a **Star on GitHub** link and a **No thanks** button. Either one ends it for good; nothing in Termote depends on a star, and the browser keeps only the version it last ran and whether it asked.
+Once this browser runs a newer stable version than the last one it ran, **About** asks once whether you would star Termote on GitHub, with a **Star on GitHub** link and a **No thanks** button. Either one ends it for good; nothing in Termote depends on a star, and the browser keeps only the version it last ran and whether it asked.
 
 ## Clear Command History
 
@@ -5240,9 +5376,9 @@ Deletes all saved commands from the command history dropdown. Use when you want 
 
 The first time a device opens Termote, a **welcome screen** shows what this install is: the backend, how many sessions and panes run, which agents wait for you, whether this device can type or only watch, and whether notifications are on. It suggests at most two things to do next (open the pane that needs you, start a session, turn on notifications, add the app to the home screen, pair a phone) and lists the main parts of the app. On a phone it is a sheet; on desktop a dialog. It shows once per device, and not when the page opens on a link to a pane (from a notification).
 
-**Take the 1-minute tour** on it, or **Take the tour** in the **Data & help** group, dims the app and lights its parts one at a time: on a phone the session chip, the view menu, the keyboard toolbar and the gestures; on desktop the sidebar, the views and side panel, the windows and panes, and the command palette. A part not on screen (a collapsed sidebar, a single pane) is left out. Next, Back and Skip move through it; so do → or Enter, ← and Esc.
+**Take the 1-minute tour** on it, or **Take the tour** in the **About** group, dims the app and lights its parts one at a time: on a phone the session chip, the view menu, the keyboard toolbar and the gestures; on desktop the sidebar, the views and side panel, the windows and panes, and the command palette. A part not on screen (a collapsed sidebar, a single pane) is left out. Next, Back and Skip move through it; so do → or Enter, ← and Esc.
 
-**Show welcome screen** in **Data & help** opens it again.
+**Show welcome screen** in **About** opens it again.
 
 ### Language
 
@@ -5256,7 +5392,7 @@ A device that picked Tiếng Việt before the whole app was translated (on the 
 
 [Section titled “Export and Import”](#export-and-import)
 
-Settings → Export & import moves this browser’s settings to another browser: **Save to a file** or **Copy**, then in the other browser **Import a file…**, or paste the text and press **Review**. A table lists each setting as it is now and as it would be, and nothing changes until **Apply**. Notifications and the count on the app icon stay with each device, since turning them on asks for a permission, and so does Draw the terminal with the GPU, which depends on the device’s GPU.
+Settings → Data moves this browser’s settings to another browser: **Save to a file** or **Copy**, then in the other browser **Import a file…**, or paste the text and press **Review**. A table lists each setting as it is now and as it would be, and nothing changes until **Apply**. Notifications and the count on the app icon stay with each device, since turning them on asks for a permission, and so does Draw the terminal with the GPU, which depends on the device’s GPU, and Fit herdr pane to this device, which depends on its screen.
 
 ## Settings an Agent Proposes
 

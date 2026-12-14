@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -87,6 +89,9 @@ type jobView struct {
 	// Owners: the panes here that started and made the job (job_owner.go),
 	// resolved from the snapshot; a view-only client never reads them.
 	Owners []jobOwner `json:"owners,omitempty"`
+	// Kept: the list left out the job's prompt and note, which the client
+	// read before at this updated (keptThrough, listJobs).
+	Kept bool `json:"kept,omitempty"`
 }
 
 // jobBrief is a job as a view-only client sees it: never the prompt, the
@@ -668,12 +673,14 @@ func startedBy(r *http.Request, in jobInput) (string, bool) {
 // checkOriginKeys refuses, on the local socket, a createdBy or startedBy
 // that looks like the origin key of another Termote: a pane here never
 // holds one, so the jobs another Termote's orchestrator owns here stay apart
-// from every pane's.
+// from every pane's. Each is checked as it would be stored (clipJobText),
+// so a leading space or hidden character cannot hide the prefix.
 func checkOriginKeys(r *http.Request, in jobInput) error {
 	if !isLocalSocket(r.Context()) {
 		return nil
 	}
-	if strings.HasPrefix(in.CreatedBy, originKeyPrefix) || (in.StartedBy != nil && strings.HasPrefix(*in.StartedBy, originKeyPrefix)) {
+	isOrigin := func(by string) bool { return strings.HasPrefix(clipJobText(by, 128), originKeyPrefix) }
+	if isOrigin(in.CreatedBy) || (in.StartedBy != nil && isOrigin(*in.StartedBy)) {
 		return invalidJob("a pane's key never starts with " + originKeyPrefix)
 	}
 	return nil
@@ -925,8 +932,12 @@ func (a *agentAPI) jobTreeFor(r *http.Request, in *jobWorktreeInput) (*jobTree, 
 	return nil, invalidJob("no such worktree")
 }
 
-// jobDirTooWide: dir is the home dir or holds it (or is not absolute). A
-// home dir that cannot be found leaves nothing to compare with: every dir
+// jobDirTooWide: dir is the home dir or holds it (or is not absolute),
+// compared as written and once both are resolved through symbolic links (a
+// pane's folder comes resolved, $HOME as written: /home -> /var/home). A
+// home dir that cannot be found leaves nothing to compare with, and a dir
+// or home dir that cannot be resolved, or only through a link to another
+// computer's share (evalSymlinks, never followed), nothing sure: every dir
 // is too wide then.
 func jobDirTooWide(dir, home string) bool {
 	dir = filepath.Clean(dir)
@@ -942,6 +953,16 @@ func jobDirTooWide(dir, home string) bool {
 		return true
 	}
 	home = filepath.Clean(home)
+	rd, err1 := evalSymlinks(dir)
+	rh, err2 := evalSymlinks(home)
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	return dirHolds(dir, home) || dirHolds(rd, rh) || filepath.Dir(rd) == rd
+}
+
+// dirHolds: home is dir or below it.
+func dirHolds(dir, home string) bool {
 	rel, err := filepath.Rel(dir, home)
 	return err == nil && (rel == "." || !strings.HasPrefix(rel, ".."))
 }
@@ -969,6 +990,22 @@ func (a *agentAPI) listJobs(w http.ResponseWriter, r *http.Request) {
 	// A server that does not follow pull requests (a container) shows none
 	// it read before.
 	ciOn := a.ci.available()
+	// A client that read the full list before sends back its keptThrough:
+	// the jobs not changed since come without their prompt and note, the
+	// longest fields (the PWA polls the whole ledger every few seconds).
+	// Both change only through updateWith, which moves updated
+	// (jobStore.stamp), so a job at or before the mark holds the ones the
+	// client read; the client still checks updated. Events stay: the
+	// pull request poller adds them without moving updated (setJobCI). A
+	// ledger a newer Termote wrote may keep its own rules: sent whole.
+	keptThrough, keptErr := time.Parse(time.RFC3339Nano, q.Get("keptThrough"))
+	keep := keptErr == nil && !readOnly
+	var newest time.Time
+	for _, j := range list {
+		if j.Updated.After(newest) {
+			newest = j.Updated
+		}
+	}
 	var shown []job
 	for _, j := range list {
 		if (!all && jobFinished(j.State)) || (ws != "" && j.Workspace != ws && now[j.ID] != ws) || (ready && !jobReady(list, j)) {
@@ -1008,19 +1045,21 @@ func (a *agentAPI) listJobs(w http.ResponseWriter, r *http.Request) {
 		v.Owners = ownersIn(snap, j)
 		full = append(full, v)
 	}
-	serverNow := time.Now().UTC().Format(activityTimeFormat)
 	var out map[string]any
 	if viewOnly {
 		if brief == nil {
 			brief = []jobBrief{}
 		}
-		out = map[string]any{"jobs": brief, "readOnly": true, "serverNow": serverNow, "ciAvailable": ciOn, "jobFields": jobFields}
+		out = map[string]any{"jobs": brief, "readOnly": true, "ciAvailable": ciOn, "jobFields": jobFields}
 	} else {
 		if full == nil {
 			full = []jobView{}
 		}
-		out = map[string]any{"jobs": full, "readOnly": readOnly, "serverNow": serverNow, "canGrant": canGrant(r),
+		out = map[string]any{"jobs": full, "readOnly": readOnly, "canGrant": canGrant(r),
 			"ciAvailable": ciOn, "jobFields": jobFields, "remoteOwned": a.remoteOwnedIn(snap, a.jobs.remoteJobs())}
+		if !readOnly && !newest.IsZero() {
+			out["keptThrough"] = newest.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	// How long a finished job is kept and how many jobs fit: server
 	// constants, no job's data, so a view-only client gets them too. A ledger
@@ -1030,7 +1069,47 @@ func (a *agentAPI) listJobs(w http.ResponseWriter, r *http.Request) {
 		out["finishedKeepSeconds"] = int64(jobsDoneKeep / time.Second)
 		out["jobsMax"] = maxJobs
 	}
+	// A client that sends back the last list's listHash gets only that
+	// nothing changed when the list it would get now is the same: the PWA
+	// reads the whole ledger every few seconds and it rarely changes. The
+	// hash covers everything this client would be sent (events and pull
+	// requests too, which the poller changes without moving updated), the
+	// prompt and note before keptThrough leaves them out (what the client
+	// holds once it filled them in), and serverNow, the clock, never.
+	serverNow := time.Now().UTC().Format(activityTimeFormat)
+	hash, err := jobListHash(out)
+	if err != nil {
+		log.Printf("jobs: list hash: %v", err)
+		hash = ""
+	}
+	if hash != "" && q.Get("listHash") == hash {
+		jsonOK(w, map[string]any{"unchanged": true, "listHash": hash, "serverNow": serverNow})
+		return
+	}
+	if keep {
+		for i := range full {
+			if !full[i].Updated.After(keptThrough) {
+				full[i].Prompt, full[i].Note, full[i].Kept = "", "", true
+			}
+		}
+	}
+	out["serverNow"] = serverNow
+	if hash != "" {
+		out["listHash"] = hash
+	}
 	jsonOK(w, out)
+}
+
+// jobListHash names a jobs list's content: the first 128 bits of the
+// SHA-256 of its JSON (map keys sorted, so the same list always names the
+// same).
+func jobListHash(out map[string]any) (string, error) {
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16]), nil
 }
 
 func (a *agentAPI) viewJob(j job) jobView {

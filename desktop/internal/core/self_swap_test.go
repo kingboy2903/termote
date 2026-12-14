@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -349,6 +350,47 @@ func TestSelfSwapAtStartLeftovers(t *testing.T) {
 	h.plat.locErr = errors.New("not an AppImage")
 	if a := h.inst.AtStart(""); a.Exit || a.Confirm != nil {
 		t.Fatalf("%+v", a)
+	}
+}
+
+// A packaged copy (the Store's) never updates itself, whatever its version
+// or exe, and never touches a marker or what an update left.
+func TestSelfSwapPackaged(t *testing.T) {
+	ctx := context.Background()
+	h := newSwapHarness(t)
+	h.inst.packaged = func() bool { return true }
+	if ok, why := h.inst.Supported(); ok || !strings.Contains(why, "Microsoft Store") {
+		t.Fatalf("supported %v: %s", ok, why)
+	}
+	dev := h.installer(DevVersion)
+	dev.packaged = h.inst.packaged
+	dev.exe = ""
+	if ok, why := dev.Supported(); ok || !strings.Contains(why, "Microsoft Store") {
+		t.Fatalf("dev: %s", why)
+	}
+	dev.lock.Close()
+	if _, err := h.inst.Apply(ctx, "2.40.0", func(string) {}); !errors.Is(err, errStore) {
+		t.Fatalf("staged: %v", err)
+	}
+	if err := h.lock.BeginStage(); err != nil {
+		t.Fatalf("the refusal kept the update lock: %v", err)
+	}
+	h.lock.EndUpdate()
+	if h.read(h.cur) != oldApp || len(h.plat.starts()) != 0 {
+		t.Fatal("the app was touched")
+	}
+	writeMarker(h.dir, &updateMarker{Nonce: newNonce(), From: "2.39.0", To: "2.40.0", Cur: h.cur, Deadline: 1})
+	if err := os.WriteFile(h.cur+".old", []byte(oldApp), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if a := h.inst.AtStart(""); a.Exit || a.Confirm != nil {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := readMarker(h.dir); err != nil {
+		t.Fatal("the marker was removed")
+	}
+	if h.read(h.cur+".old") != oldApp {
+		t.Fatal("the leftover was removed")
 	}
 }
 
@@ -1081,5 +1123,49 @@ func TestSelfSwapStrayStage(t *testing.T) {
 	next.AtStart("")
 	if len(h.stages()) != 0 {
 		t.Fatalf("left %v", h.stages())
+	}
+}
+
+// The old copy, the primary, lets go of primary.lock and its channel before
+// it starts the new copy, which is the primary at once; a launch meanwhile
+// shows the new copy's window rather than the old one's.
+func TestSelfSwapHandsPrimaryOver(t *testing.T) {
+	shortClaimWaits(t)
+	h := newSwapHarness(t)
+	if h.lock.Claim("") != ClaimPrimary {
+		t.Fatal("the old copy is not the primary")
+	}
+	if err := h.lock.ServeShow(func() bool { t.Error("the old copy showed"); return true }); err != nil {
+		t.Fatal(err)
+	}
+	ho := h.apply()
+	var shown atomic.Int32
+	h.plat.onLaunch = func(path, nonce string) (*os.Process, error) {
+		inst := h.installer("2.40.0")
+		if got := inst.lock.Claim(nonce); got != ClaimPrimary {
+			t.Errorf("new copy: %v", got)
+			return nil, nil
+		}
+		if err := inst.lock.ServeShow(func() bool { shown.Add(1); return true }); err != nil {
+			t.Error(err)
+		}
+		go func() {
+			// Another launch during the handover: the old copy still holds
+			// self-update.lock.
+			launch := h.installer("2.40.0")
+			if got := launch.lock.Claim(""); got != ClaimShown {
+				t.Errorf("launch during the handover: %v", got)
+			}
+			launch.lock.Close()
+			a := inst.AtStart(nonce)
+			if a.Exit || a.Confirm == nil || !a.Confirm() {
+				t.Errorf("new copy: %+v", a)
+			}
+		}()
+		return nil, nil
+	}
+	ho.Run()
+	if readResult(h.dir, ho.marker.Nonce) != resultOK || shown.Load() != 1 {
+		t.Fatalf("result %q, shown %d", readResult(h.dir, ho.marker.Nonce), shown.Load())
 	}
 }

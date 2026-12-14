@@ -87,6 +87,7 @@ termote agents send <pane> 'Run the tests'   # một tin; agent đang bận thì
 termote agents wait <pane>@<seq>...          # tới khi một pane kết thúc lượt hoặc cần câu trả lời
 termote agents answer <pane>                 # xem hộp thoại agent đang chờ
 termote agents answer <pane> 1               # hoặc: cancel | next | --text 'câu trả lời'
+termote agents answer <pane> 1,2 1 --field 3='câu trả lời'   # biểu mẫu: mỗi câu hỏi một câu trả lời, theo thứ tự
 termote agents diff <pane> [--stat]          # commit của nhánh kể từ base, rồi phần chưa commit
 termote agents stop <pane> --cursor <cursor> # dừng lượt đang chạy, như Esc (cursor lấy từ read --json)
 termote agents start --workspace <id> --kind claude --name tests 'Write the tests'
@@ -219,7 +220,7 @@ câu đang mở (`termote agents ask list`).
 Không cần mở màn hình tổng quan mới biết có câu hỏi đang chờ: nút của nó ở sidebar hiện số câu hỏi còn mở
 (trên điện thoại là một chấm trên menu chế độ xem, và con số ngay cạnh mục **Tổng quan agent** trong
 menu đó), và khi đó màn hình tổng quan mở thẳng tab Kế hoạch, nhãn của tab này cũng đếm các câu hỏi. Chat của
-orchestrator đã hỏi cũng liệt kê các câu còn mở của chính nó phía trên ô nhập tin nhắn, với đủ nút
+orchestrator đã hỏi cũng liệt kê các câu còn mở của chính nó phía trên ô soạn tin, với đủ nút
 như trong Kế hoạch, để bạn trả lời mà không phải rời chat. Khi agent đó đang mở một hộp thoại, hộp
 câu hỏi phải chờ, vì câu trả lời chỉ tới được agent sau khi hộp thoại đóng. Hộp này chỉ hiện câu cũ nhất; nút **Xem
 thêm N câu khác** cạnh tiêu đề mở các câu còn lại, và mũi tên ở đáy hộp cuộn xuống các câu bên dưới.
@@ -332,8 +333,8 @@ Agent tự push nhánh và tự mở pull request; Termote không bao giờ mở
 nào. Khi cài native, server theo dõi pull request của mọi việc chưa xong bằng GitHub CLI bạn đã
 đăng nhập trên máy đó (`gh auth login`; Termote không giữ token nào). Đó là các pull request của
 nhánh của việc (trên remote `upstream` khi nhánh được push lên một fork), cộng những pull request
-gắn theo số bằng `termote agents job set <id> --pr <number>` hoặc từ phần chi tiết của việc. Pull
-request đã đóng từ trước khi tạo việc, và nhánh mặc định của repo, được bỏ qua. Pull request nào
+gắn theo số bằng `termote agents job set <id> --pr <number>` hoặc từ phần chi tiết của việc. Termote
+bỏ qua pull request đã đóng từ trước khi tạo việc và nhánh mặc định của repo. Pull request nào
 cũng gỡ được bằng nút **Gỡ** trong phần chi tiết của việc hoặc `--no-pr <number>`. Pull request
 của nhánh đã gỡ sẽ không hiện lại cho đến khi bạn gắn lại theo số; các pull request khác của nhánh
 vẫn được theo dõi như cũ.
@@ -574,8 +575,10 @@ bạn một câu mà bạn chưa trả lời. Khi đó, cạnh trạng thái c�
 và trong dải pane của một tab đã chia, sẽ có một biểu tượng hình nhánh; tab chứa pane đó trên dải tab cũng
 có biểu tượng này. Rê chuột lên biểu tượng để xem
 pane đang giữ những gì (*Orchestrator: 2 việc · 1 câu hỏi đang chờ*). Những việc nó giao trên
-[máy của bạn](#agent-trên-các-máy-của-bạn) được đếm riêng (*1 việc trên máy khác*), vì Termote này không
-biết các việc đó đã xong hay chưa. Bấm vào biểu tượng để mở tab Kế hoạch trong
+[máy của bạn](#agent-trên-các-máy-của-bạn) được đếm riêng (*1 việc trên máy khác*). Termote này không hỏi
+máy nào về các việc đó: một việc chỉ ra khỏi số đếm khi orchestrator kết thúc nó (`job finish`), đặt nó
+thành xong, thất bại hay bỏ, hoặc liệt kê việc của máy đó và thấy nó đã xong. Việc do agent trên máy đó
+hay chính bạn kết thúc vẫn được đếm cho tới lúc ấy. Bấm vào biểu tượng để mở tab Kế hoạch trong
 [Tổng quan agent](/vi/usage/overview/#kế-hoạch), chỉ hiện việc và câu hỏi của pane đó; muốn xem lại tất cả
 thì bỏ lọc ở chip phía trên.
 

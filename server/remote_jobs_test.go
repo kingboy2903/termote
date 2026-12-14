@@ -95,6 +95,36 @@ func TestJobsFromOriginCLI(t *testing.T) {
 	}
 }
 
+// On the local socket, an origin key hidden behind a space, a tab or a
+// hidden character is refused as well: the check sees the value as it would
+// be stored, without them.
+func TestLocalSocketRefusesHiddenOriginKeys(t *testing.T) {
+	jt := newJobsTest(t)
+	id := jt.create(map[string]any{"title": "g"})["id"].(string)
+	for _, by := range []string{" " + testOrigin, "\t" + testOrigin, "\u200b" + testOrigin, testOrigin + " ", "\x01" + testOrigin} {
+		for _, field := range []string{"createdBy", "startedBy"} {
+			if code, out := jt.do("socket", http.MethodPost, "/api/mux/jobs", map[string]any{"title": "f", field: by}); code != http.StatusBadRequest || out["code"] != "job_invalid" {
+				t.Errorf("POST %s %q = %d %v", field, by, code, out)
+			}
+		}
+		cur, _ := jt.agent.jobs.job(id)
+		if code, out := jt.do("socket", http.MethodPatch, "/api/mux/jobs/"+id, map[string]any{"startedBy": by, "updated": cur.Updated.Format(time.RFC3339Nano)}); code != http.StatusBadRequest || out["code"] != "job_invalid" {
+			t.Errorf("PATCH startedBy %q = %d %v", by, code, out)
+		}
+	}
+	all, _ := jt.agent.jobs.jobs()
+	for _, j := range all {
+		if strings.HasPrefix(j.CreatedBy, originKeyPrefix) || strings.HasPrefix(j.StartedBy, originKeyPrefix) {
+			t.Errorf("stored an origin key from the local socket: %+v", j)
+		}
+	}
+	// A pane's own key still passes.
+	cur, _ := jt.agent.jobs.job(id)
+	if code, out := jt.do("socket", http.MethodPatch, "/api/mux/jobs/"+id, map[string]any{"startedBy": "w1:pane", "updated": cur.Updated.Format(time.RFC3339Nano)}); code != http.StatusOK {
+		t.Errorf("PATCH a pane's key = %d %v", code, out)
+	}
+}
+
 // The CLI there adds to the history of a job it owns only, naming itself;
 // a browser there never does.
 func TestJobEventFromOriginCLI(t *testing.T) {
@@ -182,6 +212,32 @@ func TestRemoteJobsRoute(t *testing.T) {
 	list, _ := out["jobs"].([]any)
 	if code != http.StatusOK || len(list) != 1 || list[0].(map[string]any)["owner"] != "w1:pb" {
 		t.Fatalf("list = %d %v", code, out)
+	}
+	// A job's finished note changes, the owner stays; finished is required,
+	// and a job not in the index is not added.
+	for _, f := range []bool{true, false, true} {
+		if code, out := jt.do("socket", http.MethodPatch, remoteJobsRoute, map[string]any{"machine": "0123456789abcdef", "job": "4723c86c728c9838", "finished": f}); code != http.StatusOK {
+			t.Fatalf("patch %v = %d %v", f, code, out)
+		}
+		if got := jt.agent.jobs.remoteJobs(); len(got) != 1 || got[0].Finished != f || got[0].Owner != "w1:pb" {
+			t.Errorf("after patch %v: %+v", f, got)
+		}
+	}
+	if code, out := jt.do("socket", http.MethodPatch, remoteJobsRoute, map[string]any{"machine": "0123456789abcdef", "job": "4723c86c728c9838"}); code != http.StatusBadRequest {
+		t.Errorf("patch without finished = %d %v", code, out)
+	}
+	if code, _ := jt.do("socket", http.MethodPatch, remoteJobsRoute, map[string]any{"machine": "0123456789abcdef", "job": "5723c86c728c9838", "finished": true}); code != http.StatusOK || len(jt.agent.jobs.remoteJobs()) != 1 {
+		t.Errorf("patch of a job not indexed = %d %+v", code, jt.agent.jobs.remoteJobs())
+	}
+	for _, as := range []string{"full", "view", "bridge-full:socket"} {
+		if code, out := jt.do(as, http.MethodPatch, remoteJobsRoute, map[string]any{"machine": "0123456789abcdef", "job": "4723c86c728c9838", "finished": false}); code != http.StatusForbidden || out["code"] != "socket_only" {
+			t.Errorf("%s PATCH = %d %v", as, code, out)
+		}
+	}
+	// A new start counts it again.
+	jt.do("socket", http.MethodPost, remoteJobsRoute, body)
+	if got := jt.agent.jobs.remoteJobs(); len(got) != 1 || got[0].Finished {
+		t.Errorf("after a new start %+v", got)
 	}
 	if code, out := jt.do("socket", http.MethodDelete, remoteJobsRoute+"?machine=0123456789abcdef&job=4723c86c728c9838", nil); code != http.StatusOK {
 		t.Errorf("drop = %d %v", code, out)

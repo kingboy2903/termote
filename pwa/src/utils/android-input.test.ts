@@ -55,7 +55,7 @@ const ime229 = (ta: HTMLTextAreaElement) =>
   ta.dispatchEvent(
     new KeyboardEvent('keydown', { bubbles: true, keyCode: 229 }),
   )
-const composition = (ta: HTMLTextAreaElement, type: string) =>
+const composition = (ta: HTMLElement, type: string) =>
   ta.dispatchEvent(new CompositionEvent(type, { bubbles: true }))
 
 describe('attachAndroidInput', () => {
@@ -83,7 +83,7 @@ describe('attachAndroidInput', () => {
     expect(t.sent.join('')).toBe('hi')
     composition(t.textarea, 'compositionend')
     expect(t.sent.join('')).toBe('hi')
-    expect(t.textarea.value).toBe(SENTINEL)
+    expect(t.textarea.value).toBe(' hi')
     expect(t.xterm).not.toHaveBeenCalled()
   })
 
@@ -125,6 +125,81 @@ describe('attachAndroidInput', () => {
     expect(t.sent.join('')).toBe(`teh${DEL.repeat(2)}he `)
   })
 
+  // What Gboard sent on a phone: insertText per letter, no composition; a
+  // picked suggestion deletes what it typed of the word, then inserts.
+  it('keeps a word typed without a composition, for a picked suggestion', () => {
+    edit(t.textarea, ' t')
+    edit(t.textarea, ' te')
+    edit(t.textarea, ' teh')
+    expect(t.textarea.value).toBe(' teh')
+    edit(t.textarea, ' t')
+    edit(t.textarea, ' thể ')
+    expect(t.sent.join('')).toBe(`teh${DEL.repeat(2)}hể `)
+    expect(t.textarea.value).toBe(' thể ')
+  })
+
+  // What SwiftKey sent on a phone for Telex "vieetj": insertText per letter,
+  // and each tone mark as a short composition of the word so far.
+  it('goes on with the word after a composition ends inside it', () => {
+    edit(t.textarea, ' v')
+    edit(t.textarea, ' vi')
+    edit(t.textarea, ' vie')
+    composition(t.textarea, 'compositionstart')
+    edit(t.textarea, ' viê')
+    composition(t.textarea, 'compositionend')
+    expect(t.textarea.value).toBe(' viê')
+    edit(t.textarea, ' viêt')
+    composition(t.textarea, 'compositionstart')
+    edit(t.textarea, ' việt')
+    composition(t.textarea, 'compositionend')
+    edit(t.textarea, ' việt ')
+    expect(t.sent.join('')).toBe(`vie${DEL}êt${DEL.repeat(2)}ệt `)
+  })
+
+  it('keeps the word before, not the whole line, once a word ends', () => {
+    edit(t.textarea, ' xin')
+    edit(t.textarea, ' xin ')
+    expect(t.textarea.value).toBe(' xin ')
+    edit(t.textarea, ' xin c')
+    edit(t.textarea, ' xin chào  ')
+    expect(t.textarea.value).toBe(' chào  ')
+    expect(t.sent.join('')).toBe('xin chào  ')
+  })
+
+  it('starts over when a deleted word is gone', () => {
+    edit(t.textarea, ' a')
+    edit(t.textarea, ' ')
+    expect(t.textarea.value).toBe(SENTINEL)
+    edit(t.textarea, '')
+    expect(t.sent).toEqual(['a', DEL, DEL])
+    expect(t.textarea.value).toBe(SENTINEL)
+  })
+
+  it('follows a real Backspace in the word kept, and ends it on another key', () => {
+    const key = (k: string) =>
+      t.textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, key: k }),
+      )
+    edit(t.textarea, ' ab')
+    key('Backspace')
+    expect(t.textarea.value).toBe(' a')
+    key('Shift')
+    expect(t.textarea.value).toBe(' a')
+    key('ArrowLeft')
+    expect(t.textarea.value).toBe(SENTINEL)
+    key('Backspace')
+    expect(t.textarea.value).toBe(SENTINEL)
+    expect(t.sent).toEqual(['ab'])
+    expect(t.xterm).toHaveBeenCalledTimes(4)
+  })
+
+  it('leaves the word kept alone for a real key while composing', () => {
+    composition(t.textarea, 'compositionstart')
+    edit(t.textarea, ' ab')
+    t.textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    expect(t.textarea.value).toBe(' ab')
+  })
+
   it('reads the textarea before each edit, as xterm also clears it', () => {
     t.textarea.value = ''
     edit(t.textarea, 'x')
@@ -140,6 +215,13 @@ describe('attachAndroidInput', () => {
     expect(t.textarea.value).toBe(SENTINEL)
   })
 
+  it('leaves an emptied textarea alone while a word is composed', () => {
+    composition(t.textarea, 'compositionstart')
+    t.textarea.value = ''
+    t.textarea.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
+    expect(t.textarea.value).toBe('')
+  })
+
   it('leaves real keys to xterm', () => {
     t.textarea.dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -150,6 +232,51 @@ describe('attachAndroidInput', () => {
     )
     expect(t.xterm).toHaveBeenCalledTimes(1)
     expect(t.sent).toEqual([])
+  })
+
+  it('owns a key pressed while a word is composed', () => {
+    t.textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, isComposing: true }),
+    )
+    expect(t.xterm).not.toHaveBeenCalled()
+  })
+
+  it('leaves events of another element in the terminal alone', () => {
+    const other = document.createElement('input')
+    t.term.element?.append(other)
+    const seen = vi.fn()
+    const types = [
+      'keydown',
+      'keyup',
+      'beforeinput',
+      'input',
+      'compositionstart',
+      'compositionupdate',
+      'compositionend',
+      'focus',
+    ]
+    for (const type of types) other.addEventListener(type, seen)
+    t.textarea.value = ''
+    other.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, keyCode: 229 }),
+    )
+    other.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
+    other.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }))
+    other.value = 'x'
+    other.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    for (const type of types.slice(4, 7)) composition(other, type)
+    other.dispatchEvent(new FocusEvent('focus'))
+    expect(seen).toHaveBeenCalledTimes(types.length)
+    expect(t.sent).toEqual([])
+    expect(t.textarea.value).toBe('')
+    // A composition elsewhere does not hold back the textarea's reset
+    t.textarea.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
+    expect(t.textarea.value).toBe(SENTINEL)
+  })
+
+  it('does nothing for a terminal not opened yet', () => {
+    const term = { input: vi.fn() } as unknown as Terminal
+    expect(() => attachAndroidInput(term)()).not.toThrow()
   })
 
   it('stops after detach', () => {

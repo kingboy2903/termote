@@ -12,7 +12,22 @@ export default {
   // own words ("2 shells")
   'chat.activity.background': 'Turn done · {what} still running',
   'chat.background.running': '{what} running',
-  'chat.background.more': '+{n} more',
+  // The composer's chip of what still runs and the card it opens
+  'chat.running.title': 'Running',
+  'chat.running.open': 'Show what is running',
+  'chat.running.status': 'Running: {what}',
+  'chat.running.subagents_one': '{count} subagent',
+  'chat.running.subagents_other': '{count} subagents',
+  'chat.running.shell': 'shell',
+  'chat.running.monitor': 'monitor',
+  'chat.running.workflow': 'workflow',
+  'chat.running.untitled': 'Background command',
+  'chat.running.nothing': 'Nothing running right now',
+  'chat.running.ended_one': '{count} recently ended',
+  'chat.running.ended_other': '{count} recently ended',
+  'chat.running.endedChip_one': '{count} ended',
+  'chat.running.endedChip_other': '{count} ended',
+  'chat.running.openEnded': 'Show what ended recently',
   // A message waiting in the agent's queue, under the conversation until
   // the agent takes it
   'chat.queued.label': 'Queued',
@@ -42,6 +57,12 @@ export default {
   'chat.view.empty': 'No messages yet.',
   'chat.view.newMessages': 'New messages',
   'chat.view.scrollToBottom': 'Scroll to bottom',
+  // The rail of the reader's own messages beside the conversation
+  // (components/chat-turn-rail.tsx)
+  'chat.rail.label': 'Your messages',
+  'chat.rail.goTo': 'Go to message {n}',
+  'chat.rail.goToText': 'Go to message {n}: {text}',
+  'chat.rail.turn': 'Message {n}',
   // The composer that starts the agent with its first message
   // (components/start-composer.tsx)
   'chat.start.lead': 'Your first message starts {agent} in this pane.',
@@ -84,6 +105,8 @@ export default {
   'chat.message.copyCode': 'Copy code',
   'chat.message.copyAnswer': 'Copy answer',
   'chat.message.copyMessage': 'Copy message',
+  'chat.message.copyTableMarkdown': 'Copy table as Markdown',
+  'chat.message.copyTableCsv': 'Copy table as CSV',
   'chat.message.showMore': 'Show more',
   'chat.message.shortened': '(shortened)',
   'chat.message.thinking': 'Thinking',

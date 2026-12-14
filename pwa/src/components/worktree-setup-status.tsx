@@ -15,6 +15,7 @@ import { serverErrorText } from '../utils/server-error'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { runRunning } from '../utils/worktree-setup'
 import { Button } from './ui/button'
+import { IconMotion } from './ui/icon-motion'
 
 export type SetupRunKind = 'setup' | 'teardown'
 
@@ -102,11 +103,9 @@ export function SetupRunChip({
       className={`inline-flex items-center gap-1 rounded-full border px-2 text-[11px] ${TONE_CLASSES[tone]}`}
     >
       {tone === 'running' && (
-        <LoaderCircle
-          size={11}
-          aria-hidden="true"
-          className="motion-safe:animate-spin"
-        />
+        <IconMotion motion="spin">
+          <LoaderCircle size={11} aria-hidden="true" />
+        </IconMotion>
       )}
       {stateOnly ? setupStateWords(run, t) : setupRunText(run, kind, t)}
     </span>
@@ -140,7 +139,8 @@ export function WorktreeSetupRow({
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string>()
   const branch = worktree.branch ?? ''
-  const name = visibleUnsafe(branch || worktree.path)
+  const path = worktree.path ?? ''
+  const name = visibleUnsafe(branch || path)
   if (!run && !canRerun) return null
   const rerun = async () => {
     setBusy(true)
@@ -148,7 +148,7 @@ export function WorktreeSetupRow({
     try {
       const s = await rerunWorktreeSetup({
         groupId,
-        path: worktree.path,
+        path,
         branch,
       })
       setStarted({ runId: s.runId, state: s.state, warnings: s.warnings })
@@ -178,7 +178,7 @@ export function WorktreeSetupRow({
               {t('worktree.run.log')}
             </Button>
           )}
-          {canRerun && branch && (
+          {canRerun && branch && path && (
             <Button
               size="sm"
               variant="onSurface"

@@ -30,6 +30,7 @@ const agentsUsage = `usage: termote agents list [--json]
        termote agents wait --job <id>... [--timeout <duration>]
        termote agents wait --mine [--timeout <duration>]
        termote agents answer <pane> [<option number> | cancel | next | --text <answer> | --delegated]
+       termote agents answer <pane> <answer per question>... [--field <n>=<answer>]... (a form: <number>, <n>,<n> or -)
        termote agents stop <pane> --cursor <cursor>
        termote agents diff <pane> [--stat] [--base <branch>]
        termote agents start --workspace <id | name> --kind <claude | codex | opencode> [--name <tab name>]
@@ -221,6 +222,7 @@ func (c *cli) agentsGet(port int, path string, out any) error {
 	if err := json.Unmarshal(r.body, out); err != nil {
 		return fmt.Errorf("unexpected answer from the server: %v", err)
 	}
+	c.keepSafeRemote(out)
 	return nil
 }
 
@@ -757,7 +759,7 @@ func (c *cli) agentsRead(args []string) error {
 		fmt.Fprintln(c.out, "[it ends with a question for the user: ask them, and send their answer]")
 	}
 	for _, id := range wroteAfter {
-		fmt.Fprintf(c.out, "[the user wrote in this pane after %s was asked; if that answers it: termote agents ask close %s --answer '…']\n", id, id)
+		fmt.Fprintf(c.out, "[the user wrote in this pane after %s was asked; if that answers it: termote agents ask close %s --answer '…']\n", id, shellArg(id))
 	}
 	return nil
 }
@@ -858,15 +860,28 @@ func (c *cli) agentsSend(args []string) error {
 
 // sendToAgent sends text as the PWA does: with the cursor of the
 // conversation it reads first, once more with a new one when the pane runs
-// another session by then.
+// another session by then. An agent with no session yet (a Codex before its
+// first message) gets it as a starting one, without a cursor: the server
+// sends it only to a starting Codex whose composer shows empty.
 func (c *cli) sendToAgent(port int, paneID, text string) (queued bool, err error) {
 	for attempt := 0; ; attempt++ {
-		var t transcriptResponse
-		if err := c.agentsGet(port, panePath(paneID, "/agent/transcript"), &t); err != nil {
+		body := map[string]any{"text": text}
+		tr, err := c.agentsCall(port, http.MethodGet, panePath(paneID, "/agent/transcript"), nil, agentsReadTimeout)
+		switch {
+		case err != nil:
 			return false, err
+		case tr.status == http.StatusNotFound && tr.failure().Error == errNoAgentSession.Error():
+			body["starting"] = true
+		case tr.status != http.StatusOK:
+			return false, agentsRefusal(tr)
+		default:
+			var t transcriptResponse
+			if err := json.Unmarshal(tr.body, &t); err != nil {
+				return false, fmt.Errorf("unexpected answer from the server: %v", err)
+			}
+			body["cursor"] = t.Cursor
 		}
-		r, err := c.agentsCall(port, http.MethodPost, panePath(paneID, "/agent/message"),
-			map[string]string{"text": text, "cursor": t.Cursor}, agentsWriteTimeout)
+		r, err := c.agentsCall(port, http.MethodPost, panePath(paneID, "/agent/message"), body, agentsWriteTimeout)
 		if err != nil {
 			return false, err
 		}
@@ -970,7 +985,7 @@ func (c *cli) afterHint(port int, paneID string) string {
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("; wait for it: termote agents wait %s@%d", plainText(paneID), latest)
+	return "; wait for it: termote agents wait " + shellArg(fmt.Sprintf("%s@%d", paneID, latest))
 }
 
 // splitWaitMark reads a pane named with its own mark, pane@seq; a name
@@ -1267,7 +1282,7 @@ func (c *cli) waitNext(s Snapshot, w waitPanes, keys []string, marks map[string]
 		fmt.Fprintln(c.out, "next: no pane left to wait on (send and start print the pane@seq to wait on for the pane they give work to)")
 		return
 	}
-	fmt.Fprintf(c.out, "next: termote agents wait %s\n", strings.Join(out, " "))
+	fmt.Fprintf(c.out, "next: termote agents wait %s\n", shellArgs(out))
 }
 
 // marksPast: a mark is after latest, the newest change the server has.
@@ -1316,15 +1331,15 @@ func (c *cli) waitEnded(port int, s Snapshot, w waitPanes, ends map[string]waitE
 		switch end {
 		case waitDone:
 			if p, ok := findPaneByKey(s, key); ok && c.paneEndsWithQuestion(port, p.pane.ID) {
-				fmt.Fprintf(c.out, "%s (%s) is done and ends with a question for the user; read it: termote agents read %s\n", ref, pid, pid)
+				fmt.Fprintf(c.out, "%s (%s) is done and ends with a question for the user; read it: termote agents read %s\n", ref, pid, shellArg(pid))
 			} else {
-				fmt.Fprintf(c.out, "%s (%s) is done; read it: termote agents read %s\n", ref, pid, pid)
+				fmt.Fprintf(c.out, "%s (%s) is done; read it: termote agents read %s\n", ref, pid, shellArg(pid))
 			}
 		case waitBackground:
 			fmt.Fprintf(c.out, "%s (%s) wrote its answer and only waits on background work (%s); read it: termote agents read %s; its turn ends when that work does (next: waits on it)\n",
-				ref, pid, clipLine(what[key], 80), pid)
+				ref, pid, clipLine(what[key], 80), shellArg(pid))
 		case waitDialog:
-			fmt.Fprintf(c.out, "%s (%s) waits on a dialog; see it: termote agents answer %s\n", ref, pid, pid)
+			fmt.Fprintf(c.out, "%s (%s) waits on a dialog; see it: termote agents answer %s\n", ref, pid, shellArg(pid))
 		case waitGone:
 			fmt.Fprintf(c.out, "%s (%s) no longer runs an agent\n", ref, pid)
 		}
@@ -1347,9 +1362,9 @@ func (c *cli) waitStatus(s Snapshot, w waitPanes) {
 		case !ok || p.pane.Agent == nil:
 			fmt.Fprintf(c.out, "%s (%s) no longer runs an agent\n", ref, pid)
 		case p.status() == "blocked":
-			fmt.Fprintf(c.out, "%s (%s) waits on a dialog; see it: termote agents answer %s\n", ref, pid, pid)
+			fmt.Fprintf(c.out, "%s (%s) waits on a dialog; see it: termote agents answer %s\n", ref, pid, shellArg(pid))
 		default:
-			fmt.Fprintf(c.out, "%s (%s) is %s; read it: termote agents read %s\n", ref, pid, dash(plainText(p.status())), pid)
+			fmt.Fprintf(c.out, "%s (%s) is %s; read it: termote agents read %s\n", ref, pid, dash(plainText(p.status())), shellArg(pid))
 		}
 	}
 }
@@ -1395,27 +1410,44 @@ func findAgentPane(s Snapshot, id string) (snapPane, bool) {
 func (c *cli) agentsAnswer(args []string) error {
 	text := ""
 	hasText, delegated := false, false
+	var fields []formFieldArg
 	fs := c.newFlagSet("agents answer")
 	fs.Func("text", "", func(s string) error { text, hasText = s, true; return nil })
+	fs.Func("field", "", func(s string) error {
+		f, err := parseFormField(s)
+		fields = append(fields, f)
+		return err
+	})
 	fs.BoolVar(&delegated, "delegated", false, "")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
-	if len(pos) < 1 || len(pos) > 2 || (hasText && len(pos) == 2) || (delegated && (hasText || len(pos) != 1)) {
+	// Several answers, or --field: a form's, one per question in order.
+	form := len(pos) > 2 || len(fields) > 0
+	if len(pos) < 1 || (hasText && (len(pos) > 1 || form)) || (delegated && (hasText || form || len(pos) != 1)) {
 		return usageError(agentsUsage)
 	}
 	var choice any
 	switch {
 	case hasText:
 		choice = map[string]string{"text": text}
-	case len(pos) == 2:
+	case len(pos) == 2 && !form && (pos[1] == "cancel" || pos[1] == "next"):
+		choice = pos[1]
+	case len(pos) == 2 && !form:
 		if n, err := strconv.Atoi(pos[1]); err == nil {
 			choice = n
-		} else if pos[1] == "cancel" || pos[1] == "next" {
-			choice = pos[1]
+		} else if formAnswerRe.MatchString(pos[1]) {
+			form = true
 		} else {
-			return usageError("the answer is an option's number, cancel, next or --text <answer>\n%s", agentsUsage)
+			return usageError("the answer is an option's number, cancel, next or --text <answer>; a form's, one per question\n%s", agentsUsage)
+		}
+	}
+	if form {
+		for _, a := range pos[1:] {
+			if !formAnswerRe.MatchString(a) {
+				return usageError("a form's answers are option numbers (1,3 for several), - to leave one out, or --field <n>=<answer>\n%s", agentsUsage)
+			}
 		}
 	}
 	port, err := c.agentsPort()
@@ -1437,7 +1469,7 @@ func (c *cli) agentsAnswer(args []string) error {
 		}
 		return nil
 	}
-	if choice == nil && !delegated {
+	if choice == nil && !form && !delegated {
 		c.printPrompt(*pr.Prompt, p.pane.ID)
 		return nil
 	}
@@ -1447,6 +1479,21 @@ func (c *cli) agentsAnswer(args []string) error {
 			return errors.New("this dialog cannot be answered from Termote; ask the user to answer it in the terminal")
 		}
 		return errors.New("the dialog cannot be answered right now (it was just answered, or the agent does not show it waiting yet); check again in a moment")
+	}
+	switch {
+	case pr.Prompt.Kind == "form" && !delegated && choice != "cancel":
+		if hasText {
+			c.printPrompt(*pr.Prompt, p.pane.ID)
+			return usageError("a form takes one answer per question; a typed one with --field <n>=<answer>")
+		}
+		// One number answers a form's first question.
+		if choice, err = formChoice(*pr.Prompt, pos[1:], fields); err != nil {
+			c.printPrompt(*pr.Prompt, p.pane.ID)
+			return err
+		}
+	case form:
+		c.printPrompt(*pr.Prompt, p.pane.ID)
+		return usageError("this dialog is not a form: answer it with one option's number, cancel, next or --text <answer>")
 	}
 	req := map[string]any{"promptId": pr.Prompt.PromptID, "choice": choice}
 	if delegated {
@@ -1487,6 +1534,9 @@ func (c *cli) agentsAnswer(args []string) error {
 // answerText is an answer as a job's history keeps it: the option's number
 // and label, cancel, next, or that a text was typed (never the text).
 func answerText(p AgentPrompt, choice any) string {
+	if p.Kind == "form" && choice != "cancel" {
+		return formAnswerText(p, choice)
+	}
 	switch v := choice.(type) {
 	case int:
 		for i, o := range p.Options {
@@ -1542,7 +1592,7 @@ func (c *cli) agentsStop(args []string) error {
 	c.jobNote(port, p.pane.ID, jobEventInput{Kind: "stopped", Text: result})
 	switch {
 	case !stopped:
-		c.infof("Esc was sent, but %s (%s) still works; look at it: termote agents read %s", plainText(p.ref()), id, id)
+		c.infof("Esc was sent, but %s (%s) still works; look at it: termote agents read %s", plainText(p.ref()), id, shellArg(id))
 		return &exitError{code: agentsExitStillWorking}
 	case background != "":
 		c.infof("Stopped the turn of %s (%s); it still waits for background work (%s)", plainText(p.ref()), id, plainText(background))
@@ -1603,6 +1653,9 @@ func (c *cli) printPrompt(p AgentPrompt, paneID string) {
 	if p.FreeText != nil {
 		fmt.Fprintf(c.out, "  %d. %s (answer with --text)\n", p.FreeText.Index, plainText(p.FreeText.Label))
 	}
+	if p.Kind == "form" {
+		c.printForm(p)
+	}
 	if p.Kind == "unsupported" {
 		fmt.Fprintln(c.out, "This dialog cannot be answered from Termote: the user answers it in the terminal.")
 		return
@@ -1612,7 +1665,11 @@ func (c *cli) printPrompt(p AgentPrompt, paneID string) {
 		return
 	}
 	id := plainText(paneID)
-	fmt.Fprintf(c.out, "Answer: termote agents answer %s <number> | cancel", id)
+	if p.Kind == "form" {
+		fmt.Fprintf(c.out, "Answer: termote agents answer %s <number per question, in order; 1,3 for several; - leaves an optional one out> [--field <n>=<answer>] | cancel\n", shellArg(id))
+		return
+	}
+	fmt.Fprintf(c.out, "Answer: termote agents answer %s <number> | cancel", shellArg(id))
 	if p.Kind == "multiselect" {
 		fmt.Fprint(c.out, " | next")
 	}
@@ -1690,10 +1747,10 @@ func (c *cli) agentsStart(args []string) error {
 		case !ok:
 			return fmt.Errorf("no job %s; see: termote agents jobs", plainText(jobID))
 		case j.State != "todo" || j.Agent != nil:
-			return fmt.Errorf("job %s is %s, not a job waiting for an agent (todo); see: termote agents job show %s", plainText(jobID), plainText(j.State), plainText(jobID))
+			return fmt.Errorf("job %s is %s, not a job waiting for an agent (todo); see: termote agents job show %s", plainText(jobID), plainText(j.State), shellArg(jobID))
 		case len(j.WaitsOn) > 0:
 			return fmt.Errorf("job %s waits on %s; start it when they are done, or drop them: termote agents job set %s --no-after %s",
-				plainText(jobID), waitsText(list, j.WaitsOn, j.WaitsOnFailed), plainText(jobID), plainText(j.WaitsOn[0]))
+				plainText(jobID), waitsText(list, j.WaitsOn, j.WaitsOnFailed), shellArg(jobID), shellArg(j.WaitsOn[0]))
 		}
 		todo = &j
 		if prompt == "" {
@@ -1704,7 +1761,7 @@ func (c *cli) agentsStart(args []string) error {
 		// workspace and its agent would work in another repository.
 		if j.Issue != nil && j.Workspace != g.ID {
 			return fmt.Errorf("job %s is issue %s of workspace %s; start it there: --workspace %s",
-				plainText(jobID), plainText(j.Issue.short()), plainText(j.Workspace), plainText(j.Workspace))
+				plainText(jobID), plainText(j.Issue.short()), plainText(j.Workspace), shellArg(j.Workspace))
 		}
 		// The server puts the sentence about the issue first.
 		if most := agentMaxText - len(j.IssueLine) - 2; j.IssueLine != "" && len(prompt) > most {
@@ -1712,10 +1769,14 @@ func (c *cli) agentsStart(args []string) error {
 		}
 	}
 	// A prompt the server refuses for sure is refused before a worktree or
-	// a tab is made for it: on Windows every shell is refused one
+	// a tab is made for it: one the agent would run as a shell command
+	// (shellEscape), and on Windows every shell is refused one
 	// (startShellOK). This command reaches the server over the local socket
 	// only, so the server runs on this OS. A pane's shell (pwsh) is known
 	// only once its pane is open, and that refusal names what stays.
+	if shellEscape([]string{prompt}) {
+		return errors.New("a prompt sent from the CLI never starts with \"!\": the agent would run it as a shell command; nothing was started")
+	}
 	if prompt != "" && startPromptGOOS == "windows" {
 		return fmt.Errorf("a prompt cannot be handed to an agent at its start on Windows; start it without one, " +
 			"then give it the task (Claude Code: termote agents send <pane> -)")
@@ -1870,7 +1931,7 @@ func (c *cli) startInPane(port int, t startTarget, kind, prompt string, todo *jo
 	took := r.status == http.StatusOK && startTookPrompt(r)
 	if r.status == http.StatusOK && prompt != "" && !took {
 		return t.note(fmt.Errorf("the running server is older than this command: %s runs in pane %s without the prompt; restart the server (termote restart), then give it the task there (Claude Code: termote agents send %s -)",
-			kind, plainText(paneID), plainText(paneID)))
+			kind, plainText(paneID), shellArg(paneID)))
 	}
 	st, err := c.followAgentStartState(port, paneID, agentStartTimeout+agentStartGrace+10*time.Second)
 	if err != nil {
@@ -1892,7 +1953,7 @@ func (c *cli) startInPane(port int, t startTarget, kind, prompt string, todo *jo
 	switch state {
 	case startReady:
 	case startBlocked:
-		c.infof("Started %s in pane %s (%s, in %s)%s; it waits on a dialog: termote agents answer %s", kind, plainText(paneID), t.where, dir, withPrompt, plainText(paneID))
+		c.infof("Started %s in pane %s (%s, in %s)%s; it waits on a dialog: termote agents answer %s", kind, plainText(paneID), t.where, dir, withPrompt, shellArg(paneID))
 		if deps != "" {
 			c.infof("%s", deps)
 		}
@@ -1979,7 +2040,7 @@ func (c *cli) giveIssueLine(port int, paneID, kind, state, line string) {
 				return
 			}
 		}
-		c.warnf("the sentence about the job's issue could not be sent to pane %s (%v); send it: termote agents send %s -", plainText(paneID), err, plainText(paneID))
+		c.warnf("the sentence about the job's issue could not be sent to pane %s (%v); send it: termote agents send %s -", plainText(paneID), err, shellArg(paneID))
 	} else {
 		c.warnf("%s in pane %s did not get the sentence about the job's issue at its start; type it in that pane's terminal as its first message:", kind, plainText(paneID))
 	}

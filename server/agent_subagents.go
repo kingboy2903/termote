@@ -78,7 +78,7 @@ const (
 var (
 	subagentFileRe   = regexp.MustCompile(`^agent-([a-z0-9]{1,64})\.(jsonl|meta\.json)$`)
 	subagentIDRe     = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
-	subagentTaskRe   = regexp.MustCompile(`<task-id>([a-z0-9]{1,64})</task-id>`)
+	subagentTaskRe   = regexp.MustCompile(`<task-id>([A-Za-z0-9_-]{1,64})</task-id>`)
 	subagentStatusRe = regexp.MustCompile(`<status>([a-z_]{1,32})</status>`)
 )
 
@@ -106,9 +106,14 @@ type subagentNode struct {
 	start         time.Time
 }
 
+// Commands: the background commands of a Claude Code session still running
+// (agent_bg_commands.go), oldest first; Ended: the last ones to end, the
+// last first.
 type subagentsResponse struct {
 	Nodes     []subagentNode `json:"nodes"`
 	Truncated bool           `json:"truncated,omitempty"`
+	Commands  []bgCommand    `json:"commands,omitempty"`
+	Ended     []bgCommand    `json:"ended,omitempty"`
 }
 
 func emptySubagents() subagentsResponse { return subagentsResponse{Nodes: []subagentNode{}} }
@@ -187,6 +192,8 @@ type subagentSession struct {
 	covered  bool
 	sawQueue bool
 	ends     map[string]subagentEnd
+	// commands: the background commands read (agent_bg_commands.go)
+	commands bgCommands
 	files    map[string]subagentFile
 	metas    map[string]subagentMetaFile
 }
@@ -235,10 +242,17 @@ func (st *subagentStore) session(key string) *subagentSession {
 }
 
 // read builds s's tree. A session without a transcript or a subagents
-// directory has an empty one.
+// directory has an empty one; its background commands still running are
+// listed with or without that directory.
 func (st *subagentStore) read(key string, s AgentSession) (subagentsResponse, error) {
 	res := emptySubagents()
-	err := st.visit(key, s, func(ss *subagentSession, dir *os.Root) { res = ss.tree(dir, st.now()) })
+	err := st.visit(key, s, func(ss *subagentSession, dir *os.Root) {
+		if dir != nil {
+			res = ss.tree(dir, st.now())
+		}
+		res.Commands = ss.runningCommands()
+		res.Ended = ss.endedCommands()
+	})
 	return res, err
 }
 
@@ -249,13 +263,17 @@ func (st *subagentStore) read(key string, s AgentSession) (subagentsResponse, er
 // no subagent file.
 func (st *subagentStore) lastWrite(key string, s AgentSession) (time.Time, error) {
 	var last time.Time
-	err := st.visit(key, s, func(ss *subagentSession, dir *os.Root) { last = ss.runningWrite(dir, st.now()) })
+	err := st.visit(key, s, func(ss *subagentSession, dir *os.Root) {
+		if dir != nil {
+			last = ss.runningWrite(dir, st.now())
+		}
+	})
 	return last, err
 }
 
 // visit reads the ends new in s's transcript and calls fn with its subagents
-// directory, under the session's lock; fn is not called when there is no
-// transcript or no directory.
+// directory, under the session's lock: nil when there is none. fn is not
+// called when there is no transcript.
 func (st *subagentStore) visit(key string, s AgentSession, fn func(*subagentSession, *os.Root)) error {
 	root, proj, path, err := claudeSessionDir(s)
 	if errors.Is(err, errTranscriptNotWritten) || errors.Is(err, errNoTranscript) {
@@ -275,6 +293,7 @@ func (st *subagentStore) visit(key string, s AgentSession, fn func(*subagentSess
 		if !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("subagents: session %s: %v", s.ID, err)
 		}
+		fn(ss, nil)
 		return nil
 	}
 	defer dir.Close()
@@ -344,9 +363,10 @@ func (ss *subagentSession) runningWrite(dir *os.Root, now time.Time) time.Time {
 			last = fi.ModTime()
 		}
 	}
-	// The ends of background commands, which name no subagent, are dropped.
+	// The ends of what is neither a subagent nor a background command read
+	// are dropped.
 	for id := range ss.ends {
-		if !listed[id] {
+		if _, command := ss.commands.started[id]; !listed[id] && !command {
 			delete(ss.ends, id)
 		}
 	}
@@ -443,7 +463,9 @@ func openSubagentsDir(root, proj, sessionID string) (*os.Root, error) {
 
 // scan reads the transcript's queue-operation rows for ends: from where the
 // last scan stopped when it is the same file, else from its last
-// agentTailMax bytes. The whole file is never read again.
+// agentTailMax bytes. Starting over, it also reads, once, up to bgHeadMax
+// before those for the background commands only (a long one started early
+// still runs). The whole file is never read again.
 func (ss *subagentSession) scan(path string) {
 	f, err := os.OpenFile(path, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
@@ -464,16 +486,29 @@ func (ss *subagentSession) scan(path string) {
 		start = max(0, size-agentTailMax)
 		ss.file, ss.covered, ss.sawQueue = id, start == 0, false
 		ss.ends = map[string]subagentEnd{}
+		ss.commands = bgCommands{}
+		if start > 0 {
+			// The tail goes on from the head's last whole line
+			start = ss.scanRange(f, max(0, start-bgHeadMax), start, true)
+			for id := range ss.ends {
+				if _, ok := ss.commands.started[id]; !ok {
+					delete(ss.ends, id)
+				}
+			}
+		}
 	}
-	ss.offset = ss.scanRange(f, start, size)
+	ss.offset = ss.scanRange(f, start, size, false)
 }
 
 // scanRange reads the complete lines in [start, end) and returns the offset
 // after the last one. A start inside a line skips to the next. A line longer
 // than the reader's buffer is read from its head: a queue-operation row
 // carries the subagent's whole report after its id and status, so its end
-// row can be far longer than the rest.
-func (ss *subagentSession) scanRange(f *os.File, start, end int64) int64 {
+// row can be far longer than the rest. The rows that start or stop a
+// background command are read too (agent_bg_commands.go). head: a part
+// before the tail, read for the background commands: its ends are kept only
+// for them (scan) and say nothing of how the transcript writes them.
+func (ss *subagentSession) scanRange(f *os.File, start, end int64, head bool) int64 {
 	br := bufio.NewReaderSize(io.NewSectionReader(f, start, end-start), subagentLineHead)
 	off := start
 	partial := start > 0 && !atLineStart(f, start)
@@ -499,8 +534,13 @@ func (ss *subagentSession) scanRange(f *os.File, start, end int64) int64 {
 		}
 		if bytes.Contains(line, []byte(`"type":"queue-operation"`)) &&
 			bytes.Contains(line, []byte("<task-notification>")) {
-			ss.sawQueue = true
+			ss.sawQueue = ss.sawQueue || !head
 			ss.addEnd(line)
+			continue
+		}
+		// A background command's start or stop, decoded only when whole
+		if n == int64(len(line)) && bgCommandLine(line) {
+			ss.addCommandRow(line)
 		}
 	}
 }
@@ -591,10 +631,10 @@ func (ss *subagentSession) tree(dir *os.Root, now time.Time) subagentsResponse {
 			f.file, f.hasFile = ss.readFile(dir, id, f.log)
 		}
 	}
-	// What the transcript reported of subagents gone from the directory, and
-	// the ends of background commands, are dropped.
+	// What the transcript reported of subagents gone from the directory is
+	// dropped; the ends of the background commands read are kept.
 	for id := range ss.ends {
-		if byID[id] == nil {
+		if _, command := ss.commands.started[id]; byID[id] == nil && !command {
 			delete(ss.ends, id)
 		}
 	}

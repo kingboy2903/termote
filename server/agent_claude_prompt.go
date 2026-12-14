@@ -603,9 +603,10 @@ var (
 )
 
 // findDialog recognises a dialog whose footer is the last row. A footer
-// without "Esc to cancel" is not a dialog this code knows, except the one
-// vim mode draws on the free-text option (vimFooterRe) and the Submit tab of
-// AskUserQuestion, which Claude Code (before 2.1.339) draws without a footer.
+// without "Esc to cancel" (in lower case from 2.1.341) is not a dialog this
+// code knows, except the one vim mode draws on the free-text option
+// (vimFooterRe) and the Submit tab of AskUserQuestion, which Claude Code
+// (before 2.1.339) draws without a footer.
 func findDialog(lines []screenLine) agentScreen {
 	n := len(lines)
 	if n == 0 {
@@ -646,7 +647,7 @@ func findDialog(lines []screenLine) agentScreen {
 		hints = append(hints, strings.TrimSpace(l.text))
 	}
 	// Only a question whose options have previews offers notes.
-	preview := strings.Contains(strings.Join(hints, " "), "n to add notes")
+	preview := strings.Contains(strings.ToLower(strings.Join(hints, " ")), "n to add notes")
 	if t := claudeTrustDialog(lines[top+1 : footer]); t != nil {
 		return agentScreen{sig: dialogSig(lines[top:]), prompt: t}
 	}
@@ -712,15 +713,16 @@ func claudeTrustDialog(region []screenLine) *AgentPrompt {
 // permission dialog's top edge. A header not listed only leaves the
 // view-only card without a title.
 var claudeDialogHeaders = map[string]bool{
-	"Bash command":   true,
-	"Run command":    true,
-	"Create file":    true,
-	"Overwrite file": true,
-	"Write file":     true,
-	"Edit file":      true,
-	"Edit notebook":  true,
-	"Fetch":          true,
-	"Tool use":       true,
+	"Bash command":       true,
+	"PowerShell command": true,
+	"Run command":        true,
+	"Create file":        true,
+	"Overwrite file":     true,
+	"Write file":         true,
+	"Edit file":          true,
+	"Edit notebook":      true,
+	"Fetch":              true,
+	"Tool use":           true,
 }
 
 // findCutDialog reads a permission dialog taller than the pane: Claude Code
@@ -757,20 +759,35 @@ func findCutDialog(lines []screenLine, footer int) agentScreen {
 // edit in Vim", on a multiSelect question without "Enter to submit".
 var vimFooterRe = regexp.MustCompile(`^-- [A-Z]+ -- · (?:Enter to select|↑/↓ to navigate)\b`)
 
-// claudeTrustFooter341 is the folder trust dialog's footer from Claude Code
-// 2.1.341, in lower case; only this whole row is taken so.
-const claudeTrustFooter341 = "enter to confirm · esc to cancel"
+// lowerHintRe is one hint of a footer Claude Code 2.1.341 draws in lower
+// case ("↑/↓ to navigate", "enter to select", "esc to cancel"); from 2.1.345 a
+// key may be a chord ("ctrl+x r to report unwanted prompt").
+var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: [^\sA-Z])? to [a-z]+(?: [a-z]+)*$`)
+
+// isLowerFooter: a footer from Claude Code 2.1.341, in lower case: hints
+// alone, joined by " · ", the last "esc to cancel" ("↑/↓ to navigate · ←/→
+// to switch · enter to select · esc to cancel" on AskUserQuestion, "enter to
+// confirm · esc to cancel" on the folder's trust). A narrow pane keeps only
+// the last hints.
+func isLowerFooter(t string) bool {
+	hints := strings.Split(t, " · ")
+	if hints[len(hints)-1] != "esc to cancel" {
+		return false
+	}
+	for _, h := range hints {
+		if !lowerHintRe.MatchString(h) {
+			return false
+		}
+	}
+	return true
+}
 
 // dialogFooterEnds are the hints a dialog footer ends with.
 var dialogFooterEnds = []string{"Esc to cancel", "esc to cancel", "ctrl+g to edit in Vim"}
 
 func isDialogFooter(t string) bool {
 	t = strings.TrimSpace(t)
-	return strings.Contains(t, "Esc to cancel") || t == claudeTrustFooter341 ||
-		// Later versions write every hint in lower case ("tab to amend · ctrl+x
-		// r to report unwanted prompt · esc to cancel"): only as the last hint
-		// of a row of hints, so a line of text ending so is not one
-		strings.HasSuffix(t, " · esc to cancel") ||
+	return strings.Contains(t, "Esc to cancel") || isLowerFooter(t) ||
 		(vimFooterRe.MatchString(t) && strings.HasSuffix(t, "ctrl+g to edit in Vim"))
 }
 

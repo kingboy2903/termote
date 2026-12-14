@@ -237,6 +237,8 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 - [ ] Menu "Tùy chọn khác" (⋯) mở được từ thanh tiêu đề trên điện thoại và máy tính
 - [ ] "Xóa cache và tải lại" trong menu Tùy chọn khác chạy đúng (hủy đăng ký SW, xóa cache, xóa các tab File/Thay đổi và bản nháp đã giữ, kết thúc phiên đăng nhập trên server, tải lại trang)
 - [ ] Khi bật đăng nhập, "Đăng xuất" trong menu Tùy chọn khác mở trang đăng nhập, và phiên đăng nhập cũ không còn dùng được (tải lại trang thì phải đăng nhập lại); khi tắt đăng nhập (`--no-auth`) thì mục này không hiện
+- [ ] Đang mở vài tab File, có bản nháp chưa lưu, một workspace đã ẩn và vài tab đã đổi tên thì bấm Đăng xuất, rồi đăng nhập lại trên cùng trình duyệt: mọi thứ vẫn còn nguyên; tab khác của ứng dụng đang mở cũng không xóa mất gì
+- [ ] "Đăng xuất và xóa dữ liệu trên thiết bị này" (và "Xóa cache và tải lại"): đăng nhập lại thì tab File, bản nháp, tên tab và các workspace đã ẩn đều không còn, ở mọi tab của ứng dụng
 
 ### Chỉ báo kết nối
 
@@ -254,7 +256,8 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 ### Cài đặt
 
 - [ ] Cài đặt mở từ menu Tùy chọn khác (⋯): bảng toàn màn hình trên điện thoại, hộp thoại hai cột có cột nhóm bên trái trên máy tính
-- [ ] Có đủ các nhóm: Giao diện, Bàn phím, Terminal, Phiên, Dữ liệu & trợ giúp
+- [ ] Có đủ các nhóm: Giao diện, Thanh bên & tab, Chat, Terminal, Bàn phím, Thông báo, File; dưới tiêu
+      đề Agent có Mức sử dụng; Dữ liệu ở cuối, sau nó là Giới thiệu khi có màn hình chào hoặc hướng dẫn nhanh
 - [ ] Kiểu giao diện (Trung tính, Terminal, Theo hệ thống) áp dụng ngay và vẫn giữ sau khi tải lại
 - [ ] Escape đóng Cài đặt, Trợ giúp và cử chỉ, và Giới thiệu
 - [ ] Công tắc cách gửi của IME chạy đúng (Chỉ gửi chữ / Gửi + Enter)
@@ -264,7 +267,7 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 - [ ] Công tắc hiện tab phiên chạy đúng (máy tính)
 - [ ] Ô chọn chu kỳ poll chạy đúng (3 giây đến 5 phút)
 - [ ] Nút kiểm tra cập nhật chạy đúng
-- [ ] Có Hiện màn hình chào và Xem hướng dẫn nhanh (Dữ liệu & trợ giúp)
+- [ ] Có Hiện màn hình chào và Xem hướng dẫn nhanh (Giới thiệu)
 - [ ] Ngôn ngữ: Auto / English / Tiếng Việt, áp dụng ngay cho cả ứng dụng (không tải lại), `<html lang>` đổi theo
 - [ ] Thiết bị đã lưu `language: 'vi'` từ trước thấy banner tiếng Việt; Đã hiểu hoặc Chuyển về English thì banner ẩn hẳn; để Auto trên trình duyệt tiếng Việt thì không có banner
 - [ ] Nút xóa lịch sử chạy đúng
@@ -426,7 +429,7 @@ Windows 11 (26200) với Herdr 0.9.4 (#395).
 
 Dùng bản build production (service worker tắt trong `pnpm dev`) và một pane đang chạy Claude Code.
 
-- [ ] Cài đặt → Phiên → "Thông báo khi agent cần bạn": bật lên thì trình duyệt xin quyền;
+- [ ] Cài đặt → Thông báo → "Thông báo khi agent cần bạn": bật lên thì trình duyệt xin quyền;
       bị từ chối thì ghi "Đã bị chặn trong cài đặt trình duyệt" và vẫn tắt
 - [ ] Chrome trên máy tính, tab đang ở nền: một hộp thoại xin quyền tạo đúng một thông báo "Agent cần bạn";
       bấm vào thì tab được focus ở đúng pane đó
@@ -502,6 +505,9 @@ orchestrator.
 - [ ] Gợi ý trên tab Kế hoạch trống, và nút **?** của nó, hiện các dòng lệnh cài đặt, mỗi dòng có nút sao chép riêng
 - [ ] Khi được nhờ giao nhiệm vụ cho một agent trong worktree mới, orchestrator chạy `agents start
       --worktree ... --job`: việc đó hiện trong Kế hoạch, thẻ của nó ghi agent, pane và nhánh
+- [ ] Trên Windows, `agents start --kind codex` (không kèm lời nhắc), rồi `agents send <pane> -` khi ô
+      nhập đã hiện: Codex nhận tin nhắn, sau đó `job set <id> --pane <pane> --state active` chạy được;
+      khi Codex còn hiện hộp xem lại hooks thì `send` bị từ chối (`input_not_ready`), không gõ gì vào
 - [ ] `job add --priority high --after <job>`: thẻ hiện dấu ưu tiên cao và **Chờ 1 việc**; `jobs
       --ready` bỏ việc này ra cho tới khi việc kia xong; bắt việc đầu chờ việc thứ hai thì bị
       từ chối (`job_cycle`)
@@ -568,7 +574,7 @@ orchestrator.
       `termote status` hiện `RAM n% (x/2 GB limit)`
 - [ ] CPU trên 80% hoặc bộ nhớ trên 80% thì chip chuyển màu hổ phách, 95% thì đỏ; pin từ 20% trở xuống
       khi đang xả thì chuyển hổ phách, 10% thì đỏ
-- [ ] Tắt Cài đặt > Phiên > **Số liệu server trên thanh tiêu đề**: chip biến mất và không còn request
+- [ ] Tắt Cài đặt > Thanh bên & tab > **Số liệu server trên thanh tiêu đề**: chip biến mất và không còn request
       `/api/mux/system` nào được gửi
 - [ ] Thiết bị chỉ xem thấy chip và bảng
 - [ ] `termote status` in một dòng `Host:`; `termote status --json` có object `system`
@@ -615,7 +621,7 @@ Linux hoặc macOS, `termote start --mux hc` với hc 0.1.23, ứng dụng herdr
       phải, Chia xuống dưới và Đóng pane, đổi tên group thì ứng dụng cũng hiện tên mới; chọn lại Termote:
       bố cục cũ trở lại, không bị dựng lại
 - [ ] Phần lõi từng chạy ứng dụng herdr và còn sót bố cục của nó (`hc doc get herdr-app` không trống),
-      `hc doc get termote-layout` trống (đúng như máy gặp lỗi): Termote lấy tên, thứ tự và cách chia pane
+      `hc doc get termote-layout` trống (giống máy trong báo cáo lỗi): Termote lấy tên, thứ tự và cách chia pane
       của ứng dụng làm điểm xuất phát; tab mới có tên ngay, đổi tên, di chuyển và split được;
       `hc doc get herdr-app` không đổi
 - [ ] `--no-auth --allow-hc-no-auth`: mục Nguồn bố cục vẫn hiện nhưng mờ đi, kèm dòng nói chỉ đổi được từ
@@ -649,9 +655,9 @@ Chạy trên tmux (Linux/macOS), psmux (Windows) và Herdr (đã chạy `herdr i
 - [ ] Window tmux chia đôi: chat đi theo pane đang focus; đổi focus giữa chừng không bao giờ gửi
       tin nhắn vào pane shell
 
-### Lịch sử hội thoại
+### Lịch sử cuộc trò chuyện
 
-- [ ] Hiện toàn bộ cuộc hội thoại: tin nhắn của người dùng (kèm ghi chú nếu có ảnh đính kèm), câu
+- [ ] Hiện toàn bộ cuộc trò chuyện: tin nhắn của người dùng (kèm ghi chú nếu có ảnh đính kèm), câu
       trả lời dạng markdown, lệnh gọi tool thu gọn kèm kết quả
 - [ ] Lượt mới hiện trong vòng 2 giây; cuộn lên thì vẫn giữ vị trí khi có mục mới tới
 - [ ] Ảnh trong câu trả lời hiện thành link chữ và không tải gì (bảng network của trình duyệt không có
@@ -670,12 +676,12 @@ Chạy trên tmux (Linux/macOS), psmux (Windows) và Herdr (đã chạy `herdr i
 - [ ] Tin nhắn nhiều dòng (có chữ tiếng Việt) tới Claude Code nguyên văn, thành một lượt
 - [ ] Khi Claude Code đang làm, tin nhắn được xếp hàng (một bong bóng `Đang chờ` viền đứt ở cuối
       chế độ xem Chat, "Press up to edit queued messages" trong terminal) và Claude Code đọc nó khi
-      sẵn sàng; bong bóng biến mất khi tin nhắn hiện trong cuộc hội thoại. Tin nhắn xếp hàng
+      sẵn sàng; bong bóng biến mất khi tin nhắn hiện trong cuộc trò chuyện. Tin nhắn xếp hàng
       từ terminal hoặc `termote agents send` cũng hiện thành bong bóng
 - [ ] Đang có hộp thoại mở hoặc ô nhập đang có bản nháp: việc gửi bị từ chối với `input not ready`
       và pane không nhận phím nào
 - [ ] Tin nhắn gõ trước khi một client khác chạy `/clear` thì bị từ chối, và ô soạn tin báo
-      cuộc hội thoại đã đổi
+      cuộc trò chuyện đã đổi
 - [ ] `/` ở đầu tin nhắn liệt kê các lệnh (`/exit` đầu tiên, rồi lệnh có sẵn, lệnh và skill của
       project và của người dùng kèm nhãn); gõ thêm thì lọc; chạm, Enter
       hoặc Tab điền `/name` mà không gửi; phím mũi tên di chuyển, Escape hoặc dấu cách đóng danh sách, và
@@ -721,7 +727,7 @@ Chạy trên tmux (Linux/macOS), psmux (Windows) và Herdr (đã chạy `herdr i
 ### Điện thoại (PWA trên Safari iPhone, Chrome Android)
 
 - [ ] Bàn phím ảo không che ô soạn tin
-- [ ] Cuộc hội thoại cuộn mượt; các nút dễ bấm
+- [ ] Cuộc trò chuyện cuộn mượt; các nút dễ bấm
 
 ### Codex
 
@@ -744,13 +750,13 @@ Trên psmux, tin nhắn Chat chạy được; tin nhắn dài có thể mất v�
       và các skill đi kèm Codex (`system`); chọn một mục thì chỉ thay đúng từ đó bằng `$name`
 - [ ] Tin nhắn `use $<skill> to ...` gửi từ chế độ xem Chat chạy skill đó trong Codex
 - [ ] tmux và psmux: sau `/new` trong terminal và tin nhắn đầu tiên, chế độ xem Chat hiện
-      cuộc hội thoại mới
-- [ ] tmux và psmux: khi chế độ xem Chat đang mở, `/resume` một cuộc hội thoại cũ hơn thì cuộc hội thoại
+      cuộc trò chuyện mới
+- [ ] tmux và psmux: khi chế độ xem Chat đang mở, `/resume` một cuộc trò chuyện cũ hơn thì cuộc trò chuyện
       đó hiện ngay, trước cả tin nhắn nào
-- [ ] Herdr: khi chế độ xem Chat đang mở, `/resume` hiện cuộc hội thoại vừa tiếp tục trước cả tin nhắn nào
+- [ ] Herdr: khi chế độ xem Chat đang mở, `/resume` hiện cuộc trò chuyện vừa tiếp tục trước cả tin nhắn nào
       (bản thân Herdr chỉ báo id của nó ở tin nhắn đầu tiên)
-- [ ] Khởi động lại server khi Codex đang giữ hai cuộc hội thoại: không có chế độ xem Chat cho tới tin nhắn
-      tiếp theo, rồi hiện cuộc hội thoại đang trên màn hình
+- [ ] Khởi động lại server khi Codex đang giữ hai cuộc trò chuyện: không có chế độ xem Chat cho tới tin nhắn
+      tiếp theo, rồi hiện cuộc trò chuyện đang trên màn hình
 - [ ] tmux: hộp thoại phê duyệt (chạy lệnh, sửa file) hiện thành thẻ chỉ đọc với "Hãy
       trả lời hộp thoại này trong terminal."
 - [ ] Herdr: các nút trên thẻ phê duyệt chọn đúng lựa chọn, "Hủy (Esc)" gửi Escape
@@ -767,11 +773,11 @@ Linux, Herdr 0.8.2 trở lên, `termote-dev serve --mux herdr` (hoặc `termote 
 - [ ] Pane đang rảnh có chế độ xem Chat với ô soạn tin khởi động, chip agent của nó liệt kê "Claude Code",
       "Codex" và "OpenCode" (menu mở đè lên chip, agent đã chọn có dấu tích); pane
       đang chạy `vim` thì không có; psmux không có và `POST …/agent/start` trả 501
-- [ ] Claude Code: `claude` chạy, trạng thái đi từ `starting` → `ready`, cuộc hội thoại hiện ra; tin
+- [ ] Claude Code: `claude` chạy, trạng thái đi từ `starting` → `ready`, cuộc trò chuyện hiện ra; tin
       nhắn đầu tiên gõ trong ô soạn tin khởi động hiện ngay kèm dòng đang làm cho tới khi Herdr
-      báo phiên (ghi lại mất bao lâu), rồi hiện trong cuộc hội thoại
+      báo phiên (ghi lại mất bao lâu), rồi hiện trong cuộc trò chuyện
 - [ ] Codex: tiến trình chạy dưới dạng `codex --no-daemon` với tin nhắn đầu tiên làm prompt; chế độ xem
-      Chat hiện cuộc hội thoại
+      Chat hiện cuộc trò chuyện
 - [ ] Đang gõ dở `echo hi` rồi khởi động: chỉ agent chạy. Tương tự ở dấu nhắc `PS2` (`echo \`
       Enter) và bên trong `cat <<EOF`
 - [ ] Thư mục mới mà Claude Code hỏi có tin cậy thư mục không: chế độ xem Chat vẫn giữ, thẻ tin cậy
@@ -810,8 +816,8 @@ Linux/macOS với tmux và với Zellij (`termote start --mux tmux|zellij`); Win
       thì không có
 - [ ] Claude Code: tin nhắn đầu tiên gõ trong ô soạn tin hiện ngay kèm dòng đang làm; pane
       hiện `claude` được gõ ở dấu nhắc, đọc tin nhắn từ file prompt của nó (không bao giờ gõ
-      chính nội dung tin nhắn), trạng thái đi từ `starting` → `ready`, và cuộc hội thoại hiện tin nhắn đó
-- [ ] Codex: `codex '--no-daemon'` được gõ với tin nhắn làm prompt và cuộc hội thoại của nó hiện ra.
+      chính nội dung tin nhắn), trạng thái đi từ `starting` → `ready`, và cuộc trò chuyện hiện tin nhắn đó
+- [ ] Codex: `codex '--no-daemon'` được gõ với tin nhắn làm prompt và cuộc trò chuyện của nó hiện ra.
       OpenCode: `opencode '--session' 'ses_…'` được gõ và chế độ xem Chat của nó hiện ra. Trên hc với pwsh,
       prompt bị từ chối: Codex và OpenCode khởi động không kèm prompt và chế độ xem Chat hiện
       tin nhắn kèm nút Sao chép để gửi trong terminal
@@ -1143,6 +1149,18 @@ Test trên thiết bị di động thật:
 - [ ] Xem hướng dẫn nhanh: bốn bước trên điện thoại và trên máy tính; thanh bên đang thu gọn hoặc chỉ có một pane thì bỏ bước tương ứng
 - [ ] Hướng dẫn nhanh: →, Enter, ← và Esc chạy đúng; chạm vào vùng tối không làm gì
 
+### Gõ bằng bàn phím Android
+
+Thử từng bàn phím trên điện thoại thật, gõ tiếng Việt: Samsung Keyboard, Gboard và SwiftKey.
+Cách xem từng byte pane nhận được có trong [docs/android-device-testing.md](../android-device-testing.md).
+
+- [ ] Gõ `abc`, Backspace, Enter: dòng lệnh còn `ab`; Backspace vẫn xóa tiếp khi đã qua đầu từ
+- [ ] Telex `vieetj nam` ra `việt nam`; `xin chaof` ra `xin chào`, không mất ký tự nào
+      (SwiftKey viết hoa chữ đầu của lệnh: ra `Việt nam` và `Xin chào` vẫn là đạt)
+- [ ] VNI (Samsung Keyboard, bố cục Qwerty VNI): `vie6t5 nam` ra `việt nam`, `d9u7o7n2g` ra `đường`
+- [ ] Chọn một gợi ý thì gợi ý thay hẳn từ đang gõ (`teh` thành từ được chọn, không thành `teh` cộng thêm từ đó)
+- [ ] Nhiều nhất chỉ chữ đầu của lệnh bị viết hoa (SwiftKey viết hoa chữ này)
+
 ### Trường hợp đặc biệt
 
 - [ ] Cử chỉ vẫn chạy ở chế độ nhập IME
@@ -1320,7 +1338,7 @@ Test trên thiết bị di động thật:
 
 - [ ] `termote pair --expires 7d`: output của mã ghi "valid for 7 days once used"; sau khi ghép cặp,
       `termote devices` hiện ngày ở cột VALID UNTIL và "the password (kept when a browser signs out)" ở cột PAIRED BY
-- [ ] `termote pair` (không có `--expires`) và Cài đặt > Thiết bị > Ghép thiết bị mặc định là 30 ngày;
+- [ ] `termote pair` (không có `--expires`) và Cài đặt > Thiết bị & đăng nhập > Ghép thiết bị mặc định là 30 ngày;
       `--expires never` / **Không hết hạn** ghép cặp thiết bị không giới hạn thời gian
 - [ ] Một thiết bị chỉ xem được ghép cặp có thời hạn, `validUntil` của nó trong `devices.json` đặt về quá khứ và
       server khởi động lại: thiết bị bị đưa về `/login`, danh sách ghi "Đã hết hạn", log có đúng một dòng
@@ -1358,7 +1376,7 @@ Test trên thiết bị di động thật:
 
 ### Trình duyệt đã đăng nhập
 
-- [ ] Cài đặt > Trình duyệt đã đăng nhập liệt kê trình duyệt này ("Trình duyệt này"), cách nó đăng nhập, địa chỉ,
+- [ ] Cài đặt > Thiết bị & đăng nhập liệt kê trình duyệt này ("Trình duyệt này"), cách nó đăng nhập, địa chỉ,
       trình duyệt và lần dùng gần nhất; `termote signins` liệt kê cùng các id đó
 - [ ] Đăng xuất một trình duyệt khác từ Cài đặt: terminal đang mở của nó đóng lại và lần tải tiếp theo đi tới
       `/login`; `termote logs` có `audit: revoke-session ... via="settings"`
@@ -1388,7 +1406,7 @@ Test trên thiết bị di động thật:
 ### Link đăng nhập từ CLI
 
 - [ ] `termote url --open` trong một trình duyệt chưa đăng nhập thì mở ứng dụng ở trạng thái đã đăng nhập, không
-      hỏi mật khẩu; Cài đặt > Trình duyệt đã đăng nhập liệt kê nó là "Link từ CLI"
+      hỏi mật khẩu; Cài đặt > Thiết bị & đăng nhập liệt kê nó là "Link từ CLI"
 - [ ] `termote url --open --group <g> --tab <t>` mở đúng phiên đó (liên kết sâu vẫn giữ)
 - [ ] Mở lại cùng file `~/.local/state/termote/run/login-*.html` (hoặc sau 30 s) thì hiện "This
       sign-in link has expired", và đăng nhập bằng mật khẩu vẫn chạy ngay sau đó (không bị khóa)
@@ -1531,7 +1549,7 @@ Chạy trên Windows, Linux (GNOME không có khay hệ thống, và một deskt
 CI cài bản setup Windows và các gói Linux (`desktop-installer-windows`, `desktop-packages-linux`);
 các mục dưới đây cần người kiểm trên hệ thống thật.
 
-- [ ] macOS: mở DMG, khởi động Termote từ cửa sổ của nó: Cài đặt > Cập nhật nhắc kéo ứng dụng vào Applications
+- [ ] macOS: mở DMG, khởi động Termote từ cửa sổ của nó: Cài đặt > Giới thiệu nhắc kéo ứng dụng vào Applications
 - [ ] macOS, tài khoản quản trị: kéo vào `/Applications`, mở, tự cập nhật từ một bản phát hành cũ hơn được
 - [ ] macOS, tài khoản thường (không phải quản trị): kéo vào `~/Applications`, mở, tự cập nhật được
 - [ ] Windows (amd64; cả arm64 khi có máy): cài không cần quyền quản trị, khởi động từ menu Start,
@@ -1542,15 +1560,15 @@ các mục dưới đây cần người kiểm trên hệ thống thật.
 - [ ] Windows: gỡ cài đặt khi một bản portable (file exe trong zip) đang chạy thì bị từ chối; thoát bản đó rồi, gỡ cài đặt
       không tích ô thì bản portable vẫn giữ đăng nhập, tích ô thì lần khởi động sau phải ghép cặp lại
 - [ ] Linux (Ubuntu 24.04): `sudo apt install ./<deb>`, khởi động từ menu ứng dụng (có icon),
-      Cài đặt > Cập nhật ghi tên gói cần tải; `sudo apt remove termote-desktop` không để lại file nào
+      Cài đặt > Giới thiệu ghi tên gói cần tải; `sudo apt remove termote-desktop` không để lại file nào
 - [ ] Ứng dụng cũ hơn bản phát hành mới nhất, server chạy từ mã nguồn: hộp thoại chỉ có "Chỉ ứng dụng", lên bản mới
       nhất, và báo server vẫn ở phiên bản hiện tại; ứng dụng mở lại ở phiên bản đó và vẫn dùng được với server
       chạy từ mã nguồn (hoặc hiện trang hướng dẫn cập nhật Termote)
 - [ ] Server đã cài, cũ hơn bản phát hành mới nhất: hộp thoại có "Cập nhật server và ứng dụng" và "Chỉ ứng dụng";
-      chọn "Chỉ ứng dụng" thì ứng dụng mới hơn server, và Cài đặt > Cập nhật báo ứng dụng mới hơn Termote
+      chọn "Chỉ ứng dụng" thì ứng dụng mới hơn server, và Cài đặt > Giới thiệu báo ứng dụng mới hơn Termote
 - [ ] Server chạy từ mã nguồn: không hộp thoại nào đề nghị cập nhật server (`termote update` từ chối trường hợp này)
-- [ ] Cài đặt > Cập nhật > Cập nhật Termote trong ứng dụng: không mở tab nào, Cài đặt đóng lại, thanh ở thanh bên
-      hiện "Đang cập nhật server", rồi "Đang tải v…" với phần trăm tăng dần, rồi "Đã sẵn sàng v…" kèm nút Khởi động
+- [ ] Cài đặt > Giới thiệu > Cập nhật Termote trong ứng dụng: không mở tab nào, Cài đặt đóng lại, thanh ở thanh bên
+      hiện "Đang cập nhật server", rồi "Đang tải v…" với phần trăm tăng dần, rồi "Bản v… đã sẵn sàng" kèm nút Khởi động
       lại; bấm vào thì bản mới mở ra; terminal vẫn dùng được suốt quá trình đó
 - [ ] Làm lại trong cửa sổ hẹp và trong cửa sổ tập trung: thanh thành một biểu tượng trên header, bấm vào để mở
 - [ ] Bấm ✕ khi đang tải: hiện "Đang hủy…", rồi thanh biến mất, cạnh ứng dụng không còn thư mục
@@ -1564,7 +1582,7 @@ các mục dưới đây cần người kiểm trên hệ thống thật.
 - [ ] Cập nhật lên một bản đổi API: sau khi server khởi động lại, cửa sổ hiện `/desktop/update` (không bao giờ là
       trang ứng dụng cũ) với tiến trình và nút Khởi động lại
 - [ ] Windows: đã sẵn sàng, rồi đăng xuất khỏi Windows: lần mở sau vẫn chạy bản cũ, không còn marker nào
-- [ ] Cập nhật server thất bại: thanh báo cập nhật không hoàn tất, Chi tiết mở `/desktop/update` với output của lệnh
+- [ ] Cập nhật server thất bại: thanh báo cập nhật không hoàn tất, Chi tiết mở `/desktop/update` kèm những gì lệnh đã in ra
 
 ---
 

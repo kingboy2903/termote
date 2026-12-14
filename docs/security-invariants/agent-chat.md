@@ -120,7 +120,10 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   image, in order, on a character boundary) puts parts of the text between them, each pasted
   and confirmed on its own, then Enter, with the process and session re-checked between
   pastes and before text pasted first. Text starting with `!` always goes after every image,
-  so it is never a shell escape; a `/` command keeps its images in its arguments, and is refused
+  which does not keep it from being a shell escape: an agent may drop the images' placeholders
+  from the line before it looks for the `!`, so a message from the CLI whose first text that is not
+  blank starts with `!` is refused whatever images come before it (see Agents CLI in [`agents.md`](agents.md)), and the
+  PWA's user may still send one; a `/` command keeps its images in its arguments, and is refused
   while Codex works as a command without images is (an image before it makes it text, queued). If a step fails after the first paste, the box is cleared with one `C-c` only when
   the same idle agent shows nothing but one of the states this request pasted; otherwise 409
   `partial_paste` and nothing is touched.
@@ -413,7 +416,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   an agent opens as it starts are answerable: Claude Code's folder trust (`claudeTrustDialog`, header
   `Accessing workspace:`, its two unnumbered options `No, exit` and `Yes, I trust this folder` (in a folder of a
   repository, 2.1.341: `Yes, I trust this folder and its repository`) as the last rows before the
-  `Enter to confirm · Esc to cancel` footer, from 2.1.341 exactly `enter to confirm · esc to cancel`, one under
+  `Enter to confirm · Esc to cancel` footer, from 2.1.341 in lower case (`isLowerFooter`: hints alone joined by
+  middle dots, the last `esc to cancel`), one under
   `❯`), and two of Codex 0.172.0 (`findCodexTrustDialog`, `codexTrustForms`; the title first of the indented rows
   above the options, the options numbered in order right above the footer as the last row with text, one under
   `›`): its hooks review (title `Hooks need review`, options
@@ -443,8 +447,19 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   with no activity, suggestion or queue (`startingPrompt`); `answer` alone takes it under the pane's
   lock (`lockPaneFor`) and re-reads it fresh (`sessionNowFor`, a `findStartingSessionNow` walk with the
   process in the foreground) only for a `trust` record, the same process (`sameAgent`: PID and start
-  time) as when the card was read. `message`, `interrupt`, `submit-draft` and the rest call
-  `sessionNow`, which never returns a starting agent, so nothing else is sent to it. A start from the
+  time) as when the card was read. `interrupt`, `submit-draft` and the rest call `sessionNow`, which
+  never returns a starting agent, so nothing else is sent to it, but for one message: `message` with
+  `starting: true` (`startingSend`, `server/agent_input_starting.go`), the first message of a Codex,
+  which has no session until it takes one. That body carries no cursor, image or `replaceDraft` (400
+  `invalid_request`); the pane's lock is taken as `answer` takes it, and the agent is read fresh
+  (`sessionNowFor`) at the screen check, right before the one paste and right before Enter: a session
+  found then is 409 `session_changed` (the client sends again with its cursor), a starting agent that is
+  not Codex, or a pane in copy mode, is 409 `input_not_ready`, and another process (`sameAgent`, PID and
+  start time) before the paste is `session_changed`, before Enter `delivered_not_submitted` (the text
+  stays in the box). Only an empty composer takes the text: a dialog on the screen (a `trust` card,
+  hooks to review, an update to take, any card) is `input_not_ready`, read again right before the paste,
+  and a draft is `input_has_draft`, never cleared. The CLI's `!` refusal (`shell_refused`) and its audit
+  line (with `starting`) apply as to any message. A start from the
   Chat (`agent/start`) reads such an agent showing its trust dialog as `blocked` (`trustWaits`: the
   starting agent of that kind and a `trust` card on its screen; Herdr reports its own `blocked`), and
   the PWA then stays in the Chat when the prompt route returns a `trust` card, else opens the terminal. The option is reached with Up or Down one row at a time,
@@ -591,7 +606,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   local socket within 200 ms through `dialLocalServer` (which checks the server end's owner) and never falls back to
   TCP; it reads at most 64 KiB of stdin, prints only an object whose `hookSpecificOutput.hookEventName` is
   `PermissionRequest` with a `decision` of `behavior` `allow` (`claudeHookDecisionOK`), and otherwise prints nothing
-  and exits 0, as it does on SIGTERM, SIGHUP, SIGINT or when its parent changes. While a request is held for a pane
+  and exits 0, as it does on SIGTERM, SIGHUP, SIGINT or once its parent (Claude Code) is gone: its parent pid
+  changes (Unix), or the handle to the parent it opened at start with `SYNCHRONIZE` is signalled (Windows, where the
+  parent pid never changes; a parent it cannot open, or created after the hook, a reused pid, counts as gone). While a request is held for a pane
   whose session is the request's and whose status says a dialog is open (`dialogStatus`), `GET agent/prompt` gives a
   card built only from the request's JSON, never from the screen (`claudeHookCard`: one question a `select` or
   `multiselect` card with the typed row, several a `form` with `custom` and `notes`), unless the screen shows a
@@ -601,7 +618,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`requireWriteRole`, a single-use `promptId` whose signature holds the request's id and its ticks; a tick drops every
   other id for the ticks before); no key is sent to the pane. The pane's session is read again first (another: the request is released, 409 `target_changed`); a
   request already released is 409 `prompt_answered_elsewhere` when a `PostToolUse` reported its answers, else
-  `prompt_expired`. A choice is an option's number within the question, `"next"`, typed text or a form answer whose
+  `prompt_expired`. A delegated answer to the card is refused as `unparsed` before the screen is read
+  (`promptHeldQuestion`). A choice is an option's number within the question, `"next"`, typed text or a form answer whose
   values are the request's own labels or at most one typed text per question; typed text and notes are not blank,
   at most 1 KB and without a control character but a newline; every question of a form is answered and its notes
   name only its questions. The decision's `updatedInput` is the request's `tool_input` verbatim plus `answers` keyed
@@ -622,9 +640,10 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   of `settings.json` through `editClaudeSettingsKey` (the other keys and their order kept, a symlink's target
   written, a racing writer retried 3 times, `claude_hook_busy`, the first file kept once as
   `settings.json.termote-bak`), adding in exec form (`command` the stable executable, `args` `["claude-hook"]`, no
-  shell) one entry to each of `PermissionRequest` and `PostToolUse` (matcher `^AskUserQuestion$`) and `Stop`, and
+  shell; on Windows, whose launcher is a `.cmd` that exec form cannot spawn, `shell` `powershell` running
+  `& '<exe>' claude-hook; exit $LASTEXITCODE` with the path single-quoted by `psQuote`) one entry to each of `PermissionRequest` and `PostToolUse` (matcher `^AskUserQuestion$`) and `Stop`, and
   skips an event that already runs this install's hook (`runsHook`: `command` the stable executable or the same
-  file, `args` `["claude-hook"]`; another program called termote is not taken for it). `<stateDir>/claude-hook/manifest.json` records each entry added,
+  file, `args` `["claude-hook"]`; on Windows exactly that PowerShell command; another program called termote is not taken for it; an entry the manifest lists for an event it adds again, such as an older Windows exec-form one, is replaced). `<stateDir>/claude-hook/manifest.json` records each entry added,
   and whether `hooks` existed, before `settings.json` is written, and is put back when that write fails. Turning it off and `termote uninstall` remove only
   the entries equal to those the manifest lists (an entry the user changed stays), drop an event's array left empty,
   and drop `hooks` only when it did not exist before. The copy `settings.json.termote-bak` goes with the last of

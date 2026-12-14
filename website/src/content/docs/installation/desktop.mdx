@@ -21,6 +21,9 @@ is not a replacement for it, and it does not work with the container.
 [Download the app](/download/) for your computer: the page picks the installer for your system, and shows how to
 open it the first time.
 
+On Windows 11 you can also [get Termote from the Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7) instead: the Store installs it without
+a SmartScreen warning and keeps it up to date.
+
 Each release lists the app among its files: an installer per system, and a portable file, which is also the one
 the app updates itself from:
 
@@ -115,7 +118,11 @@ opening it:
   </TabItem>
   <TabItem label="Windows">
 
-    Run the setup. It installs for your account only, without asking for administrator rights, into
+    On Windows 11, the simplest is the [Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7): click **Get**, then open Termote from the Start
+    menu. SmartScreen does not ask, and the Store updates the app. The Store copy keeps its own settings and
+    sign-ins, apart from a setup or zip install, so it pairs with your server once more as a device of its own.
+
+    Otherwise run the setup. It installs for your account only, without asking for administrator rights, into
     `%LOCALAPPDATA%\Programs\Termote`, and adds Termote to the Start menu (a Desktop shortcut if you tick it) and
     to **Settings → Apps → Installed apps**. 64-bit Windows only: the `arm64` setup is for Windows on Arm, which
     also runs the `amd64` one. The setup speaks English or Vietnamese, following Windows. Or unzip the zip
@@ -145,8 +152,11 @@ The app signs in as a [paired device](/usage/devices/), once per server, by itse
 
 A second copy of the app on the same computer (after a reinstall, or with a fresh config folder) pairs as a
 new device with the same name. When each was paired and last used tells them apart (the `PAIRED` and
-`LAST USED` columns of `termote devices`), and Settings > Devices in the app marks its own as **This device**:
+`LAST USED` columns of `termote devices`), and Settings > Devices & sign-in in the app marks its own as **This device**:
 revoke the other.
+
+To log out, open **Settings > Devices & sign-in > Sign out** (the header's menu has no Log out in the app: the app pairs itself
+again in one press, so logging out is for signing in as another user or pairing anew).
 
 After you log out or revoke the device, the app does not pair again on its own: its sign-in page says so and
 offers **Pair automatically**, the manual form behind a small **Sign in another way** link. When pairing by itself fails, the page says why and shows the manual form: type a
@@ -233,7 +243,7 @@ says so and offers **Updates**.
 
 ## Opening Termote on your phone
 
-The app reaches Termote by a name no other device opens, so in the app **Settings → Devices → Pair a device**
+The app reaches Termote by a name no other device opens, so in the app **Settings → Devices & sign-in → Pair a device**
 first lists the addresses a phone can open the server at, read from the target's own
 `termote status --json --no-probe`: Tailscale HTTPS, a Cloudflare Tunnel, a Tailscale address, then your network
 (named by the interface that holds the address). Tailscale comes first: it is encrypted and reaches only your own
@@ -259,7 +269,8 @@ reaches the distro: set `networkingMode=mirrored` under `[wsl2]` in `%USERPROFIL
 
 ## Machines, logs and skills
 
-Three more groups of **Settings** exist only in the app, each run with the target's own CLI.
+Three more parts of **Settings** exist only in the app, each run with the target's own CLI: the **Machines** and
+**Skills** groups, and the **Logs** card of **Termote on this computer**.
 
 **Machines** lists the [machines](/usage/machines/) this Termote reaches and their status, and adds or removes
 one. **Add a machine** takes a `Host` of your `~/.ssh/config` or a host name, then goes step by step, each step
@@ -286,7 +297,7 @@ for an administrator). Log in there with the password as usual, add it, then pre
 **Remove** asks whether Termote's key leaves the machine too (`termote machine remove --yes`) or stays there
 (`--keep-remote-key`). The sidebar shows the change at once.
 
-**Logs** shows the end of the server log (or all logs), 200 to 2000 lines, at most 256 KB of each file. **Follow**
+**Settings → Termote on this computer → Logs** shows the end of the server log (or all logs), 200 to 2000 lines, at most 256 KB of each file. **Follow**
 reads them again every 3 seconds while the window shows, and less often (up to 15 seconds) while nothing changes.
 **Save as a file** uses the save dialog; **Empty the logs** asks first, then empties them (`termote logs clean`),
 while the server keeps writing to them. The logs stay in the app unless you save them.
@@ -297,7 +308,8 @@ the skill's name that Termote did not write is left alone.
 
 ## The Termote menu
 
-The **Termote** menu holds Target, Web access, the server's version, Reload and Quit.
+The **Termote** menu holds Target, Web access, the server's version, Keep Computer Awake While Agents Work, Also
+on Battery, Reload and Quit.
 
 - **Windows**: right-click the Termote icon in the notification area; a left click brings the window forward.
   The window has no menu bar.
@@ -308,16 +320,68 @@ The **Termote** menu holds Target, Web access, the server's version, Reload and 
 Reload is `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) and Quit is `Ctrl+Shift+Q`: `Ctrl+R` and `Ctrl+Q` stay with the
 terminal.
 
+## Running in the background
+
+Closing the main window does not quit the app: the window hides, and notifications and the count of waiting
+agents go on. The tray icon (a click, or **Open Termote** at the top of its menu) or, on macOS, the Dock icon
+shows the window again, as does a click on a notification. To quit for good, choose **Quit Termote** in the tray
+icon's menu, press `Ctrl+Shift+Q` in a window, or on macOS press `Cmd+Q` or choose Quit in the Dock icon's menu.
+The first time the window hides, a notification tells you once.
+
+Turn this off in **Settings > Desktop app**: closing the window then quits the app, as before. On Linux without a
+tray icon (GNOME without the AppIndicator extension) nothing could show the window again, so closing it always
+quits there and the switch is locked.
+
+Only one copy of the app runs. Opening Termote again (from the Start menu, the Dock, your launcher or the command
+line) while it runs, even hidden, brings its window forward instead of starting a second copy. The Microsoft Store
+copy and a setup or zip install are separate apps, so each can run once side by side.
+
+## Keeping the computer awake
+
+While an agent of the Termote the app opens works (this computer's, or the WSL distro's; not an agent on a machine
+reached over SSH), the app keeps the computer from going to sleep on its own. The display can still turn off, and
+closing a laptop still puts it to sleep. By default this holds while plugged in only; turn on **Also on battery**
+to hold on battery too. An agent in a workspace hidden on this device counts as well. As soon as no agent works,
+the server cannot be reached, or the app quits, the computer may sleep again.
+
+Turn it on or off in **Settings > Desktop app** or in the **Termote** menu. While it holds, the menu shows a line
+such as "Keeping this computer awake: 2 agents working", as does the tray icon's tooltip; Settings says why it does
+not hold otherwise (on battery, no agent working, not available on this desktop).
+
+To check it with the system's own tools: `pmset -g assertions` on macOS, `powercfg /requests` in an administrator
+terminal on Windows, `systemd-inhibit --list` on Linux. Each shows `Termote: coding agents are working`. On Linux
+this needs the desktop portal (GNOME, KDE) or logind; WSLg has neither.
+
+## Global shortcuts
+
+Two shortcuts work while another app is in front or the Termote window is hidden:
+
+- **Show or hide Termote**: brings the window forward, or puts it away when it is already in front (on macOS the
+  app hides and the app you used before comes back; on Linux without a tray icon the window is minimised).
+- **Next waiting agent**: brings the window forward and opens the next pane whose agent is waiting on you
+  (blocked, or with a finished turn), after the one on screen in the sidebar's order, round to the first again.
+  It never opens a workspace hidden on this device, nor a machine's pane. With no agent waiting, a message says so.
+
+Neither has a key until you choose one in **Settings > Desktop app**: press **Change**, then the keys. A key needs
+Ctrl or the Windows key (Cmd or Control on macOS), with Alt or Shift if you like, and cannot be the app's Reload
+or Quit key. When another app or the system already uses it, the previous key stays and Settings says so; a key
+taken by another app since the last run gets a notification when the app starts.
+
+On Linux under Wayland the desktop decides the final key: it may ask the first time, and you confirm or change it
+in the system's keyboard settings. A desktop without the GlobalShortcuts portal (GNOME before 48, WSLg) cannot
+give the app a global shortcut, and Settings says so. Under X11 the keys work as on Windows and macOS.
+
 ## More windows
 
 **Open in new window** (and Shift+Click for a smaller one) opens a session, the overview or another machine in a
 window of the app, as in the browser; at most 8 open at once. Each window's title follows its page. Reload reloads
-the window in front only. Closing the main window quits the app; changing the target, or the server going offline,
+the window in front only. Closing the main window hides it and leaves the other windows open (see Running in the
+background); changing the target, or the server going offline,
 closes the other windows. A notification opens its session in the main window.
 
 ## Updating Termote
 
-**Settings → Updates** shows when a newer Termote release exists: the app asks the server's own
+**Settings → About** shows when a newer Termote release exists: the app asks the server's own
 `termote update --check`, never GitHub, at most once an hour. **Update Termote** asks first, then the app runs
 `termote update` itself in the background, never in a tab (the browser opens one); a Homebrew install updates
 with brew. Settings closes and Termote stays on screen: a bar at the bottom of the sidebar shows **Updating the
@@ -332,7 +396,7 @@ update the app itself.
 
 ### Updating the app itself
 
-Settings → Updates shows the app's version next to the server's, and says when the app is newer than the server.
+Settings → About shows the app's version next to the server's, and says when the app is newer than the server.
 When either is behind the newest release, the update button asks in one dialog:
 
 - **Update server and app**: the server updates first (by the app, in the background), then the app moves to the
@@ -346,17 +410,20 @@ When either is behind the newest release, the update button asks in one dialog:
 The app downloads its new version from the release in the background, the bar showing how far it got
 (`v2.46.0 ▬▬▬ 57% ✕`; ✕ cancels the download), checks the signature of `checksums.txt` and the file's sha256,
 and unpacks it. Then the bar says the new version is ready, with a **Restart** button: the app closes its
-windows and opens again as the new version only when you click it. If you quit the app instead, it installs the
-new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts
+windows and opens again as the new version only when you click it. If you quit the app instead (Quit Termote, not
+closing its window, which only hides it), it installs the new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts
 down: the app asks again next time). ✕ on the ready bar hides it; the new version still installs when you quit.
-Close the app's other windows before you restart: while another copy of the app runs, the restart stops and
-says so, and the new version stays ready: close the other copy, then press **Restart** again (another copy may
-run while it downloads). Your settings, targets and sign-ins stay. The app never goes
+Opening the app again while it downloads or waits only brings its window forward, and after **Restart** the new
+version takes over as the one running copy. Your settings, targets and sign-ins stay. The app never goes
 back to an older version and never takes an unsigned release. If the new version does not start within three
 minutes of a restart, the old one puts itself back; a version installed on quit that fails its first two
 starts is put back the same way.
 
-It updates itself where it can replace its own file:
+A copy from the Microsoft Store never updates itself: the Store does, usually a few days after each release, once
+the Store has reviewed it. Settings says so, and after the server updates, the app may say it is too old until the
+Store brings the new version.
+
+Elsewhere it updates itself where it can replace its own file:
 
 - **Linux**: the AppImage, run as one (not extracted). A `.deb` or `.rpm` install does not update itself:
   Settings says so, and you install the new package the way you installed the first one
@@ -382,7 +449,8 @@ new tab where a tab can run tasks, and otherwise shows its command; the app adds
   uninstaller removes the app, its shortcuts and what its updates left beside it. It keeps your settings and
   sign-ins (`%LOCALAPPDATA%\termote-desktop` and WebView2's `%AppData%\termote-desktop.exe`) unless you tick
   the box to delete them; they are shared with any portable copy of the app on this computer. The Termote
-  server and its `%LOCALAPPDATA%\termote` are never touched.
+  server and its `%LOCALAPPDATA%\termote` are never touched. A copy from the Microsoft Store is uninstalled the
+  same way, or from its Start menu entry; Windows removes its settings and sign-ins with it.
 - **macOS**: drag `Termote.app` to the Trash.
 - **Linux**: `sudo apt remove termote-desktop` or `sudo dnf remove termote-desktop`, or delete the AppImage.
 

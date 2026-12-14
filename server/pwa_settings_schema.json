@@ -8,7 +8,8 @@
     "notifyDone",
     "inAppAlerts",
     "appBadge",
-    "gpuRenderer"
+    "gpuRenderer",
+    "fitPaneToDevice"
   ],
   "keys": [
     {
@@ -42,6 +43,21 @@
       "values": ["plain", "editorial", "tinted", "colorful"],
       "default": "plain",
       "description": "How Markdown reads in an agent's chat reply and a Files preview: plain, editorial (accent touches), tinted (soft colors) or colorful"
+    },
+    {
+      "key": "chatWidth",
+      "store": "settings",
+      "type": "enum",
+      "values": ["narrow", "default", "wide", "full"],
+      "default": "wide",
+      "description": "Chat on a wide screen: the column's max-width, narrow (640px), default (768px), wide (960px) or full (the whole view)"
+    },
+    {
+      "key": "chatRunningChip",
+      "store": "settings",
+      "type": "boolean",
+      "default": true,
+      "description": "Chat: one chip in the composer for what still runs (the background commands a finished Claude Code turn left running, the running subagents), opening a card that names each and how long it has run (off: a row at the end of the conversation says how many commands run, and a strip lists the subagents)"
     },
     {
       "key": "language",
@@ -321,13 +337,6 @@
       "values": [3, 5, 10, 15, 20, 30, 45, 60],
       "default": 10,
       "description": "Overview: minutes a working agent stays quiet before it may be stuck"
-    },
-    {
-      "key": "driveTerminalSize",
-      "store": "settings",
-      "type": "boolean",
-      "default": false,
-      "description": "Herdr: size the pane to this device while it shows it"
     },
     {
       "key": "herdrLayoutView",

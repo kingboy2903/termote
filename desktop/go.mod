@@ -3,7 +3,8 @@ module github.com/lamngockhuong/termote/desktop
 go 1.26.11
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/Microsoft/go-winio v0.6.4
+	github.com/coder/websocket v1.8.16
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/hashicorp/yamux v0.1.2
 	github.com/wailsapp/wails/v3 v3.1.0
@@ -19,3 +20,10 @@ require (
 	golang.org/x/term v0.46.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 )
+
+// Temporary: Wails v3.1.0 plus one commit that enables the CDP Network domain
+// with both response buffer limits at 0 for Windows request cancellation, so
+// the WebView2 renderer no longer keeps a copy of every response body
+// (wailsapp/wails#6688). Remove this replace once a Wails release has the fix;
+// TestWailsKeepsNoResponseBodies checks the Wails source the build links.
+replace github.com/wailsapp/wails/v3 => github.com/khuongln-1346/wails/v3 v3.1.1-0.20261213073820-3e239ef0c08b

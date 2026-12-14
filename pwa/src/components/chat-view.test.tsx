@@ -11,6 +11,10 @@ import type { ViewProps } from '../app-views'
 import { ThemeProvider } from '../contexts/theme-context'
 import type { TranscriptState } from '../hooks/use-agent-transcript'
 import { resetChatAttachments } from '../hooks/use-chat-attachments'
+import {
+  resetChatRunningOpen,
+  useChatRunningOpen,
+} from '../hooks/use-chat-running'
 import type {
   AgentActivity,
   AgentPrompt,
@@ -206,6 +210,13 @@ beforeEach(() => {
   subagents.tree = undefined
   subagents.panes = []
   orch.map = new Map()
+  resetChatRunningOpen()
+  // The list's row of what still runs and the subagents' strip: the chip
+  // in the composer is its own test (chat-running.test.tsx)
+  localStorage.setItem(
+    'termote-settings',
+    JSON.stringify({ chatRunningChip: false }),
+  )
 })
 
 describe('ChatView', () => {
@@ -415,6 +426,130 @@ describe('ChatView', () => {
     expect(screen.getByText('Claude Code · cla⟨U+202E⟩ude')).toBeInTheDocument()
   })
 
+  it('centers the messages in the chat column the settings name', () => {
+    set({ entries: entries(3) })
+    localStorage.setItem(
+      'termote-settings',
+      JSON.stringify({ chatWidth: 'narrow' }),
+    )
+    try {
+      render(<ChatView {...props} />)
+      const column = screen.getByText('message 2').closest('[data-chat-column]')
+      expect(column).toHaveClass('mx-auto', 'w-full', 'max-w-[640px]')
+      // The list scrolls at the view's edge, wider than its column, its
+      // scrollbar's room on both sides to keep the column centered
+      const list = screen.getByRole('region', { name: 'Conversation' })
+      expect(list).not.toHaveClass('max-w-[640px]')
+      expect(list).toHaveClass('[scrollbar-gutter:stable_both-edges]')
+    } finally {
+      localStorage.removeItem('termote-settings')
+    }
+  })
+
+  it('keeps the whole width at full, as before the setting', () => {
+    set({ entries: entries(3) })
+    localStorage.setItem(
+      'termote-settings',
+      JSON.stringify({ chatWidth: 'full' }),
+    )
+    try {
+      render(<ChatView {...props} />)
+      expect(
+        screen.getByText('message 2').closest('[data-chat-column]'),
+      ).toHaveAttribute('class', 'space-y-3 ')
+      expect(
+        screen.getByRole('region', { name: 'Conversation' }),
+      ).not.toHaveClass('[scrollbar-gutter:stable_both-edges]')
+    } finally {
+      localStorage.removeItem('termote-settings')
+    }
+  })
+
+  describe('the rail of your messages', () => {
+    // jsdom has no layout: the column 40 px in, each message's top given
+    function railLayout(tops: Record<string, number> = {}) {
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(
+        600,
+      )
+      vi.spyOn(
+        HTMLElement.prototype,
+        'getBoundingClientRect',
+      ).mockImplementation(function (this: HTMLElement) {
+        return {
+          left: this.hasAttribute('data-chat-column') ? 40 : 0,
+          top: tops[this.dataset.entryId ?? ''] ?? 0,
+          height: 50,
+        } as DOMRect
+      })
+    }
+    afterEach(() => vi.restoreAllMocks())
+
+    it('pressing a tick brings that message to the top of the list', () => {
+      railLayout({ e4: 300 })
+      set({ entries: entries(10) })
+      render(<ChatView {...props} />)
+      const list = screen.getByRole('region', { name: 'Conversation' })
+      list.scrollTop = 0
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Go to message 3: message 4' }),
+      )
+      expect(list.scrollTop).toBe(288)
+    })
+
+    it('draws a message not drawn yet before going to it', () => {
+      railLayout({ e0: 500 })
+      set({ entries: entries(RENDER_WINDOW + 10) })
+      render(<ChatView {...props} />)
+      const list = screen.getByRole('region', { name: 'Conversation' })
+      expect(screen.queryByText('message 0')).toBeNull()
+      list.scrollTop = 0
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Go to message 1: message 0' }),
+      )
+      expect(screen.getByText('message 0')).toBeInTheDocument()
+      expect(list.scrollTop).toBe(488)
+    })
+
+    it('a tick whose message is gone leaves the list where it is', () => {
+      railLayout()
+      set({ entries: entries(10) })
+      render(<ChatView {...props} />)
+      const list = screen.getByRole('region', { name: 'Conversation' })
+      list.scrollTop = 0
+      const tick = screen.getByRole('button', {
+        name: 'Go to message 1: message 0',
+      })
+      // The message left the list in the same moment (a reset)
+      list
+        .querySelector('[data-entry-id="e0"]')
+        ?.removeAttribute('data-entry-id')
+      fireEvent.click(tick)
+      expect(list.scrollTop).toBe(0)
+    })
+
+    it('at full width, leaves the rail room on the left only with enough messages', () => {
+      localStorage.setItem(
+        'termote-settings',
+        JSON.stringify({ chatWidth: 'full' }),
+      )
+      try {
+        set({ entries: entries(8) })
+        const { unmount } = render(<ChatView {...props} />)
+        expect(
+          screen.getByRole('region', { name: 'Conversation' }),
+        ).toHaveClass('md:pl-7')
+        unmount()
+        set({ entries: entries(5) })
+        render(<ChatView {...props} />)
+        expect(
+          screen.getByRole('region', { name: 'Conversation' }),
+        ).not.toHaveClass('md:pl-7')
+      } finally {
+        localStorage.removeItem('termote-settings')
+      }
+    })
+  })
+
   it('an empty conversation says so', () => {
     render(<ChatView {...props} />)
     expect(screen.getByText('No messages yet.')).toBeInTheDocument()
@@ -549,6 +684,44 @@ describe('ChatView', () => {
     expect(screen.getByText('message 0')).toBeInTheDocument()
     expect(list.scrollTop).toBe(300)
     expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull()
+  })
+
+  it('scrolls a hidden page only once it is shown', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    const showPage = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state)
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+    try {
+      const tab2 = { ...props, session: { ...props.session, paneId: '1' } }
+      set({ entries: entries(RENDER_WINDOW + 5), sessionId: 's1' })
+      const { rerender } = render(<ChatView {...props} />)
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Show earlier messages' }),
+      )
+      const list = screen.getByRole('region', { name: 'Conversation' })
+      layout(list, { scrollTop: 300 })
+      fireEvent.scroll(list)
+      // Hidden: the other tab's end waits for the page to show
+      visibility.mockReturnValue('hidden')
+      set({ entries: entries(3), sessionId: 's2' })
+      rerender(<ChatView {...tab2} />)
+      expect(list.scrollTop).toBe(300)
+      showPage('visible')
+      expect(list.scrollTop).toBe(1000)
+      // And the place read at, back while hidden
+      visibility.mockReturnValue('hidden')
+      set({ entries: entries(RENDER_WINDOW + 5), sessionId: 's1' })
+      rerender(<ChatView {...props} />)
+      expect(list.scrollTop).toBe(1000)
+      showPage('visible')
+      expect(list.scrollTop).toBe(300)
+      expect(screen.queryByRole('button', { name: 'New messages' })).toBeNull()
+    } finally {
+      visibility.mockRestore()
+    }
   })
 
   it('another view and back finds the place, with a jump to what came in meanwhile', () => {
@@ -1356,6 +1529,116 @@ describe('ChatView agent state', () => {
     set({ entries: entries(2), status: 'idle' })
     rerender(<ChatView {...props} />)
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('with the chip on, a card above the composer lists what runs, no row', () => {
+    localStorage.setItem('termote-settings', '{}')
+    promptStore.activity = { label: 'Cogitated', background: '1 shell' }
+    subagents.tree = {
+      nodes: [
+        {
+          id: 'a1',
+          type: 'code-reviewer',
+          description: 'Review the parser',
+          status: 'running',
+          depth: 1,
+          children: [],
+        },
+      ],
+      commands: [
+        {
+          id: 'b1',
+          title: 'Run the integration suite',
+          kind: 'shell',
+          startTs: new Date(Date.now() - 75_000).toISOString(),
+        },
+      ],
+    }
+    set({ entries: entries(1), status: 'idle' })
+    const { container } = render(<ChatView {...props} />)
+    const card = () => container.querySelector('[data-chat-running]')
+    // No row in the conversation, no strip; the card waits for the chip
+    const list = screen.getByRole('region', { name: 'Conversation' })
+    expect(list).not.toHaveTextContent('still running')
+    expect(screen.queryByText('1 subagent running')).toBeNull()
+    expect(card()).toBeNull()
+    const chip = renderHook(() => useChatRunningOpen('0'))
+    act(() => chip.result.current[1](true))
+    expect(card()).toHaveTextContent('1 shell running')
+    expect(card()).toHaveTextContent('Run the integration suite')
+    expect(card()).toHaveTextContent('shell · 1m 15s')
+    expect(card()).toHaveTextContent('1 subagent running')
+    // A subagent's row opens its conversation
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Open the conversation/ }),
+    )
+    expect(
+      screen.getByRole('dialog', { name: 'subagent sheet' }),
+    ).toHaveTextContent('0/a1')
+    // Esc closes it
+    fireEvent.keyDown(card() as Element, { key: 'Escape' })
+    expect(card()).toBeNull()
+  })
+
+  it('in the card, an OpenCode or view-only subagent has no conversation to open', () => {
+    localStorage.setItem('termote-settings', '{}')
+    subagents.tree = {
+      nodes: [
+        {
+          id: 'r1',
+          type: 'explore',
+          status: 'running',
+          depth: 1,
+          children: [],
+        },
+      ],
+    }
+    set({ entries: entries(1) })
+    const { rerender } = render(
+      <ChatView
+        {...props}
+        session={{ ...props.session, agentName: 'opencode' }}
+      />,
+    )
+    const chip = renderHook(() => useChatRunningOpen('0'))
+    act(() => chip.result.current[1](true))
+    expect(screen.getByText('explore')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^Open the conversation/ }),
+    ).toBeNull()
+    rerender(<ChatView {...props} readOnly />)
+    expect(screen.getByText('explore')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /^Open the conversation/ }),
+    ).toBeNull()
+  })
+
+  it('the card names no command while the agent works or takes a message just sent', () => {
+    localStorage.setItem('termote-settings', '{}')
+    promptStore.activity = { label: 'Cogitated', background: '1 shell' }
+    subagents.tree = {
+      nodes: [],
+      commands: [{ id: 'b1', title: 'pnpm test', kind: 'monitor' }],
+    }
+    set({ entries: entries(1), status: 'working' })
+    const { container, rerender } = render(<ChatView {...props} />)
+    const chip = renderHook(() => useChatRunningOpen('0'))
+    act(() => chip.result.current[1](true))
+    const card = () => container.querySelector('[data-chat-running]')
+    // Nothing runs that the card shows: it closes by itself
+    expect(card()).toBeNull()
+    expect(chip.result.current[0]).toBe(false)
+    set({ entries: entries(1), status: 'idle' })
+    rerender(<ChatView {...props} />)
+    act(() => chip.result.current[1](true))
+    expect(card()).toHaveTextContent('pnpm test')
+    expect(card()).toHaveTextContent('monitor')
+    let key = 0
+    act(() => {
+      key = addOutgoing('0', 'go on', 'e0')
+      settleOutgoing(key, 'sent')
+    })
+    expect(card()).toBeNull()
   })
 
   it('shows the messages waiting in the queue until the transcript has them', () => {
@@ -2355,6 +2638,10 @@ describe('ChatView: starting with the first message', () => {
       />,
     )
     expect(screen.getByText('fix the bug')).toBeTruthy()
+    // The first message reads in the column the conversation will have
+    expect(
+      screen.getByText('fix the bug').closest('[data-chat-column]'),
+    ).toHaveClass('max-w-[960px]')
   })
 
   it('holds with the neutral line on a tab with no pane yet', () => {

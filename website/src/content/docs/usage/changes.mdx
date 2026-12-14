@@ -153,7 +153,7 @@ the whole review to the agent at once.
   again clears it. A range stays inside one hunk of a diff. In the editor, select the lines (or put
   the cursor on one) and press **Comment on lines** in the header.
 - **Comment**: press **Comment** under the code, write the comment and press **Add**
-  (Ctrl/Cmd+Enter, or Enter alone when **Settings → Keyboard** says so). A line with a comment has a mark next to its number.
+  (Ctrl/Cmd+Enter, or Enter alone when **Settings → Chat** says so). A line with a comment has a mark next to its number.
 - **Review**: the **Review** button in the header shows how many comments are waiting. It lists them
   by file, each with its lines and where they were read (`unstaged diff`, `staged diff`, `file`, or
   `file (unsaved edits)` from an editor with changes not saved yet). Click one to open its diff or
@@ -177,7 +177,8 @@ Each comment holds up to 4 KiB, and quotes up to 60 lines (the rest is counted).
 change or hide text without showing are written out as `⟨U+200B⟩`, as for Tasks.
 
 The review lives in this browser tab only (like an unsent Chat message): it stays across a reload and
-when you switch tabs, and is gone when the browser tab closes or you sign out. A window of its own
+when you switch tabs, and is gone when the browser tab closes or you choose **Log out and clear this
+device**. A window of its own
 (**Open in new window**) and a view-only device have no review comments. A file that may contain
 secrets can be commented on once shown, but its lines are never quoted, neither in the message nor
 in what the tab keeps: only the file and line numbers go.

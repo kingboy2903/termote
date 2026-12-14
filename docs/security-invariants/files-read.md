@@ -84,11 +84,14 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   is outside any repository there. A symbolic link
   in a tree (a repository or an archive can hold one to `\\host\share`) is never followed off a
   drive letter: on Windows every path the Files routes resolve goes through `evalSymlinks`
-  (`server/files_links_windows.go`), which reads each link on the way with `Lstat`/`Readlink`
+  (`server/files_links_windows.go`), which walks the path in the order `filepath.EvalSymlinks` does
+  (a `..` applied only once the link before it has been followed, the rest after a link kept as
+  written, so it stats nothing `EvalSymlinks` would not), reads each link on the way with `Lstat`/`Readlink`
   (the link itself, never its target) and refuses (`errRemoteLink`, the path kept as it is, as one
   that does not resolve) a link whose target, or a link that target leads through, is a UNC,
   `\\?\UNC\` or device path on another volume than the path started on (a Place the user named on
-  a share keeps working, a link out of it to another share does not), before
+  a share keeps working, a link out of it to another share does not; a target rooted without a
+  volume is on the working directory's drive), before
   `filepath.EvalSymlinks` runs; `os.Root` refuses a link whose
   target starts with a separator, as every UNC one does.
   A repository's own files can make git open a share too, in every command it runs (`rev-parse`,
@@ -100,11 +103,14 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   under it, so a config include a discard restores is read by the next git, and every answer
   forgotten after a new worktree's checkout, which may write a file a repository's config includes),
   Termote reads the
-  repository git would find there (walking up, stopping only
+  repository git would find there (bounded by 10 s, `boundedRepoCheck`: past it the root is refused;
+  a check still running is never started twice, a caller for the same resolved root waits for it
+  within its own bound; only a regular file is read, never a device or FIFO that could block the read) (walking up, stopping only
   at a git dir git takes too, and trying a directory itself as a bare repository when its `.git`
   is no repository git takes, as git does) as text (`repoConfigRefused`, `server/git_repo_config.go`) and refuses
   it (400 `directory not available`, as a refused pane directory, the reason in the log only) when
-  a `.git` file's `gitdir:`, its `commondir`, a line of `objects/info/alternates` (the lines of every file to depth 5, the repository's own
+  a `.git` file's `gitdir:` (a `.git` link followed, once checked, to the gitfile or git dir it
+  leads to, as git follows it), its `commondir`, a line of `objects/info/alternates` (the lines of every file to depth 5, the repository's own
   at 0, as git looks at them; each objects directory read once, as git takes it once),
   a linked worktree's `gitdir` (the `worktrees` folder itself opened only once `realRepoDir` has
   checked the links on its way, as every other file it reads) or the `gitdir:` of the `.git` file that one names names a path off a
@@ -117,7 +123,18 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   path as written; a relative one is git's own install directory, not read), and one under `~/` is
   the user's home as git finds it (`HOME`, else `HOMEDRIVE` and `HOMEPATH`, else the profile), read
   like any local include (`~user/`, another user's home, is not read); a `gitdir:`, `commondir`,
-  alternates line, worktree `gitdir` or `core.worktree` is read literally, as git reads it (`repoPath`). Its parser
+  alternates line, worktree `gitdir` or `core.worktree` is read literally, as git reads it (`repoPath`).
+  Any of these paths holding a NUL byte refuses the repository (`errRepoNUL`: git cuts the value
+  there, so the check would look at another path than the one git opens), and each is checked for a
+  link off a drive both as written (a `..` after a link going up from where it leads, as git's
+  realpath goes) and cleaned (as Windows opens it). An entry git opens by name that is a link off a
+  drive refuses it too: the common dir's `objects` and `refs` before `HEAD` is looked at (git opens
+  them to tell a repository), and, in a git dir git takes, every entry of the git dir and the common
+  dir (`index`, `packed-refs`, `info`, ...) and of the common dir's `info`, `objects`, `objects/info`
+  and `objects/pack`, and everything under the common dir's `refs`, `logs` and `worktrees` and the git
+  dir's own `logs` (`checkRepoLinks`, never following a link; loose objects are not walked, an
+  accepted gap); a folder of more than 4096 entries (`repoEntriesMax`), or more than 100000 entries
+  under those trees (`repoTreeEntriesMax`), is refused. Its parser
   (`parseGitConfig`) takes git's syntax strictly, and a file it cannot parse or read, includes too
   deep, more than 256 config and alternates files read for one git dir (`repoFollowMax`: files that
   name each other many times over), or a link on the way off a drive (`evalSymlinks`) refuses the
@@ -155,6 +172,14 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   bytes each, so a 1 MiB file of control bytes answers about 6 MiB): many clients that never read
   their answers hold at most 16 of them in memory, each for 2 minutes at most
   (`TestFilesContentReadViewLeavesLastSlot`); a sensitive name not revealed takes none.
+  The git reads whose answer is built whole in memory take one of the same `readSlots` before git
+  runs, held through git's wait and run until the answer is written, under the same 2-minute write
+  deadline set when it is taken (`holdReadSlot`; 429 `busy`, a view-only client never the last free
+  one): the three diffs (`files/diff`, `files/branch/diff`, `files/commit/diff`; up to 1 MiB of git's
+  output or an untracked file's text), blame (`files/blame`, up to 8 MiB of git output), Changes
+  (`files/changes`, up to 8 MiB of status output) and the file lists of the last commit
+  (`files/commit`) and of the branch (`files/branch`), each more once escaped. The git semaphore is
+  given back when git exits, before the answer is written (`TestFilesGitReadsViewLeaveLastReadSlot`).
   The answer is gzipped when `Accept-Encoding` takes gzip (`jsonOKGzip`, `Vary: Accept-Encoding`):
   it holds a file's text and hash but no session token; a browser request from another site carries
   no session (`SameSite=Strict` cookies) or is refused by `Sec-Fetch-Site`/`Origin`, and the PWA
@@ -330,7 +355,11 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   past session's, found as `history/{session}/transcript` finds it (`historySessionID`, then
   `findHistorySession` among the sessions of the pane's root, `historyAgentSession`); an unknown or
   invalid one answers `not_mentioned`. The path must be absolute, at most 4096 bytes, without NUL or a `.`/`..` part,
-  and not a volume root. The server then reads the pane's own agent transcript, found as the
+  and not a volume root. On Windows a path the pane-directory test refuses (`refusesDir`: off a drive
+  letter outside the Places, a share, `\\?\UNC\`, `\\.\`) is 403 before the transcript is read or
+  anything stats it: opening it would send that host the user's NTLM hash; a path on a drive whose
+  way leads through a link off a drive (`evalSymlinks`, `errRemoteLink`) is 403 too, after the
+  transcript check and before any stat. The server then reads the pane's own agent transcript, found as the
   transcript route finds it (`agentAPI.session`, the adapter's `Locate`: Claude Code and Codex;
   OpenCode and a pane without an agent answer `not_mentioned`), a chunk at a time, and answers
   404 `not_mentioned` unless the path is there as written or in its JSON-escaped form, as a whole
@@ -553,13 +582,24 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   copy or discard it. Restored tabs send their saved `root`: a pane that moved answers 409 and
   `rootChanged` closes clean tabs and asks about those with drafts. Records expire 14 days after
   they were written (a draft: after its text last changed), swept when the PWA loads. Log out,
-  Clear cache & reload (before it ends the session, also when sign-in is off or the request
-  fails), revoking this device in Devices and signing this browser out in Signed-in browsers remove
-  every record, stop every later write in this tab (pending ones included) and set
-  `termote-signed-out`, on which every other tab of the origin does the same and forgets its
-  tabs and drafts; each write first checks that key, so a tab not yet told writes nothing back. Accepted gaps: a 401 (session expired, revoked from another device, server
-  restarted) removes nothing, and `/login` runs no script, so a revoked device keeps its drafts
-  until the PWA opens there again or 14 days pass; a non-sensitive file can still hold a secret;
+  revoking this device in Devices and signing this browser out in Signed-in browsers keep every
+  record for the next sign-in on this browser (the tab records still waiting written first), stop
+  every later write and removal in this tab and set `termote-signed-out-keep`, on which every other
+  tab of the origin stops too and removes nothing (its records, the tab list and the hidden
+  workspaces stay; its Chat and review drafts in `sessionStorage` stay). Log out and clear this
+  device (for a shared computer) and Clear cache & reload (before it ends the session, also when
+  sign-in is off or the request fails) remove every record, the tab list (`termote-sessions`) and
+  the hidden workspaces (`termote-hidden-workspaces`, and the worker's `/__hidden` copy), stop
+  every later write in this tab (pending ones included) and set `termote-signed-out`, on which
+  every other tab of the origin does the same and forgets its tabs and drafts. Each write and
+  removal first checks both keys (`mayPersist`, which `use-local-sessions.ts` and
+  `use-hidden-workspaces.ts` check too before writing their keys), so a tab not yet told writes
+  nothing back after a clear, nor as if still signed in after a kept sign-out. A tab of an older
+  version knows only `termote-signed-out`: it never removes what a kept sign-out keeps. Accepted
+  gaps: a 401 (session expired, revoked from another device, server restarted) removes nothing,
+  and `/login` runs no script, so a revoked device keeps its drafts until the PWA opens there again
+  or 14 days pass; after a kept sign-out the next person to sign in on this browser finds them
+  (the shared-computer case is what Log out and clear this device is for); a non-sensitive file can still hold a secret;
   psmux keys panes by window index, so after windows are renumbered tabs and drafts may not come
   back; a group renamed while the PWA is closed (tmux, Herdr) leaves its records unread; another
   tab of the browser editing the same file: the last write wins
@@ -723,7 +763,13 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   answers `{root, path, size}` with `no-store`, so the PWA can say why a preview fails (a frame never
   tells the page). The answer is `text/html; charset=utf-8` when the bytes are valid UTF-8, else
   `text/html` (the page's BOM or `<meta charset>` picks; a file in another encoding without one shows
-  wrong characters, accepted), `no-store`, CORP `same-origin`, `Referrer-Policy: no-referrer`, no
+  wrong characters, accepted). With `scripts=1` and valid UTF-8 bytes, `withStorageShim` puts the fixed
+  ASCII `htmlStorageShim` script in after a leading BOM, whitespace, comments and the doctype (else at
+  the start), so the page keeps its standards mode; it takes no input from the request or the file.
+  Where reading `localStorage` or `sessionStorage` throws in the sandbox, it defines that one on the
+  frame's window as a `Map` kept in the frame's memory (empty at each load, never the browser's storage
+  nor Termote's, no network); `Content-Length` counts it, the audit's `size` is the file's. Then
+  `no-store`, CORP `same-origin`, `Referrer-Policy: no-referrer`, no
   `Content-Disposition`, sent by `sendChunks` (`writeDownload`'s deadlines). One `audit: html
   path="<relative>" size scripts by via` line before the bytes, none for a refusal or `check=1`.
   `securityHeaders` gives every answer of the route, a refusal included, exactly one policy in place of

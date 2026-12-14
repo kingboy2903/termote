@@ -15,7 +15,18 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   fetch and XMLHttpRequest calls to the app's origin only. A sandboxed frame (the Mermaid page) never gets
   it. The proxy compares it with `crypto/subtle.ConstantTimeCompare` and deletes the header before the
   request is forwarded, so the server never sees it.
-- **Desktop proxy** (`desktop/internal/core/proxy.go`): the Wails asset middleware routes by path.
+- **Desktop proxy** (`desktop/internal/core/proxy.go`, `webview_args.go`, `desktop/main.go` `windowsOptions`): the
+  page's requests to its own origin reach only this middleware, never the network. On Windows that origin is an
+  ordinary http host, which WebView2 hands to the app only while the window's `WebResourceRequested` handler
+  answers; Wails drops that handler as soon as a window starts to close (the page still runs, and its polls,
+  Stream frames with terminal input, and `/api/*` calls carrying the token kept going) and lets through a request
+  it cannot read, and WebView2 sends any such request to the network, where `*.localhost` is the loopback. So
+  every WebView2 of the app starts with `--host-resolver-rules="MAP wails.localhost ~NOTFOUND"`
+  (`WebView2BrowserArgs`): a request the app answers never resolves the host, and one it does not answer fails
+  instead of reaching whatever listens on the loopback's port 80. It is one `AdditionalBrowserArgs` of the app's
+  Windows options, so it holds for every window, at startup, on a reload and at shutdown; a test fails when it is
+  missing. macOS and Linux serve the custom scheme `wails://`, which has no network route. The Wails asset
+  middleware routes by path.
   `/api/*` needs the token, an Origin equal to the page's own (`wails://localhost`, Windows
   `http://wails.localhost`) or none, and a `Sec-Fetch-Site` of `same-origin` or none; `/api/mux/desktop`
   and below answer 404 (the event feed is read by Go only); a request with `Upgrade` answers 501 (the
@@ -61,8 +72,9 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   the webview never opens a window itself. The page's `window.open` answers null, and a click on a link of
   the app with a target that opens a new window, or on a link of a scheme other than http, https or mailto,
   is stopped in the capture phase (a handler stopping the click cannot let it through): WebView2 would
-  open a window of its own that the app does not serve, whose requests to `wails.localhost` go to whatever
-  listens on the loopback's port 80. A link to another host goes to the system browser. Only Go opens a
+  open a window of its own that the app does not serve, whose requests to `wails.localhost` would then fail
+  (the host resolver rule of Desktop proxy) rather than reach the app, the page in it never working. A link
+  to another host goes to the system browser. Only Go opens a
   window, when the page asks `POST /desktop/window` (token, Origin and `Sec-Fetch-Site` as every
   `/desktop/*` route, POST only, `application/json`, 4 KB, no unknown field), and only on a link of the app
   (`ValidWindowLink`, matched on the raw string): `/`, an optional `?machine=` and 16 lowercase hex digits,
@@ -87,9 +99,16 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   scheme and host (as the token): when the link has a fragment and the document shows the same path and
   query, it sets `location.hash` (WKWebView would load the page again on any URL Go sets, dropping the
   terminal streams), otherwise it loads the app's origin joined to the link. The windows Go opened close, and the proxy waits for them and for any being opened (2 s at most) **before** it reaches another target; from then until the main window was sent to the new target no window opens (409 `not_ready`), so none loads the new target on a link of the old; they close too when the main window shows
-  the offline page and after the app's update; closing the main window closes all of them, and a window
-  being opened then closes as soon as it is made (an epoch counter), so the app quits as before. A link,
-  like a title, is never logged.
+  the offline page and after the app's update. Closing the main window while the app keeps running in the
+  background (Desktop app settings: the setting on, and a tray icon or macOS's Dock to show it again) only
+  hides it (`windowClosing` cancels the close): the windows Go opened stay, and still close at every place
+  above. Otherwise, and always once the app quits (`quitting`, set by `quit` and by Wails' `ShouldQuit`,
+  which every quit asks first, macOS's Quit and Cmd+Q too) or Windows ends the session, closing the main
+  window closes all of them, and a window being opened then closes as soon as it is made (an epoch counter),
+  so the app quits as before (on macOS, whose option to quit with the last window is off so a hidden window
+  never ends the app, `windowClosing` quits it). The hidden main window keeps its document and its token as
+  before; nothing else is loaded into it, and showing it again (the tray icon, its Open Termote, the Dock
+  icon, a notification) only shows it. A link, like a title, is never logged.
 - **Desktop window titles** (`desktop/windows.go`, `desktop/internal/core/windows.go`,
   `pwa/src/utils/desktop-net.ts`): each window's title follows its page's `document.title`, which the page
   sends with `POST /desktop/title` (token, Origin and `Sec-Fetch-Site` as every `/desktop/*` route, POST
@@ -122,7 +141,8 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   drop's next path event (within 5 s) are left out; Go reads no file for it. A view-only client takes no drop, and a page showing another
   machine refuses one (that machine cannot see this computer's files). A forged event only puts text into the page's
   own input, which the page can do anyway. The terminal types a path as it is only when it holds no character a shell
-  treats specially, else single-quoted (POSIX `'\''`; PowerShell `''` for a drive or share path), never inside double
+  treats specially, else single-quoted (POSIX `'\''`; for a drive or share path PowerShell's, every quote it reads as a single
+  one, `'` and `‘ ’ ‚ ‛`, doubled; cmd.exe panes are not a target, single quotes protect nothing there), never inside double
   quotes (`$(...)`, backticks and `$var` still expand there); a path with a control character is refused, in the
   composer too. Under WSL the snapshot's caps carry `wslMounts` and `wslShare` (the
   drives' mount and the distribution's share `detectWSLWindows` read), never to a view-only client or over the
@@ -195,7 +215,7 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   for 60 s, at most 16 waiting (a new one drops the oldest), compared in constant time against every key
   and used up by one `GET`/`HEAD /desktop/html-frame?key=<k>`; never logged. That GET (no token) reads the
   stored URL over the link with the app's cookies (as Desktop save reads `url`) and sends only a 2xx's
-  bytes, at most 4 MiB, with headers Go sets, none of the server's: the server's HTML preview policy for
+  bytes, at most 4 MiB and 4 KiB (the server's storage script in a page whose scripts run), with headers Go sets, none of the server's: the server's HTML preview policy for
   the stored `scripts` (the same strings, a test reads the server's test that pins them), `X-Frame-Options:
   SAMEORIGIN`, `nosniff`, `Referrer-Policy: no-referrer`, COOP/CORP `same-origin`, the app's
   `Permissions-Policy`, `no-store` and `text/html` (`; charset=utf-8` only when the server sent exactly
@@ -247,14 +267,26 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
 - **Desktop notifications** (`desktop/internal/core/notify.go`): Go reads `GET /api/mux/desktop/events`
   with the app's cookie and shows a native notification per event, with the service worker's words and
   name rules (control, format and invisible characters removed, 64 characters, a workspace hidden on
-  this device named nowhere, names read from `snapshot?peek=1`, job titles from `jobs?all=1`). The page
+  this device named nowhere, names read from `snapshot?peek=1`, job titles from `jobs?all=1`). A job's
+  notification (`readJob`, the machine's `jobs?all=1` for an event with a valid `machineId`) shows only
+  the generic body (`jobFallback`, `jobOther`) when the job's workspace (`workspaceNow`, else
+  `workspace`) is hidden on this device: its group in that server's `snapshot?peek=1` has a hidden key
+  (`hiddenKey` with that machine's id), or its checkout's for a linked worktree (`groupHidden`, shared with
+  a pane's names). With a hidden key and no readable snapshot the body is generic too (`workspaceHidden`);
+  with nothing hidden no snapshot is read for a job, and a job with no workspace, or one no longer in the
+  snapshot, keeps its title, as the service worker does. The page
   tells Go its language, hidden workspaces and finished-turn choice through `POST /desktop/prefs` (token
   required, 64 KB limit, unknown values ignored, at most 1024 hidden keys). The language only picks which of
   the app's own word tables (en, vi) the dialogs, the menu and the app's pages use: no text of the page
-  reaches them. A click opens only a link Go
+  reaches them. It is kept in `settings.json` (`locale`, only `en` or `vi`; `SetLocale`), so the next start's
+  menu and dialogs speak it before a page loads; a saved value the app does not speak reads as `en`
+  (`SavedLocale`). A click opens only a link Go
   built itself and that matches `ValidLink` (a pane of this server or a machine, or the Plan), always in
   the main window. No native notification shows while any window of the app is on screen and focused, asked
-  of each window as it is at that moment (the page shows its own banner). On Windows,
+  of each window as it is at that moment (the page shows its own banner); a hidden window is not on screen.
+  The notice that the app still runs, sent once the first time the main window hides (`closeHint`), is one
+  of the app's own texts with the fixed link `/`, kept as sent in `settings.json` only once it was. On
+  Windows,
   Wails registers the toast activator for the current user only (`HKCU\Software\Classes\CLSID\<app
   GUID>\LocalServer32`, naming the running exe); the manifest runs the app `asInvoker`, never elevated.
 - **Desktop icon badge** (`desktop/internal/core/badge.go`, `launcher_entry.go`, `desktop/badge.go`,
@@ -385,7 +417,7 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   cancel it. When the dry run said `devicesWillSignOut`, the app pairs itself again once it ended, as a
   press of "Pair automatically" (the per-launch limits of Desktop device cookie hold; `auto_limit` is shown),
   only while the same target is still chosen. A Termote without `--dry-run` answers 426 `old`: the page
-  offers Settings > Updates. `desktop/internal/core/cli_contract.txt` lists every command and flag the app
+  offers Settings > About. `desktop/internal/core/cli_contract.txt` lists every command and flag the app
   runs; `server/cli_desktop_contract_test.go` checks each against `termote help` and the command's parser,
   `TestCLIContract` in the app that it builds no other. The backend list of Settings is the dry run's
   `availableMuxes` plus the backend in use, in `muxChoices`' order (every backend of the target's OS when the
@@ -394,7 +426,7 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   (`isDesktop()`).
 - **Desktop phone access** (`desktop/internal/core/phone.go`, `phone_page.go`, `autopair.go` `pairArgsFor`
   `parsePairJSONRole`, `desktop/server.go`, `pwa/src/utils/desktop-phone.ts`, `pwa/src/components/phone-section.tsx`):
-  Settings > Devices > Pair a device lists where a phone reaches the target, Tailscale first, and makes a
+  Settings > Devices & sign-in > Pair a device lists where a phone reaches the target, Tailscale first, and makes a
   pairing code for one of those addresses. `GET /desktop/phone/addresses` and `POST /desktop/phone/pair` need the token and the Origin
   checks of `/api/*`, answer `no-store`, and a POST body is one JSON object of at most 1 KB with only
   `address`, `role`, `name` and `expires` (unknown fields, a second value: 400). The addresses come only from
@@ -434,7 +466,7 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   and forgets it on Hide or when the section closes, and recommends pairing instead.
 - **Desktop machines, logs and skills** (`desktop/internal/core/machines.go`, `logs.go`, `skills.go`,
   `tools_page.go`, `desktop/tools.go`, `pwa/src/utils/desktop-tools.ts`, `pwa/src/components/machines-section.tsx`,
-  `logs-section.tsx`, `skills-section.tsx`): Settings > Machines, Logs and Skills run the target's own CLI, argv
+  `logs-section.tsx`, `skills-section.tsx`): Settings > Machines, Skills and the logs in Termote on this computer run the target's own CLI, argv
   only, each value one argument `--flag=value` after the subcommand's fixed words. Every route needs the token and
   the Origin checks of `/api/*`, answers `no-store`, and a POST body is one JSON object of at most 4 KB with only
   that route's fields (`alias`, `label`, `id`, `cancel`, `agent`, `action`; unknown fields, a second value: 400).
@@ -558,7 +590,8 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   server (Mux backend update in [mux.md](mux.md)), and where no tab can run it (`unsupported_shell`,
   `no_client`, psmux) Settings shows the command, never `POST /desktop/update`.
 - **Desktop self-update** (`desktop/internal/core/self_update.go`, `self_download.go`, `release_key.go`,
-  `self_swap.go`, `self_swap_<os>.go`, `instance_lock*.go`, `version_compare.go`, `desktop/main.go`,
+  `self_swap.go`, `self_swap_<os>.go`, `instance_lock*.go`, `version_compare.go`, `packaged*.go`, `targets.go`,
+  `desktop/main.go`,
   `scripts/package-desktop.sh`): the app replaces itself only after the user's click in a native dialog a
   page cannot click: "Update server and app" (the target's check says a newer release exists, or could not
   tell, and names an install that updates itself: never a `checkout` or an `unknown` one, which `termote update`
@@ -619,15 +652,31 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   evaluating (the zip's one exe extracted with no `..`, absolute or backslash path, its size bounded);
   macOS only outside App Translocation, in a writable folder, with the same bundle id and the new bundle's
   version, `codesign --verify` and `ditto` (tried on a Mac with the release's bundles, in `/Applications`
-  too; `darwinSwapEnabled` stays as the switch); elsewhere the app only says a newer version exists. The running copy is renamed to
+  too; `darwinSwapEnabled` stays as the switch); elsewhere the app only says a newer version exists. A copy run
+  from an MSIX package (the Microsoft Store's: `core.Packaged()`, `GetCurrentPackageFullName` read once per
+  process, true only when it names a package, false on any error and on other OSes) never updates itself:
+  `Supported` refuses it first, whatever its version or exe, `Stage` refuses before any lock, download or
+  file, and `AtStart` touches no marker, result or leftover; its update is the Store's, and Settings, the
+  app-old page (no releases link, no button) and the server-only dialog say so, the dialog also warning that
+  the app may not open the server's new version until the Store updates it (the user still chooses; the
+  server's update is unchanged). It keeps its own config folder `%LOCALAPPDATA%\termote-desktop-store` and
+  its WebView2 data under it (`webview2`, Wails' `WebviewUserDataPath`), so it never opens a zip or setup
+  install's `running.lock`, `self-update.lock`, settings or cookies, and pairs again as its own device; an
+  unpackaged copy keeps `%LOCALAPPDATA%\termote-desktop` and WebView2's own folder. The running copy is renamed to
   `<it>.old` and the new one, prepared beside it in a `.termote-desktop-update-*` directory, takes its name; a
   failed second rename puts the old one back at once. Every running copy holds `running.lock` shared
   (flock, `LockFileEx` on Windows); an update takes `self-update.lock` exclusively from its stage (once no
   other copy runs, checked once) until it is restarted, installed on quit or discarded (the uninstaller
-  refuses meanwhile), and `running.lock` exclusively only from its commit: while it downloads and waits
-  ready `running.lock` stays shared, so another launch opens normally, and a copy started meanwhile makes the
-  commit refuse (close the other windows first, then Restart again; the staged copy is kept). It lets go of `running.lock`
-  only to start the new copy, and keeps `self-update.lock` until it ends. Before the first rename it writes
+  refuses meanwhile), and `running.lock` exclusively only from its commit. Only one copy runs per config dir
+  (Desktop single instance): a launch while it downloads or waits ready only shows the running copy's
+  window and ends, so the commit's refusal while another copy holds `running.lock` stays as a second line
+  (close the other windows first, then Restart again; the staged copy is kept). It lets go of `running.lock`,
+  `primary.lock` and the instance channel (`ReleaseRunning`) only to start the new copy, which waits up to
+  10 s for `primary.lock` (it has the nonce) and otherwise ends, so the old copy gives up on it as on one that
+  never came up; the old copy keeps `self-update.lock` until it ends. A launch without the nonce that finds
+  `primary.lock` free while another process holds `self-update.lock` (a handover) lets the lock go again and
+  waits up to 15 s for the new copy, whose window it then shows, rather than taking its place; the old version
+  that `giveUp` starts again waits the same way until the old process ended. Before the first rename it writes
   `update-pending.json` (the paths, both versions, a random 128-bit nonce, a deadline) in the app's config
   dir; the new copy gets the nonce (`TERMOTE_DESKTOP_UPDATE_NONCE`, on macOS `--termote-update-nonce=`) and
   once its main window exists creates `update-<nonce>.result` with `ok`; the old copy, after 180 s or when
@@ -658,6 +707,100 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   `<it>` that no marker names) goes at a later start, once that copy is alone. The settings,
   sign-ins and cookies stay: they live in the config dir, not beside the exe. Manual rollback: rename
   `<it>.old` back over `<it>` (`termote-desktop.exe.old`, `Termote.app.old`, `<name>.AppImage.old`).
+- **Desktop app settings** (`desktop/internal/core/app_settings.go`, `pwa/src/utils/desktop-app-settings.ts`,
+  `pwa/src/components/desktop-app-section.tsx`): the app's own settings live in its `settings.json` (`App`,
+  beside the target; written 0600 through `SettingsStore`, holding no secret), never in the page. `GET` and
+  `POST /desktop/app-settings` take the token, an Origin and `Sec-Fetch-Site` as every `/desktop/*` route,
+  and answer `Cache-Control: no-store`; any other method is 405. `POST` takes only `application/json` (415
+  otherwise), at most 4 KB (413), one JSON object of the fields the page may change, today only
+  `closeToBackground` (a boolean), `awake`, an object of two booleans `whileWorking` and `onBattery`, and
+  `shortcuts`, an object of two strings `toggle` and `nextWaiting` (a chord, `""` for none; a field left out
+  or null keeps its value); an unknown field (in `awake` and `shortcuts` too), a wrong type or a second value
+  is 400 `bad_settings` and changes nothing. A chord the app does not take is 400 `bad_shortcut`, one the OS
+  refuses 409 `shortcut_taken`; either is checked before any other field of the body, which then changes
+  nothing (Desktop global shortcuts). What Go alone decides (`closeHintShown`, `closeAvailable`,
+  `platform`, `awakeState`, `shortcutState`, `shortcutMode`) the page cannot write. Both answer the settings
+  in effect: the choice (on by default), whether the app can keep running with its window closed (macOS, or a
+  tray icon; Linux without a tray host quits whatever the setting says), the OS, the two awake choices (on
+  while agents work, off on battery, by default), `awakeState` (`supported`, `holding`, `working`,
+  `onBattery`, and `reason`, one of the fixed `holding`, `off`, `battery`, `noAgents`, `unreachable`,
+  `unsupported`, `failed`), the two chords (none by default), `shortcutState` (for each, one of the fixed
+  `none`, `active`, `taken`, `requested`, `refused`, `unsupported`) and `shortcutMode` (`direct`, `portal`,
+  `unsupported`). The Termote menu's two awake checkboxes write the same two choices through
+  `SettingsStore`. A field added later is added to this entry in the same change.
+- **Desktop keep awake** (`desktop/internal/core/awake*.go`, `desktop/internal/core/notify.go` `snapshot`,
+  `desktop/internal/core/app_settings.go`, `desktop/awake.go`, `desktop/main.go`): Go reads only the current
+  target's own `GET /api/mux/snapshot?peek=1` with the app's cookie (`readSnapshot` of the notifications,
+  3 s timeout), never `/api/machines/...`: a machine's agents never keep this computer awake. It uses only
+  each pane's `agent.status`, to count the `working` ones (a workspace hidden on this device counts, and is
+  still named nowhere); no name is read for it or logged. It reads every 15 s only while the choice is on,
+  the power source allows it and the target runs here (`awakeEligible`: this computer or one of its WSL
+  distros; a target on another computer must answer false), and at once on the feed's `done`/`blocked`, its
+  reconnect, a change of target or choice, and on Windows a change of power status or a resume. The hold is only "no idle
+  sleep": macOS `IOPMAssertionCreateWithName(PreventUserIdleSystemSleep)`, Windows `PowerCreateRequest` +
+  `PowerSetRequest(PowerRequestSystemRequired)`, Linux the portal's `org.freedesktop.portal.Inhibit.Inhibit`
+  with flag 4 (suspend), else `org.freedesktop.login1.Manager.Inhibit("idle", "Termote", reason, "block")`;
+  never the display, never logind's `sleep` (it would block a sleep the user asks for). No external command
+  runs (`caffeinate`, `systemd-inhibit`): the hold belongs to the process (an assertion, a handle, a D-Bus
+  connection or a descriptor) and ends with it. D-Bus calls go only to the fixed names `org.freedesktop.portal.Desktop`,
+  `org.freedesktop.login1` and `org.freedesktop.UPower` (its `OnBattery`; an unknown power source counts as
+  plugged in), each bounded by 5 s. The reason given to the OS is the fixed English
+  `Termote: coding agents are working`. It lets go at once when no agent works, the choice is off, the
+  computer runs on battery without "also on battery", the snapshot cannot be read, the target changes, the
+  server is unreachable, or the app quits (`quit` and Wails' `ShouldQuit` stop the watcher first). A hold
+  that fails is logged once and shown as `failed`; nothing else is retried faster than the read.
+- **Desktop global shortcuts** (`desktop/internal/core/global_shortcuts.go`,
+  `desktop/internal/core/portal_shortcuts_linux.go`, `desktop/internal/core/app_settings.go`,
+  `desktop/shortcuts.go`, `desktop/windows.go` `toggleMain`, `pwa/src/hooks/use-desktop-next-waiting.ts`,
+  `pwa/src/utils/next-waiting.ts`): there are only two fixed actions, `toggle` and `nextWaiting`, and none has
+  a key until the user picks one: nothing is registered with the OS before that. The page only chooses the
+  key of an action (Desktop app settings); `AcceleratorFromChord` takes at most 64 bytes, modifiers from
+  `Mod`, `Ctrl`, `Alt`, `Shift`, `Meta` once each with at least one besides `Shift`, and a key from the
+  allowlist (A-Z, 0-9, F1-F24, Space, the arrows, `,` `.` `/` `;` `'` `[` `]` `\` `-` `=` `` ` ``), never the
+  app's own Reload or Quit key (`CmdOrCtrl+Shift+R`, `CmdOrCtrl+Shift+Q`), and never the other action's key:
+  no single key, no key without a modifier, no key of the app can be grabbed. A chord read back from
+  `settings.json` goes through the same check before it is registered. Keys are registered through Wails'
+  `GlobalShortcut` only after the app started, so the OS answers at once; a change registers the new key
+  first and lets the old one go only once it held and was kept (one the OS refuses leaves the old key
+  registered and kept). The app learns only presses of the exact combinations it registered (Windows
+  `RegisterHotKey`, macOS `RegisterEventHotKey`, which needs no Accessibility permission, X11 `XGrabKey`); it
+  watches no other key. Under Wayland it uses only the desktop portal `org.freedesktop.portal.GlobalShortcuts`,
+  whose version it reads first (`org.freedesktop.DBus.Properties.Get` on `org.freedesktop.portal.Desktop`,
+  5 s); without it nothing is registered and the state is `unsupported`. The portal decides the final key
+  (`requested`); its refusal reaches the app's error handler, recognised by Wails 3.1.0's `global shortcuts:`
+  prefix (a test keeps the text, the release guide asks to check it on an upgrade). A callback takes no data:
+  `toggle` only shows the main window or, when it is in front, hides it (macOS hides the app, Linux without
+  a tray host minimises it); `nextWaiting` only brings the main window forward and dispatches the fixed event
+  `termote-desktop-next-waiting`, with no detail, in a document whose scheme and host are the app's (as
+  `giveToken`). The page then reads its own snapshot again (at most 2 s) and opens the next pane whose agent
+  is `blocked` or `done`, among the panes it already shows, never one of a workspace hidden on this device
+  nor of a machine. A key kept that the OS refuses at start gets one native notice per run naming the key;
+  Wails unregisters every key when the app quits.
+- **Desktop single instance** (`desktop/internal/core/primary*.go`, `instance_lock.go`, `desktop/instance.go`,
+  `desktop/main.go`): one copy of the app runs per config dir, the one holding `primary.lock` exclusively
+  (flock, `LockFileEx` on Windows; taken without waiting, before `AtStart` and any window). The Store's copy
+  and a zip or setup install's have config dirs of their own, so each is a single instance of its own; a
+  developer's build shares the installed one's. Another launch takes no lock it keeps: it sends the running
+  copy one fixed line over the instance channel, `termote-desktop/1 show`, and ends with code 0 once answered
+  `ok`; nothing of the launch travels (no argument, path or environment variable). The channel opens to the
+  current user only: on macOS and Linux a Unix socket `instance.sock` (0600) in the config dir (0700), or,
+  when that path is too long for `sun_path`, a socket named from a hash of the config dir in
+  `termote-desktop-<uid>` under `$XDG_RUNTIME_DIR` (absolute only), else the temp dir, kept only when it is a dir (not a link) this user owns that no one else
+  may open; on Windows a named pipe `\\.\pipe\termote-desktop-<SID>-<hash of the config dir>`, owned by the
+  user's SID, its ACL letting only that user and SYSTEM open it, remote clients refused (go-winio). Its
+  name taken (another user made it first): the primary listens on the name with a random 128-bit part added
+  and writes it to `instance.pipe` in the config dir (a name of exactly that form is followed), as the
+  server does (CLI local socket). A launch sends only to a pipe whose object is owned by the current user or
+  SYSTEM (`pipeTrusted`), then lets that pipe's server process bring its window forward
+  (`AllowSetForegroundWindow`). The primary reads at most 256 bytes within 2 s, one connection at a time;
+  a line other than the fixed one is dropped unanswered and never logged; a window is shown at most once
+  every 250 ms. A show only brings the main window forward (as the `toggle` shortcut does), and nothing while
+  the first target is being chosen; while the app quits it does not answer, so that launch tries again and
+  runs once the old process is gone. A socket file is removed only by the copy holding `primary.lock` (one
+  an ended copy left, before listening, and its own on close); the channel closes before `primary.lock` goes.
+  A launch tries the lock and the channel for 5 s; a copy that holds the lock but never answers is never run
+  beside: the launch shows a native dialog of the app's own words (`instance.noAnswer`, in the saved language)
+  in an app with no window, and ends.
 - **Desktop installers** (`scripts/package-desktop-installer.sh`, `desktop/build/windows/installer.nsi`,
   `desktop/build/linux/nfpm.yaml`, `desktop/internal/core/uninstall_entry*.go`, `self_swap_darwin.go`,
   `self_swap_linux.go`): every installer is built from the release's own self-update package, checked
@@ -668,17 +811,18 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   refuse (Retry/Cancel, a silent run cancels) while any copy of the app, installed or portable, holds
   `running.lock` or `self-update.lock` in `%LOCALAPPDATA%\termote-desktop` (opened with no sharing, which a
   held lock fails; a missing file is free, any other error counts as held); setup also refuses while
-  `update-pending.json` is left. It never opens the exe to probe it. Each refuses another architecture (the
+  `update-pending.json` is left. Both messages say to choose Quit Termote in the tray icon's menu: a copy
+  whose window was closed may still run there. It never opens the exe to probe it. Each refuses another architecture (the
   amd64 setup takes x64 and Arm Windows, the arm64 one Arm only). Inside `$INSTDIR` only, by exact name or
   exact prefix, setup and uninstaller delete what self-update leaves (`termote-desktop.exe.old`, `.failed`,
   `.termote-desktop-update-*` folders, `.termote-desktop-write-*` files); the uninstaller deletes only the
   names it installed, its two shortcuts (the Desktop one only when it made it), its key
   `HKCU\...\Uninstall\TermoteDesktop`, then `RMDir` (never `/r`) `$INSTDIR`, and the update marker and
   results only when the marker's `cur` is this install's exe (they name files now gone; another copy's
-  marker is how that copy recovers, so it stays). The app's data, shared by every copy (`%LOCALAPPDATA%\termote-desktop`
+  marker is how that copy recovers, so it stays). The app's data, shared by every unpackaged copy (`%LOCALAPPDATA%\termote-desktop`
   and WebView2's `%AppData%\termote-desktop.exe`, fixed paths in the script), goes only on the user's tick
   (unticked by default) or `/S /PURGE`, and only after the running check passed; the CLI's
-  `%LOCALAPPDATA%\termote` is never touched. Self-update replaces only `termote-desktop.exe`, so a file added
+  `%LOCALAPPDATA%\termote` and a Store copy's `termote-desktop-store` are never touched. Self-update replaces only `termote-desktop.exe`, so a file added
   beside it in the zip needs an installer and uninstaller change in the same change: the script refuses a
   zip entry the uninstaller does not delete. A release build writes its version into that key's
   `DisplayVersion` only once its start is final (`ConfirmStart`: no update pending, or the update
@@ -701,4 +845,41 @@ webview and the server's desktop socket, and the PWA's desktop build. The server
   sends Wails errors to its own log (`ErrorHandler`). `TestReleaseBuildHasNoDevTools` (run with
   `-tags production` by `make test-desktop` and CI's `desktop-test`) checks the linked Wails drops DevTools
   under the tag, `TestDevBuildHasDevTools` that a development build keeps them; `make build-desktop` and
-  `go test` keep DevTools for development
+  `go test` keep DevTools for development. A development build started with `TERMOTE_DESKTOP_DEVTOOLS_PORT`
+  (a port from 1024 to 65535, anything else ignored) adds `--remote-debugging-port` to `WebView2BrowserArgs`
+  (`devtools_port_dev.go`); the `production` tag compiles `devtools_port_release.go` instead, which adds
+  nothing, and `TestReleaseBuildIgnoresDevtoolsPort` checks it with the variable set. Chromium listens on
+  `127.0.0.1` only, and no `--remote-allow-origins` is passed, so a WebSocket a web page opens (it sends an
+  Origin) is refused with 403; any local program of any user can still drive the window, its token and session
+  included, which is why only a development build, and only on request, opens it. Apart from that port, every
+  build on Windows, a release one too, keeps Wails' own in-process DevTools protocol session on each window
+  (`CallDevToolsProtocolMethod`, no port), which cancels a request the page aborts: it enables the Network,
+  Fetch, Runtime, Page and Target domains on the page and on each worker it attaches to. With the Network
+  domain's default buffers the renderer keeps a copy of every response body, the token-bearing API answers
+  included, up to about 200 MB a page, that nothing releases (wailsapp/wails#6688). Until a Wails release
+  fixes it, `desktop/go.mod` replaces Wails v3.1.0 with a fork's commit (its module sum in `go.sum`) that only
+  passes `maxTotalBufferSize` and `maxResourceBufferSize` of 0 to every `Network.enable`;
+  `TestWailsKeepsNoResponseBodies` reads the Wails source the build links and fails when a call keeps the
+  defaults, or when the require moves off v3.1.0 while that replace stays. Remove the replace with the Wails
+  version that has the fix
+- **Desktop Microsoft Store channel** (`scripts/package-desktop-msix.ps1`, `desktop/build/windows/msix/`,
+  `.github/workflows/desktop-msix.yml`, the `desktop-msix` jobs of `release.yml` and `ci.yml`): the Store's
+  bundle holds the published release's own exes and nothing built for it. `desktop-msix.yml` takes only a
+  published stable release (no draft, no pre-release), checks `checksums.txt.sig` with the key `install.sh`
+  pins and each Windows zip's sha256 against that listing, and runs with `contents: read`, no `secrets:` and
+  no environment; its pack job runs only the Windows SDK's `makeappx` and the script, never a Go build or a
+  dependency of the project. The script extracts exactly `termote-desktop-<v>-windows-<arch>/termote-desktop.exe`
+  and `LICENSE` from each zip, refuses an exe without the `termote-desktop-version=<v>` stamp or of another
+  machine type, and checks its own bundle before writing anything: both arch packages, each manifest's
+  identity and version, each exe equal byte for byte to its zip's. The identity (`MSSTORE_IDENTITY_NAME`,
+  `MSSTORE_PUBLISHER`, `MSSTORE_PUBLISHER_DISPLAY_NAME`, repository variables) reaches the script through
+  `env:` only, never pasted into `run:`; an empty one fails the job, and the script takes only allowlisted
+  values (`^[A-Za-z0-9.-]{3,50}$`, `^CN=[A-Za-z0-9 .,=-]+$`, plain words), so none can break out of the
+  manifest's XML. The placeholder publisher `CN=Termote Dev` and a pre-release version are refused without
+  `-AllowPrerelease`, which only CI's pull request job passes. The bundle is a workflow artifact, never a
+  release asset nor in `checksums.txt`, and is uploaded unsigned (the Store signs it). Only the maintainer
+  submits in Partner Center, with phishing-resistant MFA; the uploaded file's sha256 must equal the
+  artifact's `.sha256`, and the exe a Store install runs must equal the signed zip's. The manifest asks only
+  `runFullTrust` and admits Windows 11 only (`MinVersion` 10.0.22000.0, the builds where a packaged app's
+  child processes, the CLI included, were measured to write the real profile). The packaged app itself:
+  Desktop self-update

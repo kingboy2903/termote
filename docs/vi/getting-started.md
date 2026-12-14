@@ -135,7 +135,7 @@ Thanh công cụ ở dưới cùng có các phím bổ trợ:
 ### Trả lời agent trong chế độ xem Chat
 
 Khi một pane chạy Claude Code, Codex (khởi động bằng `codex --no-daemon`) hoặc OpenCode 2, thanh
-tiêu đề có thêm chế độ xem **Chat**: cuộc hội thoại hiện thành các tin nhắn, có ô để gửi tin tiếp theo
+tiêu đề có thêm chế độ xem **Chat**: cuộc trò chuyện hiện thành các tin nhắn, có ô để gửi tin tiếp theo
 (kèm ảnh), lệnh `/`, và các thẻ để trả lời hộp thoại xin quyền của agent. Tin bạn gửi lúc agent
 đang làm sẽ chờ tới khi lượt đó kết thúc. Xem [Agent Chat](https://termote.ohnice.app/vi/usage/agent-chat/).
 
@@ -188,7 +188,7 @@ trong tab **Kế hoạch** của màn hình tổng quan, nơi bạn trả lời 
 
 Chạy `termote pair` để lấy mã dùng một lần (hiệu lực 5 phút) rồi mở `/pair` trên thiết bị mới; thiết bị
 đó có phiên đăng nhập riêng trong 30 ngày (`--expires`), chỉ được xem trừ khi dùng `--role full`. Xem
-hoặc đăng xuất thiết bị bằng `termote devices` và `termote devices revoke <id>`, hoặc trong Cài đặt > Thiết bị.
+hoặc đăng xuất thiết bị bằng `termote devices` và `termote devices revoke <id>`, hoặc trong Cài đặt > Thiết bị & đăng nhập.
 Tính năng này cần đăng nhập (không dùng được với `--no-auth`). Có thể tin thiết bị đã ghép cặp tới mức
 nào: xem [`security-model.md`](../security-model.md).
 

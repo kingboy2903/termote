@@ -58,6 +58,34 @@ func runFakeLink(mode string) {
 		// A running copy of the app, whose file the update renames.
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
+	case "primary-hold":
+		// The running copy of the app: the primary, which notes each
+		// window shown.
+		dir := os.Getenv("CORE_FAKE_APP_DIR")
+		l, err := OpenInstanceLock(dir)
+		if err != nil || l.Claim("") != ClaimPrimary {
+			os.Exit(2)
+		}
+		_ = l.ServeShow(func() bool {
+			f, _ := os.OpenFile(filepath.Join(dir, "shown"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+			f.WriteString("x")
+			f.Close()
+			return true
+		})
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	case "primary-launch":
+		// Another launch: 0 once the running copy showed its window.
+		l, err := OpenInstanceLock(os.Getenv("CORE_FAKE_APP_DIR"))
+		if err != nil {
+			os.Exit(2)
+		}
+		got := l.Claim("")
+		l.Close()
+		if got == ClaimShown {
+			os.Exit(0)
+		}
+		os.Exit(3 + int(got))
 	case "self-app":
 		// A new copy of the app that comes up: its word, then it stays.
 		decide(os.Getenv("CORE_FAKE_APP_DIR"), os.Getenv(NonceEnv), resultOK)
@@ -139,8 +167,8 @@ func (l *oneListener) Addr() net.Addr { return l.sess.Addr() }
 
 // fakeSnapshot is the snapshot fakeServer answers.
 const fakeSnapshot = `{"groups":[
- {"id":"$1","name":"proj","tabs":[{"id":"@0","name":"other","panes":[]},{"id":"@1","name":"main","panes":[{"id":"%1","name":"","agent":{"name":"Claude Code"}},{"id":"%2","name":"reviewer"}]}]},
- {"id":"$2","name":"secret","tabs":[{"id":"@2","name":"work","panes":[{"id":"%3","agent":{"name":"Codex"}}]}]},
+ {"id":"$1","name":"proj","tabs":[{"id":"@0","name":"other","panes":[]},{"id":"@1","name":"main","panes":[{"id":"%1","name":"","agent":{"name":"Claude Code","status":"working"}},{"id":"%2","name":"reviewer"}]}]},
+ {"id":"$2","name":"secret","tabs":[{"id":"@2","name":"work","panes":[{"id":"%3","agent":{"name":"Codex","status":"working"}}]}]},
  {"id":"$3","name":"secret-wt","worktree":{"parent":"$2"},"tabs":[{"id":"@3","name":"wt","panes":[{"id":"%4"}]}]}
 ]}`
 
@@ -217,9 +245,18 @@ func fakeServer() http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		}
 	})
-	mux.HandleFunc("/api/mux/jobs", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"jobs":[{"id":"aaaaaaaaaaaaaaaa","title":"Fix the\u200b login"}]}`)
-	})
+	// Jobs: one with no workspace, one in "secret", one moved to the
+	// worktree of "secret", one whose workspace is gone. The second
+	// machine answers no snapshot.
+	jobs := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"jobs":[{"id":"aaaaaaaaaaaaaaaa","title":"Fix the\u200b login"},
+ {"id":"cccccccccccccccc","title":"Ship secret","workspace":"$2"},
+ {"id":"dddddddddddddddd","title":"Tidy secret","workspace":"$1","workspaceNow":"$3"},
+ {"id":"eeeeeeeeeeeeeeee","title":"Old work","workspace":"$9"}]}`)
+	}
+	mux.HandleFunc("/api/mux/jobs", jobs)
+	mux.HandleFunc("/api/machines/0123456789abcdef/mux/jobs", jobs)
+	mux.HandleFunc("/api/machines/fedcba9876543210/mux/jobs", jobs)
 	mux.HandleFunc("/api/mux/desktop/events", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.Header.Get("Cookie"), "termote_dev=") {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

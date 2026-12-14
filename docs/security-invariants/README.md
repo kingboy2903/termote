@@ -30,6 +30,7 @@ Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles
 - Connections from other local users
 - CLI local socket
 - Desktop socket
+- Server profiles
 - Web off
 - Signed-in browsers
 - Sign-in link
@@ -175,8 +176,13 @@ Covers the desktop app and its proxy between the webview and the desktop socket.
 - Desktop install
 - Desktop update
 - Desktop self-update
+- Desktop app settings
+- Desktop keep awake
+- Desktop global shortcuts
+- Desktop single instance
 - Desktop installers
 - Desktop release build
+- Desktop Microsoft Store channel
 
 ## [Machines](machines.md)
 

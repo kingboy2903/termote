@@ -173,7 +173,8 @@ describe('SigninsSection', () => {
       revoke,
     })
     const onSignedOut = vi.fn()
-    render(<SigninsSection onSignedOut={onSignedOut} />)
+    const onRevoked = vi.fn()
+    render(<SigninsSection onSignedOut={onSignedOut} onRevoked={onRevoked} />)
     fireEvent.click(
       screen.getByRole('button', { name: 'Sign out Safari on iOS' }),
     )
@@ -190,6 +191,8 @@ describe('SigninsSection', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Signed out Safari on iOS',
     )
+    // The devices it paired went with it
+    expect(onRevoked).toHaveBeenCalledTimes(1)
   })
 
   it('signing this browser out leaves the page at once', async () => {
@@ -239,12 +242,15 @@ describe('SigninsSection', () => {
         throw new RequestError(500, 'devices_not_revoked', 'kept')
       }),
     })
-    render(<SigninsSection />)
+    const onRevoked = vi.fn()
+    render(<SigninsSection onRevoked={onRevoked} />)
     fireEvent.click(screen.getByRole('button', { name: 'Sign out all others' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Signed out the other browsers, but the devices paired from them could not be revoked. Revoke them in Devices',
+      'Signed out the other browsers, but the devices paired from them could not be revoked. Revoke them under Paired devices',
     )
+    // The browsers went: the list beside it is read again all the same
+    expect(onRevoked).toHaveBeenCalledTimes(1)
   })
 
   it('leaves the page when this browser is signed out but its devices stay', async () => {
@@ -277,8 +283,9 @@ describe('SigninsSection', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
       await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/login'))
-      expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBeNull()
-      expect(localStorage.getItem('termote-signed-out')).not.toBeNull()
+      expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBe('{}')
+      expect(localStorage.getItem('termote-signed-out-keep')).not.toBeNull()
+      expect(localStorage.getItem('termote-signed-out')).toBeNull()
     } finally {
       vi.unstubAllGlobals()
     }
@@ -344,7 +351,7 @@ describe('SigninsSection', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Signed out Firefox on Linux, but the devices paired from it could not be revoked. Revoke them in Devices',
+      'Signed out Firefox on Linux, but the devices paired from it could not be revoked. Revoke them under Paired devices',
     )
   })
 

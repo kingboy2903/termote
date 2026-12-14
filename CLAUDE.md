@@ -203,7 +203,8 @@ worktree-setup <cmd> A repository's worktree setup an agent may read or propose:
                      propose [--workspace <id>] <json|-> (native only; the user applies it in the PWA, server/worktree_setup_*.go)
 agents <cmd>         The agents in the panes, for an orchestrator agent (native only, local socket): list, read, send,
                      wait <pane>@<seq>... | --job <id>... | --mine (<machine>::<pane>@<seq>, --job <machine>::<id>: a
-                     machine's, in the same wait; 12: the machines stopped answering), answer [--delegated], stop --cursor, diff [--stat] [--base],
+                     machine's, in the same wait; 12: the machines stopped answering), answer [--delegated]
+                     [--field <n>=<answer>] (a form: one answer per question, in order), stop --cursor, diff [--stat] [--base],
                      start --workspace <id> --kind <kind> [--worktree <branch> [--base <ref>]] [--title | --job <id>],
                      jobs [--mine] [--ready], jobs prune [--older-than] [--dry-run], job add|show|set [--pr <n>]|remove
                      (the job ledger, server/job_store.go; remove and prune: finished jobs only),
@@ -219,6 +220,8 @@ agents <cmd>         The agents in the panes, for an orchestrator agent (native 
                      (server/cli_agents_machine.go; its jobs' owners here: server/remote_jobs.go)
 skills <cmd>         The embedded orchestrator skill for Claude Code and Codex: install, uninstall [--agent], status [--json]
                      (the same skill ships as the termote-plugins marketplace, scripts/termote-plugins.sh)
+debug profile <kind> The running server's Go profile (cpu, heap, goroutine, allocs) into a 0600 file for go tool pprof
+                     (native only, local socket; --seconds <n> for cpu, default 30, at most 300; --out <file>; server/cli_debug.go)
 pair [options]       Make a one-time code (5 min) that signs a new device in; --role <view|full> (default view), --name <name>, --expires <12h|7d|2w|never> (default 30d),
                      --json (one JSON object, what the desktop app runs to pair itself; never by hand)
 devices              List the paired devices; `devices revoke <id>` signs one out with every device it paired
@@ -391,5 +394,11 @@ saved config) opens, so CI's `e2e-machines` job runs it against that job's nativ
 on its own socket, `HOME` and XDG dirs, `headless = "80x24"` in that core's config, and the server
 with sign-in on. `server/mux_hc_real_test.go` runs with `TERMOTE_TEST_HC=1` and refuses a socket
 outside a temporary directory. Never point either at your own core.
+
+On a real Android phone (keyboard input, `pwa/src/utils/android-input.ts`): a throwaway server reached
+through `adb reverse`, Chrome driven over DevTools, keys tapped on the phone's own keyboard and the
+pane's bytes printed, with `scripts/dev/android-*` and `raw-bytes.py`:
+[`docs/android-device-testing.md`](docs/android-device-testing.md). Never touch the phone owner's
+own tabs or server.
 
 Windows equivalents: `tests/test-termote.ps1`, `tests/test-install.ps1`.
