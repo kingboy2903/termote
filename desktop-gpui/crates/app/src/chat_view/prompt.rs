@@ -743,9 +743,17 @@ impl ChatView {
     /// The agent waits for an answer the server reads no dialog of: say so,
     /// with the terminal one click away.
     pub(super) fn waiting_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.status != "blocked" || self.open_prompt().is_some() {
+        if self.agent_status() != "blocked" || self.open_prompt().is_some() {
             return None;
         }
+        let text = if self.no_session {
+            format!(
+                "{} is waiting for you in the terminal: it asks something before its conversation starts, which Chat cannot read yet.",
+                self.label()
+            )
+        } else {
+            format!("{} is waiting for you in the terminal.", self.label())
+        };
         Some(
             div()
                 .mx(u(16.))
@@ -761,7 +769,7 @@ impl ChatView {
                 .bg(t.raised)
                 .text_size(u(13.))
                 .child(icon("circle-alert", 16., t.danger))
-                .child(div().flex_1().child(format!("{} is waiting for you in the terminal.", self.label())))
+                .child(div().flex_1().child(text))
                 .child(
                     button("waiting-open", "Open terminal", Kind::Plain, cx)
                         .on_click(cx.listener(|this, _, _, cx| this.show_terminal(cx))),

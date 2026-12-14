@@ -208,6 +208,10 @@ pub struct ChatView {
     agent: String,
     /// The pane runs no agent session the server can read.
     no_session: bool,
+    /// The pane's agent and its status as the snapshot has them: what the
+    /// Chat goes by while the agent has no session yet (it may ask a
+    /// question before its first message, which the server cannot read).
+    pane_agent: (String, String),
     error: Option<String>,
     prompt: Option<AgentPrompt>,
     prompt_at: Instant,
@@ -279,6 +283,7 @@ impl ChatView {
             status: String::new(),
             agent: String::new(),
             no_session: false,
+            pane_agent: (String::new(), String::new()),
             error: None,
             prompt: None,
             prompt_at: Instant::now(),
@@ -331,6 +336,14 @@ impl ChatView {
 
     /// The agent this app is starting in the pane (its label), or None once
     /// the start is over: the conversation is read again at once.
+    /// The pane's agent (claude, codex...) and status from the snapshot.
+    pub fn set_pane_agent(&mut self, name: String, status: String, cx: &mut Context<Self>) {
+        if self.pane_agent != (name.clone(), status.clone()) {
+            self.pane_agent = (name, status);
+            cx.notify();
+        }
+    }
+
     pub fn set_starting(&mut self, label: Option<String>, cx: &mut Context<Self>) {
         if self.starting == label {
             return;
@@ -797,7 +810,26 @@ impl ChatView {
     }
 
     fn label(&self) -> String {
-        agent_label(&self.agent).map(str::to_string).unwrap_or_else(|| visible_unsafe(&self.agent))
+        let agent = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
+        agent_label(agent).map(str::to_string).unwrap_or_else(|| visible_unsafe(agent))
+    }
+
+    /// The agent waits on a question the Chat has no card for (no session
+    /// yet, a dialog the server cannot answer or does not recognise): only
+    /// the terminal shows it.
+    pub fn needs_terminal(&self) -> bool {
+        asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+    }
+
+    /// The agent's label, for the workspace's bar over the terminal.
+    pub fn agent_name(&self) -> String {
+        self.label()
+    }
+
+    /// The agent's status: the transcript's, or the snapshot's while there
+    /// is no session.
+    pub(super) fn agent_status(&self) -> &str {
+        if self.status.is_empty() { &self.pane_agent.1 } else { &self.status }
     }
 
     fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1359,6 +1391,10 @@ impl Render for ChatView {
         }
         let empty_note: Option<SharedString> = if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
             Some(format!("Starting {k}…").into())
+        } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
+            // The agent runs but has no conversation yet: a first message
+            // starts one, or it waits on a question in the terminal.
+            Some(format!("{} has no conversation yet.", self.label()).into())
         } else if self.no_session {
             Some("This pane runs no agent the Chat can read.".into())
         } else if self.entries.is_empty() && self.cursor.is_empty() {
@@ -1487,6 +1523,12 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
     selected.filter(|t| enabled && !t.is_empty())
 }
 
+/// Whether a blocked agent's question is only in the terminal: no card
+/// for it, or one the Chat cannot answer.
+fn asks_in_terminal(status: &str, prompt_kind: Option<&str>) -> bool {
+    status == "blocked" && prompt_kind.is_none_or(|k| k == "unsupported")
+}
+
 /// A message sent that the transcript does not show yet, and the user
 /// message that was last when it was sent.
 struct Pending {
@@ -1546,6 +1588,14 @@ mod tests {
         assert_eq!(copy_on_release(false, Some("abc".into())), None);
         assert_eq!(copy_on_release(true, None), None);
         assert_eq!(copy_on_release(true, Some(String::new())), None);
+    }
+
+    #[test]
+    fn terminal_for_unreadable_questions() {
+        assert!(asks_in_terminal("blocked", None));
+        assert!(asks_in_terminal("blocked", Some("unsupported")));
+        assert!(!asks_in_terminal("blocked", Some("select")));
+        assert!(!asks_in_terminal("working", None));
     }
 
     #[test]

@@ -192,6 +192,11 @@ pub struct Workspace {
     /// A pane to show at the next frame (a job's, from the Chat's
     /// orchestrator list): its session and the pane.
     pending_pane: Option<(String, String)>,
+    /// A Chat pane shown as its terminal while its agent asks something
+    /// the Chat has no card for; `stay_chat` holds the panes the user kept
+    /// on Chat anyway (until the question is over).
+    asking_in_terminal: Option<String>,
+    stay_chat: HashSet<String>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
     /// Panes whose agent this app is starting, with its kind.
@@ -250,6 +255,8 @@ impl Workspace {
             after_close: None,
             pending_select: None,
             pending_pane: None,
+            asking_in_terminal: None,
+            stay_chat: HashSet::new(),
             new_tab_kind: "terminal".into(),
             starting: HashMap::new(),
             views: HashMap::new(),
@@ -841,6 +848,18 @@ impl Workspace {
         chat.update(cx, |c, cx| c.set_known_panes(panes, cx));
         let starting = self.starting.get(chat.read(cx).pane()).map(|k| new_tab::kind_label(k).to_string());
         chat.update(cx, |c, cx| c.set_starting(starting, cx));
+        let pane = chat.read(cx).pane().to_string();
+        let (name, status) = self
+            .snapshot
+            .iter()
+            .flat_map(|s| &s.groups)
+            .flat_map(|g| &g.tabs)
+            .flat_map(|t| &t.panes)
+            .find(|p| p.id == pane)
+            .and_then(|p| p.agent.as_ref())
+            .map(|a| (a.name.to_ascii_lowercase(), a.status.clone()))
+            .unwrap_or_default();
+        chat.update(cx, |c, cx| c.set_pane_agent(name, status, cx));
     }
 
     /// After a change in Settings: every Chat takes the new set.

@@ -970,6 +970,20 @@ impl Render for Workspace {
         let chat = (self.current_view() == View::Chat)
             .then(|| self.current_group.as_ref().and_then(|g| self.chats.get(g)).cloned())
             .flatten();
+        // A question the Chat cannot show: the pane's terminal takes the
+        // Chat's place until it is answered (the Chat keeps reading, and
+        // comes back by itself), unless the user keeps the Chat.
+        let asking = chat.as_ref().filter(|c| c.read(cx).needs_terminal()).map(|c| (c.read(cx).pane().to_string(), c.read(cx).agent_name()));
+        self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));
+        let asking = asking.filter(|(p, _)| !self.stay_chat.contains(p) && self.current_group.as_ref().is_some_and(|g| self.terminals.contains_key(g)));
+        let now = asking.as_ref().map(|(p, _)| p.clone());
+        if now != self.asking_in_terminal {
+            if now.is_some() {
+                self.focus_terminal(window, cx);
+            }
+            self.asking_in_terminal = now;
+        }
+        let chat = if asking.is_some() { None } else { chat };
         let dialog = self.dialog.clone();
         let menu = self.menu.clone();
         let loading = self.snapshot.is_none();
@@ -1042,7 +1056,32 @@ impl Render for Workspace {
                     .children(self.pane_strip(cx))
                     .child(div().flex_1().min_h_0().w_full().bg(t.term_bg).map(|d| match (chat, terminal) {
                         (Some(chat), _) => d.bg(t.bg).child(chat),
-                        (None, Some(term)) => d.child(term),
+                        (None, Some(term)) => match asking.clone() {
+                            Some((pane, agent)) => d.flex().flex_col().child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(u(8.))
+                                    .px(u(12.))
+                                    .py(u(6.))
+                                    .bg(t.raised)
+                                    .border_b_1()
+                                    .border_color(t.danger.opacity(0.5))
+                                    .text_size(u(13.))
+                                    .text_color(t.text)
+                                    .child(icon("circle-alert", 16., t.danger))
+                                    .child(div().flex_1().child(format!(
+                                        "{agent} is asking in the terminal: answer it here (↑/↓, Enter). Chat comes back once it is answered."
+                                    )))
+                                    .child(button("stay-chat", "Show Chat", Kind::Plain, cx).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.stay_chat.insert(pane.clone());
+                                        cx.notify();
+                                    }))),
+                            )
+                            .child(div().flex_1().min_h_0().child(term)),
+                            None => d.child(term),
+                        },
                         (None, None) => d.flex().flex_col().gap(u(12.)).items_center().justify_center().text_color(t.muted).text_size(u(14.)).child(
                             if loading { "Loading…" } else { "No workspace yet." },
                         )

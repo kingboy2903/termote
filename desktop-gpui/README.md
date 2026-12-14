@@ -69,8 +69,10 @@ termote start --web=false
   button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
   button is released. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
-  as a card in the composer's place and is answered there; one the server cannot answer, or an agent waiting while
-  the server reads no dialog, is shown with a button that opens the terminal.
+  as a card in the composer's place and is answered there; when the agent waits on a question the Chat has no card
+  for (one the server cannot answer or does not recognise, or one asked before the agent's conversation starts),
+  the pane's terminal takes the Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the
+  Chat instead.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own).
