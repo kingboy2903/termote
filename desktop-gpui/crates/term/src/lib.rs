@@ -1,6 +1,8 @@
 //! The terminal of one stream: alacritty_terminal's grid fed with the
 //! stream's bytes, what to draw of it, and the bytes a key sends. No UI here.
 
+mod choices;
+pub use choices::{Choices, screen_choices};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};

@@ -196,6 +196,9 @@ pub struct Workspace {
     /// the Chat has no card for; `stay_chat` holds the panes the user kept
     /// on Chat anyway (until the question is over).
     asking_in_terminal: Option<String>,
+    /// Redraws the workspace as the terminal changes while it asks (its
+    /// menu's options are drawn as buttons).
+    asking_sub: Option<Subscription>,
     stay_chat: HashSet<String>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
@@ -256,6 +259,7 @@ impl Workspace {
             pending_select: None,
             pending_pane: None,
             asking_in_terminal: None,
+            asking_sub: None,
             stay_chat: HashSet::new(),
             new_tab_kind: "terminal".into(),
             starting: HashMap::new(),

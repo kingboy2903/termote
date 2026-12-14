@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::time::Duration;
 use termote_client::Client;
 use termote_client::stream::{self, StreamEvent, StreamInput};
-use termote_term::{CursorView, Frame, Key, Terminal, key_bytes, mouse_report, paste_bytes};
+use termote_term::{Choices, CursorView, Frame, Key, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices};
 
 /// What a terminal tells its workspace.
 pub enum TerminalEvent {
@@ -304,6 +304,36 @@ impl TerminalView {
 
     pub fn screen_text(&self) -> String {
         self.term.screen_text()
+    }
+
+    /// The numbered menu on screen, if any (an agent's question).
+    pub fn choices(&self) -> Option<Choices> {
+        screen_choices(&self.term.screen_text())
+    }
+
+    /// Picks option `index` of the menu on screen as the keys would: Up or
+    /// Down from the highlighted option to it, then Enter.
+    pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.choices() else { return };
+        if index >= c.options.len() {
+            return;
+        }
+        let from = c.selected.unwrap_or(0) as isize;
+        let steps = index as isize - from;
+        let app = self.term.app_cursor();
+        let key = |name: &str| key_bytes(&Key { key: name, ..Default::default() }, app).unwrap_or_default();
+        let mut bytes = Vec::new();
+        for _ in 0..steps.unsigned_abs() {
+            bytes.extend(key(if steps > 0 { "down" } else { "up" }));
+        }
+        bytes.extend(key("enter"));
+        self.type_bytes(bytes, cx);
+    }
+
+    /// Esc, as the menu's cancel.
+    pub fn cancel_menu(&mut self, cx: &mut Context<Self>) {
+        let b = key_bytes(&Key { key: "escape", ..Default::default() }, self.term.app_cursor()).unwrap_or_else(|| vec![0x1b]);
+        self.type_bytes(b, cx);
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
