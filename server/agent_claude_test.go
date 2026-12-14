@@ -826,16 +826,72 @@ func TestClaudeParseQueuedPrompt(t *testing.T) {
 	}
 }
 
-// A call started in the background is marked so; any other is not
-func TestClaudeBackgroundCall(t *testing.T) {
-	rows := `{"type":"assistant","uuid":"a1","message":{"content":[` +
-		`{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"pnpm test:integration","run_in_background":true}},` +
-		`{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ls"}}]}}` + "\n"
-	entries, _ := claudeJournal{}.Parse(strings.NewReader(rows), 0)
-	if len(entries) != 1 || len(entries[0].Parts) != 2 {
-		t.Fatalf("entries = %+v", entries)
+// Once found, a transcript is located again without listing the project
+// dirs: with the projects dir unreadable the search would find nothing.
+func TestClaudeLocateKeepsFoundPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions differ on Windows")
 	}
-	if p := entries[0].Parts; !p[0].Background || p[1].Background {
-		t.Errorf("background = %v, %v", p[0].Background, p[1].Background)
+	dir := t.TempDir()
+	want, _ := filepath.EvalSymlinks(writeTranscript(t, dir, testSessionID, ""))
+	s := AgentSession{ID: testSessionID, ClaudeDir: dir}
+	if got, err := (claudeJournal{}).Locate(s); err != nil || got != want {
+		t.Fatalf("first: %q, %v", got, err)
+	}
+	projects := filepath.Join(dir, "projects")
+	if err := os.Chmod(projects, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(projects, 0o755) })
+	if _, err := os.ReadDir(projects); err == nil {
+		t.Skip("the projects dir stays readable (running as root)")
+	}
+	if got, err := (claudeJournal{}).Locate(s); err != nil || got != want {
+		t.Errorf("again, the dir unreadable: %q, %v", got, err)
+	}
+}
+
+// A kept path is checked again each time: a transcript that moved is searched
+// for anew, and one turned into a link out of the Claude dir is refused.
+func TestClaudeLocateChecksKeptPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir, outside := t.TempDir(), t.TempDir()
+	first := writeTranscript(t, dir, testSessionID, "")
+	s := AgentSession{ID: testSessionID, ClaudeDir: dir}
+	if _, err := (claudeJournal{}).Locate(s); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(dir, "projects", "-home-u-other", testSessionID+".jsonl")
+	os.MkdirAll(filepath.Dir(moved), 0o755)
+	if err := os.Rename(first, moved); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(moved)
+	if got, err := (claudeJournal{}).Locate(s); err != nil || got != want {
+		t.Fatalf("moved: %q, %v; want %q", got, err, want)
+	}
+	secret := filepath.Join(outside, "secret.jsonl")
+	os.WriteFile(secret, []byte("{}\n"), 0o600)
+	os.Remove(moved)
+	if err := os.Symlink(secret, moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (claudeJournal{}).Locate(s); err != errNoTranscript {
+		t.Errorf("kept path now a link outside: err = %v, want errNoTranscript", err)
+	}
+}
+
+func TestFoundPathsBounded(t *testing.T) {
+	f := &foundPaths{m: map[string]string{}}
+	for i := range claudeFoundMax + 1 {
+		f.put(strconv.Itoa(i), "p")
+	}
+	if len(f.m) != 1 {
+		t.Errorf("after %d puts: %d kept", claudeFoundMax+1, len(f.m))
+	}
+	if p, ok := f.get(strconv.Itoa(claudeFoundMax)); !ok || p != "p" {
+		t.Errorf("the newest is gone")
 	}
 }

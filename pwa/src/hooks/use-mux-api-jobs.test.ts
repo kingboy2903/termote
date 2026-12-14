@@ -61,6 +61,7 @@ describe('job requests', () => {
       jobFields: ['priority', 'after', 'workspace'],
       finishedKeepSeconds: 2592000,
       jobsMax: 200,
+      keptThrough: '2026-12-13T00:00:00.000000001Z',
     })
     expect(await fetchJobs()).toEqual({
       jobs: [JOB],
@@ -72,8 +73,50 @@ describe('job requests', () => {
       finishedKeepMs: 2592000000,
       jobsMax: 200,
       remoteOwned: [],
+      keptThrough: '2026-12-13T00:00:00.000000001Z',
+      listHash: '',
+      unchanged: false,
     })
     expect(sent[0]).toEqual({ url: '/api/mux/jobs?all=1', method: 'GET' })
+  })
+
+  it('sends back the hash of the last list and reads an unchanged one', async () => {
+    const sent = mockFetch({
+      unchanged: true,
+      listHash: 'h/1',
+      serverNow: 'now',
+    })
+    expect(await fetchJobs('m1', 'h/1')).toMatchObject({
+      jobs: [],
+      serverNow: 'now',
+      listHash: 'h/1',
+      unchanged: true,
+    })
+    expect(sent[0]).toEqual({
+      url: '/api/mux/jobs?all=1&keptThrough=m1&listHash=h%2F1',
+      method: 'GET',
+    })
+  })
+
+  it('takes unchanged only as the answer to the hash sent', async () => {
+    mockFetch({ unchanged: true, listHash: 'h2' })
+    expect(await fetchJobs('', 'h1')).toMatchObject({ unchanged: false })
+    mockFetch({ unchanged: true, listHash: 'h2' })
+    expect(await fetchJobs()).toMatchObject({ unchanged: false })
+    mockFetch({ unchanged: 'yes', listHash: 'h1' })
+    expect(await fetchJobs('', 'h1')).toMatchObject({
+      unchanged: false,
+      listHash: 'h1',
+    })
+  })
+
+  it('sends back the mark of the last list', async () => {
+    const sent = mockFetch({ jobs: [] })
+    await fetchJobs('2026-12-13T00:00:00.000000001+07:00')
+    expect(sent[0]).toEqual({
+      url: '/api/mux/jobs?all=1&keptThrough=2026-12-13T00%3A00%3A00.000000001%2B07%3A00',
+      method: 'GET',
+    })
   })
 
   it('reads a list with missing fields as empty', async () => {
@@ -88,6 +131,9 @@ describe('job requests', () => {
       jobsMax: null,
       jobFields: [],
       remoteOwned: [],
+      keptThrough: '',
+      listHash: '',
+      unchanged: false,
     })
   })
 

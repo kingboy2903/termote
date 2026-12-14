@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
@@ -133,14 +134,7 @@ func findTermote(lookPath func(string) (string, error), getenv func(string) stri
 // ParseWSLList reads `wsl.exe -l -q`: UTF-16LE unless WSL_UTF8=1 made it
 // UTF-8, one distro per line. Docker Desktop's own distros are left out.
 func ParseWSLList(out []byte) []string {
-	text := string(out)
-	if len(out) >= 2 && (out[1] == 0 || out[0] == 0xff && out[1] == 0xfe) {
-		u := make([]uint16, 0, len(out)/2)
-		for i := 0; i+1 < len(out); i += 2 {
-			u = append(u, uint16(out[i])|uint16(out[i+1])<<8)
-		}
-		text = string(utf16.Decode(u))
-	}
+	text := wslText(out)
 	var distros []string
 	for line := range strings.SplitSeq(text, "\n") {
 		name := strings.Trim(line, " \r\t\x00\ufeff")
@@ -150,6 +144,19 @@ func ParseWSLList(out []byte) []string {
 		distros = append(distros, name)
 	}
 	return distros
+}
+
+// wslText is what wsl.exe wrote of its own: UTF-16LE, unless WSL_UTF8=1
+// made it UTF-8.
+func wslText(out []byte) string {
+	if len(out) < 2 || out[1] != 0 && (out[0] != 0xff || out[1] != 0xfe) {
+		return string(out)
+	}
+	u := make([]uint16, 0, len(out)/2)
+	for i := 0; i+1 < len(out); i += 2 {
+		u = append(u, uint16(out[i])|uint16(out[i+1])<<8)
+	}
+	return string(utf16.Decode(u))
 }
 
 // validDistro is a distro name wsl.exe -d may be given.
@@ -165,12 +172,17 @@ func validDistro(name string) bool {
 	return true
 }
 
-// Settings is what the app keeps in its config dir: the chosen target, and
-// the targets the app has signed in to once (automatic pairing runs on a
-// target's first run only, so a sign-out or a revoke keeps its effect).
+// Settings is what the app keeps in its config dir: the chosen target, the
+// targets the app has signed in to once (automatic pairing runs on a
+// target's first run only, so a sign-out or a revoke keeps its effect), and
+// the app's own settings (app_settings.go), and the page's language, kept
+// for the native dialogs and menu of the next start before a page loads
+// ("en" or "vi"; SavedLocale).
 type Settings struct {
-	Target   string   `json:"target"`
-	SignedIn []string `json:"signedIn,omitempty"`
+	Target   string      `json:"target"`
+	SignedIn []string    `json:"signedIn,omitempty"`
+	App      AppSettings `json:"app"`
+	Locale   string      `json:"locale,omitempty"`
 }
 
 // SettingsStore reads and writes the settings in dir, one change at a time.
@@ -214,6 +226,23 @@ func (s *SettingsStore) SignedIn(t Target) bool {
 	return err == nil
 }
 
+// SetLocale saves the page's language: only one the app speaks.
+func (s *SettingsStore) SetLocale(locale string) error {
+	if !slices.Contains(locales, locale) {
+		return errors.New("unknown language")
+	}
+	return s.change(func(st *Settings) { st.Locale = locale })
+}
+
+// SavedLocale is the language saved in dir: "en" for none or one the app
+// does not speak (the file is the user's to edit).
+func SavedLocale(dir string) string {
+	if l := LoadSettings(dir).Locale; slices.Contains(locales, l) {
+		return l
+	}
+	return "en"
+}
+
 func (s *SettingsStore) change(fn func(*Settings)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -225,12 +254,13 @@ func (s *SettingsStore) change(fn func(*Settings)) error {
 // ConfigDir is the app's own dir: <user config dir>/termote-desktop, on
 // Windows under %LocalAppData% (os.UserCacheDir), not the roaming
 // %AppData%: the device cookie kept there must not follow a roaming profile
-// to a profile server or another machine.
+// to a profile server or another machine. A packaged copy (the Store's) has
+// a folder of its own, apart from a zip or setup install's.
 func ConfigDir() (string, error) {
-	return configDir(runtime.GOOS, os.UserConfigDir, os.UserCacheDir)
+	return configDir(runtime.GOOS, Packaged(), os.UserConfigDir, os.UserCacheDir)
 }
 
-func configDir(goos string, config, local func() (string, error)) (string, error) {
+func configDir(goos string, packaged bool, config, local func() (string, error)) (string, error) {
 	base := config
 	if goos == "windows" {
 		base = local
@@ -239,7 +269,21 @@ func configDir(goos string, config, local func() (string, error)) (string, error
 	if err != nil {
 		return "", err
 	}
+	if packaged {
+		return filepath.Join(dir, storeConfigName), nil
+	}
 	return filepath.Join(dir, "termote-desktop"), nil
+}
+
+// WebviewDataDir is the WebView2 data folder of the app whose config
+// folder is dir: "" (WebView2's own, under the exe's name) unless packaged.
+func WebviewDataDir(dir string) string { return webviewDataDir(Packaged(), dir) }
+
+func webviewDataDir(packaged bool, dir string) string {
+	if !packaged {
+		return ""
+	}
+	return filepath.Join(dir, webviewDataName)
 }
 
 // LoadSettings reads the settings in dir; missing or unreadable ones are
@@ -254,7 +298,7 @@ func LoadSettings(dir string) Settings {
 
 // SaveSettings writes s in dir.
 func SaveSettings(dir string, s Settings) error {
-	b, _ := json.Marshal(s) // strings: it cannot fail
+	b, _ := json.Marshal(s) // strings and booleans: it cannot fail
 	return writePrivate(filepath.Join(dir, "settings.json"), b)
 }
 

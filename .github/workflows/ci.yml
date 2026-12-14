@@ -102,6 +102,8 @@ jobs:
               - 'server/**'
               - 'scripts/package-desktop.sh'
               - 'scripts/package-desktop-installer.sh'
+              - 'scripts/package-desktop-msix.ps1'
+              - 'scripts/build-brand-assets.sh'
               # The app carries copies of the installers (a test compares them).
               - 'scripts/install.sh'
               - 'scripts/install.ps1'
@@ -127,7 +129,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -474,6 +476,49 @@ jobs:
           Check (-not (Test-Path $inst)) 'the arm64 setup installed something'
           Write-Host "install, upgrade, refusals and uninstall of $version passed"
 
+  # The Microsoft Store bundle, packed the way desktop-msix.yml packs a
+  # release's (scripts/package-desktop-msix.ps1), from this pull request's
+  # Windows zips, with a placeholder identity. Kept 7 days to sideload and try.
+  desktop-msix:
+    name: Desktop Microsoft Store bundle
+    runs-on: windows-2025
+    needs: [changes, desktop-package]
+    if: needs.changes.outputs.desktop == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the amd64 zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: termote-desktop-windows-amd64
+          path: zips
+
+      - name: Download the arm64 zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: termote-desktop-windows-arm64
+          path: zips
+
+      - name: Pack
+        shell: pwsh
+        env:
+          VERSION: 0.0.0-ci.${{ github.run_number }}
+        run: |
+          ./scripts/package-desktop-msix.ps1 -Version $env:VERSION -AllowPrerelease `
+            -Zips "zips/termote-desktop-$env:VERSION-windows-amd64.zip", "zips/termote-desktop-$env:VERSION-windows-arm64.zip" `
+            -IdentityName Termote.Desktop.Test -Publisher 'CN=Termote Dev' -PublisherDisplayName 'Termote Dev' -Out out
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: termote-desktop-windows-msix
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
   # The .deb and .rpm desktop.yml built, installed by each package manager,
   # which must bring every library the app links (ldd), and removed again.
   # Fedora is a supported release pinned by digest: bump it before that
@@ -552,7 +597,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -818,7 +863,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -897,7 +942,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1031,7 +1076,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1176,7 +1221,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1334,7 +1379,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1585,7 +1630,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.27.0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

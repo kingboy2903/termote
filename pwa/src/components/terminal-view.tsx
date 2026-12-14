@@ -42,6 +42,7 @@ import { quoteFamilies, terminalFontFamily } from '../utils/terminal-font'
 import { registerTerminalProbe, visibleLines } from '../utils/terminal-probe'
 import { loadWebgl, type WebglHandle } from '../utils/terminal-webgl'
 import { imageFromClipboard } from '../utils/upload-image'
+import { cancelLeftFrames } from '../utils/xterm-pending-work'
 import { type ConnectionState, isDown } from './connection-indicator'
 import { FOCUS_RING } from './ui/button'
 
@@ -915,6 +916,9 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
         webglRef.current?.dispose()
         webglRef.current = null
         term.dispose()
+        // A frame xterm.js left queued would keep this terminal while the
+        // page is hidden
+        cancelLeftFrames(term)
         termRef.current = null
         fitRef.current = null
       }
@@ -1093,10 +1097,12 @@ export const TerminalView = forwardRef<TerminalHandle, Props>(
     // drops such an insertText while any key is down, Shift too, so the
     // first Shift+T typed nothing; here only a key other than a modifier
     // counts, and the letter is sent once, without xterm.js.
+    // On Android the textarea is android-input's: it sends every edit itself,
+    // so these would send a replacement or a letter a second time.
     useEffect(() => {
       const container = containerRef.current
       /* v8 ignore next */
-      if (!container) return
+      if (!container || isAndroid()) return
       const onBeforeInput = (e: InputEvent) => {
         const area = e.target
         if (

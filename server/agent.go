@@ -182,10 +182,6 @@ type TranscriptPart struct {
 	// earlier poll); the client attaches it by ToolID when it has the call.
 	Orphan  bool `json:"orphan,omitempty"`
 	Clipped bool `json:"clipped,omitempty"`
-	// Background: the call was started in the background (Claude Code's
-	// run_in_background: a shell, a monitor, an agent); the Chat view names
-	// the last ones while the terminal says that many still run
-	Background bool `json:"background,omitempty"`
 	// Detail: what the Chat view's card of a tool call shows beyond the
 	// one-line Input; absent when the call has nothing more.
 	Detail *ToolDetail `json:"detail,omitempty"`
@@ -801,7 +797,9 @@ func readJournal(adapter journalAdapter, f journalReader, size int64, id, sessio
 			res.Cursor = encodeCursor(agentCursor{session, page.end, id})
 			break
 		}
-		page, err = readTailMemo(adapter, f, c.Offset, session, id)
+		// An older page is read once, as the Chat view pages back: it is not
+		// remembered, so it never takes the place of the tail the overview reads.
+		page, err = readTail(adapter, f, c.Offset)
 	default:
 		c, ok := decodeCursor(cursor)
 		if cursor != "" && ok && sameFile(c) && size-c.Offset <= agentForwardMax && atLineStart(f, c.Offset) {

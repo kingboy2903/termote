@@ -19,6 +19,7 @@ import {
 } from '../chat-agents'
 import { useAgentPrompt } from '../hooks/use-agent-prompt'
 import { useAgentTranscript } from '../hooks/use-agent-transcript'
+import { useChatColumn } from '../hooks/use-chat-column'
 import { useChatCommands } from '../hooks/use-chat-commands'
 import { useDomSelection } from '../hooks/use-dom-selection'
 import {
@@ -26,6 +27,7 @@ import {
   followPathInFiles,
   openOutsideInFiles,
 } from '../hooks/use-files'
+import { useHiddenScroll } from '../hooks/use-hidden-scroll'
 import { useOrchestrators } from '../hooks/use-jobs'
 import type {
   ResumeWhere,
@@ -52,15 +54,19 @@ import { tabName } from '../utils/tab-auto-name'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { FILES_VIEW_ID } from '../view-ids'
 import { AgentStatusBadge } from './agent-status-badge'
-import { ChatActivity, ChatActivityRow } from './chat-activity-row'
+import {
+  ChatActivity,
+  ChatActivityRow,
+  ChatBackground,
+} from './chat-activity-row'
 import { ChatAsks } from './chat-asks'
-import { ChatBackgroundBar } from './chat-background-bar'
 import { ChatFileLinkContext } from './chat-file-link'
 import { ChatImageViewer } from './chat-image-viewer'
 import { ChatCommandsContext, ChatMarkdownContext } from './chat-message'
 import { ChatOutgoing } from './chat-outgoing'
 import { ChatPendingFirst } from './chat-pending-first'
 import { ChatQueued } from './chat-queued'
+import { ChatRunningCard } from './chat-running'
 import { ChatSubagents } from './chat-subagents'
 import {
   keepRun,
@@ -69,6 +75,13 @@ import {
   type RunState,
 } from './chat-tool-run'
 import { ChatTranscriptList, useChatMarkdown } from './chat-transcript-list'
+import {
+  ChatTurnRail,
+  entryElement,
+  RAIL_MIN_TURNS,
+  type RailTurn,
+  railTurns,
+} from './chat-turn-rail'
 import { ChatWriting } from './chat-writing'
 import { OpenTerminalButton } from './open-terminal-button'
 import { OrchestratorChip, orchestratorSummary } from './orchestrator-icon'
@@ -86,6 +99,8 @@ import { Button, IconButton } from './ui/button'
 export const RENDER_WINDOW = 150
 // Within this many pixels of the bottom, the list follows new entries.
 const STICK_DISTANCE = 48
+// Room left above a message the rail jumped to
+const JUMP_MARGIN = 12
 
 // Where the reader was in each conversation left on screen, by pane and
 // session: switching tabs or views and coming back finds it there again.
@@ -304,7 +319,14 @@ function AgentChat({
   const sessionShown = hadSession.pane === session.paneId && hadSession.had
   const commands = useChatCommands(session.paneId, session.agentName)
   const { t: translate } = useT()
-  const { chatLayout, chatTextSize } = useSettings().settings
+  // Settings → Appearance → Running work in the composer: what runs beside
+  // the conversation in the composer's chip and the card it opens, instead
+  // of the list's last row and the subagents' strip
+  const {
+    chatLayout,
+    chatTextSize,
+    chatRunningChip: runningChip,
+  } = useSettings().settings
   // A message that came in after the conversation showed fades in: not its
   // history, nor older messages loaded above it (before the first one known)
   const isNew = useNewKeys(
@@ -362,6 +384,7 @@ function AgentChat({
     }
   }, [conversationShown, pendingFirst, session.paneId, clearFirst])
   const listRef = useRef<HTMLDivElement>(null)
+  const column = useChatColumn()
   // Text selected in the conversation, for a template's {{selection}} and
   // the composer's Quote button (kept as shown, until quoted or touched
   // again)
@@ -438,6 +461,11 @@ function AgentChat({
   const topRef = useRef(0)
   // A place to scroll back to once the list shows the window it was in
   const [restore, setRestore] = useState<{ top: number } | null>(null)
+  // The list's own scrolls wait for a hidden page to show: a scroll there
+  // would keep the list in memory after it is left
+  const scrollList = useHiddenScroll(listRef, (el) => {
+    readingRef.current = atBottomRef.current ? null : firstOnScreen(el)
+  })
   const placeKey = t.sessionId ? `${paneId}\n${t.sessionId}` : undefined
 
   // Another conversation (another tab, or this one shown again) opens where
@@ -486,7 +514,7 @@ function AgentChat({
   useLayoutEffect(() => {
     const el = listRef.current
     if (!restore || !el) return
-    el.scrollTop = restore.top
+    scrollList(el, restore.top)
     readingRef.current = firstOnScreen(el)
     setRestore(null)
   }, [restore, t.loaded])
@@ -500,9 +528,9 @@ function AgentChat({
     const same = followedRef.current === placeKey
     followedRef.current = placeKey
     if (!el || !lastId) return
-    if (atBottomRef.current) el.scrollTop = el.scrollHeight
+    if (atBottomRef.current) scrollList(el, el.scrollHeight)
     else if (same) setUnseen(true)
-  }, [lastId, placeKey])
+  }, [lastId, placeKey, scrollList])
 
   // A message just sent: the conversation goes to its end to show it, from
   // wherever the reader was
@@ -510,10 +538,10 @@ function AgentChat({
   useLayoutEffect(() => {
     const el = listRef.current
     if (!el || lastSent === undefined) return
-    el.scrollTop = el.scrollHeight
+    scrollList(el, el.scrollHeight)
     setAtBottom(true)
     setUnseen(false)
-  }, [lastSent])
+  }, [lastSent, scrollList])
 
   // Older entries above: show the ones loadOlder brought, then put the
   // scroll position back by the height they added.
@@ -531,7 +559,7 @@ function AgentChat({
       }
       return
     }
-    el.scrollTop = a.top + el.scrollHeight - a.height
+    scrollList(el, a.top + el.scrollHeight - a.height)
     anchorRef.current = null
   }, [shown, t.entries.length, t.loadingOlder])
 
@@ -545,11 +573,13 @@ function AgentChat({
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
       if (atBottomRef.current) {
-        el.scrollTop = el.scrollHeight
+        scrollList(el, el.scrollHeight)
         return
       }
       const r = readingRef.current
-      if (r?.entry.isConnected) el.scrollTop += offsetIn(el, r.entry) - r.top
+      if (r?.entry.isConnected) {
+        scrollList(el, el.scrollTop + offsetIn(el, r.entry) - r.top)
+      }
     })
     ro.observe(el)
     ro.observe(contentRef.current as HTMLDivElement)
@@ -591,6 +621,30 @@ function AgentChat({
     if (hidden > 0) setShown((n) => n + RENDER_WINDOW)
     else t.loadOlder()
   }
+
+  // The rail's ticks: pressing one brings that message to the top of the
+  // list, drawing the entries from it on first when it is not drawn yet
+  const turns = useMemo(() => railTurns(t.entries), [t.entries])
+  const jumpRef = useRef<string | null>(null)
+  const scrollToEntry = (id: string) => {
+    const el = listRef.current
+    const target = el && entryElement(el, id)
+    if (!el || !target) return
+    el.scrollTop += offsetIn(el, target) - JUMP_MARGIN
+  }
+  const jumpToTurn = (turn: RailTurn) => {
+    if (turn.index < hidden) {
+      jumpRef.current = turn.id
+      setShown(t.entries.length - turn.index)
+    } else scrollToEntry(turn.id)
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the message pressed is drawn
+  useLayoutEffect(() => {
+    const id = jumpRef.current
+    if (!id) return
+    jumpRef.current = null
+    scrollToEntry(id)
+  }, [shown])
 
   // View-only: the dialog without buttons, as no composer shows it
   const viewCard = readOnly && p.prompt && (
@@ -735,7 +789,11 @@ function AgentChat({
             }
           }}
           aria-label={translate('chat.view.conversation')}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3"
+          // A scrollbar that takes room takes it on both sides: the column
+          // stays centered, in line with the composer's under it
+          // The full width leaves the rail no room beside the column: a
+          // wide screen gives it some on the left
+          className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3 ${column ? '[scrollbar-gutter:stable_both-edges]' : turns.length >= RAIL_MIN_TURNS ? 'md:pl-7' : ''}`}
           data-native-menu
           data-chat-layout={chatLayout}
           // The name over the agent's first reply of a turn (chat-cards.css)
@@ -750,7 +808,11 @@ function AgentChat({
             <ChatImageViewer paneId={paneId} notify={notify}>
               <ChatMarkdownContext.Provider value={markdown}>
                 <ChatCommandsContext.Provider value={commands}>
-                  <div ref={contentRef} className="space-y-3">
+                  <div
+                    ref={contentRef}
+                    data-chat-column
+                    className={`space-y-3 ${column}`}
+                  >
                     {(hidden > 0 || t.before) && (
                       <div className="flex justify-center">
                         <Button
@@ -818,13 +880,23 @@ function AgentChat({
                       // Sent, the agent not working yet: it starts reading
                       // it, so its working row shows at once
                       <ChatActivityRow activity={null} agent={agent} />
-                    ) : null}
+                    ) : (
+                      !runningChip &&
+                      chatInputAgent(session.agentName) &&
+                      session.paneId && (
+                        <ChatBackground
+                          paneId={session.paneId}
+                          status={status}
+                        />
+                      )
+                    )}
                   </div>
                 </ChatCommandsContext.Provider>
               </ChatMarkdownContext.Provider>
             </ChatImageViewer>
           </ChatFileLinkContext.Provider>
         </section>
+        <ChatTurnRail turns={turns} listRef={listRef} onJump={jumpToTurn} />
         {unseen ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
             <Button
@@ -855,32 +927,37 @@ function AgentChat({
           )
         )}
       </div>
-      {/* What the finished turn left running, kept in view (the list
-          scrolls, this bar does not) */}
-      {status !== 'working' &&
-        chatInputAgent(session.agentName) &&
-        session.paneId && (
-          <ChatBackgroundBar
-            paneId={session.paneId}
-            status={status}
-            entries={t.entries}
-            clockOffset={clockOffset ?? 0}
-          />
-        )}
-      {/* Only Claude Code's and OpenCode's sessions have a subagent tree */}
-      {subagentAgent(session.agentName) && paneId && (
-        <ChatSubagents
+      {/* What runs beside the conversation: the card the composer's chip
+          opens, or (the setting off) the strip of the running subagents.
+          Only Claude Code's and OpenCode's sessions have a subagent tree;
+          only Claude Code's subagents have a conversation to read, and a
+          view-only device does not read it (their task and report are plain
+          text there) */}
+      {runningChip && chatInputAgent(session.agentName) ? (
+        <ChatRunningCard
           paneId={paneId}
+          agentName={session.agentName}
+          status={status}
           clockOffset={clockOffset}
-          // Only Claude Code's subagents have a conversation to read, and a
-          // view-only device does not read it (their task and report are
-          // plain text there)
           onOpen={
             session.agentName === 'claude' && !readOnly
               ? openSubagent
               : undefined
           }
         />
+      ) : (
+        subagentAgent(session.agentName) &&
+        paneId && (
+          <ChatSubagents
+            paneId={paneId}
+            clockOffset={clockOffset}
+            onOpen={
+              session.agentName === 'claude' && !readOnly
+                ? openSubagent
+                : undefined
+            }
+          />
+        )
       )}
       {!readOnly && paneId && (
         <ChatAsks

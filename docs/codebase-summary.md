@@ -59,7 +59,9 @@ termote/
 ├── herdr-plugin/               # Herdr plugin manifest (every command runs `Termote ...`)
 ├── scripts/                    # Release installers (install.sh/.ps1), checkout-only dev shims (termote.sh/.ps1),
 │                               #   termote-plugins.sh (the plugin marketplace at each stable release),
-│                               #   package-desktop.sh (the desktop app's release packages)
+│                               #   package-desktop.sh (the desktop app's release packages),
+│                               #   dev/ (Android phone testing, docs/android-device-testing.md)
+│                               #   perf/ (RAM and CPU before a release, docs/performance-measurement.md)
 ├── tests/                      # Shell/PowerShell tests (dev shim, installers, entrypoints, Herdr plugin)
 │   └── fixtures/               # Stand-in Claude Code and Codex for the Chat view E2E (Linux)
 ├── website/                    # Documentation site (Astro Starlight, EN + VI)
@@ -141,7 +143,7 @@ never drifts from behavior.
 `container <cmd>` (`up`/`down`/`logs`/`status`), `update [--version X.Y.Z] [--force]`,
 `uninstall [--purge]`, `logs [server|all|follow|clean]`, `link`, `unlink`, `show-password`,
 `pair`, `devices`, `signins`, `machine <cmd>`, `bridge`, `settings <cmd>`, `agents <cmd>` (the
-orchestrator's commands, jobs and questions), `skills <cmd>`, `version`, `help agent`, `serve`,
+orchestrator's commands, jobs and questions), `skills <cmd>`, `debug profile <kind>`, `version`, `help agent`, `serve`,
 `menu` (no arguments). There is no `install` command in 1.0 (it prints the replacement above).
 
 **Config persistence:** Unix `~/.config/termote/config` (`KEY="value"`, chmod 600, password

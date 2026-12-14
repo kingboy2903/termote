@@ -21,6 +21,10 @@ export default {
   'settings.keywords.accent': 'colour, color, highlight',
   'settings.keywords.markdownStyle':
     'markdown, chat, reply, headings, inline code, colors, editorial, tinted, colorful, plain',
+  'settings.keywords.chatWidth':
+    'chat, width, column, wide screen, line length, narrow, wide, full, max-width',
+  'settings.keywords.chatRunningChip':
+    'chat, background, shell, monitor, workflow, subagent, running, chip, composer, run_in_background',
   'settings.keywords.theme': 'dark mode, light mode, night',
   'settings.keywords.language': 'locale, translation, Vietnamese, English',
   'settings.keywords.font': 'typeface, Nerd Font',
@@ -30,18 +34,32 @@ export default {
   'settings.keywords.notify': 'alerts, push notifications',
   'settings.keywords.poll': 'refresh, interval, sync',
   'settings.keywords.excluded': 'ignore, node_modules',
-  'settings.keywords.data': 'welcome, tour, command history, clear',
-  'settings.keywords.updates': 'version, upgrade, release',
+  'settings.keywords.data':
+    'Export & import, export, import, backup, command history, clear',
+  'settings.keywords.about':
+    'Data & help, help, updates, version, upgrade, release, welcome, tour',
+  'settings.keywords.layout': 'sessions, sidebar, tab groups, header',
+  'settings.keywords.notifications': 'alerts, badge, push, stuck',
+  'settings.keywords.usage': 'plan limits, cost, tokens, context',
+  'settings.keywords.devices':
+    'pair, signed-in browsers, log out, sign out, pair again, another user, clear this device',
+  'settings.keywords.server': 'logs, start options, service',
+  'settings.cluster.agents': 'Agents',
+  'settings.cluster.connections': 'Connections',
   'settings.keywords.claudeQuestions':
     'hook, AskUserQuestion, settings.json, answer',
   'settings.group.appearance': 'Appearance',
   'settings.group.keyboard': 'Keyboard',
   'settings.group.shortcuts': 'Shortcuts',
-  'settings.group.sessions': 'Sessions',
-  'settings.group.devices': 'Devices',
-  'settings.group.signins': 'Signed-in browsers',
+  'settings.group.layout': 'Sidebar & tabs',
+  'settings.group.chat': 'Chat',
+  'settings.group.notifications': 'Notifications',
+  'settings.group.usage': 'Usage',
+  'settings.group.devices': 'Devices & sign-in',
+  'settings.group.about': 'About',
+  'settings.devices.title': 'Paired devices',
+  'settings.signins.title': 'Signed-in browsers',
   'settings.group.templates': 'Prompt templates',
-  'settings.group.updates': 'Updates',
   'settings.group.server': 'Termote on this computer',
   // Settings > Termote on this computer (components/server-section.tsx),
   // the desktop app only
@@ -121,8 +139,8 @@ export default {
     'Termote runs with the new options, but this app could not pair itself again ({code}): pair it from the sign-in screen.',
   'settings.options.old':
     'This Termote is too old to change its options from the app. Update it first.',
-  'settings.options.openUpdates': 'Open Updates',
-  // Settings > Devices > Pair a device in the desktop app
+  'settings.options.openUpdates': 'Open About',
+  // Settings > Devices & sign-in > Pair a device in the desktop app
   // (components/phone-section.tsx)
   'settings.phone.intro':
     'Pick an address the other device reaches, then scan a QR code that pairs it. The app asks before it makes a code or shows the password.',
@@ -183,7 +201,7 @@ export default {
   'settings.phone.error.no_password': 'No password is saved for this Termote.',
   'settings.phone.error.old':
     'This Termote is too old to show its password to the app. Update it first.',
-  'settings.group.data': 'Data & help',
+  'settings.group.data': 'Data',
   // Appearance
   'settings.style': 'Interface style',
   'settings.styleDesc': 'Applies at once.',
@@ -208,6 +226,21 @@ export default {
   'settings.markdownStyle.editorial': 'Editorial',
   'settings.markdownStyle.tinted': 'Tinted',
   'settings.markdownStyle.colorful': 'Colorful',
+  'settings.chatWidth': 'Chat width',
+  'settings.chatWidthDesc':
+    'On a wide screen, how wide the conversation and the message box are, centered. Full uses the whole view.',
+  'settings.chatWidth.narrow': 'Narrow',
+  'settings.chatWidth.default': 'Default',
+  'settings.chatWidth.wide': 'Wide',
+  'settings.chatWidth.full': 'Full',
+  'settings.newTabView': 'New tabs open on',
+  'settings.newTabViewDesc':
+    'The view a tab opens on the first time you show it here: Chat (the default), which offers to start Claude Code, Codex or another agent in a plain shell, or Terminal. A tab without Chat when it opens, and a pane split in a tab, open on Terminal. The header switches views any time, and a tab you left on a view comes back on it',
+  'settings.keywords.newTabView':
+    'default view, chat mode, terminal mode, new session, add tab',
+  'settings.chatRunningChip': 'Running work in the composer',
+  'settings.chatRunningChipDesc':
+    'In Chat, a chip beside the message box buttons says what still runs: the commands a finished turn left running in the background and the subagents at work. Tap it for a card that names each one and how long it has run. Off, a row at the end of the conversation says how many commands still run and a strip above the message box lists the subagents.',
   // Keyboard
   'settings.ime': 'Text input send behavior',
   'settings.ime.sendOnly': 'Send text only',
@@ -225,11 +258,6 @@ export default {
     'The size of everything in this window, the terminal too: smaller shows more on the screen',
   'settings.keywords.uiScale':
     'zoom, text size, font size, scale, smaller, bigger',
-  'settings.newTabView': 'New tabs open on',
-  'settings.newTabViewDesc':
-    'The view a tab opens on the first time you show it here. Chat offers to start Claude Code, Codex or another agent in a plain shell; switch to Terminal from the header any time. A tab you left on a view comes back on it',
-  'settings.keywords.newTabView':
-    'default view, chat mode, terminal mode, new session, add tab',
   'settings.chatTextSize': 'Chat text size',
   'settings.chatTextSizeDesc':
     "The size of the conversation's text in Chat, in px; 16 is the usual size. The terminal keeps its own (its font size in the menu)",
@@ -484,7 +512,7 @@ export default {
   'settings.taskHistoryDesc':
     "Lines of a task's tab searched for its run's output; only the run's own output is sent",
   'settings.taskLines': '{n} lines',
-  // Data & help
+  // Data and About
   'settings.clearHistory': 'Clear Command History ({count})',
 
   // Words the groups share: a row's buttons, a list's state, a save refused
@@ -560,9 +588,9 @@ export default {
   'settings.signins.signedOutOthers_other': 'Signed out {count} other browsers',
   'settings.signins.signedOut': 'Signed out {name}',
   'settings.signins.keptOthers':
-    'Signed out the other browsers, but the devices paired from them could not be revoked. Revoke them in Devices',
+    'Signed out the other browsers, but the devices paired from them could not be revoked. Revoke them under Paired devices',
   'settings.signins.keptOne':
-    'Signed out {name}, but the devices paired from it could not be revoked. Revoke them in Devices',
+    'Signed out {name}, but the devices paired from it could not be revoked. Revoke them under Paired devices',
   'settings.signins.failedOthers':
     'Could not sign the other browsers out. Try again',
   'settings.signins.failedOne': 'Could not sign {name} out. Try again',
@@ -630,6 +658,7 @@ export default {
   'settings.updates.appAhead':
     'This app (v{app}) is newer than Termote (v{server}); some new features may work only once Termote is updated.',
   'settings.updates.appManual': 'Download the new app from its release page.',
+  'settings.updates.appStore': 'The Microsoft Store updates this app.',
   'settings.updates.runStarted':
     'Updating in tab {name}. The connection drops while the server restarts.',
   'settings.updates.runAlready': 'An update is already running',
@@ -898,7 +927,6 @@ export default {
   'settings.about.support': 'Support this project',
   'settings.about.sponsor': 'Sponsor',
   'settings.about.coffee': 'Coffee',
-  'settings.group.transfer': 'Export & import',
   'settings.transfer.intro':
     "Move this browser's settings to another one: export them, then import them there. Notifications and the app badge stay with each device.",
   'settings.transfer.save': 'Save to a file',
@@ -959,7 +987,7 @@ export default {
   'settings.diff.skip.invalid': 'Skipped: not a value it can take',
   'settings.diff.skip.device': 'Skipped: not usable on this device',
   'settings.diff.skip.deviceOnly': 'Skipped: set on each device',
-  // Settings > Machines, Logs and Skills (components/machines-section.tsx,
+  // Settings > Machines, Skills and Termote on this computer's logs (components/machines-section.tsx,
   // logs-section.tsx, skills-section.tsx), the desktop app only
   'settings.tools.error.unreachable': 'The app cannot reach this Termote.',
   'settings.group.machines': 'Machines',
@@ -1020,7 +1048,7 @@ export default {
     'That machine is not in the list any more.',
   'settings.machines.error.old':
     'This Termote is too old to add machines from the app. Update it first.',
-  'settings.group.logs': 'Logs',
+  'settings.logs.title': 'Logs',
   'settings.logs.intro':
     'The end of the logs of this Termote. They stay in the app unless you save them.',
   'settings.logs.which': 'Which logs',
@@ -1040,6 +1068,64 @@ export default {
   'settings.logs.cleaned': 'Logs emptied.',
   'settings.logs.old':
     'This Termote is too old to empty its logs from the app. Update it first.',
+  'settings.signOut.title': 'Sign out',
+  'settings.signOut.logout': 'Log out',
+  'settings.signOut.logoutDesc':
+    'Signs this app out of the server. Its sign-in page then offers Pair automatically, or another user with a pairing code or the password.',
+  'settings.signOut.logoutClear': 'Log out and clear this device',
+  'settings.signOut.logoutClearDesc':
+    'For a shared computer: also removes the tabs, drafts and hidden workspaces this app keeps.',
+  'settings.signOut.logoutClearButton': 'Log out and clear',
+  'settings.group.desktopApp': 'Desktop app',
+  'settings.keywords.desktopApp':
+    'tray, background, close the window, quit, dock, keep awake, sleep, battery, global shortcut, hotkey',
+  'settings.desktopApp.closeToBackground':
+    'Keep running in the background when the window closes',
+  'settings.desktopApp.closeToBackgroundDesc.tray':
+    "Notifications and the count of waiting agents go on. To quit, choose Quit Termote in the tray icon's menu.",
+  'settings.desktopApp.closeToBackgroundDesc.dock':
+    "Notifications and the count on the Dock icon go on. To quit, press Cmd+Q or choose Quit in the Dock icon's menu.",
+  'settings.desktopApp.noTray':
+    'Your desktop shows no tray icon, so closing the window quits Termote.',
+  'settings.desktopApp.error': 'The desktop app did not answer. Try again.',
+  'settings.desktopApp.awake.title': 'Keep this computer awake',
+  'settings.desktopApp.awake.whileWorking':
+    'Keep the computer awake while agents work',
+  'settings.desktopApp.awake.desc':
+    'While an agent of this Termote works, the computer does not go to sleep on its own. The display can still turn off, and closing a laptop still puts it to sleep.',
+  'settings.desktopApp.awake.onBattery': 'Also on battery',
+  'settings.desktopApp.awake.status.holding_one':
+    'Keeping this computer awake: {count} agent working',
+  'settings.desktopApp.awake.status.holding_other':
+    'Keeping this computer awake: {count} agents working',
+  'settings.desktopApp.awake.status.battery': 'Paused: on battery',
+  'settings.desktopApp.awake.status.noAgents': 'No agent is working now',
+  'settings.desktopApp.awake.status.unreachable':
+    'Waiting: the Termote server cannot be reached',
+  'settings.desktopApp.awake.status.unsupported':
+    'Not available on this desktop',
+  'settings.desktopApp.awake.status.failed':
+    "The system refused; see the app's log",
+  'settings.desktopApp.shortcuts.title': 'Global shortcuts',
+  'settings.desktopApp.shortcuts.desc':
+    'They work while another app is in front or Termote is hidden. None is set until you choose a key.',
+  'settings.desktopApp.shortcuts.toggle': 'Show or hide Termote',
+  'settings.desktopApp.shortcuts.nextWaiting': 'Next waiting agent',
+  'settings.desktopApp.shortcuts.notSet': 'Not set',
+  'settings.desktopApp.shortcuts.needsModifier':
+    'Use {mod} or {meta} with a key',
+  'settings.desktopApp.shortcuts.portal':
+    'Your desktop decides the final key: confirm or change it in the system keyboard settings.',
+  'settings.desktopApp.shortcuts.unsupported':
+    'This desktop does not let apps have global shortcuts.',
+  'settings.desktopApp.shortcuts.status.taken':
+    'Another app or the system uses this key. Choose another.',
+  'settings.desktopApp.shortcuts.status.refused':
+    'Your desktop did not grant this shortcut.',
+  'settings.desktopApp.shortcuts.error.taken':
+    'Another app uses this key; the previous key stays.',
+  'settings.desktopApp.shortcuts.error.bad':
+    'This key cannot be a global shortcut.',
   'settings.group.skills': 'Skills',
   'settings.skills.intro':
     'The orchestrator skill Termote carries lets Claude Code and Codex follow and drive the agents in your other panes. It goes only into a folder of its own; removing it removes nothing else.',

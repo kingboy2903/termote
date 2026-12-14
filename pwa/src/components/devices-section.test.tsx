@@ -90,6 +90,16 @@ beforeEach(() => {
 })
 
 describe('DevicesSection', () => {
+  it('reads the list again when told it may be stale, not on first render', () => {
+    const state = setState()
+    const { rerender } = render(<DevicesSection reload={0} />)
+    expect(state.refresh).not.toHaveBeenCalled()
+    rerender(<DevicesSection reload={1} />)
+    expect(state.refresh).toHaveBeenCalledTimes(1)
+    rerender(<DevicesSection reload={1} />)
+    expect(state.refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('says no device is paired yet when the list is empty', () => {
     setState({ devices: [] })
     render(<DevicesSection />)
@@ -282,9 +292,11 @@ describe('DevicesSection', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Revoke Phone' }))
       fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
       await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/login'))
-      // What the PWA kept on the device goes with the session
-      expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBeNull()
-      expect(localStorage.getItem('termote-signed-out')).not.toBeNull()
+      // What the PWA kept on the device stays for the next sign-in, as Log
+      // out keeps it
+      expect(localStorage.getItem('termote-file-drafts:i1:@1:a')).toBe('{}')
+      expect(localStorage.getItem('termote-signed-out-keep')).not.toBeNull()
+      expect(localStorage.getItem('termote-signed-out')).toBeNull()
     } finally {
       vi.unstubAllGlobals()
     }

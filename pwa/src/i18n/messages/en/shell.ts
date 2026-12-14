@@ -298,6 +298,9 @@ export default {
   'shell.menu.popupHint': 'Shift: a popup',
   'shell.menu.newWindow': 'Open in new window',
   'shell.menu.logout': 'Log out',
+  'shell.menu.logoutClear': 'Log out and clear this device',
+  'shell.menu.logoutClearHint':
+    'For a shared computer: also removes the tabs, drafts and hidden workspaces this browser keeps',
   'shell.menu.clearing': 'Clearing...',
   'shell.menu.clearCache': 'Clear cache & reload',
   // The session list (components/session-sidebar.tsx)
@@ -355,7 +358,7 @@ export default {
   'shell.machines.busy_other': '{count} agents need you or are working',
   'shell.machines.hint': 'Check it with: termote machine status',
   'shell.machines.update':
-    '{label} runs v{version}; v{latest} is available. Open Settings > Updates on it',
+    '{label} runs v{version}; v{latest} is available. Open Settings > About on it',
   'shell.machines.switch': 'Switch machine',
   'shell.machines.on': 'On {label}',
   'shell.machines.status.online': 'Online',

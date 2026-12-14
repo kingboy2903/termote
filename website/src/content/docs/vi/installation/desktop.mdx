@@ -21,6 +21,9 @@ Nó không thay server, và không dùng được với container.
 [Tải ứng dụng](/vi/download/) cho máy của bạn: trang tải tự chọn bộ cài đúng với hệ điều hành của bạn, và chỉ cách
 mở ứng dụng lần đầu.
 
+Trên Windows 11 bạn cũng có thể [cài Termote từ Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7): Store cài ứng dụng mà SmartScreen không
+cảnh báo, và tự cập nhật nó.
+
 Mỗi bản phát hành có ứng dụng trong danh sách file: mỗi hệ điều hành một bộ cài, và một file portable, cũng là file
 mà ứng dụng dùng để tự cập nhật:
 
@@ -115,7 +118,12 @@ kiểm tra trước khi mở:
   </TabItem>
   <TabItem label="Windows">
 
-    Chạy bộ cài. Nó chỉ cài cho tài khoản của bạn, không xin quyền quản trị, vào
+    Trên Windows 11, cách gọn nhất là [Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7): bấm **Get** (hoặc **Nhận**), rồi mở Termote từ menu
+    Start. SmartScreen không hỏi gì, và Store tự cập nhật ứng dụng. Bản từ Store giữ cài đặt và thông tin đăng
+    nhập riêng, tách khỏi bản cài bằng bộ cài hay file zip, nên nó ghép cặp với server thêm một lần nữa và được tính là
+    một thiết bị riêng.
+
+    Nếu không, hãy chạy bộ cài. Nó chỉ cài cho tài khoản của bạn, không xin quyền quản trị, vào
     `%LOCALAPPDATA%\Programs\Termote`, rồi thêm Termote vào menu Start (thêm lối tắt trên màn hình nền nếu bạn
     đánh dấu) và vào **Settings → Apps → Installed apps**. Chỉ dành cho Windows 64-bit: bộ cài `arm64` dành cho
     Windows trên Arm, máy đó cũng chạy được bộ cài `amd64`. Bộ cài nói tiếng Anh hoặc tiếng Việt, theo ngôn ngữ của
@@ -147,8 +155,11 @@ kiểm tra trước khi mở:
 
 Bản thứ hai của ứng dụng trên cùng máy (sau khi cài lại, hoặc với thư mục cấu hình mới) ghép thành một thiết bị
 mới cùng tên. Thời điểm ghép và thời điểm dùng lần cuối giúp phân biệt hai thiết bị (cột `PAIRED` và
-`LAST USED` của `termote devices`), còn Cài đặt > Thiết bị trong ứng dụng đánh dấu thiết bị của chính nó là
+`LAST USED` của `termote devices`), còn Cài đặt > Thiết bị & đăng nhập trong ứng dụng đánh dấu thiết bị của chính nó là
 **Thiết bị này**: hãy thu hồi thiết bị còn lại.
+
+Muốn đăng xuất, mở **Cài đặt > Thiết bị & đăng nhập > Đăng xuất** (menu trên thanh tiêu đề của ứng dụng không có mục Đăng xuất: ứng
+dụng tự ghép cặp lại chỉ bằng một lần bấm, nên đăng xuất chỉ để vào bằng người dùng khác hoặc ghép cặp lại từ đầu).
 
 Sau khi bạn đăng xuất hoặc thu hồi thiết bị, ứng dụng không tự ghép cặp lại: trang đăng nhập báo điều đó và có
 nút **Ghép cặp tự động**, còn biểu mẫu thủ công nằm sau liên kết nhỏ **Đăng nhập cách khác**. Khi tự ghép cặp không được, trang nói lý do và hiện biểu mẫu thủ công: gõ mã từ
@@ -215,7 +226,7 @@ thao tác khác phải chờ (Cài đặt sẽ báo). `termote start`, `stop` v�
 
 **Cài đặt → Termote trên máy này** còn liệt kê các tùy chọn server đang chạy, đúng như `termote start` đã
 lưu: truy cập (cổng, cổng web, LAN, Tailscale, Cloudflare, header IP client của proxy, đăng nhập), backend
-terminal, các Place trong Files, các host được phép, người dùng cục bộ và tài khoản, mỗi nhóm một thẻ. Tùy chọn
+terminal, các Place trong File, các host được phép, người dùng cục bộ và tài khoản, mỗi nhóm một thẻ. Tùy chọn
 đã sửa có một dấu chấm và một nút để trả lại riêng nó; thanh ở đáy đếm số thay đổi và áp dụng tất cả trong một lần
 khởi động lại. Công tắc nào Termote sẽ từ chối khi đi cùng các tùy chọn khác thì bị khóa, kèm lý do bên dưới: truy
 cập web phải bật khi còn LAN, Tailscale, Cloudflare hay header IP client của proxy, và đăng nhập phải bật khi dùng
@@ -237,7 +248,7 @@ dụng báo như vậy và đưa nút **Cập nhật**.
 
 ## Mở trên điện thoại
 
-Ứng dụng gọi Termote bằng một tên mà thiết bị khác không mở được, nên trong ứng dụng, **Cài đặt → Thiết bị → Ghép
+Ứng dụng gọi Termote bằng một tên mà thiết bị khác không mở được, nên trong ứng dụng, **Cài đặt → Thiết bị & đăng nhập → Ghép
 thiết bị** liệt kê trước các địa chỉ mà điện thoại mở được server, lấy từ chính `termote status --json --no-probe`
 của đích: Tailscale HTTPS, Cloudflare Tunnel, địa chỉ Tailscale, rồi mới đến mạng của bạn (kèm tên interface giữ
 địa chỉ đó). Tailscale đứng đầu vì kết nối được mã hóa, chỉ thiết bị của bạn vào được, và vẫn dùng được khi ra
@@ -264,7 +275,8 @@ thoại phải ở cùng mạng, và tường lửa của máy tính có thể h
 
 ## Máy, log và skill
 
-**Cài đặt** còn ba nhóm chỉ có trong ứng dụng, nhóm nào cũng chạy bằng chính CLI của đích.
+**Cài đặt** còn ba phần chỉ có trong ứng dụng, phần nào cũng chạy bằng chính CLI của đích: hai nhóm **Máy** và
+**Skill**, cùng thẻ **Log** trong **Termote trên máy này**.
 
 **Máy** liệt kê các [máy](/vi/usage/machines/) mà Termote này kết nối tới cùng trạng thái của chúng, và cho
 thêm hoặc gỡ máy. **Thêm máy** nhận một `Host` trong `~/.ssh/config` hoặc tên máy, rồi đi từng bước; bước
@@ -291,7 +303,7 @@ hộp thoại: khóa này không có cụm mật khẩu bảo vệ, nên muốn 
 **Xóa** hỏi có gỡ luôn khóa của Termote trên máy đó không (`termote machine remove --yes`) hay để nguyên
 (`--keep-remote-key`). Sidebar cập nhật ngay.
 
-**Log** hiện phần cuối log của server (hoặc mọi log), từ 200 tới 2000 dòng, mỗi file tối đa 256 KB. **Theo dõi**
+**Cài đặt → Termote trên máy này → Log** hiện phần cuối log của server (hoặc mọi log), từ 200 tới 2000 dòng, mỗi file tối đa 256 KB. **Theo dõi**
 đọc lại mỗi 3 giây khi cửa sổ đang hiện, và thưa dần (tới 15 giây) khi không có gì mới. **Lưu thành file** dùng
 hộp thoại lưu file; **Làm trống log** hỏi trước rồi làm trống log (`termote logs clean`), server vẫn tiếp tục ghi
 vào đó. Log chỉ ở trong ứng dụng, trừ khi bạn lưu ra file.
@@ -302,7 +314,8 @@ skill mà Termote không tạo ra sẽ được để nguyên.
 
 ## Menu Termote
 
-Menu **Termote** chứa Chọn Termote, Truy cập web, phiên bản của server, Tải lại và Thoát.
+Menu **Termote** chứa Chọn Termote, Truy cập web, phiên bản của server, Không cho máy ngủ khi agent đang làm việc, Cả khi
+dùng pin, Tải lại và Thoát.
 
 - **Windows**: nhấp chuột phải vào biểu tượng Termote ở khay hệ thống; nhấp chuột trái thì cửa sổ hiện lên trước.
   Cửa sổ không có thanh menu.
@@ -313,16 +326,68 @@ Menu **Termote** chứa Chọn Termote, Truy cập web, phiên bản của serve
 Tải lại là `Ctrl+Shift+R` (`Cmd+Shift+R` trên macOS), Thoát là `Ctrl+Shift+Q`: `Ctrl+R` và `Ctrl+Q` để lại cho
 terminal.
 
+## Chạy nền
+
+Đóng cửa sổ chính không làm ứng dụng thoát: cửa sổ chỉ ẩn đi, bạn vẫn nhận thông báo và thấy số agent đang chờ. Bấm biểu
+tượng ở khay hệ thống (hoặc **Mở Termote** ở đầu menu của nó), hay trên macOS bấm biểu tượng Dock, thì cửa sổ hiện
+lại; bấm vào một thông báo cũng vậy. Muốn thoát hẳn, chọn **Thoát Termote** trong menu của biểu tượng ở khay, bấm
+`Ctrl+Shift+Q` trong một cửa sổ, hoặc trên macOS bấm `Cmd+Q` hay chọn Thoát trong menu của biểu tượng Dock. Lần đầu
+cửa sổ ẩn đi, một thông báo cho bạn biết điều này, chỉ một lần.
+
+Muốn tắt chế độ chạy nền, vào **Cài đặt > Ứng dụng desktop**: khi đó đóng cửa sổ sẽ thoát ứng dụng như trước. Trên Linux không có
+biểu tượng khay (GNOME chưa cài extension AppIndicator), không có gì để mở lại cửa sổ, nên đóng cửa sổ luôn thoát
+ứng dụng và công tắc bị khóa.
+
+Mỗi lúc chỉ có một bản ứng dụng chạy. Khi Termote đang chạy, kể cả lúc đang ẩn, mà bạn mở nó lần nữa (từ menu Start,
+Dock, trình khởi chạy hay dòng lệnh) thì cửa sổ của bản đang chạy hiện lên, không có bản thứ hai nào được mở. Bản từ
+Microsoft Store và bản cài bằng bộ cài hay file zip là hai ứng dụng riêng, nên quy tắc trên áp dụng riêng cho
+từng bản, và hai bản có thể chạy song song.
+
+## Không cho máy ngủ
+
+Khi Termote mà ứng dụng đang mở còn agent đang làm việc (Termote của máy này hoặc của distro WSL; agent trên một máy
+nối qua SSH thì không tính), ứng dụng không để máy tự ngủ. Màn hình vẫn tắt được, và gập laptop thì máy vẫn ngủ. Mặc
+định chỉ giữ khi đang cắm điện; bật **Cả khi dùng pin** để giữ cả lúc dùng pin. Agent trong workspace bị ẩn trên
+thiết bị này cũng được tính. Hết agent làm việc, không kết nối được server, hoặc thoát ứng dụng thì máy lại được ngủ
+ngay.
+
+Bật hay tắt trong **Cài đặt > Ứng dụng desktop** hoặc trong menu **Termote**. Khi đang giữ, menu có một dòng như
+"Đang giữ máy không ngủ: 2 agent đang làm việc", dòng chữ hiện khi rê chuột lên biểu tượng khay cũng vậy; khi không giữ, Cài đặt cho biết lý
+do (đang dùng pin, không có agent nào làm việc, desktop này không hỗ trợ).
+
+Muốn kiểm tra bằng công cụ của hệ thống: `pmset -g assertions` trên macOS, `powercfg /requests` trong terminal quyền
+quản trị trên Windows, `systemd-inhibit --list` trên Linux. Mỗi lệnh đều hiện `Termote: coding agents are working`.
+Trên Linux cần `xdg-desktop-portal` (GNOME, KDE) hoặc `systemd-logind`; WSLg không có cả hai.
+
+## Phím tắt toàn cục
+
+Hai phím tắt dùng được cả khi ứng dụng khác đang ở phía trước hoặc cửa sổ Termote đang ẩn:
+
+- **Hiện hoặc ẩn Termote**: đưa cửa sổ lên, hoặc cất đi nếu nó đang ở phía trước (trên macOS cả ứng dụng ẩn đi và
+  ứng dụng bạn dùng trước đó trở lại; trên Linux không có biểu tượng khay thì cửa sổ được thu nhỏ).
+- **Agent đang chờ tiếp theo**: đưa cửa sổ lên rồi mở pane kế tiếp có agent đang chờ bạn (bị chặn, hoặc đã xong
+  lượt), tính từ pane đang mở theo thứ tự của thanh bên, hết thì quay lại pane đầu. Không bao giờ mở workspace đã ẩn
+  trên thiết bị này hay pane của một máy. Không có agent nào chờ thì một thông báo nói vậy.
+
+Cả hai phím tắt đều chưa gán tổ hợp nào cho tới khi bạn chọn trong **Cài đặt > Ứng dụng desktop**: bấm **Đổi**, rồi bấm tổ hợp phím.
+Tổ hợp phải có Ctrl hoặc phím Windows (Cmd hoặc Control trên macOS), có thể thêm Alt hay Shift, và không được trùng
+phím Tải lại hay Thoát của ứng dụng. Nếu ứng dụng khác hoặc hệ thống đã dùng tổ hợp đó, phím cũ vẫn giữ nguyên và Cài đặt
+cho biết lý do; phím đã lưu mà lúc mở ứng dụng bị ứng dụng khác chiếm thì có thông báo.
+
+Trên Linux dùng Wayland, môi trường desktop mới quyết định tổ hợp phím được dùng: lần đầu có thể hỏi bạn, và bạn xác nhận hoặc đổi trong
+cài đặt bàn phím của hệ thống. Desktop không có portal GlobalShortcuts (GNOME trước bản 48, WSLg) thì không cho ứng
+dụng dùng phím tắt toàn cục, và Cài đặt nói rõ điều đó. Với X11, phím hoạt động như trên Windows và macOS.
+
 ## Nhiều cửa sổ
 
 **Mở trong cửa sổ mới** (Shift+Click cho cửa sổ nhỏ hơn) mở một phiên, trang tổng quan hoặc máy khác trong một cửa
 sổ của ứng dụng, như trên trình duyệt; mở cùng lúc tối đa 8 cửa sổ. Tiêu đề mỗi cửa sổ theo trang của nó. Tải lại chỉ
-áp dụng cho cửa sổ đang ở trên cùng. Đóng cửa sổ chính thì ứng dụng thoát; đổi đích, hoặc server ngừng trả lời, thì các cửa
-sổ còn lại đóng theo. Bấm vào thông báo thì phiên của nó mở ở cửa sổ chính.
+áp dụng cho cửa sổ đang ở trên cùng. Đóng cửa sổ chính thì nó chỉ ẩn đi, các cửa sổ khác vẫn mở (xem Chạy nền); đổi
+đích, hoặc server ngừng trả lời, thì các cửa sổ còn lại đóng theo. Bấm vào thông báo thì phiên của nó mở ở cửa sổ chính.
 
 ## Cập nhật Termote
 
-**Cài đặt → Cập nhật** cho biết khi có bản Termote mới hơn: ứng dụng hỏi chính server qua
+**Cài đặt → Giới thiệu** cho biết khi có bản Termote mới hơn: ứng dụng hỏi chính server qua
 `termote update --check`, không hỏi GitHub, nhiều nhất mỗi giờ một lần. **Cập nhật Termote** hỏi bạn trước, rồi
 ứng dụng tự chạy `termote update` ở chế độ nền, không mở tab nào (trên trình duyệt thì lệnh chạy trong một tab
 mới); bản cài bằng Homebrew thì cập nhật qua brew. Cài đặt đóng lại và Termote vẫn ở trên màn hình: một thanh ở
@@ -337,7 +402,7 @@ báo nếu đã là bản mới nhất. Khi server mới hơn ứng dụng quá 
 
 ### Tự cập nhật ứng dụng
 
-Cài đặt → Cập nhật hiện phiên bản của ứng dụng bên cạnh phiên bản của server, và báo khi ứng dụng mới hơn server.
+Cài đặt → Giới thiệu hiện phiên bản của ứng dụng bên cạnh phiên bản của server, và báo khi ứng dụng mới hơn server.
 Khi một trong hai chưa lên bản phát hành mới nhất, nút cập nhật hỏi bạn trong một hộp thoại duy nhất:
 
 - **Cập nhật server và ứng dụng**: server cập nhật trước (do ứng dụng chạy ở chế độ nền), sau đó ứng dụng lên
@@ -351,17 +416,20 @@ Khi một trong hai chưa lên bản phát hành mới nhất, nút cập nhật
 Ứng dụng tải bản mới từ trang phát hành ở chế độ nền, thanh cập nhật cho biết đã tải được bao nhiêu
 (`v2.46.0 ▬▬▬ 57% ✕`; bấm ✕ để hủy tải), rồi kiểm tra chữ ký của `checksums.txt` và sha256 của file, và giải nén
 bản mới. Xong, thanh báo bản mới đã sẵn sàng, kèm nút **Khởi động lại**: chỉ khi bạn bấm, ứng dụng mới đóng các cửa
-sổ và mở lại bằng bản mới. Nếu bạn thoát ứng dụng trước, bản mới được cài ngay lúc thoát và lần mở sau sẽ chạy bản
-mới (trên Windows, việc này không diễn ra khi máy đăng xuất hay tắt: lần mở sau ứng dụng sẽ hỏi lại). Bấm ✕ trên
-thanh đã sẵn sàng thì thanh ẩn đi, nhưng bản mới vẫn được cài khi bạn thoát. Hãy đóng các cửa sổ khác của ứng dụng
-trước khi khởi động lại: nếu còn một bản khác của ứng dụng đang chạy, lần khởi động lại dừng lại và báo cho bạn,
-còn bản mới vẫn chờ sẵn: hãy đóng bản kia rồi bấm **Khởi động lại** lần nữa (trong lúc tải thì bản khác vẫn chạy
-được). Cài đặt, các đích và phiên đăng nhập được giữ nguyên. Ứng dụng không
+sổ và mở lại bằng bản mới. Nếu bạn thoát ứng dụng trước (chọn Thoát Termote, không phải đóng cửa sổ, vì đóng cửa sổ chỉ ẩn nó), bản mới được cài ngay lúc thoát và lần mở sau sẽ chạy bản
+mới (trên Windows, bản mới không được cài nếu máy đăng xuất hay tắt: lần mở sau ứng dụng sẽ hỏi lại). Khi thanh báo bản mới đã
+sẵn sàng, bấm ✕ thì thanh ẩn đi, nhưng bản mới vẫn được cài khi bạn thoát. Trong lúc đang tải hay
+đang chờ khởi động lại, mở ứng dụng lần nữa chỉ đưa cửa sổ của nó lên; sau khi bấm **Khởi động lại**, bản mới trở
+thành bản duy nhất đang chạy. Cài đặt, các đích và phiên đăng nhập được giữ nguyên. Ứng dụng không
 bao giờ lùi về bản cũ hơn và không nhận bản phát hành chưa ký. Nếu sau khi khởi động lại, bản mới không chạy được
 trong vòng ba phút, bản cũ tự khôi phục lại; bản mới được cài lúc thoát mà hỏng ở cả hai lần mở đầu tiên cũng được
 trả về bản cũ như vậy.
 
-Ứng dụng chỉ tự cập nhật khi thay được chính file của nó:
+Bản cài từ Microsoft Store không bao giờ tự cập nhật: Store lo phần này, thường vài ngày sau mỗi bản phát hành,
+khi Store duyệt xong. Cài đặt có ghi rõ điều này, và sau khi server cập nhật, ứng dụng có thể báo đã cũ cho tới khi
+Store đưa bản mới về.
+
+Ngoài bản Store, ứng dụng chỉ tự cập nhật khi thay được chính file của nó:
 
 - **Linux**: file AppImage, chạy đúng dạng AppImage (không giải nén ra). Bản cài từ gói `.deb` hoặc `.rpm` không
   tự cập nhật: Cài đặt báo như vậy, và bạn cài gói mới giống cách đã cài gói đầu
@@ -388,7 +456,8 @@ khi tab chạy được Task, còn không thì hiện lệnh để bạn tự ch
   gỡ cài đặt xóa ứng dụng, các lối tắt và những gì các lần cập nhật để lại cạnh nó. Cài đặt và thông tin đăng nhập
   (`%LOCALAPPDATA%\termote-desktop` và dữ liệu WebView2 trong `%AppData%\termote-desktop.exe`) được giữ lại, trừ
   khi bạn đánh dấu ô xóa chúng; chúng dùng chung với mọi bản portable của ứng dụng trên máy này. Server Termote và
-  thư mục `%LOCALAPPDATA%\termote` của nó không bao giờ bị động tới.
+  thư mục `%LOCALAPPDATA%\termote` của nó không bao giờ bị động tới. Bản cài từ Microsoft Store gỡ cũng theo cách
+  đó, hoặc từ mục của nó trong menu Start; Windows xóa luôn cài đặt và thông tin đăng nhập của bản này.
 - **macOS**: kéo `Termote.app` vào Thùng rác.
 - **Linux**: `sudo apt remove termote-desktop` hoặc `sudo dnf remove termote-desktop`, hoặc xóa file AppImage.
 
@@ -419,7 +488,7 @@ trong terminal vẫn được tìm thấy. Với Termote cũ hơn bản này, h�
   Cloudflare hoặc header IP client của proxy, câu hỏi còn nhắc bạn dừng tunnel hoặc proxy đang trỏ vào cổng đó.
 
 Trong lúc ứng dụng kiểm tra server trước khi hỏi, và trong lúc server khởi động lại sau đó, cửa sổ hiện một thông báo
-cho biết việc đang làm.
+cho biết ứng dụng đang làm gì.
 
 Nếu server không trả lời sau khi đổi, ứng dụng khởi động lại nó ở chế độ cũ.
 

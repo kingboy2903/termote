@@ -28,7 +28,7 @@ type Prefs struct {
 	notifyDone string
 	hidden     map[string]bool
 	// OnLocale, when set, runs after the page changed the language (the
-	// app's menu takes its words again).
+	// app saves it, its menu takes its words again).
 	OnLocale func()
 }
 
@@ -82,6 +82,17 @@ func (p *Prefs) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Restore takes back the language saved at the last run (SavedLocale), before
+// the page says: OnLocale does not run.
+func (p *Prefs) Restore(locale string) {
+	if !slices.Contains(locales, locale) {
+		return
+	}
+	p.mu.Lock()
+	p.locale = locale
+	p.mu.Unlock()
+}
+
 // Locale is the app's language: "en" until the page said.
 func (p *Prefs) Locale() string {
 	p.mu.Lock()
@@ -108,4 +119,11 @@ func (p *Prefs) Hidden(key string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.hidden[key]
+}
+
+// AnyHidden reports a workspace hidden on this device, on any machine.
+func (p *Prefs) AnyHidden() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.hidden) > 0
 }

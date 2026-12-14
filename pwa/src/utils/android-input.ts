@@ -12,15 +12,22 @@ import type { Terminal } from '@xterm/xterm'
 // between its text before (read at beforeinput, as xterm also clears it) and
 // after, sent at once as that many DELs plus the new text, through
 // term.input so it takes onData's path (view-only, Herdr reply filtering).
-// Between words the textarea holds only SENTINEL, so a Backspace always has
-// something to delete. Real keys (Enter, a hardware keyboard, toolbar keys)
-// are still xterm's.
+// The textarea always starts with SENTINEL, so a Backspace always has
+// something to delete. The word being typed stays in it, since a keyboard
+// that replaces it with a suggestion or adds a tone mark deletes as many
+// characters as it changes; once it ends, it stays too, as the word before,
+// or the keyboard reads the textarea as the start of a sentence and
+// capitalizes the next word.
+// Real keys (Enter, a hardware keyboard, toolbar keys) are still xterm's.
 
 // One character for Backspace to delete; a space reads as the start of a word
-// to the keyboard, so it neither capitalizes nor joins a word to it.
+// to the keyboard, so it does not join the next word to it.
 export const SENTINEL = ' '
 
 const DEL = '\x7f'
+
+// Keys that change no text: they leave the word kept in the textarea alone.
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
 
 // What to send for the textarea going from `before` to `after`: a DEL for each
 // character after their common start, then the rest of `after`. The terminal's
@@ -42,11 +49,19 @@ export function attachAndroidInput(term: Terminal): () => void {
 
   let composing = false
   let last = ''
+  const put = (value: string) => {
+    ta.value = value
+    ta.setSelectionRange(value.length, value.length)
+    last = value
+  }
   const reset = () => {
-    if (composing) return
-    ta.value = SENTINEL
-    ta.setSelectionRange(SENTINEL.length, SENTINEL.length)
-    last = SENTINEL
+    if (!composing) put(SENTINEL)
+  }
+  // After an edit: a word not ended yet stays as it is; an ended word stays
+  // with the whitespace after it, but not the words before it.
+  const settle = () => {
+    if (composing || /\S$/.test(ta.value)) return
+    put(SENTINEL + (/\S+\s+$/.exec(ta.value)?.[0] ?? ''))
   }
   const flush = () => {
     const now = ta.value
@@ -69,7 +84,17 @@ export function attachAndroidInput(term: Terminal): () => void {
         const k = e as KeyboardEvent
         // A key the keyboard edits the textarea for: the edit is ours. Any
         // other key goes on to xterm (not prevented: that would stop the edit).
-        if (k.keyCode === 229 || k.isComposing) own(e)
+        if (k.keyCode === 229 || k.isComposing) {
+          own(e)
+          return
+        }
+        if (e.target !== ta || composing || MODIFIERS.has(k.key)) return
+        // xterm changes the line without the textarea: a Backspace takes the
+        // last character of the word kept, any other key ends the word.
+        const chars = Array.from(ta.value)
+        if (k.key === 'Backspace' && chars.length > 1)
+          put(chars.slice(0, -1).join(''))
+        else reset()
       },
     ],
     [
@@ -94,7 +119,7 @@ export function attachAndroidInput(term: Terminal): () => void {
         // gone with it, and the keyboard may never end its composition, so
         // put SENTINEL back now or the next Backspace has nothing to delete.
         if (ta.value === '') composing = false
-        reset()
+        settle()
       },
     ],
     [
@@ -110,7 +135,9 @@ export function attachAndroidInput(term: Terminal): () => void {
         if (!own(e)) return
         composing = false
         flush()
-        reset()
+        // SwiftKey adds a tone mark in a composition of the word so far and
+        // ends it at once: the word goes on.
+        settle()
       },
     ],
     [

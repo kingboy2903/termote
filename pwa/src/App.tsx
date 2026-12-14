@@ -68,6 +68,7 @@ import {
   SessionSidebar,
 } from './components/session-sidebar'
 import { SettingsDiffDialog } from './components/settings-diff-dialog'
+import type { SettingsGroupId } from './components/settings-modal'
 import { SettingsModal } from './components/settings-modal'
 import { SettingsProposalBar } from './components/settings-proposal-bar'
 import { SidePanel } from './components/side-panel'
@@ -105,6 +106,7 @@ import {
 import { useAppBadge } from './hooks/use-app-badge'
 import { useChatHold } from './hooks/use-chat-hold'
 import { useCommandHistory } from './hooks/use-command-history'
+import { useDesktopNextWaiting } from './hooks/use-desktop-next-waiting'
 import { useDesktopUpdateStatus } from './hooks/use-desktop-update-status'
 import { useExitTransition } from './hooks/use-exit-transition'
 import { type DropSource, useFileDrop } from './hooks/use-file-drop'
@@ -209,6 +211,7 @@ import {
   zoomedPane,
 } from './utils/layout-view'
 import { lazyRetry } from './utils/lazy-retry'
+import type { PaneTarget } from './utils/next-waiting'
 import {
   type OpenWindowEvent,
   openInWindow,
@@ -262,7 +265,7 @@ import {
   UPLOAD_TIMEOUT_MS,
   uploadErrorMessage,
 } from './utils/upload-image'
-import { openedOnLink, type WaitingAgent } from './utils/welcome'
+import { openedOnLink } from './utils/welcome'
 import { ZELLIJ_DEFAULT_GROUP_ID } from './utils/zellij-group'
 
 // Check if paste result should show an error toast
@@ -381,7 +384,7 @@ export default function App({
   const [helpOpen, setHelpOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Group Settings opens at; About's "Check for updates" asks for Updates
-  const [settingsGroup, setSettingsGroup] = useState<string>()
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId>()
   // Settings › Show welcome screen asks for it again
   const [welcomeRequest, setWelcomeRequest] = useState(0)
   // The tour's steps while it runs, for the layout it started on
@@ -477,7 +480,7 @@ export default function App({
         onOpenWindow={otherWindows ? openMachineWindow : undefined}
         onOpenUpdates={(id) =>
           id === currentMachine()
-            ? openSettings('updates')
+            ? openSettings('about')
             : switchMachine(id, SETTINGS_UPDATES_HASH)
         }
       />
@@ -607,19 +610,26 @@ export default function App({
   useAppBadge({ sessions, enabled: settings.appBadge })
   // Ends the session on the server, then shows the sign-in page. This
   // device stops getting pushes first (the server forgets it within 3 s).
+  // clear: what this device keeps goes too (a shared computer); otherwise
+  // the next sign-in on this browser finds it again.
   const disablePush = push.disable
-  const handleLogout = useCallback(async () => {
-    await disablePush()
-    try {
-      if (await logout()) {
-        signOutPage()
-        return
+  const endSession = useCallback(
+    async (clear: boolean) => {
+      await disablePush()
+      try {
+        if (await logout()) {
+          signOutPage(clear)
+          return
+        }
+      } catch {
+        // Shown below, like a refusal.
       }
-    } catch {
-      // Shown below, like a refusal.
-    }
-    showToast(t('shell.logoutFailed'), 'danger')
-  }, [showToast, disablePush, t])
+      showToast(t('shell.logoutFailed'), 'danger')
+    },
+    [showToast, disablePush, t],
+  )
+  const handleLogout = useCallback(() => endSession(false), [endSession])
+  const handleLogoutClear = useCallback(() => endSession(true), [endSession])
   // Each snapshot that still lists the pane on screen (a new sessions array
   // per poll): a stream that exited with it, a tmux session closed and made
   // again, reconnects.
@@ -1068,12 +1078,20 @@ export default function App({
   if (viewShown) lastViewRef.current = currentView
   const coverView = lastViewRef.current
   // Each pane comes back on the view (and side panel) it was left on; one
-  // never shown opens on the view Settings names (Chat by default, the
-  // terminal where Chat is not offered). Before paint, so the previous
-  // pane's view never flashes on the new one.
+  // never shown opens on Chat when Settings names it (the default), the
+  // pane is in another tab than the one shown before (a pane split or picked
+  // in the same tab stays on the terminal) and Chat is offered there now: one
+  // kept as Chat while it is not would turn to Chat later, under the user's
+  // typing, once the program running there exits. Before paint, so the
+  // previous pane's view never flashes on the new one.
   const viewPaneRef = useRef(viewPaneId)
-  const newTabViewRef = useRef(settings.newTabView)
-  newTabViewRef.current = settings.newTabView
+  const viewTabRef = useRef(activeSession.id)
+  const activeTabRef = useRef(activeSession.id)
+  activeTabRef.current = activeSession.id
+  const newTabChatRef = useRef(false)
+  newTabChatRef.current =
+    settings.newTabView === 'chat' &&
+    switcherViews.some((v) => v.id === CHAT_VIEW_ID)
   // The view a link asked for a pane not on screen yet: a focus window
   // keeps no pane view to find it in once the pane shows
   const linkViewRef = useRef<{ paneId: string; view: string } | null>(null)
@@ -1103,6 +1121,8 @@ export default function App({
   useLayoutEffect(() => {
     if (viewPaneRef.current !== viewPaneId) {
       viewPaneRef.current = viewPaneId
+      const newTab = viewTabRef.current !== activeTabRef.current
+      viewTabRef.current = activeTabRef.current
       const asked = linkViewRef.current
       linkViewRef.current = null
       const keepTerminal = keepTerminalRef.current === viewPaneId
@@ -1123,7 +1143,7 @@ export default function App({
       if (keepTerminal && saved) savePaneView(viewPaneId, saved)
       setViewId(
         saved?.view ??
-          (newTabViewRef.current === 'chat' ? CHAT_VIEW_ID : TERMINAL_VIEW_ID),
+          (newTab && newTabChatRef.current ? CHAT_VIEW_ID : TERMINAL_VIEW_ID),
       )
       setSidePanelId(saved?.panel ?? null)
       setPanelMaximizedOn(saved?.maximized ?? false)
@@ -1147,17 +1167,17 @@ export default function App({
       setSidePanelId(null)
     }
   }, [isMobile, viewId, sidePanelId, views])
-  const openSettings = useCallback((group?: string) => {
+  const openSettings = useCallback((group?: SettingsGroupId) => {
     setSettingsGroup(group)
     setSettingsOpen(true)
   }, [])
   // Loaded at #/settings/updates (a machine's update badge): Settings opens
-  // on Updates, and the address drops it so a reload does not open it again
+  // on About, and the address drops it so a reload does not open it again
   useEffect(() => {
     if (!asksSettingsUpdates(window.location.hash)) return
     const { pathname, search } = window.location
     window.history.replaceState(window.history.state, '', pathname + search)
-    openSettings('updates')
+    openSettings('about')
   }, [openSettings])
   // "Open in new window" (desktop): a link with solo=1 in a window of its
   // own; a phone has no second window to open
@@ -1455,7 +1475,7 @@ export default function App({
   const notifyUpdate = !readOnly && appUpdate.server?.install !== 'checkout'
   const openUpdates = () => {
     setAboutOpen(false)
-    setSettingsGroup('updates')
+    setSettingsGroup('about')
     setSettingsOpen(true)
   }
 
@@ -2499,9 +2519,10 @@ export default function App({
     [sessions, activeTabByGroup, selectFromList],
   )
 
-  // The welcome screen's waiting agent: its pane, in the terminal
+  // The welcome screen's waiting agent, or the desktop app's next one: its
+  // pane, in the terminal
   const openWaitingPane = useCallback(
-    (agent: WaitingAgent) => {
+    (agent: PaneTarget) => {
       const session = sessions.find((s) => s.id === agent.sessionId)
       const pane = session?.panes?.find((p) => p.id === agent.paneId)
       if (session && pane) openFromOverview(session, pane, 'terminal')
@@ -2509,6 +2530,19 @@ export default function App({
     },
     [sessions, openFromOverview, selectFromList],
   )
+  // The desktop app's global shortcut: the next agent of this Termote that
+  // waits, never in a hidden workspace
+  useDesktopNextWaiting({
+    enabled: isDesktop(),
+    machine: !!currentMachine(),
+    sessions,
+    groups,
+    activePaneId: activeSession.paneId,
+    hiddenIds: hidden.hiddenIds,
+    refresh: refreshSessions,
+    open: openWaitingPane,
+    onNone: () => showToast(t('desktop.nextWaiting.none')),
+  })
 
   const [paletteMode, setPaletteMode] = useState<PaletteMode | null>(null)
   // The tour shows the terminal's parts: nothing covers them, and the
@@ -3154,7 +3188,12 @@ export default function App({
               // nowhere else
               onCopyLink: shownLink && !isDesktop() ? copyLink : undefined,
               onOpenWindow: openShownWindow,
-              onLogout: mux.caps.auth ? handleLogout : undefined,
+              // The desktop app pairs itself again in one press, so its
+              // sign-out lives in Settings > Devices & sign-in, not a click away here
+              onLogout:
+                mux.caps.auth && !isDesktop() ? handleLogout : undefined,
+              onLogoutClear:
+                mux.caps.auth && !isDesktop() ? handleLogoutClear : undefined,
               updateVersion: notifyUpdate ? updateVersion : null,
               onOpenUpdates: openUpdates,
             }}
@@ -3379,7 +3418,7 @@ export default function App({
                           // taller than this device's screen is not cut by
                           // Claude Code and the Chat view can still read it.
                           driveSize:
-                            settings.driveTerminalSize &&
+                            settings.fitPaneToDevice &&
                             !!mux.caps.driveSize &&
                             !readOnly &&
                             isTerminalView,
@@ -3794,6 +3833,7 @@ export default function App({
         userTasks={!!mux.caps.userTasks}
         shortcuts={desktop ? commands : undefined}
         onLogout={handleLogout}
+        onLogoutClear={mux.caps.auth ? handleLogoutClear : undefined}
         onEnableNotify={push.enable}
         onDisableNotify={push.disable}
         onShowWelcome={focus ? undefined : showWelcome}

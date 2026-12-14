@@ -596,22 +596,49 @@ func TestJobsUnavailable(t *testing.T) {
 }
 
 func TestJobDirTooWide(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home", "u")
+	for _, d := range []string{filepath.Join(home, "src", "wt"), filepath.Join(base, "srv", "x")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Absolute on every OS: a volume's root (C:\ on Windows).
-	root := filepath.VolumeName(os.TempDir()) + string(filepath.Separator)
-	home := filepath.Join(root, "home", "u")
+	root := filepath.VolumeName(base) + string(filepath.Separator)
 	for dir, want := range map[string]bool{
-		home: true, filepath.Dir(home): true, root: true, "rel/dir": true,
-		filepath.Join(home, "src", "wt"): false, filepath.Join(root, "srv", "x"): false,
+		home: true, filepath.Dir(home): true, base: true, root: true, "rel/dir": true,
+		filepath.Join(home, "src", "wt"): false, filepath.Join(base, "srv", "x"): false,
+		// A folder that cannot be resolved is no folder to compare.
+		filepath.Join(base, "srv", "gone"): true,
 	} {
 		if got := jobDirTooWide(dir, home); got != want {
-			t.Errorf("%s: %v", dir, got)
+			t.Errorf("%s: %v, want %v", dir, got, want)
+		}
+	}
+	if !jobDirTooWide(filepath.Join(base, "srv", "x"), filepath.Join(base, "no-home")) {
+		t.Error("a dir passed with a home dir that cannot be resolved")
+	}
+	// The home dir reached through a link (/home -> /var/home): the
+	// resolved folder, as a pane reports it, is the home dir too.
+	link := filepath.Join(base, "linked")
+	if err := os.Symlink(filepath.Join(base, "home"), link); err != nil {
+		t.Logf("no symlinks: %v", err)
+	} else {
+		linkedHome := filepath.Join(link, "u")
+		for dir, want := range map[string]bool{
+			home: true, filepath.Dir(home): true, linkedHome: true,
+			filepath.Join(home, "src", "wt"): false, filepath.Join(linkedHome, "src", "wt"): false,
+		} {
+			if got := jobDirTooWide(dir, linkedHome); got != want {
+				t.Errorf("%s under a linked home: %v, want %v", dir, got, want)
+			}
 		}
 	}
 	// No home dir to compare with: refused, not let through.
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
 	t.Setenv("home", "")
-	if !jobDirTooWide(filepath.Join(root, "srv", "x"), "") {
+	if !jobDirTooWide(filepath.Join(base, "srv", "x"), "") {
 		t.Error("a dir passed without a home dir")
 	}
 }
@@ -1042,4 +1069,147 @@ func TestJobListKeepAndMax(t *testing.T) {
 			t.Errorf("%s list over a newer ledger = %d %v", as, code, out)
 		}
 	}
+}
+
+// A client that sends back keptThrough gets the jobs not changed since
+// without their prompt and note, events kept (the pull request poller adds
+// them without moving updated); a changed job, a bad mark, the view-only
+// list and a newer Termote's ledger come whole.
+func TestJobListLeavesOutKeptFields(t *testing.T) {
+	jt := newJobsTest(t)
+	a := jt.create(map[string]any{"title": "Parser", "prompt": "Tidy the parser", "note": "a note", "pane": "w1:pa"})
+	b := jt.create(map[string]any{"title": "Lexer", "prompt": "Tidy the lexer", "pane": "w1:pa"})
+	code, out := jt.do("full", http.MethodGet, "/api/mux/jobs?all=1", nil)
+	mark, _ := out["keptThrough"].(string)
+	if code != http.StatusOK || mark != b["updated"] {
+		t.Fatalf("first list = %d keptThrough %q, want %q", code, mark, b["updated"])
+	}
+	byID := func(out map[string]any) map[string]map[string]any {
+		m := map[string]map[string]any{}
+		for _, j := range out["jobs"].([]any) {
+			m[j.(map[string]any)["id"].(string)] = j.(map[string]any)
+		}
+		return m
+	}
+	for _, j := range byID(out) {
+		if j["kept"] != nil || j["prompt"] == nil || j["events"] == nil {
+			t.Errorf("list without a mark left out %v", j)
+		}
+	}
+	// a changes after the mark
+	code, patched := jt.do("full", http.MethodPatch, "/api/mux/jobs/"+a["id"].(string), map[string]any{"note": "newer", "updated": a["updated"]})
+	if code != http.StatusOK {
+		t.Fatalf("patch = %d %v", code, patched)
+	}
+	code, out = jt.do("full", http.MethodGet, "/api/mux/jobs?all=1&keptThrough="+url.QueryEscape(mark), nil)
+	jobs := byID(out)
+	ja, jb := jobs[a["id"].(string)], jobs[b["id"].(string)]
+	if code != http.StatusOK || ja["kept"] != nil || ja["note"] != "newer" || ja["prompt"] != "Tidy the parser" || ja["events"] == nil {
+		t.Errorf("changed job = %d %v", code, ja)
+	}
+	if jb["kept"] != true || jb["prompt"] != nil || jb["note"] != nil || jb["events"] == nil || jb["updated"] != b["updated"] || jb["title"] != "Lexer" {
+		t.Errorf("job kept = %v", jb)
+	}
+	if out["keptThrough"] != patched["job"].(map[string]any)["updated"] {
+		t.Errorf("keptThrough = %v, want the patched job's updated", out["keptThrough"])
+	}
+	// An event the pull request poller adds leaves updated where it was and
+	// still reaches a client that holds the job
+	if _, ok, err := jt.agent.jobs.setJobCI(b["id"].(string), func(j *job) bool {
+		jt.agent.jobs.addEvent(j, "ci", "checks failed")
+		return true
+	}); !ok || err != nil {
+		t.Fatalf("setJobCI = %v %v", ok, err)
+	}
+	_, out = jt.do("full", http.MethodGet, "/api/mux/jobs?all=1&keptThrough="+url.QueryEscape(out["keptThrough"].(string)), nil)
+	jb = byID(out)[b["id"].(string)]
+	events, _ := jb["events"].([]any)
+	if jb["kept"] != true || jb["updated"] != b["updated"] || len(events) == 0 || events[len(events)-1].(map[string]any)["text"] != "checks failed" {
+		t.Errorf("job after a poller event = %v", jb)
+	}
+	// A mark that is no time sends everything
+	_, out = jt.do("full", http.MethodGet, "/api/mux/jobs?all=1&keptThrough=soon", nil)
+	for _, j := range byID(out) {
+		if j["kept"] != nil || j["prompt"] == nil {
+			t.Errorf("bad mark left out %v", j)
+		}
+	}
+	// View-only clients read briefs, which never carry them
+	_, out = jt.do("view", http.MethodGet, "/api/mux/jobs?all=1&keptThrough="+url.QueryEscape(mark), nil)
+	if _, has := out["keptThrough"]; has {
+		t.Errorf("view-only list has keptThrough: %v", out)
+	}
+	// A newer Termote's ledger is sent whole, with no mark
+	os.WriteFile(filepath.Join(jt.dir, jobsFile), []byte(`{"v":2,"jobs":[{"id":"x","title":"new","prompt":"p","state":"done","updated":"2026-01-01T00:00:00Z"}]}`), 0o600)
+	_, out = jt.do("full", http.MethodGet, "/api/mux/jobs?all=1&keptThrough=2027-01-01T00:00:00Z", nil)
+	if _, has := out["keptThrough"]; has || byID(out)["x"]["prompt"] != "p" {
+		t.Errorf("newer ledger = %v", out)
+	}
+}
+
+// A client that sends back the last list's listHash gets only that nothing
+// changed while the list it would get is the same, keptThrough or not; an
+// event the pull request poller adds, a change, a stale or empty hash and
+// another role's list all come whole.
+func TestJobListUnchanged(t *testing.T) {
+	jt := newJobsTest(t)
+	a := jt.create(map[string]any{"title": "Parser", "prompt": "Tidy the parser", "note": "a note", "pane": "w1:pa"})
+	jt.create(map[string]any{"title": "Lexer", "prompt": "Tidy the lexer"})
+	code, out := jt.do("full", http.MethodGet, "/api/mux/jobs?all=1", nil)
+	hash, _ := out["listHash"].(string)
+	if code != http.StatusOK || len(hash) != 32 || out["serverNow"] == nil {
+		t.Fatalf("first list = %d %v", code, out)
+	}
+	mark := out["keptThrough"].(string)
+	same := func(as, query, want string) {
+		t.Helper()
+		code, out := jt.do(as, http.MethodGet, "/api/mux/jobs?all=1"+query, nil)
+		if code != http.StatusOK || out["unchanged"] != true || out["listHash"] != want || out["serverNow"] == nil || out["jobs"] != nil || len(out) != 3 {
+			t.Errorf("%s list%s = %d %v, want unchanged", as, query, code, out)
+		}
+	}
+	whole := func(as, query string) map[string]any {
+		t.Helper()
+		code, out := jt.do(as, http.MethodGet, "/api/mux/jobs?all=1"+query, nil)
+		if code != http.StatusOK || out["unchanged"] != nil || len(out["jobs"].([]any)) != 2 || out["listHash"] == nil {
+			t.Errorf("%s list%s = %d %v, want the whole list", as, query, code, out)
+		}
+		return out
+	}
+	same("full", "&listHash="+hash, hash)
+	// keptThrough leaves out prompt and note, the hash still names the list
+	// the client holds once it filled them in
+	same("full", "&keptThrough="+url.QueryEscape(mark)+"&listHash="+hash, hash)
+	kept := whole("full", "&keptThrough="+url.QueryEscape(mark)+"&listHash=stale")
+	if kept["listHash"] != hash || kept["jobs"].([]any)[0].(map[string]any)["kept"] != true {
+		t.Errorf("kept list = %v, want hash %s and kept jobs", kept, hash)
+	}
+	whole("full", "&listHash=")
+	// A poller event leaves updated where it was and still changes the list
+	if _, ok, err := jt.agent.jobs.setJobCI(a["id"].(string), func(j *job) bool {
+		jt.agent.jobs.addEvent(j, "ci", "checks failed")
+		return true
+	}); !ok || err != nil {
+		t.Fatalf("setJobCI = %v %v", ok, err)
+	}
+	afterCI := whole("full", "&listHash="+hash)["listHash"].(string)
+	if afterCI == hash {
+		t.Errorf("hash after a poller event = %s, unchanged", afterCI)
+	}
+	same("full", "&listHash="+afterCI, afterCI)
+	code, patched := jt.do("full", http.MethodPatch, "/api/mux/jobs/"+a["id"].(string), map[string]any{"note": "newer", "updated": a["updated"]})
+	if code != http.StatusOK {
+		t.Fatalf("patch = %d %v", code, patched)
+	}
+	afterPatch := whole("full", "&listHash="+afterCI)["listHash"].(string)
+	if afterPatch == afterCI {
+		t.Errorf("hash after a change = %s, unchanged", afterPatch)
+	}
+	// A view-only client's list is another list, with a hash of its own
+	view := whole("view", "&listHash="+afterPatch)["listHash"].(string)
+	if view == afterPatch {
+		t.Errorf("view-only hash = full one %s", view)
+	}
+	same("view", "&listHash="+view, view)
+	whole("full", "&listHash="+view)
 }

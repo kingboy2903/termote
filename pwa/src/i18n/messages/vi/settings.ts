@@ -16,27 +16,46 @@ export default {
   'settings.keywords.accent': 'màu chủ đạo, màu sắc',
   'settings.keywords.markdownStyle':
     'markdown, chat, câu trả lời, tiêu đề, mã, màu sắc, editorial, tinted, colorful, plain',
+  'settings.keywords.chatWidth':
+    'chat, độ rộng, cột, màn hình rộng, dòng dài, hẹp, rộng, toàn màn hình, narrow, wide, full',
+  'settings.keywords.chatRunningChip':
+    'chat, chạy nền, lệnh, shell, monitor, workflow, subagent, đang chạy, chip, ô soạn tin, background, run_in_background',
   'settings.keywords.theme': 'nền tối, nền sáng, ban đêm',
   'settings.keywords.language': 'tiếng Việt, tiếng Anh, bản dịch',
   'settings.keywords.font': 'font chữ, kiểu chữ',
   'settings.keywords.fontSize': 'phông chữ, font chữ, kích thước chữ',
-  'settings.keywords.copyOnSelect': 'clipboard, bôi đen, chép',
+  'settings.keywords.copyOnSelect': 'clipboard, bôi đen, sao chép, chép',
   'settings.keywords.gpuRenderer': 'tăng tốc phần cứng, hiệu năng',
   'settings.keywords.notify': 'thông báo đẩy, cảnh báo',
   'settings.keywords.poll': 'làm mới, tần suất, đồng bộ',
   'settings.keywords.excluded': 'bỏ qua, loại trừ',
-  'settings.keywords.data': 'màn hình chào, hướng dẫn, lịch sử lệnh, xóa',
-  'settings.keywords.updates': 'phiên bản, nâng cấp, bản phát hành',
+  'settings.keywords.data':
+    'Xuất và nhập, xuất, nhập, sao lưu, lịch sử lệnh, xóa',
+  'settings.keywords.about':
+    'Dữ liệu & trợ giúp, trợ giúp, cập nhật, phiên bản, nâng cấp, bản phát hành, màn hình chào, hướng dẫn',
+  'settings.keywords.layout': 'phiên, thanh bên, nhóm tab, thanh tiêu đề',
+  'settings.keywords.notifications':
+    'cảnh báo, huy hiệu, thông báo đẩy, bị kẹt',
+  'settings.keywords.usage': 'giới hạn gói, chi phí, token, ngữ cảnh',
+  'settings.keywords.devices':
+    'ghép, trình duyệt đã đăng nhập, đăng xuất, ghép cặp lại, người dùng khác, xóa dữ liệu thiết bị',
+  'settings.keywords.server': 'log, tùy chọn khởi động, dịch vụ',
+  'settings.cluster.agents': 'Agent',
+  'settings.cluster.connections': 'Kết nối',
   'settings.keywords.claudeQuestions':
     'hook, AskUserQuestion, settings.json, trả lời',
   'settings.group.appearance': 'Giao diện',
   'settings.group.keyboard': 'Bàn phím',
   'settings.group.shortcuts': 'Phím tắt',
-  'settings.group.sessions': 'Phiên',
-  'settings.group.devices': 'Thiết bị',
-  'settings.group.signins': 'Trình duyệt đã đăng nhập',
+  'settings.group.layout': 'Thanh bên & tab',
+  'settings.group.chat': 'Chat',
+  'settings.group.notifications': 'Thông báo',
+  'settings.group.usage': 'Mức sử dụng',
+  'settings.group.devices': 'Thiết bị & đăng nhập',
+  'settings.group.about': 'Giới thiệu',
+  'settings.devices.title': 'Thiết bị đã ghép',
+  'settings.signins.title': 'Trình duyệt đã đăng nhập',
   'settings.group.templates': 'Mẫu prompt',
-  'settings.group.updates': 'Cập nhật',
   'settings.group.server': 'Termote trên máy này',
   'settings.server.intro':
     'Termote mà ứng dụng này đang kết nối. Ứng dụng sẽ hỏi trước khi Dừng hoặc Khởi động lại, vì mọi thiết bị đang kết nối sẽ mất terminal trong giây lát.',
@@ -114,8 +133,8 @@ export default {
     'Termote đang chạy với tùy chọn mới, nhưng ứng dụng này không tự ghép lại được ({code}): hãy ghép từ màn hình đăng nhập.',
   'settings.options.old':
     'Termote này quá cũ nên không đổi được tùy chọn từ ứng dụng. Hãy cập nhật trước.',
-  'settings.options.openUpdates': 'Mở Cập nhật',
-  // Settings > Devices > Pair a device in the desktop app
+  'settings.options.openUpdates': 'Mở Giới thiệu',
+  // Settings > Devices & sign-in > Pair a device in the desktop app
   // (components/phone-section.tsx)
   'settings.phone.intro':
     'Chọn một địa chỉ mà thiết bị kia vào được, rồi quét mã QR để ghép. Ứng dụng sẽ hỏi trước khi tạo mã hoặc hiện mật khẩu.',
@@ -176,7 +195,7 @@ export default {
   'settings.phone.error.no_password': 'Termote này chưa lưu mật khẩu nào.',
   'settings.phone.error.old':
     'Termote này quá cũ nên không gửi mật khẩu cho ứng dụng được. Hãy cập nhật trước.',
-  'settings.group.data': 'Dữ liệu & trợ giúp',
+  'settings.group.data': 'Dữ liệu',
 
   'settings.style': 'Kiểu giao diện',
   'settings.styleDesc': 'Đổi ngay khi chọn.',
@@ -201,6 +220,21 @@ export default {
   'settings.markdownStyle.editorial': 'Điểm nhấn',
   'settings.markdownStyle.tinted': 'Màu nhẹ',
   'settings.markdownStyle.colorful': 'Nhiều màu',
+  'settings.chatWidth': 'Độ rộng chat',
+  'settings.chatWidthDesc':
+    'Trên màn hình rộng, cuộc trò chuyện và ô soạn tin nằm giữa, rộng tối đa theo mức đã chọn. Toàn bộ dùng hết chiều ngang.',
+  'settings.chatWidth.narrow': 'Hẹp',
+  'settings.chatWidth.default': 'Vừa',
+  'settings.chatWidth.wide': 'Rộng',
+  'settings.chatWidth.full': 'Toàn bộ',
+  'settings.newTabView': 'Tab mới mở ở chế độ',
+  'settings.newTabViewDesc':
+    'Lần đầu một tab hiện trên thiết bị này, nó mở ở Chat (mặc định) hoặc Terminal. Trên shell trống, Chat cho bạn khởi động Claude Code, Codex hay một agent khác. Tab chưa có Chat lúc mở và pane vừa tách trong một tab vẫn mở ở Terminal. Bạn đổi chế độ xem trên thanh tiêu đề lúc nào cũng được, và tab để ở chế độ nào thì lần sau mở lại đúng chế độ đó',
+  'settings.keywords.newTabView':
+    'chế độ xem mặc định, chế độ chat, chế độ terminal, phiên mới, thêm tab',
+  'settings.chatRunningChip': 'Những gì đang chạy, hiện ở ô soạn tin',
+  'settings.chatRunningChipDesc':
+    'Trong Chat, một chip cạnh các nút của ô soạn tin cho biết những gì còn đang chạy: các lệnh vẫn chạy nền sau khi lượt trả lời đã xong và các subagent đang làm việc. Chạm vào chip để mở một thẻ ghi tên từng mục và thời gian đã chạy. Khi tắt, một dòng ở cuối cuộc trò chuyện báo còn bao nhiêu lệnh chạy nền, và một dải phía trên ô soạn tin liệt kê các subagent.',
 
   'settings.ime': 'Cách gửi chữ từ ô nhập',
   'settings.ime.sendOnly': 'Chỉ gửi chữ',
@@ -217,11 +251,6 @@ export default {
   'settings.uiScaleDesc':
     'Cỡ của mọi thứ trong cửa sổ này, cả terminal: nhỏ hơn thì hiện được nhiều hơn trên màn hình',
   'settings.keywords.uiScale': 'thu phóng, cỡ chữ, phóng to, thu nhỏ',
-  'settings.newTabView': 'Tab mới mở ở',
-  'settings.newTabViewDesc':
-    'View mà một tab mở ra lần đầu bạn xem nó ở đây. Chat cho phép start Claude Code, Codex hoặc agent khác trong một shell trống; chuyển sang Terminal ở header bất cứ lúc nào. Tab bạn đã để ở view nào thì mở lại ở view đó',
-  'settings.keywords.newTabView':
-    'view mặc định, chế độ chat, chế độ terminal, phiên mới, thêm tab',
   'settings.chatTextSize': 'Cỡ chữ Chat',
   'settings.chatTextSizeDesc':
     'Cỡ chữ của cuộc trò chuyện trong Chat, tính bằng px; 16 là cỡ thường. Terminal giữ cỡ riêng (cỡ chữ trong menu)',
@@ -278,7 +307,7 @@ export default {
   'settings.hcLayoutSourceTermote': 'Termote',
   'settings.hcLayoutSourceHerdrApp': 'herdr-app',
   'settings.hcLayoutSourceNotChangeable':
-    'Chỉ đổi được từ trình duyệt đã đăng nhập bằng mật khẩu hoặc từ thiết bị đã ghép nối. Server chạy với --no-auth thì không đổi được',
+    'Chỉ đổi được từ trình duyệt đã đăng nhập bằng mật khẩu hoặc từ thiết bị đã ghép cặp. Server chạy với --no-auth thì không đổi được',
   'settings.hcRestoreScreen': 'Khôi phục màn hình khi mất terminal',
   'settings.hcRestoreScreenDesc':
     'Khi herdr-core mở lại một terminal sau khi bị dừng, terminal hiện lại nội dung màn hình cũ phía trên shell mới. Có hiệu lực từ lần khôi phục sau. Lưu trong {path}, herdr-app và hc cũng đọc file này',
@@ -377,7 +406,7 @@ export default {
   'settings.planLimitsStatusline.native_only':
     'Chỉ server chạy native mới nhận được status line, container thì không',
   'settings.planLimitsStatusline.unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới làm status line được',
+    'Chỉ khi Termote được cài bằng trình cài đặt hoặc Homebrew, hoặc chạy từ bản checkout, thì mới làm status line được',
   'settings.planLimitsStatusline.unavailable': 'Server này không hỗ trợ',
   'settings.planLimitsStatusline.changed':
     'Chưa khôi phục ở {name}: status line đã bị sửa sau khi Termote đặt',
@@ -411,11 +440,11 @@ export default {
   'settings.group.claudeQuestions': 'Câu hỏi của Claude Code',
   'settings.claudeHook': 'Trả lời câu hỏi ngay trong Termote',
   'settings.claudeHookDesc':
-    'Claude Code gửi thẳng từng câu hỏi cho Termote dưới dạng dữ liệu, nên thẻ luôn hiện đủ câu hỏi dù terminal vẽ ra sao. Hộp thoại xin quyền vẫn được đọc từ màn hình.',
+    'Claude Code gửi thẳng từng câu hỏi cho Termote dưới dạng dữ liệu, nên thẻ luôn hiện đủ câu hỏi, dù terminal hiển thị thế nào. Hộp thoại xin quyền vẫn được đọc từ màn hình.',
   'settings.claudeHook.native_only':
     'Chỉ server chạy native mới nhận được câu hỏi của Claude Code',
   'settings.claudeHook.unstable_install':
-    'Chỉ Termote cài bằng trình cài đặt, Homebrew hoặc chạy từ một bản checkout mới nhận được',
+    'Chỉ khi Termote được cài bằng trình cài đặt hoặc Homebrew, hoặc chạy từ bản checkout, thì mới nhận được',
   'settings.claudeHook.signInOnly':
     'Chỉ bật được từ trình duyệt đã đăng nhập; ở đây bạn chỉ tắt được.',
   'settings.claudeHook.fullOnly':
@@ -426,13 +455,13 @@ export default {
     'Claude Code trong một pane đang dùng một thư mục khác',
   'settings.claudeHook.confirmDir': 'Bật luôn ở đó',
   'settings.claudeHook.changed':
-    'Không đụng tới {name}: các mục của Termote đã bị sửa sau khi được thêm',
+    'Để nguyên {name}: các mục Termote thêm vào đã bị sửa sau đó',
   'settings.claudeHookConfirm.title':
     'Cho Claude Code gửi câu hỏi tới Termote?',
   'settings.claudeHookConfirm.what':
-    'Termote sẽ thêm ba mục vào phần hooks trong settings.json của Claude Code ở {dirs}: PermissionRequest và PostToolUse (chỉ cho AskUserQuestion), cùng Stop. Một bản sao được giữ lại là settings.json.termote-bak.',
+    'Termote sẽ thêm ba mục vào phần hooks trong settings.json của Claude Code ở {dirs}: PermissionRequest và PostToolUse (chỉ cho AskUserQuestion), cùng Stop. Bản sao lưu được ghi thành settings.json.termote-bak.',
   'settings.claudeHookConfirm.runs':
-    'Từ đó, mỗi khi Claude Code chạy với các thiết lập này hỏi bạn, nó sẽ gọi termote claude-hook. Ngoài pane của Termote, hoặc lúc Termote đang tắt, lệnh này thoát ngay và câu hỏi vẫn hiện trong terminal như trước.',
+    'Từ đó, mỗi lần Claude Code (chạy với các thiết lập này) đặt câu hỏi, nó sẽ gọi termote claude-hook. Ngoài pane của Termote, hoặc lúc Termote đang tắt, lệnh này thoát ngay và câu hỏi vẫn hiện trong terminal như trước.',
   'settings.claudeHookConfirm.undo':
     'Các hook của riêng bạn vẫn chạy bình thường. Tắt mục này hoặc chạy termote uninstall chỉ gỡ các mục của Termote; nếu gỡ Termote bằng brew uninstall thì hãy tắt mục này trước.',
   'settings.claudeHookConfirm.machine':
@@ -554,9 +583,9 @@ export default {
     'Đã đăng xuất {count} trình duyệt khác',
   'settings.signins.signedOut': 'Đã đăng xuất {name}',
   'settings.signins.keptOthers':
-    'Đã đăng xuất các trình duyệt khác, nhưng không thu hồi được các thiết bị ghép từ chúng. Hãy thu hồi trong Thiết bị',
+    'Đã đăng xuất các trình duyệt khác, nhưng không thu hồi được các thiết bị ghép từ chúng. Hãy thu hồi ở mục Thiết bị đã ghép',
   'settings.signins.keptOne':
-    'Đã đăng xuất {name}, nhưng không thu hồi được các thiết bị ghép từ nó. Hãy thu hồi trong Thiết bị',
+    'Đã đăng xuất {name}, nhưng không thu hồi được các thiết bị ghép từ nó. Hãy thu hồi ở mục Thiết bị đã ghép',
   'settings.signins.failedOthers':
     'Không đăng xuất được các trình duyệt khác. Hãy thử lại',
   'settings.signins.failedOne': 'Không đăng xuất được {name}. Hãy thử lại',
@@ -584,7 +613,7 @@ export default {
   'settings.updates.howCheckout':
     'Server này chạy từ một git checkout: hãy pull, build lại và khởi động lại ở đó.',
   'settings.updates.howUnknown':
-    'Không xác định được bạn đã cài Termote trên server này bằng cách nào: không phải trình cài đặt, Homebrew, git checkout hay container (có thể file chạy được chép vào bằng tay). Hãy mở một terminal trên server, cài lại bằng trình cài đặt rồi làm theo hướng dẫn hiện ra. Từ lần sau, bạn chỉ cần chạy termote update để cập nhật.',
+    'Không xác định được bạn đã cài Termote trên server này bằng cách nào: không phải trình cài đặt, Homebrew, git checkout hay container (có thể file thực thi được chép thủ công). Hãy mở một terminal trên server, cài lại bằng trình cài đặt rồi làm theo hướng dẫn hiện ra. Từ lần sau, bạn chỉ cần chạy termote update để cập nhật.',
   'settings.updates.reinstallUnix': 'Linux, macOS:',
   'settings.updates.reinstallWindows': 'Windows (PowerShell):',
   'settings.updates.failed':
@@ -623,6 +652,8 @@ export default {
   'settings.updates.appAhead':
     'Ứng dụng này (v{app}) mới hơn Termote (v{server}); một vài tính năng mới có thể chỉ dùng được sau khi cập nhật Termote.',
   'settings.updates.appManual': 'Tải bản mới của ứng dụng từ trang phát hành.',
+  'settings.updates.appStore':
+    'Ứng dụng này được cập nhật qua Microsoft Store.',
   'settings.updates.runStarted':
     'Đang cập nhật trong tab {name}. Kết nối sẽ ngắt trong lúc server khởi động lại.',
   'settings.updates.runAlready': 'Đã có một lượt cập nhật đang chạy',
@@ -874,7 +905,6 @@ export default {
   'settings.about.support': 'Ủng hộ dự án',
   'settings.about.sponsor': 'Tài trợ',
   'settings.about.coffee': 'Cà phê',
-  'settings.group.transfer': 'Xuất và nhập',
   'settings.transfer.intro':
     'Chuyển cài đặt của trình duyệt này sang trình duyệt khác: xuất ra, rồi nhập vào bên đó. Thông báo và huy hiệu ứng dụng vẫn đặt riêng trên từng thiết bị.',
   'settings.transfer.save': 'Lưu ra file',
@@ -935,7 +965,7 @@ export default {
   'settings.diff.skip.invalid': 'Bỏ qua: giá trị không hợp lệ',
   'settings.diff.skip.device': 'Bỏ qua: không dùng được trên thiết bị này',
   'settings.diff.skip.deviceOnly': 'Bỏ qua: chỉ đặt trên từng thiết bị',
-  // Cài đặt > Máy, Log và Skill (components/machines-section.tsx,
+  // Cài đặt > Máy, Skill và log trong Termote trên máy này (components/machines-section.tsx,
   // logs-section.tsx, skills-section.tsx), chỉ trong app desktop
   'settings.tools.error.unreachable':
     'Ứng dụng không kết nối được tới Termote này.',
@@ -997,7 +1027,7 @@ export default {
   'settings.machines.error.not_found': 'Máy đó không còn trong danh sách.',
   'settings.machines.error.old':
     'Termote này quá cũ để thêm máy từ ứng dụng. Hãy cập nhật nó trước.',
-  'settings.group.logs': 'Log',
+  'settings.logs.title': 'Log',
   'settings.logs.intro':
     'Phần cuối log của Termote này. Log chỉ hiện trong ứng dụng, trừ khi bạn lưu ra file.',
   'settings.logs.which': 'Log nào',
@@ -1017,6 +1047,61 @@ export default {
   'settings.logs.cleaned': 'Đã làm trống log.',
   'settings.logs.old':
     'Termote này quá cũ để làm trống log từ ứng dụng. Hãy cập nhật nó trước.',
+  'settings.signOut.title': 'Đăng xuất',
+  'settings.signOut.logout': 'Đăng xuất',
+  'settings.signOut.logoutDesc':
+    'Đăng xuất ứng dụng này khỏi server. Sau đó trang đăng nhập có nút Ghép cặp tự động, hoặc cho đăng nhập bằng người dùng khác qua mã ghép cặp hay mật khẩu.',
+  'settings.signOut.logoutClear': 'Đăng xuất và xóa dữ liệu trên thiết bị này',
+  'settings.signOut.logoutClearDesc':
+    'Dành cho máy dùng chung: xóa luôn các tab, bản nháp và workspace đã ẩn mà ứng dụng này đang lưu.',
+  'settings.signOut.logoutClearButton': 'Đăng xuất và xóa',
+  'settings.group.desktopApp': 'Ứng dụng desktop',
+  'settings.keywords.desktopApp':
+    'khay hệ thống, chạy nền, đóng cửa sổ, thoát, dock, không cho máy ngủ, ngủ, pin, phím tắt toàn cục',
+  'settings.desktopApp.closeToBackground': 'Vẫn chạy nền khi đóng cửa sổ',
+  'settings.desktopApp.closeToBackgroundDesc.tray':
+    'Bạn vẫn nhận thông báo và thấy số agent đang chờ. Muốn thoát hẳn, chọn Thoát Termote trong menu của biểu tượng ở khay hệ thống.',
+  'settings.desktopApp.closeToBackgroundDesc.dock':
+    'Bạn vẫn nhận thông báo và thấy số đếm trên biểu tượng Dock. Muốn thoát hẳn, bấm Cmd+Q hoặc chọn Thoát trong menu của biểu tượng Dock.',
+  'settings.desktopApp.noTray':
+    'Desktop của bạn không hiện biểu tượng khay hệ thống, nên đóng cửa sổ sẽ thoát Termote.',
+  'settings.desktopApp.error': 'Ứng dụng desktop không phản hồi. Hãy thử lại.',
+  'settings.desktopApp.awake.title': 'Không cho máy ngủ',
+  'settings.desktopApp.awake.whileWorking':
+    'Không cho máy ngủ khi agent đang làm việc',
+  'settings.desktopApp.awake.desc':
+    'Khi còn agent của Termote này đang làm việc, máy không tự ngủ. Màn hình vẫn tắt được, và gập laptop thì máy vẫn ngủ.',
+  'settings.desktopApp.awake.onBattery': 'Cả khi dùng pin',
+  'settings.desktopApp.awake.status.holding_other':
+    'Đang giữ máy không ngủ: {count} agent đang làm việc',
+  'settings.desktopApp.awake.status.battery': 'Tạm dừng: đang dùng pin',
+  'settings.desktopApp.awake.status.noAgents':
+    'Hiện không có agent nào đang làm việc',
+  'settings.desktopApp.awake.status.unreachable':
+    'Đang chờ: chưa kết nối được server Termote',
+  'settings.desktopApp.awake.status.unsupported': 'Desktop này không hỗ trợ',
+  'settings.desktopApp.awake.status.failed':
+    'Hệ thống từ chối; xem log của ứng dụng',
+  'settings.desktopApp.shortcuts.title': 'Phím tắt toàn cục',
+  'settings.desktopApp.shortcuts.desc':
+    'Dùng được cả khi ứng dụng khác đang ở phía trước hoặc Termote đang ẩn. Mặc định chưa gán phím nào, bạn tự chọn.',
+  'settings.desktopApp.shortcuts.toggle': 'Hiện hoặc ẩn Termote',
+  'settings.desktopApp.shortcuts.nextWaiting': 'Agent đang chờ tiếp theo',
+  'settings.desktopApp.shortcuts.notSet': 'Chưa đặt',
+  'settings.desktopApp.shortcuts.needsModifier':
+    'Hãy bấm kèm {mod} hoặc {meta}',
+  'settings.desktopApp.shortcuts.portal':
+    'Desktop của bạn mới quyết định tổ hợp phím được dùng: xác nhận hoặc đổi trong cài đặt bàn phím của hệ thống.',
+  'settings.desktopApp.shortcuts.unsupported':
+    'Desktop này không cho ứng dụng dùng phím tắt toàn cục.',
+  'settings.desktopApp.shortcuts.status.taken':
+    'Ứng dụng khác hoặc hệ thống đang dùng phím này. Hãy chọn phím khác.',
+  'settings.desktopApp.shortcuts.status.refused':
+    'Desktop của bạn không cho dùng phím tắt này.',
+  'settings.desktopApp.shortcuts.error.taken':
+    'Ứng dụng khác đang dùng phím này; phím cũ vẫn giữ nguyên.',
+  'settings.desktopApp.shortcuts.error.bad':
+    'Không dùng được phím này làm phím tắt toàn cục.',
   'settings.group.skills': 'Skill',
   'settings.skills.intro':
     'Skill điều phối đi kèm Termote giúp Claude Code và Codex theo dõi và điều khiển các agent trong những pane khác. Skill chỉ nằm trong thư mục riêng của nó; gỡ skill không xóa gì khác.',

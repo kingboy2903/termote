@@ -98,6 +98,9 @@ type cli struct {
 	// machine: the machine termote agents --machine reaches (zero: this
 	// server), for one command.
 	machine agentsTarget
+	// unsafeRemoteWarned: this command already said that a machine sent ids
+	// not in a form Termote makes (warnUnsafeRemote).
+	unsafeRemoteWarned bool
 	// waitCtl: the dispatcher of a wait over several machines this CLI
 	// copy is one part of (nil: a wait on one server, as always).
 	waitCtl *waitControl
@@ -290,6 +293,8 @@ func (c *cli) dispatch(cmd string, args []string) error {
 		return c.cmdAgents(args)
 	case "skills":
 		return c.cmdSkills(args)
+	case "debug":
+		return c.cmdDebug(args)
 	case "menu":
 		return c.cmdMenu()
 	case "version", "-v", "--version":
@@ -539,7 +544,8 @@ Commands:
                        [--json], propose [--workspace <id>] <json|-> (the user applies it
                        in the PWA under Worktrees > Setup)
   agents <cmd>         The coding agents in the panes, for an agent that coordinates them
-                       (native only): list, read, send, wait, answer, stop, diff, start,
+                       (native only): list, read, send, wait, answer [--field <n>=<answer>]
+                       (a form, one answer per question), stop, diff, start,
                        jobs [--ready], job add|show|set [--pr <n>]|ci [--refresh] [--send] [--send-review],
                        job add|set [--priority] [--after <job>] [--no-after <job>]
                        [--workspace] [--no-workspace] (the order and workspace of a job),
@@ -552,6 +558,8 @@ Commands:
                        --machine <label|id>: the same on one of your machines
   skills <cmd>         The orchestrator skill for Claude Code and Codex, embedded here:
                        install, uninstall [--agent claude|codex|all], status [--json]
+  debug profile <kind> The running server's Go profile (cpu, heap, goroutine, allocs) into a file
+                       for go tool pprof (native only): [--seconds <n>] (cpu, default 30) [--out <file>]
   version              Show version
   help agent           A guide for coding agents that install and run Termote
   serve                Run the server in the foreground (what the service runs)

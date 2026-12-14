@@ -106,8 +106,12 @@ test.describe('a subagent conversation', () => {
 
     tmux('send-keys', '-t', windowId, '-l', 'start the subagents')
     tmux('send-keys', '-t', windowId, 'Enter')
-    const strip = page.getByRole('button', { name: '1 subagent running' })
-    await expect(strip).toBeVisible({ timeout: 20000 })
+    // The composer's chip says it runs; it opens the card that lists it
+    const chip = page.getByTestId('chat-running-chip')
+    await expect(chip).toHaveText(/1 subagent/, { timeout: 20000 })
+    await chip.click()
+    const running = page.getByRole('region', { name: 'Running' })
+    await expect(running).toContainText('1 subagent running')
 
     // By keyboard, as a native button
     const row = page.getByRole('button', {
@@ -141,7 +145,8 @@ test.describe('a subagent conversation', () => {
       timeout: 15000,
     })
 
-    // It ends: the strip goes, the sheet stays, done
+    // It ends: the chip stays, dimmed, its card says nothing runs and lists
+    // it as ended; the sheet stays, done
     appendFileSync(
       journal,
       `${JSON.stringify({
@@ -152,7 +157,10 @@ test.describe('a subagent conversation', () => {
           '<task-notification>\n<task-id>e2esub2</task-id>\n<status>completed</status>\n</task-notification>',
       })}\n`,
     )
-    await expect(strip).toBeHidden({ timeout: 15000 })
+    // with e2esub1, which had ended before
+    await expect(chip).toHaveText(/2 ended/, { timeout: 15000 })
+    await expect(running).toContainText('Nothing running right now')
+    await expect(running).toContainText('2 recently ended')
     await expect(sheet).toBeVisible()
     await expect(sheet).toContainText(/done/)
     await page.keyboard.press('Escape')

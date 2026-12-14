@@ -271,8 +271,10 @@ func TestSubagentEndsReadOnward(t *testing.T) {
 
 func TestSubagentScanTail(t *testing.T) {
 	// A transcript longer than agentTailMax is read from its last
-	// agentTailMax bytes only: its start is not covered, and the line cut
-	// at that point is skipped. A line longer than the read buffer is too.
+	// agentTailMax bytes for ends (the part before only for background
+	// commands): its start is not covered. A line longer than the read
+	// buffer is read from its head, and a read that starts inside a line
+	// skips it.
 	dir := t.TempDir()
 	long := `{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>aaa1</task-id><status>completed</status></task-notification>","pad":"` +
 		strings.Repeat("x", 128*1024) + "\"}\n"
@@ -284,6 +286,14 @@ func TestSubagentScanTail(t *testing.T) {
 	ss.scan(p)
 	if ss.covered || !ss.sawQueue || ss.offset != int64(len(body)) {
 		t.Errorf("covered=%v sawQueue=%v offset=%d/%d", ss.covered, ss.sawQueue, ss.offset, len(body))
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if off := ss.scanRange(f, 1, int64(len(body)), false); off != int64(len(body)) {
+		t.Errorf("from inside a line: %d/%d", off, len(body))
 	}
 	// The end row carrying a long report is read from its head.
 	if e := ss.ends["aaa1"]; e.status != "completed" {
@@ -930,5 +940,204 @@ func TestSubagentQueuedPromptStillGuesses(t *testing.T) {
 	res, _ = getSubagents(t, mux)
 	if n := nodeByID(res.Nodes, "aaa2"); n.Status != "done" || !n.StatusGuessed {
 		t.Errorf("aaa2 = %+v", n)
+	}
+}
+
+// The background commands still running are listed with or without a
+// subagents directory: a Bash call answered with a backgroundTaskId, a
+// Monitor with its taskId and timeoutMs, a Workflow launched; one ends with
+// its task-notification or a TaskStop or KillShell answer.
+func TestSubagentBackgroundCommands(t *testing.T) {
+	ts := `"timestamp":"2026-12-13T01:00:00Z"`
+	call := func(id, name, input string) string {
+		return `{"type":"assistant",` + ts + `,"message":{"content":[{"type":"tool_use","id":"` + id + `","name":"` + name + `","input":` + input + `}]}}` + "\n"
+	}
+	answer := func(id, result string, isError bool) string {
+		return fmt.Sprintf(`{"type":"user",%s,"message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%v,"content":"ok"}]},"toolUseResult":%s}`, ts, id, isError, result) + "\n"
+	}
+	end := func(task string) string {
+		return `{"type":"queue-operation","operation":"enqueue",` + ts + `,"content":"<task-notification>\n<task-id>` + task + `</task-id>\n<status>completed</status>\n</task-notification>"}` + "\n"
+	}
+	rows := call("toolu_a", "Bash", `{"command":"pnpm test","description":"Run   the suite","run_in_background":true}`) +
+		answer("toolu_a", `{"stdout":"","backgroundTaskId":"bsh1"}`, false) +
+		// Moved to the background past its timeout: no description, the
+		// command's first line
+		call("toolu_b", "Bash", `{"command":"make watch\nmore","timeout":120000}`) +
+		answer("toolu_b", `{"stdout":"","backgroundTaskId":"bsh2"}`, false) +
+		call("toolu_c", "Monitor", `{"command":"until done; do sleep 5; done","description":"Wait for CI"}`) +
+		answer("toolu_c", `{"taskId":"mon1","timeoutMs":300000}`, false) +
+		call("toolu_d", "Workflow", `{"name":"review"}`) +
+		answer("toolu_d", `{"taskType":"local_workflow","status":"async_launched","taskId":"wf1","workflowName":"review"}`, false) +
+		// A failed call, an id that is not one, a subagent's own row, an
+		// answer with no call read: none is listed
+		answer("toolu_e", `{"backgroundTaskId":"bad1"}`, true) +
+		answer("toolu_f", `{"backgroundTaskId":"../x"}`, false) +
+		`{"type":"user","isSidechain":true,` + ts + `,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_g"}]},"toolUseResult":{"backgroundTaskId":"side1"}}` + "\n" +
+		answer("toolu_h", `{"backgroundTaskId":"bsh3"}`, false) +
+		// bsh1 ends, the Monitor is stopped
+		end("bsh1") +
+		answer("toolu_i", `{"task_id":"mon1","task_type":"local_bash"}`, false)
+	dir := t.TempDir()
+	path := writeTranscript(t, dir, testSessionID, rows)
+	mux, a := subagentsServer(t, claudeSession(dir))
+	res, _ := getSubagents(t, mux)
+	want := []bgCommand{
+		{ID: "bsh2", Title: "make watch", Kind: "shell", StartTS: "2026-12-13T01:00:00.000Z"},
+		{ID: "wf1", Title: "review", Kind: "workflow", StartTS: "2026-12-13T01:00:00.000Z"},
+		{ID: "bsh3", Kind: "shell", StartTS: "2026-12-13T01:00:00.000Z"},
+	}
+	if len(res.Nodes) != 0 || fmt.Sprint(res.Commands) != fmt.Sprint(want) {
+		t.Fatalf("commands = %+v", res.Commands)
+	}
+	at := "2026-12-13T01:00:00.000Z"
+	wantEnded := []bgCommand{
+		{ID: "mon1", Title: "Wait for CI", Kind: "monitor", StartTS: at, Status: "stopped", EndTS: at},
+		{ID: "bsh1", Title: "Run the suite", Kind: "shell", StartTS: at, Status: "done", EndTS: at},
+	}
+	if fmt.Sprint(res.Ended) != fmt.Sprint(wantEnded) {
+		t.Fatalf("ended = %+v", res.Ended)
+	}
+
+	// Read onward: KillShell ends bsh2
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Later: KillShell ends bsh2, the workflow fails; bsh3's notice has no
+	// time, so it is listed after those that have one
+	fmt.Fprint(f, strings.Replace(answer("toolu_j", `{"shell_id":"bsh2"}`, false), "01:00:00", "01:05:00", 1)+
+		`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-13T01:03:00Z","content":"<task-notification><task-id>wf1</task-id><status>failed</status></task-notification>"}`+"\n"+
+		`{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>bsh3</task-id><status>killed</status></task-notification>"}`+"\n")
+	f.Close()
+	res, _ = getSubagents(t, mux)
+	if len(res.Commands) != 0 {
+		t.Errorf("after the ends = %+v", res.Commands)
+	}
+	var order []string
+	for _, c := range res.Ended {
+		order = append(order, c.ID+":"+c.Status+"@"+c.EndTS)
+	}
+	if got := strings.Join(order, " "); got != "bsh2:stopped@2026-12-13T01:05:00.000Z wf1:error@2026-12-13T01:03:00.000Z mon1:stopped@"+at+" bsh1:done@"+at+" bsh3:stopped@" {
+		t.Errorf("ended = %s", got)
+	}
+	// The overview's read is unchanged without a directory
+	if last, err := a.subagentState.lastWrite(testSessionID+"\x00"+dir, claudeSession(dir)); err != nil || !last.IsZero() {
+		t.Errorf("lastWrite = %v, %v", last, err)
+	}
+}
+
+// A long transcript is first read from its last agentTailMax bytes; the
+// background commands started before those are still read, once, with
+// their ends: one still runs, one ended before the tail, one in it. The
+// ends of anything else there are not kept, and the queue rows there say
+// nothing of how the tail writes them.
+func TestSubagentCommandsBeforeTail(t *testing.T) {
+	start := func(call, task, desc string) string {
+		return `{"type":"assistant","timestamp":"2026-12-13T00:00:00Z","message":{"content":[{"type":"tool_use","id":"` + call + `","name":"Bash","input":{"command":"x","description":"` + desc + `"}}]}}` + "\n" +
+			`{"type":"user","timestamp":"2026-12-13T00:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"` + call + `"}]},"toolUseResult":{"backgroundTaskId":"` + task + `"}}` + "\n"
+	}
+	end := func(task, at string) string {
+		return `{"type":"queue-operation","operation":"enqueue","timestamp":"` + at + `","content":"<task-notification><task-id>` + task + `</task-id><status>completed</status></task-notification>"}` + "\n"
+	}
+	filler := `{"type":"user","message":{"content":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	var b strings.Builder
+	b.WriteString(start("toolu_1", "early1", "Serve the app"))
+	b.WriteString(start("toolu_2", "early2", "Build once"))
+	b.WriteString(start("toolu_3", "early3", "Watch the tests"))
+	b.WriteString(end("early2", "2026-12-13T00:05:00Z"))
+	b.WriteString(end("agentold", "2026-12-13T00:06:00Z"))
+	for b.Len() < agentTailMax+64*1024 {
+		b.WriteString(filler)
+	}
+	b.WriteString(end("early3", "2026-12-13T01:00:00Z"))
+	dir := t.TempDir()
+	writeTranscript(t, dir, testSessionID, b.String())
+	mux, a := subagentsServer(t, claudeSession(dir))
+	res, _ := getSubagents(t, mux)
+	if len(res.Commands) != 1 || res.Commands[0].ID != "early1" || res.Commands[0].Title != "Serve the app" {
+		t.Fatalf("running = %+v", res.Commands)
+	}
+	var ended []string
+	for _, c := range res.Ended {
+		ended = append(ended, c.ID+":"+c.EndTS)
+	}
+	if got := strings.Join(ended, " "); got != "early3:2026-12-13T01:00:00.000Z early2:2026-12-13T00:05:00.000Z" {
+		t.Errorf("ended = %s", got)
+	}
+	ss := a.subagentState.session(testSessionID + "\x00" + dir)
+	if _, ok := ss.ends["agentold"]; ok || ss.sawQueue != true {
+		t.Errorf("ends = %v, sawQueue = %v", ss.ends, ss.sawQueue)
+	}
+}
+
+// The overview's read keeps the ends of background commands, which name no
+// subagent file.
+func TestSubagentCommandEndsKept(t *testing.T) {
+	dir, subs := subagentsFixture(t)
+	path := filepath.Join(filepath.Dir(filepath.Dir(subs)), testSessionID+".jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(f, `{"type":"user","timestamp":"2026-10-13T10:06:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_z"}]},"toolUseResult":{"backgroundTaskId":"bk1"}}`+"\n"+
+		`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-10-13T10:07:00Z","content":"<task-notification><task-id>bk1</task-id><status>completed</status></task-notification>"}`+"\n")
+	f.Close()
+	mux, a := subagentsServer(t, claudeSession(dir))
+	if _, err := a.subagentState.lastWrite(testSessionID+"\x00"+dir, claudeSession(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := getSubagents(t, mux); len(res.Commands) != 0 {
+		t.Errorf("an ended command listed = %+v", res.Commands)
+	}
+}
+
+// At most bgCommandsMax commands are kept, the newest; bgCommandsListed are
+// sent, the newest, and a call not answered is forgotten past bgCallsMax.
+func TestBgCommandsLimits(t *testing.T) {
+	ss := &subagentSession{ends: map[string]subagentEnd{}}
+	for i := range bgCommandsMax + 2 {
+		ss.commands.add(bgCommand{ID: fmt.Sprintf("b%d", i)})
+	}
+	c := ss.commands
+	if len(c.order) != bgCommandsMax || c.order[0] != "b2" || len(c.started) != bgCommandsMax {
+		t.Errorf("kept %d from %s", len(c.order), c.order[0])
+	}
+	run := ss.runningCommands()
+	if len(run) != bgCommandsListed || run[len(run)-1].ID != fmt.Sprintf("b%d", bgCommandsMax+1) {
+		t.Errorf("listed %d, last %+v", len(run), run[len(run)-1])
+	}
+	// bgEndedListed ended ones are sent, the last to end first
+	for i := range bgEndedListed + 2 {
+		ss.ends[fmt.Sprintf("b%d", 100+i)] = subagentEnd{status: "completed", ts: fmt.Sprintf("2026-12-13T01:%02d:00.000Z", i)}
+	}
+	if ended := ss.endedCommands(); len(ended) != bgEndedListed || ended[0].ID != fmt.Sprintf("b%d", 100+bgEndedListed+1) {
+		t.Errorf("ended %d, first %+v", len(ended), ended[0])
+	}
+	for i := range bgCallsMax + 1 {
+		ss.addCommandRow([]byte(fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c%d","name":"Bash","input":{"command":"x"}}]}}`, i)))
+	}
+	if len(ss.commands.calls) != 1 {
+		t.Errorf("calls = %d", len(ss.commands.calls))
+	}
+	// Not a row, no content, a block that is not a background call, a
+	// system row: nothing
+	ss.addCommandRow([]byte(`{`))
+	ss.addCommandRow([]byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"Bash"},{"type":"tool_use","id":"r1","name":"Read"}]}}`))
+	ss.addCommandRow([]byte(`{"type":"system","message":{"content":[]},"toolUseResult":{"backgroundTaskId":"q1"}}`))
+	ss.addCommandRow([]byte(`{"type":"user","message":{"content":"text"},"toolUseResult":{"backgroundTaskId":"q1"}}`))
+	ss.addCommandRow([]byte(`{"type":"user","message":{"content":[]},"toolUseResult":"Error: no"}`))
+	if _, ok := ss.commands.started["q1"]; ok {
+		t.Error("a row without blocks started a command")
+	}
+	for _, line := range []string{
+		`{"type":"user","toolUseResult":{"backgroundTaskId":"x"}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Monitor"}]}}`,
+	} {
+		if !bgCommandLine([]byte(line)) {
+			t.Errorf("not picked: %s", line)
+		}
+	}
+	if bgCommandLine([]byte(`{"type":"user","toolUseResult":{"stdout":""}}`)) || bgCommandLine([]byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}`)) {
+		t.Error("an unrelated row picked")
 	}
 }

@@ -359,7 +359,7 @@ PATCH  /api/mux/panes/{id}         body: {name}                 → {ok} | {erro
 POST   /api/mux/groups             body: {name, cwd}            → {ok, id} | {error, code}   (caps.groups)
 PATCH  /api/mux/groups/{id}        body: {name}                 → {ok} | {error, code}
 DELETE /api/mux/groups/{id}                                     → {ok} | {error, code}
-GET    /api/mux/worktrees?groupId=                              → {repoName, worktrees:[{path,branch?,linked,openable,groupId?}], branches} | {error, code}   (caps.worktrees)
+GET    /api/mux/worktrees?groupId=                              → {repoName, worktrees:[{path?,branch?,linked,openable,groupId?,setup?}], branches} | {error, code}   (caps.worktrees; view-only: no path, no setup)
 POST   /api/mux/worktrees          body: {groupId, branch, base, label}  → {ok, id, setup?} | {error, code}
 POST   /api/mux/worktrees/open     body: {groupId, branch}      → {ok, id, alreadyOpen} | {error, code}
 DELETE /api/mux/worktrees/{id}     body: {force, path, branch}  → {ok, teardown?} | {error, code}
@@ -387,6 +387,8 @@ POST   /api/mux/panes/{id}/agent/submit-draft body: {cursor, draft} → 204 | 40
 GET    /api/mux/panes/{id}/agent/prompt                          → {prompt: null | {promptId, kind, title, body, options, steps, freeText}}
 POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | agent_no_turn | interrupt_pending | session_changed
 GET    /api/mux/jobs?all=1&workspace=                            → {jobs, readOnly, serverNow, canGrant}   (view-only: id, title, state, branch, live, updated)
+       ?keptThrough=<the last list's keptThrough>: jobs not changed since come without prompt and note, marked kept (full clients; the PWA fills them in)
+       ?listHash=<the last list's listHash>: → {unchanged: true, listHash, serverNow} while the list this client would get is the same (every role; events and pull requests count, serverNow does not)
 POST   /api/mux/jobs                       body: {title, prompt?, note?, state?, pane?, createdBy? (socket), startedBy? (socket; "" clears), workspace?, worktree? (socket)} → 201 {job}
 PATCH  /api/mux/jobs/{id}                  body: {title?, prompt?, note?, state?, pane?, startedBy? (socket; "" clears), worktree? (socket), updated (browser)} → {job} | 409 job_conflict {job}
 DELETE /api/mux/jobs/{id}?updated=                               → {ok}
@@ -640,7 +642,7 @@ refusal.
 build and reloads on mismatch. A health `version` other than the PWA's own (or a new service
 worker waiting, `registerType: 'prompt'`) only shows a Reload banner, so an unsaved edit is never
 lost to a reload; the reload tells the waiting worker to skip waiting first. `install`
-(`release`, `homebrew`, `checkout`, `container`, `unknown`; the PWA reads a kind it does not know as `unknown`) names the update command Settings > Updates shows. The old `/api/tmux/*` paths and the `/terminal/` iframe route
+(`release`, `homebrew`, `checkout`, `container`, `unknown`; the PWA reads a kind it does not know as `unknown`) names the update command Settings > About shows. The old `/api/tmux/*` paths and the `/terminal/` iframe route
 are gone; `/terminal/` now answers `410 Gone` so a stale cached PWA bundle gets a readable
 error instead of a broken page.
 
@@ -658,7 +660,7 @@ Claude Code's questions (AskUserQuestion) can also arrive as data, beside the sc
 signed-in browser turns "Claude Code questions" on in Settings, Termote adds three hook entries to the
 `hooks` of Claude Code's `settings.json` (`claude_hook_install.go`, manifest in
 `<stateDir>/claude-hook/manifest.json`): `PermissionRequest` and `PostToolUse` for `AskUserQuestion`, and
-`Stop`, each running `<stableExe> claude-hook` in exec form. The command (`cli_claude_hook.go`) relays the
+`Stop`, each running `<stableExe> claude-hook` in exec form (on Windows through PowerShell: exec form cannot spawn the `.cmd` launcher). The command (`cli_claude_hook.go`) relays the
 event to `POST /api/mux/claude-hook` over the local socket; the server holds a `PermissionRequest` of
 exactly one Claude pane's session (`claude_hook.go`) and, while it is held, `agent/prompt` gives a card
 built from its JSON (`agent_claude_hook_card.go`: one question a `select`/`multiselect` card, several a
@@ -764,7 +766,9 @@ the middle of a turn as well as for a resume, so a turn killed and then resumed 
 until the next turn ends. Herdr reports its own status.
 
 **Transcript.** `<claudeDir>/projects/*/<sessionId>.jsonl`, with `sessionId` a UUID and the
-resolved path inside that config dir. Reads are incremental from a signed `cursor` (a position
+resolved path inside that config dir. The path a search found is kept per config dir and session and checked again on
+each use (resolved inside the config dir, a regular file), so the project dirs are listed once per session, not
+on every read; a session with no file yet is searched for each time. Reads are incremental from a signed `cursor` (a position
 in one file), or backwards with `before`; lines over 2 MB are skipped and image blocks are
 dropped from the entries. When the cursor names another session or a file that was replaced,
 the server reads the end of the current file again and answers `reset: true`: the entries
@@ -1141,7 +1145,9 @@ drafts of files not shown as sensitive are kept in the browser's `localStorage`
 (`pwa/src/utils/files-persist.ts`) under the snapshot's `instanceId` (made once, kept in
 `<stateDir>/instance-id`) and the pane's key, so they come back when the app opens again on the same
 server. Drafts come back in `applySnapshot`, before any view reads a file; restored tabs send their
-saved root, so a pane that moved answers 409 as usual. Log out clears them in every tab; the rules
+saved root, so a pane that moved answers 409 as usual. Log out keeps them for the next sign-in on
+this browser and stops every tab writing; Log out and clear this device and Clear cache & reload
+remove them, with the tab list and the hidden workspaces, in every tab; the rules
 are in [`security-invariants/files-read.md`](security-invariants/files-read.md) (Files/Changes state kept on the device).
 
 **Root.** The pane's directory, raised to `git rev-parse --show-toplevel` when it is in a
@@ -1961,7 +1967,7 @@ snapshot.settingsProposal {id, expiresAt} (never over the machine bridge)
         → Apply: this browser's storage through settings-registry.ts; Dismiss: hidden here
 ```
 
-Settings > Export & import moves the same settings between browsers through the same table.
+Settings > Data moves the same settings between browsers through the same table.
 Notifications and the app badge are never proposed, exported or imported.
 
 ## Machines over SSH
@@ -2131,7 +2137,7 @@ The code is `server/auth_role.go` (roles, the default refusal), `server/device_s
   untracked files;
   no `reveal=1`, no `content?hash=1`, no `find?ignored=1`; `agent/prompt` carries no `promptId`.
 - **Revoke**: removes the record, drops its stream tokens, closes its open streams and the codes it
-  made; a running request finishes. `DELETE /api/mux/devices/{id}` (Settings > Devices, `Termote
+  made; a running request finishes. `DELETE /api/mux/devices/{id}` (Settings > Devices & sign-in, `Termote
   devices revoke`) also removes every live record whose `pairedBy` is the id, in the same write, and
   answers their ids; Log out and a view device paired again revoke only the device itself. A second
   process sharing the state dir refuses the revoked devices once it reads the file again (at most

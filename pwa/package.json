@@ -1,7 +1,7 @@
 {
   "name": "termote",
   "private": true,
-  "version": "2.46.0",
+  "version": "2.48.0",
   "description": "PWA for remotely controlling CLI tools from mobile/desktop",
   "author": "Lam Ngoc Khuong <hi@khuong.dev>",
   "license": "MIT",
@@ -69,12 +69,12 @@
     "rehype-raw": "7.0.0",
     "rehype-sanitize": "6.0.0",
     "remark-gfm": "4.0.1",
-    "shiki": "4.6.0",
+    "shiki": "4.6.1",
     "workbox-window": "7.4.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "8.0.0",

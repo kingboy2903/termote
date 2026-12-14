@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useT } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages/en'
+import {
+  changeDesktopAppSettings,
+  DESKTOP_SHORTCUT_ACTIONS,
+  type DesktopAppSettings,
+  type DesktopAppSettingsChange,
+  type DesktopAppSettingsError,
+  type DesktopAwakeState,
+  type DesktopShortcutAction,
+  type DesktopShortcutStatus,
+  fetchDesktopAppSettings,
+  setDesktopShortcut,
+} from '../utils/desktop-app-settings'
+import { chordFromEvent, formatChord, MODIFIER_CODE } from '../utils/shortcuts'
+import { Button } from './ui/button'
+import { Switch } from './ui/switch'
+
+// How often the section reads again while open, so the line about keeping
+// the computer awake follows the agents (and the menu's changes)
+export const DESKTOP_APP_POLL_MS = 5000
+
+// The line under the awake switches for each reason the app gives; none
+// while the setting is off
+const AWAKE_STATUS: Partial<Record<DesktopAwakeState['reason'], MessageKey>> = {
+  battery: 'settings.desktopApp.awake.status.battery',
+  noAgents: 'settings.desktopApp.awake.status.noAgents',
+  unreachable: 'settings.desktopApp.awake.status.unreachable',
+  unsupported: 'settings.desktopApp.awake.status.unsupported',
+  failed: 'settings.desktopApp.awake.status.failed',
+}
+
+function awakeStatus(
+  t: ReturnType<typeof useT>['t'],
+  s: DesktopAwakeState,
+): string {
+  if (s.reason === 'holding') {
+    return t('settings.desktopApp.awake.status.holding', { count: s.working })
+  }
+  const key = AWAKE_STATUS[s.reason]
+  return key ? t(key) : ''
+}
+
+const SHORTCUT_TITLES: Record<DesktopShortcutAction, MessageKey> = {
+  toggle: 'settings.desktopApp.shortcuts.toggle',
+  nextWaiting: 'settings.desktopApp.shortcuts.nextWaiting',
+}
+
+// The line under a shortcut for what the app says of it
+const SHORTCUT_STATUS: Partial<Record<DesktopShortcutStatus, MessageKey>> = {
+  taken: 'settings.desktopApp.shortcuts.status.taken',
+  refused: 'settings.desktopApp.shortcuts.status.refused',
+}
+
+// Why the app did not keep a key
+const SHORTCUT_ERRORS: Record<DesktopAppSettingsError, MessageKey> = {
+  taken: 'settings.desktopApp.shortcuts.error.taken',
+  bad: 'settings.desktopApp.shortcuts.error.bad',
+  failed: 'settings.desktopApp.error',
+}
+
+// A chord a global shortcut can take: a key with a modifier besides Shift
+// (the app checks it again)
+function globalChord(chord: string | undefined): chord is string {
+  return !!chord && chord.includes('+') && !/^Shift\+[^+]+$/.test(chord)
+}
+
+// The two global shortcuts: each one's key, recorded from the next key
+// pressed (Escape gives up), removed with its button; what the app says of
+// it under it. Wayland's portal decides the final key; a desktop without
+// a way to has nothing to change.
+function GlobalShortcuts({
+  state,
+  busy,
+  onSet,
+}: {
+  state: DesktopAppSettings
+  busy: boolean
+  onSet: (
+    action: DesktopShortcutAction,
+    chord: string,
+  ) => Promise<DesktopAppSettingsError | undefined>
+}) {
+  const { t } = useT()
+  const titleId = useId()
+  const apple = state.platform === 'darwin'
+  const unsupported = state.shortcutMode === 'unsupported'
+  const [recording, setRecording] = useState<DesktopShortcutAction | null>(null)
+  const [problem, setProblem] = useState<{
+    action: DesktopShortcutAction
+    text: string
+  }>()
+
+  useEffect(() => {
+    if (!recording) return
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (MODIFIER_CODE.test(e.code)) return
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      if (e.key === 'Escape' && plain) {
+        setProblem(undefined)
+        setRecording(null)
+        return
+      }
+      const chord = chordFromEvent(e, apple)
+      if (!globalChord(chord)) {
+        setProblem({
+          action: recording,
+          text: t('settings.desktopApp.shortcuts.needsModifier', {
+            mod: apple ? '⌘' : 'Ctrl',
+            meta: apple ? '⌃' : 'Win',
+          }),
+        })
+        return
+      }
+      const action = recording
+      setRecording(null)
+      setProblem(undefined)
+      void onSet(action, chord).then((err) => {
+        if (err) setProblem({ action, text: t(SHORTCUT_ERRORS[err]) })
+      })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recording, apple, t, onSet])
+
+  const note = unsupported
+    ? t('settings.desktopApp.shortcuts.unsupported')
+    : state.shortcutMode === 'portal'
+      ? t('settings.desktopApp.shortcuts.portal')
+      : ''
+
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col">
+      <h3
+        id={titleId}
+        className="m-0 pt-2 text-[12px] font-semibold uppercase tracking-wide text-fg-muted"
+      >
+        {t('settings.desktopApp.shortcuts.title')}
+      </h3>
+      <p className="m-0 text-[12px] text-fg-muted">
+        {t('settings.desktopApp.shortcuts.desc')}
+      </p>
+      {note && (
+        <p role="note" className="m-0 text-[12px] text-fg-muted">
+          {note}
+        </p>
+      )}
+      <ul className="m-0 flex list-none flex-col p-0">
+        {DESKTOP_SHORTCUT_ACTIONS.map((action) => {
+          const title = t(SHORTCUT_TITLES[action])
+          const chord = state.shortcuts[action]
+          const status = SHORTCUT_STATUS[state.shortcutState[action]]
+          const text =
+            problem?.action === action ? problem.text : status && t(status)
+          return (
+            <li
+              key={action}
+              className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1.5 last:border-0"
+            >
+              <span className="min-w-0 flex-1 basis-40 text-[15px] text-fg ui-terminal:text-[13px]">
+                {title}
+              </span>
+              <kbd className="rounded-control border border-border px-1.5 font-ui text-[12px] text-fg-muted">
+                {chord
+                  ? formatChord(chord, apple)
+                  : t('settings.desktopApp.shortcuts.notSet')}
+              </kbd>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={unsupported || busy}
+                aria-label={t('settings.shortcuts.changeName', {
+                  name: title,
+                })}
+                onClick={() => {
+                  setProblem(undefined)
+                  setRecording(recording === action ? null : action)
+                }}
+              >
+                {recording === action
+                  ? t('settings.shortcuts.pressKeys')
+                  : t('settings.shortcuts.change')}
+              </Button>
+              {chord && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  aria-label={t('settings.shortcuts.removeName', {
+                    name: title,
+                  })}
+                  onClick={() => {
+                    setProblem(undefined)
+                    setRecording(null)
+                    void onSet(action, '')
+                  }}
+                >
+                  {t('settings.shortcuts.remove')}
+                </Button>
+              )}
+              {recording === action && (
+                <span aria-live="polite" className="sr-only">
+                  {t('settings.shortcuts.recording', { name: title })}
+                </span>
+              )}
+              {text && (
+                <span
+                  className="basis-full text-[12px] text-warning"
+                  role={problem?.action === action ? 'alert' : undefined}
+                >
+                  {text}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+// One setting: its title, what it does, its switch
+function Row({
+  title,
+  desc,
+  checked,
+  disabled,
+  onChange,
+}: {
+  title: string
+  desc?: string
+  checked: boolean
+  disabled: boolean
+  onChange: (on: boolean) => void
+}) {
+  const titleId = useId()
+  return (
+    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="min-w-0 flex-1 basis-40">
+        <p
+          id={titleId}
+          className="m-0 block text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]"
+        >
+          {title}
+        </p>
+        {desc && <p className="m-0 text-[12px] text-fg-muted">{desc}</p>}
+      </div>
+      <Switch
+        labelledBy={titleId}
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </div>
+  )
+}
+
+// Settings > Desktop app (the desktop app only): what the app itself does,
+// kept by its Go side. Closing the window keeps the app running in the
+// background where something shows it again (a tray icon, the Dock); on
+// Linux without a tray icon the switch is locked, closing quits there.
+// Keeping the computer awake while the agents of this Termote work, on
+// battery too when chosen, with what the app does now under the switches.
+// The global shortcuts' keys, none until chosen.
+export function DesktopAppSection() {
+  const { t } = useT()
+  const awakeId = useId()
+  const [state, setState] = useState<DesktopAppSettings | null>(null)
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // A reply after the section closed shows nothing; a read again while a
+  // change is on its way is dropped (the change's reply is newer)
+  const closed = useRef(false)
+  const changing = useRef(false)
+  useEffect(
+    () => () => {
+      closed.current = true
+    },
+    [],
+  )
+
+  useEffect(() => {
+    void fetchDesktopAppSettings().then((s) => {
+      if (closed.current) return
+      setState(s)
+      setError(s === null)
+    })
+    const id = window.setInterval(() => {
+      void fetchDesktopAppSettings().then((s) => {
+        if (closed.current || changing.current || !s) return
+        setState(s)
+      })
+    }, DESKTOP_APP_POLL_MS)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const change = async (c: DesktopAppSettingsChange) => {
+    setBusy(true)
+    setError(false)
+    changing.current = true
+    const s = await changeDesktopAppSettings(c)
+    changing.current = false
+    if (closed.current) return
+    setBusy(false)
+    if (s) setState(s)
+    else setError(true)
+  }
+
+  // A global shortcut's key: why the app did not keep it, shown under it
+  const setShortcut = useCallback(
+    async (action: DesktopShortcutAction, chord: string) => {
+      setBusy(true)
+      setError(false)
+      changing.current = true
+      const r = await setDesktopShortcut(action, chord)
+      changing.current = false
+      if (closed.current) return undefined
+      setBusy(false)
+      if (typeof r === 'string') return r
+      setState(r)
+      return undefined
+    },
+    [],
+  )
+
+  const available = state?.closeAvailable === true
+  const desc = !state
+    ? ''
+    : !available
+      ? t('settings.desktopApp.noTray')
+      : state.platform === 'darwin'
+        ? t('settings.desktopApp.closeToBackgroundDesc.dock')
+        : t('settings.desktopApp.closeToBackgroundDesc.tray')
+  const awake = state?.awake
+  const status = state ? awakeStatus(t, state.awakeState) : ''
+
+  return (
+    <div className="flex flex-col gap-2 px-4 py-2.5 ui-native:bg-surface-raised">
+      <Row
+        title={t('settings.desktopApp.closeToBackground')}
+        desc={desc}
+        checked={available && state.closeToBackground}
+        disabled={!available || busy}
+        onChange={(v) => void change({ closeToBackground: v })}
+      />
+      <section aria-labelledby={awakeId} className="flex flex-col">
+        <h3
+          id={awakeId}
+          className="m-0 pt-2 text-[12px] font-semibold uppercase tracking-wide text-fg-muted"
+        >
+          {t('settings.desktopApp.awake.title')}
+        </h3>
+        <Row
+          title={t('settings.desktopApp.awake.whileWorking')}
+          desc={t('settings.desktopApp.awake.desc')}
+          checked={awake?.whileWorking === true}
+          disabled={!state || busy}
+          onChange={(v) => void change({ awake: { whileWorking: v } })}
+        />
+        <Row
+          title={t('settings.desktopApp.awake.onBattery')}
+          checked={awake?.onBattery === true}
+          disabled={!awake?.whileWorking || busy}
+          onChange={(v) => void change({ awake: { onBattery: v } })}
+        />
+        {status && (
+          <p role="status" className="m-0 text-[12px] text-fg-muted">
+            {status}
+          </p>
+        )}
+      </section>
+      {state && (
+        <GlobalShortcuts state={state} busy={busy} onSet={setShortcut} />
+      )}
+      {error && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {t('settings.desktopApp.error')}
+        </p>
+      )}
+    </div>
+  )
+}

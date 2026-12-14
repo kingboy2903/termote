@@ -38,7 +38,8 @@ Part of the [security invariants](README.md): creating, saving pasted images, up
   when the page loads) reads and writes none of the `files-persist.ts` records, nor the tab
   selection, tab metadata or sidebar folding, and sweeps nothing (this device's preferences, such
   as settings, theme, font size, keys and command history, are still saved); signing out from it
-  still removes everything. It offers no new window of its own and no tab or pane to switch to
+  keeps what the main window kept, and Log out and clear this device (or Clear cache & reload) from it
+  removes everything. It offers no new window of its own and no tab or pane to switch to
   (the palette's `@` rows are disabled), so it never leaves its target. **Open in new window** keeps the new window's `opener` (this app's own
   page); **Open in main window** drives an opener only when reading its `location.origin` works
   and equals this one, else it opens a new window. A stream closed with 4001 (evicted) shows
@@ -294,7 +295,9 @@ Part of the [security invariants](README.md): creating, saving pasted images, up
   entry by `deletedAt` only, never the mtime a rename keeps: 7 days, then the oldest past 1 GiB,
   never one younger than an hour; names left half done (a payload or a record alone, a `.part`)
   go 10 minutes after the sweep first sees them; a payload that is the restored file itself (a
-  `linkat` restore that died) is only unlinked; only `^[0-9a-f]{32}(\.json(\.part)?)?$` names
+  `linkat` restore that died) is only unlinked, found by an `Lstat` of the record's path only after
+  that path passed the link check (`trashPathCheck`, `checkLocalLinks`: on Windows a folder on it
+  that became a link off a drive is never followed); only `^[0-9a-f]{32}(\.json(\.part)?)?$` names
   are removed, never through a directory or a symlink; a `discard` record without its payload is
   swept like a `file` one. `GET files/content?hash=1` answers
   `{root, path, size, hash}` with no text for any regular file (no `hash` past 512 MiB), even a

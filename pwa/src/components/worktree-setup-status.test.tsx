@@ -50,6 +50,10 @@ describe('SetupRunChip', () => {
     expect(setupRunTone(run)).toBe(tone)
     // A spinner only while it runs
     expect(chip.querySelector('svg') !== null).toBe(r.state === 'running')
+    // Turned by the span around it, never the <svg> (painted every frame)
+    expect(chip.querySelector('[data-motion="spin"]') !== null).toBe(
+      r.state === 'running',
+    )
   })
 
   it('names a teardown in Vietnamese too', () => {
@@ -89,6 +93,17 @@ describe('WorktreeSetupRow', () => {
     expect(screen.queryByText(t('worktree.run.log'))).toBeNull()
     expect(screen.queryByText(t('worktree.run.rerun'))).toBeNull()
     expect(screen.queryByText(t('worktree.run.rerunNote'))).toBeNull()
+  })
+
+  it('offers no Rerun for a worktree listed without its folder', () => {
+    render(
+      <WorktreeSetupRow
+        groupId="w1"
+        worktree={{ ...WT, path: undefined }}
+        canRerun
+      />,
+    )
+    expect(screen.queryByText(t('worktree.run.rerun'))).toBeNull()
   })
 
   it('opens the log of the run', () => {

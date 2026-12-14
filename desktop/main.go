@@ -73,14 +73,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("no config dir: %v", err)
 	}
-	// Before any window: what an update of the app left, and this copy's
-	// hold on the instance lock.
+	// Before any window: this copy's hold on the instance lock, whether it
+	// is the one copy that runs (or shows the running one's window), and
+	// what an update of the app left. The nonce is read first: reading it
+	// removes it from the environment.
+	nonce := core.UpdateNonce()
 	lock, err := core.OpenInstanceLock(dir)
 	if err != nil {
 		log.Fatal(err)
 	}
+	if !claimPrimary(lock, nonce, dir) {
+		lock.Close()
+		return
+	}
 	installer := core.NewSelfInstaller(dir, appVersion, lock)
-	start := installer.AtStart(core.UpdateNonce())
+	start := installer.AtStart(nonce)
 	if start.Exit {
 		lock.Close()
 		return
@@ -93,6 +100,7 @@ func main() {
 		proxy:     core.NewProxy(core.NewToken(), origin, core.NewPolicies(files, origin)),
 		installer: installer,
 		confirm:   start.Confirm,
+		lock:      lock,
 	}
 	installer.BeforeSwap = d.serverRuns
 	d.run(files)
@@ -100,10 +108,13 @@ func main() {
 }
 
 type desktop struct {
-	app      *application.App
-	win      *application.WebviewWindow
-	proxy    *core.Proxy
-	feed     *core.Feed
+	app   *application.App
+	win   *application.WebviewWindow
+	proxy *core.Proxy
+	feed  *core.Feed
+	// awake holds the computer awake while the target's agents work
+	// (awake.go).
+	awake    *core.AwakeWatcher
 	notifier *notifications.NotificationService
 	icon     *iconBadge
 	badge    *core.Badge
@@ -134,10 +145,21 @@ type desktop struct {
 	self      *core.SelfUpdater
 	installer *core.SelfInstaller
 	confirm   func() bool
-	handoff   atomic.Pointer[core.Handoff]
+	// lock is this copy's hold on the instance lock: the primary's
+	// (primary.go), whose channel shows the main window (showAsked).
+	lock *core.InstanceLock
+	// started: the app runs (ApplicationStarted), its main window exists.
+	started atomic.Bool
+	handoff atomic.Pointer[core.Handoff]
 	// sessionEnding: the OS ends the session (Windows logoff or shutdown),
-	// so a ready update is not installed on this quit.
+	// so a ready update is not installed on this quit, and the main window
+	// closes instead of hiding.
 	sessionEnding atomic.Bool
+	// quitting: the app quits for good (quit, or Wails' own quit asked
+	// ShouldQuit), so closing the main window no longer hides it.
+	quitting atomic.Bool
+	// hintSending: the notice that the app still runs is being sent.
+	hintSending atomic.Bool
 	// pageUpdate: the Updater's run started from the old-termote page,
 	// where no PWA loads; its end sends the window back to Termote.
 	pageUpdate atomic.Bool
@@ -157,6 +179,15 @@ type desktop struct {
 	targetMenu *application.MenuItem
 	reloadItem *application.MenuItem
 	quitItem   *application.MenuItem
+	// showItem opens the main window again (the tray icon's menu only).
+	showItem *application.MenuItem
+	// awakeStatus (shown while holding), awakeItem and awakeBatteryItem:
+	// keeping the computer awake (awake.go).
+	awakeStatus      *application.MenuItem
+	awakeItem        *application.MenuItem
+	awakeBatteryItem *application.MenuItem
+	// shortcuts are the global shortcuts (shortcuts.go).
+	shortcuts *core.GlobalShortcuts
 
 	// wins are the app's windows (windows.go); trayMode: the menu is on a
 	// tray icon.
@@ -175,13 +206,20 @@ func (d *desktop) run(files fs.FS) {
 	d.proxy.OpenWindow, d.proxy.OpenInMain, d.proxy.SetTitle = d.openWindow, d.openInMain, d.setTitle
 	d.proxy.SetZoom = d.setZoom
 	d.proxy.Settings = d.settings
+	d.trayMode = useTray(runtime.GOOS, statusNotifierHost)
+	d.proxy.AppSettings = &core.AppSettingsAPI{Store: d.settings, Tray: d.trayMode}
 	d.proxy.AutoPair = core.NewAutoPairer(core.RunCommand)
 	d.proxy.OnSignedIn = func() {
 		d.feed.Wake()
 		go d.refresh()
 	}
 	d.proxy.Offline = d.offlineInfo
-	d.proxy.Prefs.OnLocale = func() { go d.relabelMenu() }
+	// The language the page chose last time speaks until the page says.
+	d.proxy.Prefs.Restore(core.SavedLocale(d.dir))
+	d.proxy.Prefs.OnLocale = func() {
+		d.saveLocale()
+		go d.relabelMenu()
+	}
 	d.gate = core.NewOpGate()
 	d.servers = core.NewServerControl()
 	d.proxy.ServerInfo, d.proxy.ServerAction = d.serverInfo, d.serverAction
@@ -226,7 +264,12 @@ func (d *desktop) run(files fs.FS) {
 	d.proxy.Badge = d.badge
 	d.proxy.RemoteImages = core.NewRemoteImages()
 	d.feed = core.NewFeed(d.proxy, d.notify, d.quiet)
-	d.feed.OnConnect = func() { go d.watchVersion() }
+	d.startAwake()
+	// The server may have restarted: its agents are read again too.
+	d.feed.OnConnect = func() {
+		go d.watchVersion()
+		d.awake.Poke()
+	}
 
 	d.app = application.New(application.Options{
 		Name:        "Termote",
@@ -236,26 +279,37 @@ func (d *desktop) run(files fs.FS) {
 			Handler:    application.AssetFileServerFS(files),
 			Middleware: d.proxy.Middleware,
 		},
-		Mac:   application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-		Linux: application.LinuxOptions{ProgramName: "termote-desktop"},
-		// Windows tells the end of the session: a ready update is then not
-		// installed as the app quits. Wails gives no such news on macOS or
-		// Linux, where the install on quit is only renames.
-		Windows: application.WindowsOptions{WndProcInterceptor: d.watchSessionEnd},
+		// Off: a hidden main window must not make macOS quit the app when
+		// the last window on screen closes. windowClosing quits instead when
+		// the main window closes for good.
+		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
+		Linux:   application.LinuxOptions{ProgramName: "termote-desktop"},
+		Windows: d.windowsOptions(),
 		// A release build (-tags production, no DevTools) gets a Wails logger
 		// that discards everything: its errors go to the app's own log, in
 		// every build alike.
-		ErrorHandler: func(err error) { log.Printf("wails: %v", err) },
+		ErrorHandler: func(err error) {
+			log.Printf("wails: %v", err)
+			d.shortcutError(err)
+		},
 		// After the windows and the tray icon are gone: the app's own update
 		// starts its new copy there and waits for it (on macOS the process
 		// ends right after, Run never returns).
 		PostShutdown: d.afterShutdown,
+		// Every quit asks this first, Wails' own too (macOS's Quit, Cmd+Q
+		// and the Dock's menu): the main window, closed on the way out,
+		// closes then instead of hiding.
+		ShouldQuit: func() bool {
+			d.quitting.Store(true)
+			d.awake.Stop()
+			return true
+		},
 	})
 	d.app.HandleStream(core.StreamName, func(c *application.StreamConn) { d.proxy.ServeStream(c) })
+	d.newShortcuts()
 
 	saved := d.settings.Load()
 	pick := saved.Target == "" && len(d.targets) > 1
-	d.trayMode = useTray(runtime.GOOS, statusNotifierHost)
 	d.menuBar = d.menu(d.trayMode)
 	if d.trayMode {
 		d.tray = d.app.SystemTray.New().SetIcon(appIcon).SetMenu(d.menuBar).OnClick(d.showWindow)
@@ -270,6 +324,19 @@ func (d *desktop) run(files fs.FS) {
 	opts.Hidden = pick
 	d.win = d.app.Window.NewWithOptions(opts)
 	d.wins.setMain(d.win)
+	if runtime.GOOS == "windows" {
+		d.watchPower()
+	}
+	if runtime.GOOS == "darwin" {
+		// A hiding asked in full screen ends once full screen did (hideMain).
+		d.win.OnWindowEvent(events.Mac.WindowDidExitFullScreen, func(*application.WindowEvent) {
+			if d.wins.takeHideWait() {
+				d.win.Hide()
+			}
+		})
+		// A click on the Dock icon shows the hidden window again.
+		d.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { d.showWindow() })
+	}
 
 	if !pick {
 		d.setTarget(core.PickTarget(d.targets, saved.Target), false)
@@ -280,23 +347,42 @@ func (d *desktop) run(files fs.FS) {
 		// brings the Windows installer's entry to this version.
 		if !core.ConfirmStart(d.confirm, appVersion) {
 			log.Printf("update: the old version took over again")
-			go d.app.Quit()
+			go d.quit()
 			return
 		}
+		d.started.Store(true)
 		go d.startNotifications()
 		go d.icon.start()
 		go d.feed.Run(context.Background())
+		go d.awake.Run(context.Background())
+		go d.startShortcuts()
 		if pick {
 			d.pickTarget(true)
 			return
 		}
 		go d.refresh()
 	})
+	// Another launch asks this copy to show its window (primary.go).
+	if err := d.lock.ServeShow(d.showAsked); err != nil {
+		log.Printf("instance: no channel for other launches: %v", err)
+	}
 	if err := d.app.Run(); err != nil {
 		log.Fatal(err)
 	}
 	if b := d.current(); b != nil {
 		b.Close()
+	}
+}
+
+// windowsOptions: Windows tells the end of the session, so a ready update is
+// then not installed as the app quits (Wails gives no such news on macOS or
+// Linux, where the install on quit is only renames). A packaged copy keeps
+// its WebView2 data in its own folder.
+func (d *desktop) windowsOptions() application.WindowsOptions {
+	return application.WindowsOptions{
+		WndProcInterceptor:    d.watchSessionEnd,
+		WebviewUserDataPath:   core.WebviewDataDir(d.dir),
+		AdditionalBrowserArgs: core.WebView2BrowserArgs(),
 	}
 }
 
@@ -324,6 +410,10 @@ func (d *desktop) setTarget(t core.Target, reload bool) {
 	old := d.useBackend(b, reload)
 	if old != nil {
 		old.Close()
+	}
+	// The last read was the old target's.
+	if d.awake != nil {
+		d.awake.Reset()
 	}
 	for id, item := range d.targetItems {
 		item.SetChecked(id == t.ID)
@@ -425,6 +515,10 @@ func (d *desktop) refresh() bool {
 	if err := d.check(ctx); err != nil {
 		// No page counts there: the count shown would be stale.
 		go d.badge.Set(0)
+		// Nor do its agents keep this computer awake.
+		if d.awake != nil {
+			d.awake.Reset()
+		}
 		// The windows Go opened show what cannot be reached now.
 		d.closeWindows()
 		d.wins.setOffline(true)
@@ -586,7 +680,7 @@ func (d *desktop) startServerUpdate(ctx context.Context, t core.Target, from str
 		return core.UpdateAnswer{}, false
 	}
 	d.pageUpdate.Store(old)
-	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.title")).SetMessage(core.UpdateConfirmText(d.lang(), t.Label, from, homebrew))
+	dlg := d.app.Dialog.Question().SetTitle(d.tr("update.title")).SetMessage(core.UpdateConfirmText(d.lang(), t.Label, from, homebrew, core.Packaged()))
 	yes := dlg.AddButton(d.tr("update.yes"))
 	no := dlg.AddButton(d.tr("cancel"))
 	dlg.SetDefaultButton(no).SetCancelButton(no)
@@ -683,7 +777,7 @@ func (d *desktop) serverRuns(ctx context.Context, version string) error {
 // that target's server.
 func (d *desktop) appInfo() core.AppUpdateInfo {
 	ok, why := d.installer.Supported()
-	a := core.AppUpdateInfo{Version: appVersion, CanUpdate: ok, Reason: why}
+	a := core.AppUpdateInfo{Version: appVersion, CanUpdate: ok, Reason: why, Store: core.Packaged()}
 	b := d.current()
 	if b == nil {
 		return a
@@ -752,8 +846,22 @@ func (d *desktop) quitForUpdate() {
 	if b != nil {
 		b.Close()
 	}
-	d.app.Quit()
+	d.quit()
 }
+
+// quit ends the app for good, whatever the main window would do on close:
+// the windows and the tray icon go.
+func (d *desktop) quit() {
+	d.quitting.Store(true)
+	// The OS lets go too when the process ends; this is at once.
+	if d.awake != nil {
+		d.awake.Stop()
+	}
+	appQuit(d)
+}
+
+// appQuit quits Wails' app; a test replaces it.
+var appQuit = func(d *desktop) { d.app.Quit() }
 
 // afterShutdown runs once the app's windows and tray icon are gone: an
 // update's handoff starts the new copy and waits for it. Otherwise a ready
@@ -844,12 +952,15 @@ func (d *desktop) refreshWeb(ctx context.Context) {
 }
 
 // updateMenu shows the menu's changes, in the menu bar or on the tray icon.
-// Menu.Update rebuilds the native menu on the goroutine that calls it (on
-// Linux, GMenu changes that GTK applies to the menu bar at once), and refresh
-// calls this from a goroutine of its own: GTK touched from another thread
-// than the main loop's corrupts its state and crashes the app, so the update
-// runs on the main thread. A tray icon's menu is set again: on Linux,
-// Menu.Update rebuilds only the GTK menu, never the tray's D-Bus one.
+// refresh calls this from a goroutine of its own, and GTK touched from another
+// thread than the main loop's corrupts its state and crashes the app, so the
+// update runs on the main thread. Wails 3.1 rebuilds the native menu on the
+// goroutine that calls Menu.Update (on Linux, GMenu changes that GTK applies
+// to the menu bar at once); from Wails 3.2 Menu.Update moves to the main
+// thread itself (wailsapp/wails#6651), and its InvokeSync then runs inline
+// here. The wrap stays for tray.SetMenu, which that change does not cover. A
+// tray icon's menu is set again: on Linux, Menu.Update rebuilds only the GTK
+// menu, never the tray's D-Bus one.
 func (d *desktop) updateMenu() {
 	onMainThread(func() {
 		switch {
@@ -1067,12 +1178,14 @@ func (d *desktop) reload() {
 	go d.refresh()
 }
 
-// showWindow brings the main window forward: a click on the tray icon.
+// showWindow brings the main window forward, hidden or not: a click on the
+// tray icon, its Open Termote, a click on the Dock icon.
 func (d *desktop) showWindow() {
 	w := d.mainWebview()
 	if w == nil {
 		return
 	}
+	d.wins.shown()
 	if w.IsMinimised() {
 		w.UnMinimise()
 	}
@@ -1089,6 +1202,10 @@ func (d *desktop) menu(tray bool) *application.Menu {
 	t := m
 	if !tray {
 		t = m.AddSubmenu("Termote")
+	} else {
+		// The window may be hidden: the tray icon's menu opens it again.
+		d.showItem = t.Add(d.tr("menu.show")).OnClick(func(*application.Context) { d.showWindow() })
+		t.AddSeparator()
 	}
 	if len(d.targets) > 1 {
 		d.targetItems = map[string]*application.MenuItem{}
@@ -1107,12 +1224,14 @@ func (d *desktop) menu(tray bool) *application.Menu {
 	d.versionItem = t.Add(d.tr("menu.versionUnknown"))
 	d.versionItem.SetEnabled(false)
 	t.AddSeparator()
+	d.awakeMenu(t)
+	t.AddSeparator()
 	// The window in front reloads: the menu bar's accelerator works in any
 	// window.
 	d.reloadItem = t.Add(d.tr("menu.reload")).SetAccelerator(reloadShortcut).OnClick(func(*application.Context) { d.reloadWindow(d.app.Window.Current()) })
 	if runtime.GOOS != "darwin" {
 		t.AddSeparator()
-		d.quitItem = t.Add(d.tr("menu.quit")).SetAccelerator(quitShortcut).OnClick(func(*application.Context) { d.app.Quit() })
+		d.quitItem = t.Add(d.tr("menu.quit")).SetAccelerator(quitShortcut).OnClick(func(*application.Context) { d.quit() })
 	}
 	if runtime.GOOS == "darwin" {
 		m.AddRole(application.EditMenu)
@@ -1142,8 +1261,11 @@ func (d *desktop) relabelMenu() {
 		item  *application.MenuItem
 		label string
 	}{
+		{d.showItem, d.tr("menu.show")},
 		{d.targetMenu, d.tr("menu.target")},
 		{d.webItem, d.tr("menu.web")},
+		{d.awakeItem, d.tr("menu.awake")},
+		{d.awakeBatteryItem, d.tr("menu.awakeBattery")},
 		{d.versionItem, versionLabel},
 		{d.reloadItem, d.tr("menu.reload")},
 		{d.quitItem, d.tr("menu.quit")},
@@ -1164,6 +1286,10 @@ func (d *desktop) relabelMenu() {
 		}
 	})
 	d.updateMenu()
+	// The status line and the tooltip too.
+	if d.awake != nil {
+		d.showAwake(d.awake.State())
+	}
 	// The titles name this computer in the new language too.
 	for _, w := range d.wins.all() {
 		d.applyTitle(w.ID())
@@ -1269,6 +1395,7 @@ func (d *desktop) open(link string) {
 	if w == nil {
 		return
 	}
+	d.wins.shown()
 	application.InvokeAsync(func() {
 		w.Show()
 		w.UnMinimise()

@@ -795,10 +795,27 @@ export interface SubagentNode {
   children: SubagentNode[]
 }
 
+// A background command of a Claude Code session: a shell (Bash), a Monitor
+// or a Workflow. title: its description, else its command's first line,
+// else the workflow's name (may be empty). An ended one has its status (as
+// a subagent's) and, when its end was written with one, its endTs.
+export interface BackgroundCommand {
+  id: string
+  title: string
+  kind: 'shell' | 'monitor' | 'workflow'
+  startTs?: string
+  status?: 'done' | 'stopped' | 'error'
+  endTs?: string
+}
+
 // truncated: more subagents (or deeper ones) than the server lists.
+// commands: the session's background commands still running, oldest first;
+// ended: the last ones to end, the last first.
 export interface Subagents {
   nodes: SubagentNode[]
   truncated?: boolean
+  commands?: BackgroundCommand[]
+  ended?: BackgroundCommand[]
 }
 
 // The subagents of the pane's Claude session (none for another agent).
@@ -836,7 +853,7 @@ export async function fetchHealth(signIn = openSignIn): Promise<Health> {
 }
 
 // Reads the open machine's health through this server's proxy: its
-// Termote's version and install, for Settings > Updates there. Never opens
+// Termote's version and install, for Settings > About there. Never opens
 // the sign-in page: a refused read is the machine's, not this browser's.
 export async function fetchMachineHealth(): Promise<Health> {
   const res = await fetch(`${apiBase()}/health`, {
@@ -1067,9 +1084,10 @@ export const WORKTREE_REQUEST_TIMEOUT_MS = 75_000
 
 // One checkout of a workspace's repository, its main one included.
 // openable: a linked worktree on a branch, which Open worktree can open.
-// groupId: the workspace showing it, when one does.
+// groupId: the workspace showing it, when one does. path: none for a
+// view-only device, which the server sends no worktree's folder.
 export interface Worktree {
-  path: string
+  path?: string
   branch?: string
   linked: boolean
   openable: boolean
@@ -1710,8 +1728,6 @@ export interface TranscriptPart {
   input?: string
   result?: string
   isError?: boolean
-  // Started in the background (Claude Code's run_in_background)
-  background?: boolean
   // The user declined the call in the agent's dialog: not an error
   declined?: boolean
   // What the user answered a question tool (Claude Code's AskUserQuestion)
@@ -4144,6 +4160,9 @@ export interface Job {
   state: JobState
   updated: string
   live: JobLive
+  // The list left out prompt and note: unchanged since the read whose
+  // keptThrough was sent (fetchJobs)
+  kept?: boolean
   // The worktree's branch (view-only clients)
   branch?: string
   prompt?: string
@@ -4252,6 +4271,16 @@ export interface JobList {
   // The machines' jobs the panes here own (full clients; none from an
   // older server or a view-only read)
   remoteOwned: RemoteOwned[]
+  // Sent back with the next read, the jobs not changed since come without
+  // their prompt and note; '' from an older server, a view-only
+  // read or a ledger a newer Termote wrote
+  keptThrough: string
+  // Sent back with the next read, the server answers only unchanged while
+  // the list it would send is this one; '' from an older server
+  listHash: string
+  // The list is the one listHash named: jobs and the other fields are
+  // empty, only serverNow and listHash are read
+  unchanged: boolean
 }
 
 // A count the server sent, when it is one: finite and above zero
@@ -4331,8 +4360,15 @@ async function jobRequest(
 }
 
 // Every job, finished ones too. Throws RequestError (jobs_unavailable).
-export async function fetchJobs(): Promise<JobList> {
-  const res = await fetch(`${apiBase()}/jobs?all=1`, {
+export async function fetchJobs(
+  keptThrough = '',
+  listHash = '',
+): Promise<JobList> {
+  const kept = keptThrough
+    ? `&keptThrough=${encodeURIComponent(keptThrough)}`
+    : ''
+  const hash = listHash ? `&listHash=${encodeURIComponent(listHash)}` : ''
+  const res = await fetch(`${apiBase()}/jobs?all=1${kept}${hash}`, {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   if (!res.ok) throw await requestError(res, true)
@@ -4361,6 +4397,12 @@ export async function fetchJobs(): Promise<JobList> {
           .map(remoteOwnedRow)
           .filter((r: RemoteOwned | null): r is RemoteOwned => r !== null)
       : [],
+    keptThrough: typeof body.keptThrough === 'string' ? body.keptThrough : '',
+    listHash: typeof body.listHash === 'string' ? body.listHash : '',
+    // Only an answer to the hash sent: an unchanged naming another list
+    // is read as an empty one
+    unchanged:
+      body.unchanged === true && listHash !== '' && body.listHash === listHash,
   }
 }
 

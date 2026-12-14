@@ -264,6 +264,13 @@ func TestProxyAppOldPage(t *testing.T) {
 	if w := do(h, http.MethodPost, "/desktop/app-old", nil, nil); w.Code != 405 {
 		t.Fatalf("POST: %d", w.Code)
 	}
+	// A packaged copy: the Store updates it, no releases link, no button.
+	p.AppInfo = func() AppUpdateInfo { return AppUpdateInfo{Version: "2.39.0", Store: true} }
+	p.StartAppUpdate = func(context.Context) bool { return true }
+	if body := do(h, http.MethodGet, "/desktop/app-old", nil, nil).Body.String(); !strings.Contains(body, "The Microsoft Store updates this app") ||
+		strings.Contains(body, releasesURL) || strings.Contains(body, "start=app") {
+		t.Fatal(body)
+	}
 }
 
 // The app-old page offers the app's own update when it can, and its link
@@ -380,6 +387,14 @@ func TestProxyUpdateCheckApp(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("%d", calls)
 	}
+	// A packaged copy says so; an unpackaged one sends no store field.
+	if strings.Contains(do(h, http.MethodGet, "/desktop/update-check", nil, withToken()).Body.String(), `"store"`) {
+		t.Fatal("store sent for an unpackaged copy")
+	}
+	p.AppInfo = func() AppUpdateInfo { return AppUpdateInfo{Version: "2.39.0", Store: true} }
+	if body := do(h, http.MethodGet, "/desktop/update-check", nil, withToken()).Body.String(); !strings.Contains(body, `"store":true`) {
+		t.Fatal(body)
+	}
 }
 
 // The combined update's page: each state, escaped, reloading while it goes
@@ -447,7 +462,7 @@ func TestSelfConfirmText(t *testing.T) {
 		!strings.Contains(got, "Termote on x stays on its current version: some new features may work only once it is updated, and if it becomes too old for the app, the app shows how to update it.") {
 		t.Fatal(got)
 	}
-	if got := SelfConfirmText("vi", "x", "2.39.0", "2.40.0", ahead); !strings.HasPrefix(got, "Cập nhật ứng dụng này từ v2.39.0 lên v2.41.0, bản phát hành mới nhất?") ||
+	if got := SelfConfirmText("vi", "x", "2.39.0", "2.40.0", ahead); !strings.HasPrefix(got, "Cập nhật ứng dụng này từ v2.39.0 lên v2.41.0 (bản phát hành mới nhất)?") ||
 		!strings.Contains(got, "Termote trên x vẫn ở phiên bản hiện tại") {
 		t.Fatal(got)
 	}
@@ -479,11 +494,18 @@ func TestOfflinePageUpdateButton(t *testing.T) {
 }
 
 func TestUpdateConfirmText(t *testing.T) {
-	if got := UpdateConfirmText("en", "WSL: Ubuntu", "2.37.0", false); !strings.HasPrefix(got, "Update Termote on WSL: Ubuntu from v2.37.0 to the newest release?") ||
+	if got := UpdateConfirmText("en", "WSL: Ubuntu", "2.37.0", false, false); !strings.HasPrefix(got, "Update Termote on WSL: Ubuntu from v2.37.0 to the newest release?") ||
 		!strings.Contains(got, "desktop app may need an update") {
 		t.Fatal(got)
 	}
-	if got := UpdateConfirmText("en", "This computer", "", true); !strings.HasPrefix(got, "Update Termote on This computer to the newest release with Homebrew") {
+	if got := UpdateConfirmText("en", "This computer", "", true, false); !strings.HasPrefix(got, "Update Termote on This computer to the newest release with Homebrew") {
+		t.Fatal(got)
+	}
+	if got := UpdateConfirmText("en", "This computer", "2.37.0", false, true); !strings.HasPrefix(got, "Update Termote on This computer from v2.37.0") ||
+		!strings.Contains(got, "The Microsoft Store updates this app") {
+		t.Fatal(got)
+	}
+	if got := UpdateConfirmText("en", "This computer", "", false, false); strings.Contains(got, "Microsoft Store") {
 		t.Fatal(got)
 	}
 	if got := BrewConfirmText("en", "This computer"); !strings.Contains(got, "installed with Homebrew") {

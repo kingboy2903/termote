@@ -1,5 +1,73 @@
 # Changelog
 
+## [2.48.0](https://github.com/lamngockhuong/termote/compare/v2.47.0...v2.48.0) (2026-12-11)
+
+
+### Features
+
+* **desktop:** move Log out from the header menu to Settings &gt; Sign out ([#1325](https://github.com/lamngockhuong/termote/issues/1325)) ([248fa02](https://github.com/lamngockhuong/termote/commit/248fa025a8759804f6410d2b204668cdd75956c8))
+* **pwa:** keep this device's data on sign-out; hide a hidden workspace's job title in pushes ([#1321](https://github.com/lamngockhuong/termote/issues/1321)) ([7dc63b5](https://github.com/lamngockhuong/termote/commit/7dc63b544acd63b7111ed30782f46aeba3dd9f48))
+
+
+### Bug Fixes
+
+* **agents:** stop counting finished jobs on other machines in the tab title ([#1319](https://github.com/lamngockhuong/termote/issues/1319)) ([25372a9](https://github.com/lamngockhuong/termote/commit/25372a98081c71ad9d2e5cdcca3d33dfaff50cd4)), closes [#1318](https://github.com/lamngockhuong/termote/issues/1318)
+* **desktop:** keep the page's requests to its own origin off the network on Windows ([#1328](https://github.com/lamngockhuong/termote/issues/1328)) ([0456976](https://github.com/lamngockhuong/termote/commit/04569763034be1d29c264a8f78fb6295b3dc0020))
+* **desktop:** leave a hidden workspace's job title out of a notification ([#1324](https://github.com/lamngockhuong/termote/issues/1324)) ([8c61e4d](https://github.com/lamngockhuong/termote/commit/8c61e4dd6fcf2cc174a35e587162ade1fed844ba))
+* **pwa:** keep the composer's send button in a narrow pane; fit herdr pane by default on a desktop ([#1313](https://github.com/lamngockhuong/termote/issues/1313)) ([64205c9](https://github.com/lamngockhuong/termote/commit/64205c9cec1a5600dfd016dc8992e98254ba292b))
+* **server:** accept a directory copied from the Files header ([#1323](https://github.com/lamngockhuong/termote/issues/1323)) ([0ec9dcc](https://github.com/lamngockhuong/termote/commit/0ec9dcc5f7b07784e8c39d0b6b1d88a41be4acbd))
+* **server:** keep the overview's remembered transcript tail when the Chat view pages back ([#1322](https://github.com/lamngockhuong/termote/issues/1322)) ([e42ae03](https://github.com/lamngockhuong/termote/commit/e42ae03dd1993595adbe1c92f98cbb72b895b63d))
+* **server:** let agents send give a starting Codex its first message ([#1327](https://github.com/lamngockhuong/termote/issues/1327)) ([13dc387](https://github.com/lamngockhuong/termote/commit/13dc38706021c10f053cea9410260eb790b6c99f))
+* **server:** quote the ids in printed agents commands and keep a machine's ids to known forms ([#1329](https://github.com/lamngockhuong/termote/issues/1329)) ([d338831](https://github.com/lamngockhuong/termote/commit/d33883101528974b3de811498a1e09b34eb0a39a))
+* **server:** read Claude Code 2.1.345 permission dialogs ([#1315](https://github.com/lamngockhuong/termote/issues/1315)) ([d53756a](https://github.com/lamngockhuong/termote/commit/d53756a0008b7bdba9b0d5baf58a363d78acbc1e))
+* **server:** run Claude Code's question hook through PowerShell on Windows ([#1320](https://github.com/lamngockhuong/termote/issues/1320)) ([0c690aa](https://github.com/lamngockhuong/termote/commit/0c690aa9cb762100b8e823cf248a99de5fe3fabd))
+* **server:** stop re-parsing unchanged transcripts on every overview poll ([#1316](https://github.com/lamngockhuong/termote/issues/1316)) ([fe49a10](https://github.com/lamngockhuong/termote/commit/fe49a10abd94a2bf93222ba3d923c5f6ab6bd87f))
+
+## [2.47.0](https://github.com/lamngockhuong/termote/compare/v2.46.0...v2.47.0) (2026-12-10)
+
+
+### Features
+
+* **desktop:** ship the desktop app in the Microsoft Store ([#1294](https://github.com/lamngockhuong/termote/issues/1294)) ([27c3d5f](https://github.com/lamngockhuong/termote/commit/27c3d5f4771226e2ce308b9453ce7337469f0733))
+* drop files on the terminal and the Chat composer ([#1265](https://github.com/lamngockhuong/termote/issues/1265)) ([9d7d57d](https://github.com/lamngockhuong/termote/commit/9d7d57dcd75125da7075a24d42fae63a862c8f59))
+* preview an HTML file in a sandboxed frame ([#1277](https://github.com/lamngockhuong/termote/issues/1277)) ([989184b](https://github.com/lamngockhuong/termote/commit/989184b1026e053d32f03aea39e4dd966cef7111))
+* **pwa:** add a rail of your own messages to jump through the chat ([#1291](https://github.com/lamngockhuong/termote/issues/1291)) ([0551659](https://github.com/lamngockhuong/termote/commit/0551659c2202ed8c6705500c851fb1913220ef70))
+* **pwa:** ask Claude Code's questions one tab at a time ([#1280](https://github.com/lamngockhuong/termote/issues/1280)) ([d635bfe](https://github.com/lamngockhuong/termote/commit/d635bfed9ec4c3310a4fc71f8aa7a8121aaa5ab3))
+* **pwa:** ask OpenCode's questions one tab at a time ([#1281](https://github.com/lamngockhuong/termote/issues/1281)) ([021d2a8](https://github.com/lamngockhuong/termote/commit/021d2a84e737c6e067ab3847696024f31bfaf042))
+* **pwa:** find in file for Markdown, code and Word previews ([#1310](https://github.com/lamngockhuong/termote/issues/1310)) ([25bc36c](https://github.com/lamngockhuong/termote/commit/25bc36c948083161a26b934bb939c41d30b34aa2))
+* **pwa:** pick how Markdown reads in chat replies and Files previews ([#1282](https://github.com/lamngockhuong/termote/issues/1282)) ([4087886](https://github.com/lamngockhuong/termote/commit/4087886a41c9c57af14a71d20bff2979d7e08c97))
+* **pwa:** pick how wide the Chat column reads on a wide screen ([#1289](https://github.com/lamngockhuong/termote/issues/1289)) ([64299a7](https://github.com/lamngockhuong/termote/commit/64299a7e8b99e51d59827ca15cd9c92d43a5f6f4))
+* **pwa:** redesign the question card's answers, tabs and actions ([#1284](https://github.com/lamngockhuong/termote/issues/1284)) ([923a2bf](https://github.com/lamngockhuong/termote/commit/923a2bff8b493ff432e958fca469371dc62b43ea))
+* **pwa:** show the files list beside an open file ([#1268](https://github.com/lamngockhuong/termote/issues/1268)) ([9cffbe4](https://github.com/lamngockhuong/termote/commit/9cffbe47eb314576823a790f2075be0929cc57ee))
+* render a previewed Markdown file's HTML and images ([#1279](https://github.com/lamngockhuong/termote/issues/1279)) ([0964802](https://github.com/lamngockhuong/termote/commit/096480293ff6f4c6d9b80b8e8e1fd2c5f12a326b))
+* **server:** trust dialogs, restore_screen on Windows and OpenCode sessions on herdr-core ([#1283](https://github.com/lamngockhuong/termote/issues/1283)) ([f2bc333](https://github.com/lamngockhuong/termote/commit/f2bc33308d21cc87aa19bdaeae08f60baee25572))
+
+
+### Bug Fixes
+
+* **agents:** answer multi-question forms and read Claude Code 2.1.341 dialogs ([#1311](https://github.com/lamngockhuong/termote/issues/1311)) ([11bc380](https://github.com/lamngockhuong/termote/commit/11bc380db1cb14a37312a541c27aa6978d51c489)), closes [#1297](https://github.com/lamngockhuong/termote/issues/1297)
+* **agents:** know the CLI's own herdr-core pane on Windows ([#1271](https://github.com/lamngockhuong/termote/issues/1271)) ([cbc2dc7](https://github.com/lamngockhuong/termote/commit/cbc2dc79cc4f56fd3d20708fe138b03dd0aea6a4))
+* **deps:** update dependency shiki to v4.6.1 ([#1290](https://github.com/lamngockhuong/termote/issues/1290)) ([9663527](https://github.com/lamngockhuong/termote/commit/96635279f6f6ad2f07619f91dca4f8ed7fbc35f9))
+* **deps:** update module github.com/coder/websocket to v1.8.16 ([#1227](https://github.com/lamngockhuong/termote/issues/1227)) ([aaec66e](https://github.com/lamngockhuong/termote/commit/aaec66e65c0b31620e1105143d56827f9a288b68))
+* give a previewed HTML page with scripts a storage of its own ([#1287](https://github.com/lamngockhuong/termote/issues/1287)) ([2ca8274](https://github.com/lamngockhuong/termote/commit/2ca8274cc47f68886612f5497e0dc03eb86ce954))
+* **pwa:** align the active tab's group line with its neighbours' ([#1305](https://github.com/lamngockhuong/termote/issues/1305)) ([109cb01](https://github.com/lamngockhuong/termote/commit/109cb01cc1bcbfcd36fa5d25040b3277f260b4ef))
+* **pwa:** float the composer and its command list as cards in the Chat column ([#1292](https://github.com/lamngockhuong/termote/issues/1292)) ([c0d99d6](https://github.com/lamngockhuong/termote/commit/c0d99d6cc745eaf541fd7e75f9d9cf59bf090f97))
+* **pwa:** send a dropped file's bytes from the Windows desktop app ([#1285](https://github.com/lamngockhuong/termote/issues/1285)) ([6c58aa1](https://github.com/lamngockhuong/termote/commit/6c58aa13ac29ffe2de72cbae21af0f554fb30a16))
+* **pwa:** set quotes off with a bar in the chat view ([#1276](https://github.com/lamngockhuong/termote/issues/1276)) ([86d86aa](https://github.com/lamngockhuong/termote/commit/86d86aa925559696a1067e51271fd6949123c91b))
+* **pwa:** style the editor's search panel like the rest of Files ([#1302](https://github.com/lamngockhuong/termote/issues/1302)) ([8c932a4](https://github.com/lamngockhuong/termote/commit/8c932a4599310ad9587eedbef42f684642ed9c07))
+* **security:** bound Files git read answers, warn about a shared container password, hide worktree paths from view-only ([#1295](https://github.com/lamngockhuong/termote/issues/1295)) ([d1c1352](https://github.com/lamngockhuong/termote/commit/d1c1352c940a953748707e9e8be9e443eaab623f))
+* **security:** check the first text of a CLI message and the first prompt of a CLI start for a shell escape ([#1293](https://github.com/lamngockhuong/termote/issues/1293)) ([99f6abf](https://github.com/lamngockhuong/termote/commit/99f6abfb1949157182eef8bf24b273da7e5d0980))
+* **security:** keep web off on update rollback, hide status line paths, check job owner keys as stored ([#1306](https://github.com/lamngockhuong/termote/issues/1306)) ([fc22b35](https://github.com/lamngockhuong/termote/commit/fc22b353bcdf8ea19202980b9a29fb517baf6a3d))
+* **security:** move the local pipes to another name when theirs is taken ([#1301](https://github.com/lamngockhuong/termote/issues/1301)) ([f9fcd08](https://github.com/lamngockhuong/termote/commit/f9fcd08b69cca9b02cce544e2dc74c180c5e14d0))
+* **security:** quote curly quotes in dropped paths, watch the hook's parent on Windows ([#1303](https://github.com/lamngockhuong/termote/issues/1303)) ([246be0e](https://github.com/lamngockhuong/termote/commit/246be0edecb882e285cb6cdbbf4945681cb25b0e))
+* **security:** tighten dialog grant checks for links, hook scripts and home ([#1296](https://github.com/lamngockhuong/termote/issues/1296)) ([2c9db89](https://github.com/lamngockhuong/termote/commit/2c9db891d2503dd02aa208387958724c3d44882c))
+* **security:** tighten Windows path, repository and pipe checks ([#1300](https://github.com/lamngockhuong/termote/issues/1300)) ([99fe5f8](https://github.com/lamngockhuong/termote/commit/99fe5f8e0f53b82dd2f117ec51e86a25cf64720c))
+* **server:** let a checkout take Claude Code questions and the status line ([#1278](https://github.com/lamngockhuong/termote/issues/1278)) ([030be39](https://github.com/lamngockhuong/termote/commit/030be39308c10318395833f789daf9594c917ddd))
+* **server:** let a job detach a pull request found by its branch ([#1266](https://github.com/lamngockhuong/termote/issues/1266)) ([39ad004](https://github.com/lamngockhuong/termote/commit/39ad00429941356cb011ef0db23d0fb182bee172))
+* update only the desktop app when the service runs another Termote ([#1269](https://github.com/lamngockhuong/termote/issues/1269)) ([7f2c7b7](https://github.com/lamngockhuong/termote/commit/7f2c7b761597cfa3b2f058e758cd3c7c13aca596))
+* **website:** show the Termote icon in the macOS download pictures ([#1273](https://github.com/lamngockhuong/termote/issues/1273)) ([f2afb33](https://github.com/lamngockhuong/termote/commit/f2afb33b1baf6bd3efd342c70e92570e2fdf86d1))
+* Windows-only Go test failures and website build RangeError ([#1286](https://github.com/lamngockhuong/termote/issues/1286)) ([7d619b8](https://github.com/lamngockhuong/termote/commit/7d619b82bcbb01c2d10546c09455053f555a9465))
+
 ## [2.46.0](https://github.com/lamngockhuong/termote/compare/v2.45.0...v2.46.0) (2026-12-09)
 
 

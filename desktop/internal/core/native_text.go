@@ -25,7 +25,29 @@ var nativeTexts = map[string]map[string]string{
 		"menu.version":        "Server version %s",
 		"menu.versionUnknown": "Server version unknown",
 		"menu.reload":         "Reload",
-		"menu.quit":           "Quit",
+		"menu.quit":           "Quit Termote",
+		"menu.show":           "Open Termote",
+		// Keeping the computer awake while agents work (awake.go).
+		"menu.awake":           "Keep Computer Awake While Agents Work",
+		"menu.awakeBattery":    "Also on Battery",
+		"menu.awakeHoldingOne": "Keeping this computer awake: 1 agent working",
+		"menu.awakeHolding":    "Keeping this computer awake: %d agents working",
+		"tray.tooltipAwake":    "Termote: %s",
+
+		// The notice sent once, the first time the main window hides
+		// instead of quitting (tray: Windows and Linux; dock: macOS).
+		"background.title":     "Termote is still running",
+		"background.body.tray": "Notifications and the count of waiting agents go on. To quit, choose Quit Termote in the tray icon's menu.",
+		"background.body.dock": "Notifications and the count on the Dock icon go on. To quit, press Cmd+Q or choose Quit in the Dock icon's menu.",
+		// A global shortcut kept that the OS refused at start
+		// (global_shortcuts.go).
+		"shortcut.failedTitle": "A Termote shortcut is not working",
+		"shortcut.failedBody":  "%s is used by another app or by the system. Choose another key in Settings > Desktop app.",
+		// Another copy of the app holds its lock but never answered
+		// (primary.go).
+		"instance.title":    "Termote is already running",
+		"instance.noAnswer": "Another copy of Termote is running but does not answer. Quit it from its tray icon or Dock icon (or end termote-desktop in the system's task manager), then open Termote again.",
+		"instance.ok":       "OK",
 
 		// The choice of target.
 		"pick.title":   "Choose a Termote",
@@ -94,6 +116,7 @@ var nativeTexts = map[string]map[string]string{
 		"update.from":         " from v%s",
 		"update.withBrew":     " with Homebrew (brew upgrade termote, then termote restart)",
 		"update.confirm":      "Update Termote on %s%s to the newest release%s? The server restarts; open terminals reconnect. When the new Termote is much newer, the desktop app may need an update too.",
+		"update.storeWarn":    "\n\nThe Microsoft Store updates this app: until it does, the app may not open the new version of Termote.",
 		"update.brewTitle":    "Update with Homebrew",
 		"update.brewYes":      "Update with Homebrew",
 		"update.brewConfirm":  "Termote on %s was installed with Homebrew. Update it with brew upgrade termote, then termote restart?",
@@ -194,12 +217,27 @@ var nativeTexts = map[string]map[string]string{
 		"target.local":       "Máy này",
 		"target.localInText": "máy này",
 
-		"menu.target":         "Chọn Termote",
-		"menu.web":            "Truy cập web",
-		"menu.version":        "Phiên bản server %s",
-		"menu.versionUnknown": "Chưa rõ phiên bản server",
-		"menu.reload":         "Tải lại",
-		"menu.quit":           "Thoát",
+		"menu.target":          "Chọn Termote",
+		"menu.web":             "Truy cập web",
+		"menu.version":         "Phiên bản server %s",
+		"menu.versionUnknown":  "Chưa rõ phiên bản server",
+		"menu.reload":          "Tải lại",
+		"menu.quit":            "Thoát Termote",
+		"menu.show":            "Mở Termote",
+		"menu.awake":           "Không cho máy ngủ khi agent đang làm việc",
+		"menu.awakeBattery":    "Cả khi dùng pin",
+		"menu.awakeHoldingOne": "Đang giữ máy không ngủ: 1 agent đang làm việc",
+		"menu.awakeHolding":    "Đang giữ máy không ngủ: %d agent đang làm việc",
+		"tray.tooltipAwake":    "Termote: %s",
+
+		"background.title":     "Termote vẫn đang chạy",
+		"background.body.tray": "Bạn vẫn nhận thông báo và thấy số agent đang chờ. Muốn thoát hẳn, chọn Thoát Termote trong menu của biểu tượng ở khay hệ thống.",
+		"background.body.dock": "Bạn vẫn nhận thông báo và thấy số đếm trên biểu tượng Dock. Muốn thoát hẳn, bấm Cmd+Q hoặc chọn Thoát trong menu của biểu tượng Dock.",
+		"shortcut.failedTitle": "Một phím tắt của Termote không hoạt động",
+		"shortcut.failedBody":  "%s đang được ứng dụng khác hoặc hệ thống dùng. Hãy chọn phím khác trong Cài đặt > Ứng dụng desktop.",
+		"instance.title":       "Termote đã chạy sẵn",
+		"instance.noAnswer":    "Một bản Termote khác đang chạy nhưng không phản hồi. Hãy thoát nó từ biểu tượng ở khay hệ thống hoặc Dock (hoặc kết thúc termote-desktop trong trình quản lý tác vụ của hệ thống), rồi mở lại Termote.",
+		"instance.ok":          "OK",
 
 		"pick.title":   "Chọn Termote",
 		"pick.message": "Ứng dụng nên mở Termote nào? Lựa chọn này được lưu lại; muốn đổi thì vào menu Termote (biểu tượng ở khay hệ thống trên Windows và Linux).",
@@ -240,7 +278,7 @@ var nativeTexts = map[string]map[string]string{
 			"LAN, Tailscale hoặc Cloudflare: khi đó trình duyệt mở được Termote bằng mật khẩu hoặc từ thiết bị đã ghép. " +
 			"Các terminal đang mở sẽ kết nối lại; ai đăng nhập bằng mật khẩu, kể cả ứng dụng này, phải đăng nhập lại (thiết bị đã ghép vẫn giữ đăng nhập).",
 		"web.yes.offAll": "Tắt tất cả",
-		"web.confirm.offExposed": "Termote đang mở ra ngoài máy này:\n%s\n\nTắt truy cập web sẽ tắt luôn những cách " +
+		"web.confirm.offExposed": "Termote đang truy cập được từ bên ngoài máy này:\n%s\n\nTắt truy cập web sẽ tắt luôn những cách " +
 			"này: điện thoại, trình duyệt và máy khác đang vào Termote qua đó sẽ mất quyền truy cập. Termote khởi động " +
 			"lại mà không mở cổng TCP (%d); ứng dụng này và lệnh termote vẫn hoạt động. Các terminal đang mở sẽ kết nối " +
 			"lại; ai đăng nhập bằng mật khẩu, kể cả ứng dụng này, phải đăng nhập lại (thiết bị đã ghép vẫn giữ đăng nhập).",
@@ -248,8 +286,8 @@ var nativeTexts = map[string]map[string]string{
 		"web.open.tailscale":  "Tailscale",
 		"web.open.cloudflare": "Cloudflare Tunnel",
 		"web.open.proxy":      "Sau proxy, địa chỉ client lấy từ header",
-		"web.offExposed.tunnel": "Sau đó hãy dừng tunnel hoặc reverse proxy bạn chạy đang trỏ vào cổng %d (cloudflared, " +
-			"ngrok, web server): cổng đó không còn ai giữ nữa.",
+		"web.offExposed.tunnel": "Sau đó hãy dừng tunnel hoặc reverse proxy mà bạn chạy để trỏ vào cổng %d (cloudflared, " +
+			"ngrok, web server): cổng đó không còn chương trình nào lắng nghe nữa.",
 		"web.confirm.off": "Tắt truy cập web?\n\nTermote khởi động lại mà không mở cổng TCP (%d): không trình duyệt nào, trên máy này hay " +
 			"máy khác, vào được nữa. Ứng dụng này và lệnh termote vẫn hoạt động. Các terminal đang mở sẽ kết nối lại; " +
 			"ai đăng nhập bằng mật khẩu, kể cả ứng dụng này, phải đăng nhập lại (thiết bị đã ghép vẫn giữ đăng nhập).",
@@ -262,12 +300,13 @@ var nativeTexts = map[string]map[string]string{
 		"update.from":         " từ v%s",
 		"update.withBrew":     " bằng Homebrew (brew upgrade termote, rồi termote restart)",
 		"update.confirm":      "Cập nhật Termote trên %s%s lên bản phát hành mới nhất%s? Server sẽ khởi động lại; các terminal đang mở sẽ kết nối lại. Nếu Termote mới hơn nhiều, có thể ứng dụng desktop cũng cần cập nhật.",
+		"update.storeWarn":    "\n\nỨng dụng này được cập nhật qua Microsoft Store: cho tới lúc đó, ứng dụng có thể chưa mở được Termote bản mới.",
 		"update.brewTitle":    "Cập nhật bằng Homebrew",
 		"update.brewYes":      "Cập nhật bằng Homebrew",
 		"update.brewConfirm":  "Termote trên %s được cài bằng Homebrew. Cập nhật bằng brew upgrade termote, rồi termote restart?",
 		"update.selfBoth":     "Cập nhật Termote trên %s%s lên bản phát hành mới nhất, rồi cập nhật ứng dụng này (v%s) lên cùng phiên bản? Server khởi động lại trước: các terminal, trình duyệt và điện thoại đang kết nối sẽ kết nối lại sau giây lát.",
 		"update.selfApp":      "Cập nhật ứng dụng này từ v%s lên v%s, phiên bản của Termote trên %s?",
-		"update.selfAppNew":   "Cập nhật ứng dụng này từ v%s lên v%s, bản phát hành mới nhất?",
+		"update.selfAppNew":   "Cập nhật ứng dụng này từ v%s lên v%s (bản phát hành mới nhất)?",
 		"update.selfAlso":     "Chọn “%s” để chỉ cập nhật ứng dụng này lên v%s.",
 		"update.selfAhead":    "Termote trên %s vẫn ở phiên bản hiện tại: một vài tính năng mới có thể chỉ dùng được sau khi cập nhật Termote, và nếu Termote quá cũ so với ứng dụng, ứng dụng sẽ hướng dẫn cách cập nhật.",
 		"update.selfAlsoPast": "Chọn “%s” để chỉ cập nhật ứng dụng này lên v%s; khi đó Termote trên %s vẫn ở phiên bản hiện tại và có thể cần cập nhật để dùng một vài tính năng mới.",

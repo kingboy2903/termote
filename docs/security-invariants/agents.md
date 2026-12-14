@@ -137,7 +137,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   changes the context share the overview shows for that session, never an account. The GET's `full` is `planMayChange`;
   `browserOnly` marks a full client that is not a signed-in browser (a server without sign-in, the CLI,
   or through another Termote one of those there): the PWA lets it turn things off only, and says why. The paths, and the overview's emails, go to a full client here (the CLI
-  included) and through another Termote to a browser signed in there only (`planMaySee`); a refresh is
+  included) and through another Termote to a browser signed in there only (`planMaySee`), in the GET and in
+  the `statusline` POST's results alike, which name a dir by its key only otherwise, also when another
+  Termote's CLI turns the status line off (`TestPlanLimitsStatuslineOffHidesPaths`); a refresh is
   any full role's. The GET is `requireMethod(GET)`, `crossSiteRejection`, `Cache-Control: no-store`;
   every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the report 16 KiB), errors as
   `codedError` codes (`plan_limits_off`, `plan_limits_throttled`, `plan_limits_statusline_*`,
@@ -177,7 +179,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     renews a token and never writes a login file: an expired `expiresAt` sends nothing; a 401/403 reads
     as `expired` and sends nothing again until the login file's mtime changes or a client refreshes;
     a 429 waits `Retry-After`, 5 minutes at least. A provider is asked only when a client that shows the
-    limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Plan limits is
+    limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Usage > Plan limits is
     not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
     account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
     kept. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
@@ -213,15 +215,30 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     started when the command returns or the hook ends, killed included (Unix: it runs in the group of a
     `/bin/sh` guard that kills that group at end of file on a pipe only the hook writes; Windows: a
     kill-on-close Job Object, the command started suspended until it is in the job), and sends only the
-    normalized windows over the local socket within 150 ms, never loading the config (no password
-    decrypted) and never over TCP. `POST /api/mux/plan-limits/report` answers 404 off the local socket,
-    and keeps a report only for a directory the manifest lists: no account comes from it alone.
+    normalized windows and the session's context share over the local socket within 150 ms, never
+    loading the config (no password decrypted) and never over TCP. `POST /api/mux/plan-limits/report`
+    answers 404 off the local socket, and keeps the windows only for a directory the manifest lists: no
+    account comes from it alone. The context part is not held to the manifest: any process of the user
+    can send one for any session, which only changes the context share the overview shows.
 
 - **Agent subagents** (`server/agent_subagents.go`, `GET /api/mux/panes/{id}/agent/subagents`):
   `requireMethod(GET)`, `crossSiteRejection`, `requireAgentRead`; internal errors are logged only.
   Only the pane's own Claude Code or OpenCode session (`AgentSession`, as the transcript): another
   agent, no transcript or no subagents directory answers `{nodes: []}`. Nothing comes from the client but the
-  pane id. The directory is `projects/<proj>/<sessionId>/subagents` under the resolved `claudeDir`,
+  pane id. `commands` lists a Claude Code session's background commands still running
+  (`server/agent_bg_commands.go`), with or without a subagents directory: read in the same scan and
+  limits as the ends, and once, when that scan starts over, from at most 64 MiB before the tail it reads
+  (`bgHeadMax`, the same file through the same open; the ends there kept only for those commands),
+  only from whole rows (never from a line cut to its head) that are not sidechain;
+  a Bash call answered with `toolUseResult.backgroundTaskId`, a Monitor with its `taskId` and `timeoutMs`,
+  a Workflow with `local_workflow`/`async_launched`; ended by the task's `queue-operation` notice or a
+  TaskStop/KillShell answer. Task ids must match `^[A-Za-z0-9_-]{1,64}$`; each is sent as its id, kind
+  (shell, monitor, workflow), start time and a title (the call's description, else its command's first
+  line, else the workflow's name: space collapsed, 200 runes at most), which the transcript already
+  sends the same reader; 500 are kept per session, the newest 50 running sent. `ended` lists the
+  last 10 to end, with the status (`done`, `stopped`, `error`) and the end time read from the same
+  rows (normalized, never passed on as written). The directory is
+  `projects/<proj>/<sessionId>/subagents` under the resolved `claudeDir`,
   only when `Locate` resolved the transcript to `projects/<proj>/<sessionId>.jsonl` there; it is opened
   through `os.Root` with every step checked by `Lstat` to be a plain directory (a symlink or a junction
   is refused even when it stays inside), and the opened root must be the directory checked. A file is
@@ -292,7 +309,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `--no-daemon`, `opencode` → `--session ses_<26 random base32>`, a new id the server makes for
   each start (`rand.Text`), so the pane has a session to show from the start; else 400 `invalid_kind`; the prompt goes through
   `cleanText` and `agentMaxText` as a message's text (413 `text_too_long`; empty once cleaned →
-  400 `invalid_request`), and absent (`termote agents start` without one) means none. The PWA's start composer
+  400 `invalid_request`), and absent (`termote agents start` without one) means none. From the CLI
+  (`cliRequest`) a prompt whose text, after any blank, starts with `!` is refused with 403 `shell_refused`
+  before anything is typed or written, as a message is (`shellEscape`; `termote agents start` refuses it
+  before it makes a tab or a worktree), and every start the CLI asks for is logged as `audit: agent_start`
+  (pane, kind, the prompt's SHA-256 and length, never the prompt, started, by, peer_pid;
+  `TestAgentStartFromCLIRefusesShellEscape`); the PWA's user may still start with one. The PWA's start composer
   (every backend with `caps.agentStart`, `pwa/src/components/start-composer.tsx`, never on a view-only
   device; the PWA has no start without a message) sends the first
   message's text as `prompt`; a message with images starts without it, as does one refused with 409
@@ -643,7 +665,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   and on sign-out. `{{selection}}` is the text last selected in the terminal, the select-text
   sheet, the editor, a file shown or the Chat transcript, kept per pane in memory only, never
   from a sensitive file shown (`reveal`), dropped on another server and on sign-out; the Chat
-  drafts (`sessionStorage` `termote-chat-draft:*`) are cleared on sign-out too. Limits: native and
+  drafts (`sessionStorage` `termote-chat-draft:*`) are cleared when a sign-out clears this device
+  (Log out and clear this device, Clear cache & reload), and kept by a plain Log out. Limits: native and
   container keep separate templates; a name differing only by a look-alike character is another
   name (the import confirmation lists every name); with tmux, a selection in another split of the
   window is kept for the pane shown. The Chat's Quote button (`chat-quote.ts`, `chat-selection.ts`)
@@ -810,7 +833,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `components/review-panel.tsx`): no route of its own. A comment on lines of a diff (Changes) or a
   file (Files, the editor) is a draft per pane in `sessionStorage` (`termote-review:<paneId>`,
   `{v:1, comments}`; anything else read as empty, never written over until the review changes),
-  following its pane when ids shift and cleared on sign-out here or in another tab; a storage that
+  following its pane when ids shift and cleared when a sign-out here or in another tab clears this
+  device (kept by a plain Log out); a storage that
   refuses it keeps it in memory, said once. A file that may contain secrets (its status says so, or
   it was shown after the ask) is commented on with its path and line numbers only: the lines are
   never quoted, neither in the message nor in storage (`addReviewComment` drops a `quote` given
@@ -913,14 +937,19 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   installed in the repository (`post-checkout`, say) runs as when the user types `git worktree add`;
   an accepted risk, since git copies no hook when it clones, so only the user puts one there.
   `send` reads the transcript's cursor and sends once more only on `session_changed`, as the PWA's
-  `sendToAgent`; an answer that may have been applied (`socketMaybeSent`) is never sent again. The
+  `sendToAgent`; an answer that may have been applied (`socketMaybeSent`) is never sent again. A
+  transcript refused with exactly 404 `no agent session in this pane` sends the message as a starting
+  agent's first (`starting: true`, no cursor; the checks are in [agent-chat](agent-chat.md), Startup
+  trust dialogs): any other refusal sends nothing. The
   server refuses a message from the CLI (the socket, Basic auth, or another Termote's CLI over the
-  bridge, `cliRequest`) whose first text, after any blank, starts with `!` (403 `shell_refused`,
-  before anything is typed): Claude Code, Codex and OpenCode run such a line as a shell command,
-  past every permission dialog and grant, so an orchestrator the user lets run `termote agents`
-  unasked would otherwise run any command in any agent's pane; text after an image, or with a `!`
-  further on, is sent, and the PWA's user may still send one (`shellEscape`,
-  `TestMessageFromCLIRefusesShellEscape`). Every message the CLI sends is logged once its text is
+  bridge, `cliRequest`) whose first text that is not blank, after any blank, starts with `!` (403
+  `shell_refused`, before anything is typed), whatever images come before it: Claude Code, Codex and
+  OpenCode run such a line as a shell command, past every permission dialog and grant, and an agent may
+  drop an image's placeholder before it looks for the `!`, so an orchestrator the user lets run
+  `termote agents` unasked would otherwise run any command in any agent's pane; text with a `!`
+  further on is sent, and the PWA's user may still send one, after an image too (`shellEscape`,
+  `TestMessageFromCLIRefusesShellEscape`, `TestMessageFromCLIImageBeforeShellEscape`). The first
+  prompt of `termote agents start` is checked the same way (Starting an agent). Every message the CLI sends is logged once its text is
   typed or refused by the agent, as `audit: agent_message` (pane, the text's SHA-256 and length,
   never the text, images, sent, by, peer_pid).
   `answer` sends the `promptId` the server issued with the choice (a number, `cancel`, `next` or
@@ -962,7 +991,22 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   too. A prompt goes in `agent/start`'s body for every kind (the server hands it to the agent at its
   start, see Starting an agent), never through `agent/message`; an answer without `prompt: true`
   (an older server) is reported as a start without it. Text from the server
-  is printed without control, hidden or bidi characters (`cleanOut`, `plainText`). `job finish`
+  is printed without control, hidden or bidi characters (`cleanOut`, `plainText`). What a machine
+  answers (under `--machine`, and each machine's part of a wait over several) is kept only with ids
+  of the form a backend or the ledger makes (`server/cli_agents_safe_ids.go`): `agentsGet` drops a
+  snapshot's pane whose id is not tmux's `%N`, a tmux/psmux tab's `N` or `$N:N`, Herdr's, Zellij's
+  `z<base64url>:pN` or herdr-core's (`validRemotePaneID`, 512 bytes at most), and a ledger's job whose
+  id, `live.paneId`, `after`, `waitsOn` or `waitsOnFailed` is not one (`safeRemoteJob`,
+  `validTemplateID` for jobs); a job write's answer carrying one is refused (`jobReply`); one
+  `[WARN]` on stderr per command names the machine, never the id. Every id or reference in a command
+  line printed for an agent to run (`next:`, `wait again:`, `wait for it:`, `read it:`, `see it:` and
+  the other hints) goes through `shellArg`: as is when it is a word POSIX sh and PowerShell both read
+  as itself (`shellWordRe`: letters, digits, `%_.:/@+=-`, not starting with `-`, `@`, `.`, `+`, `=`,
+  `/` or `:`), else in single quotes with each single quote (U+2018 to U+201B too, which PowerShell
+  takes as one) doubled and every control, hidden or bidi character as `?`, so the line stays one
+  line and one argument in both shells (`TestShellArgInRealShells` runs them;
+  `TestWaitMachineHostilePaneID`, `TestMachineHostileIDsLeftOut`). The orchestrator skill and
+  `help agent` tell the agent to run a printed command only when each id in it is plain. `job finish`
   refuses before any write when `self` is unknown (psmux, herdr-core without a match:
   the user cleans up in the PWA; the message names no backend), when the job is not `self`'s, not in `review` or finished, or has no worktree it made for
   `--remove-worktree`, then sends `jobs/{id}/finish` once with the `updated` it read and never again
@@ -985,6 +1029,17 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (`crossSiteRejection`) for every role; a view-only client gets `id, title, state, branch, live,
   updated, priority, after, waitsOn, waitsOnFailed, workspace, setup, teardown` only, ids and enums
   (never the prompt, note, directory, agent record, grants or history; `TestJobLedgerOverBridge`);
+  a full client that sends back the last list's `keptThrough` gets each job not changed since without its
+  prompt and note, marked `kept` (its history stays: the pull request poller adds to it without moving
+  `updated`), and fills them in from its own last read only when `updated`
+  matches, else it reads the whole list again (`fillKept`); the mark only ever takes fields away, it is
+  ignored over a newer Termote's ledger and never given to a view-only client (`TestJobListLeavesOutKeptFields`);
+  every list also carries `listHash` (`jobListHash`: SHA-256 of the list this client would get, its role's
+  fields only, prompt and note before `keptThrough` leaves them out, events and pull requests included,
+  `serverNow` not), and a client that sends it back while that list is the same gets only
+  `{unchanged, listHash, serverNow}` (`TestJobListUnchanged`): a view-only client's hash names its brief
+  list, never a full one; the PWA takes `unchanged` only as the answer to the hash it sent and sends none
+  after a write changed the jobs it holds (`readJobs`, `forgetHash`);
   `worktree.setup` and `teardown` (`setupRunRef`: run id, state, exit code, warnings, times) are
   written by the server only, from the worktree setup's runs (`setupRunChanged`, matched by the
   worktree's folder), never output (Worktree setup in mux.md); a finish ignores `worktree.setup`
@@ -1040,7 +1095,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `worktree` in a request is ignored unless it comes over the socket, and then only names the source
   workspace and branch: the directory is the one the server's own worktree list
   (`worktreeMux.ListWorktrees`) gives for that linked branch, never a path from the request, refused
-  at or above the home dir, and whenever the home dir cannot be found (`jobDirTooWide`). The worktree's
+  at or above the home dir, compared as written and once both are resolved through symbolic links (a
+  pane's folder comes resolved while `$HOME` may go through a link, `/home -> /var/home`), and whenever
+  the home dir cannot be found or either cannot be resolved, or only through a link to another computer's
+  share (`evalSymlinks`, which never follows one: Windows would send that host the user's NTLM hash)
+  (`jobDirTooWide`, `TestJobDirTooWide`, `TestToolGrantRefusesRemoteLinks`). The worktree's
   `made` flag (job finish removes only a worktree with it) is the server's too: set only from a
   socket request whose `worktree.made` is true (`start --worktree` sends it only for a worktree it
   made, never one it opened again), kept when a later write names the same folder, dropped when it
@@ -1226,6 +1285,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   power away; expiry and a pane that no longer runs the agent change nothing stored (checked at each use,
   `grantInForce`, `jobAgent.matches`) and leave no line. `answer` with `delegated: true` is the CLI's alone, the local socket's or that of
   the Termote that reaches this machine (`originCLI`, `TestDelegatedFromOriginTermote`), and names no option (400 otherwise);
+  a question held for Claude Code's hook is refused as `unparsed` (`promptHeldQuestion`); else
   under the pane's lock it reads the session again (`sessionNow`) and the screen, requires the
   `promptId` to be the dialog on screen now (`promptIs`), then refuses with 409
   `delegation_out_of_scope` and a `reason`, sending no key, unless all hold: the agent is Claude
@@ -1264,7 +1324,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `outside`; `TestCheckToolPaths`, `TestDelegatedToolPaths`). A tool's grant is never made, nor
   answers, in the home dir or a folder holding it (`jobDirTooWide`: `job_invalid` when it is made,
   `outside` when one made before is used), since every key and token of the user is there; no word
-  names a file `isSensitive` counts (a key, a `.env`, what `.ssh` holds: `denied_path`); and `diff`
+  names a file `isSensitive` counts (a key, a `.env`, what `.ssh` holds: `denied_path`), checked as
+  written, with each name's trailing dots and spaces dropped (Windows opens `x.pem.` as `x.pem`), and as
+  the file the word resolves to through symbolic links inside the folder (a link committed to the
+  repository may point at its own `.env`; one that cannot be resolved there is `outside`, as is one
+  with a link to another computer's share on the way, the folder and `cwd` included, since every
+  resolution goes through `evalSymlinks`; `toolWordSensitive`, `TestToolGrantRefusesRemoteLinks`); and `diff`
   names no folder (`directory`: it would compare every file of that name in both, following a
   symbolic link a repository can commit pointing anywhere) (`checkToolCommand`, `TestCheckToolCommand`).
   A folder given to `rg` or `grep` is still searched whole, its ignored files included for `grep`,
@@ -1321,7 +1386,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   names only the tool (`npx lint-staged`): every `.lintstagedrc*`, `lint-staged.config.*`,
   `.commitlintrc*` and `commitlint.config.*` (`delegateDeniedConfigPrefixes`), sensitive
   names by `isSensitive`: `denied_path`), not a file a git hook of the grant's directory runs
-  (`checkDelegateHook`: a word naming a script, `.sh`, `.js`, `.mjs`, `.py`..., in a lefthook config
+  (`checkDelegateHook`: a word naming a script, `.sh`, `.js`, `.mjs`, `.py`..., or holding a `/`
+  (`bin/lint`, `./scripts/check`: a script with no extension), `hookCommandScripts`, in a lefthook config
   of any extension, `.pre-commit-config.yaml` or a script of `.husky` at that directory's root, 64
   KB of each and 64 of `.husky`'s, matched by the end of the path, `../scripts/x.sh` denying every
   `scripts/x.sh`, since it would run at the user's next commit, past the grant: `denied_path`; what
@@ -1332,7 +1398,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   resolved through symlinks as deep as it exists, so a hooks folder not made yet still counts; nor
   a file a hook a git config defines runs (`hook.<name>.command`, git 2.54 and later, which runs
   whatever `core.hooksPath` says): each command's words naming a script by its extension or holding
-  a `/` (`tools/check`), matched as `checkDelegateHook` matches from the top of the work tree,
+  a `/` (`tools/check`, cut at a quote, comma or other character no path name here holds), matched as `checkDelegateHook` matches from the top of the work tree,
   without the values of scope `command` (`TestDelegatedEditConfigHookCommand`); a
   config git cannot read denies the edit, one with no hook command denies nothing more), and no component on the way, the last included, is a
   symlink or a file with more than one link, read through `os.OpenRoot` with `Lstat` (`symlink`);

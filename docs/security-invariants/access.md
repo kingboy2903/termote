@@ -162,7 +162,7 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   `requireWriteRole`, so a route added later is closed without remembering to. Reads: transcript,
   commands (the pane's project commands and skills only where Files would show them: none under a
   root Files hides from view-only, else only files git tracks, `projectView`; the user's and the
-  plugins' stay), snapshot (`viewSnapshot`: no tmux default session, and Herdr is not started; `withoutMeta`: no metadata and no pane process's `cwd`, which names projects, of panes the view stream may not show too, `TestWithoutMetaDropsCwd`), push key and `worktrees` GET are allowed; `agent/prompt` carries no
+  plugins' stay), snapshot (`viewSnapshot`: no tmux default session, and Herdr is not started; `withoutMeta`: no metadata and no pane process's `cwd`, which names projects, of panes the view stream may not show too, `TestWithoutMetaDropsCwd`), push key and `worktrees` GET (no worktree `path` and no `setup` run, `handleList`) are allowed; `agent/prompt` carries no
   `promptId`, body, options or free-text option, a form's fields by key, type and title only, and no
   title taken from the dialog's text rather than its header (a Claude dialog's title is kept only
   when it is a question's or one of `claudeDialogHeaders`, since a rule the text draws at column 0
@@ -315,7 +315,15 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   permission dialog that stops it asking, see Dialog delegation): the native server also serves on
   `<stateDir>/run/<port>.sock` (dir 0700 owned, not a symlink; socket 0600) or the pipe
   `\\.\pipe\termote-<SID>-<port>` (owner the user, named in its SDDL; ACL user + SYSTEM, remote
-  refused, first instance exclusive).
+  refused, first instance exclusive). Pipe names are shared by the whole machine and this one can be
+  guessed: when the name is already held and not by a server of this user that answers and is
+  trusted (that one keeps it; so does one already on a name of its own), the server writes `audit:
+  local pipe name taken`, listens on the same name plus `-<32 random hex>` with the same SDDL, and
+  writes that name to `<stateDir>/run/<name>.pipe` (owner only, written whole); the CLI, the bridge and
+  `desktop-link` try a name read there first (only the usual name plus 32 hex), then the usual one,
+  each with the owner check below. The file is removed at the exit cleanup while it still names this
+  server's pipe, and by a server that takes the usual name again. This applies to the bridge and
+  desktop pipes too.
   A connection there gets a context mark from its type only and is `authLocal` (full, no
   password); `hostGuard` takes `termote.local-socket` only there; audit `ip=local`. The CLI checks
   the server end's owner (`SO_PEERCRED`/`LOCAL_PEERCRED`; on Windows the owner of the pipe object
@@ -355,6 +363,21 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   deadline (a reader that stopped reading is dropped rather than holding the handler in a write) and
   ends when shutdown starts (`RegisterOnShutdown`), so it never holds `srv.Shutdown`. A connected reader makes the push watcher
   read the panes as a Web Push subscription does; it starts with a feed and no push store
+- **Server profiles** (`GET /api/mux/debug/profile`, `server/debug_profile.go`, `termote debug profile`,
+  `server/cli_debug.go`): the server's Go profiles (cpu, heap, goroutine, allocs), for measuring what it spends
+  CPU and memory on. Only a request that arrived on the CLI local socket gets one: over TCP, the desktop socket
+  or the machine bridge the route answers 404, whatever the sign-in, so no browser, paired device or other
+  Termote reaches it. Nothing runs until the command asks; a CPU profile lasts at most 300 s and stops when the
+  client goes away, and only one runs at a time (409 while another does). Its request, a GET already read, gets
+  a read deadline of the seconds asked for plus `requestReadTimeout` instead of the usual 60 s. The profile is taken into
+  memory and sent only once it has stopped, within 30 s, so a client that stops reading cannot keep the profile
+  (and its lock) running. A profile holds function names, call
+  stacks and allocation sizes, never memory contents: the goroutine profile is the aggregated one (debug=0, no
+  arguments), and net/http/pprof's `trace` and `cmdline` are not offered. Each request writes an
+  `audit: debug_profile` line with the kind and the peer pid. The CLI writes the file with `O_EXCL` and mode
+  0600 (on Windows an owner-only ACL, `restrictToOwner`, before any byte), never through a file or link already
+  there; it makes the file before asking, and on a failure removes it only while the name is still that file
+  (`os.SameFile`). The container has no local socket, so no profile.
 - **Web off** (`termote start --web=false`, `server/cli_web.go`, `serveSockets` in `server/serve.go`;
   native only, `container up` refuses `--web`): saved as the negative `NoWeb` (`TERMOTE_NO_WEB`,
   Windows `NoWeb`, written only when true), so a config without it keeps the port on. The server then
@@ -380,8 +403,10 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   waits for the port and the PID, since serve closes its listener before its cleanup ends), skips
   `portFree`, and `url`, `url --open/--copy/--qr` and sign-in links refuse (`errWebOff`: no token is
   posted to a port nobody holds); `pair` prints the code without a link. `update` refuses a release
-  below `firstNoWebVersion` while web is off: it would ignore `NoWeb` and open the port
-  (`TestStartWebTransitions`, `TestRestartWebTransitions`, `TestRunServerWebOff`, `TestStartWebOffEndToEnd`).
+  below `firstNoWebVersion` while web is off: it would ignore `NoWeb` and open the port. Its rollback
+  after a failed health check is checked the same way (`noWebDowngrade` on the version it would go
+  back to): below `firstNoWebVersion` it does not roll back, keeps both versions and says how to
+  recover (`TestRollbackRefusesBelowNoWebVersion`, `TestStartWebTransitions`, `TestRestartWebTransitions`, `TestRunServerWebOff`, `TestStartWebOffEndToEnd`).
 - **Signed-in browsers** (`server/sessions.go`, `server/signin_routes.go`, `caps.signins`): each
   password session (memory, 24 h, 256, LRU) keeps id (16 hex of the token's SHA-256), created,
   last used (1 min), `via` (`form|basic|link`), IP and a cleaned User-Agent (200 B). Basic auth
@@ -530,7 +555,11 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   config an older version saved, when the container shared the native password) it sets a new one
   and never copies the native one; for an older config it then says once that the container has its
   own password and that the container's browsers sign in and its paired devices pair again (they are
-  bound to the password). `container up --fresh`
+  bound to the password). `start`, `restart` and `update` warn, from the saved config alone (no
+  container runtime is asked), while a saved container with sign-in on has no password of its own
+  and the native server has one (`sharesNativePassword` in `server/cli_start.go`): a container 2.33.0
+  or earlier started, which may still run with the native password; the warning names `termote
+  container up`, then `termote start --fresh`, and never a password. `container up --fresh`
   replaces only the container's password, `start --fresh` only the native one; `--no-auth` on
   either side keeps that side's saved password. A password typed at the prompt that equals the
   other side's is refused (a generated one is used), and a generated one never equals it. Neither

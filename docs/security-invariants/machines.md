@@ -45,8 +45,9 @@ Part of the [security invariants](README.md): other Termote servers reached over
   (`TestDelegatedFromOriginTermote`). A job it makes is `createdBy: "pwa"` from a browser origin,
   its origin key when that CLI sends one (`createdBy`/`startedBy` matching `originKeyRe` only), and
   `"machine"` from any other; the local socket can never set a key starting `origin:`
-  (`checkOriginKeys`), so a pane here never owns another Termote's jobs (`TestJobLedgerOverBridge`,
-  `TestJobsFromOriginCLI`). Every such write is an `audit: machine_job` line. The owner key is not a
+  (`checkOriginKeys`, which checks the value as it is stored, after `clipJobText`, so a leading space,
+  tab or hidden character cannot hide the prefix, `TestLocalSocketRefusesHiddenOriginKeys`), so a pane
+  here never owns another Termote's jobs (`TestJobLedgerOverBridge`, `TestJobsFromOriginCLI`). Every such write is an `audit: machine_job` line. The owner key is not a
   wall between Termotes that reach this machine (any full one can type into every pane, accepted);
   it keeps their orchestrators' jobs apart; adding, closing or reporting an orchestrator's question
   is 403 `socket_only`, and an answer to one, or its dismissal, is taken from a browser origin only (403
@@ -62,8 +63,13 @@ Part of the [security invariants](README.md): other Termote servers reached over
   dials the bridge with the owner check of `dialSocketOS`, writes `TERMOTE-BRIDGE 1 <version>\n`
   then copies bytes both ways until the server's side closes (stdin closing only half-closes the way to
   the server, where the connection can, so its last answer still goes out); it never reads `SSH_ORIGINAL_COMMAND` or
-  runs anything else. A process of the same user can open the bridge: it already has the CLI's
-  socket (accepted). Every other route stays open on the bridge, the machine proxy
+  runs anything else. A process of the same user can open the bridge too, and it gets more there
+  than on the CLI's socket: `bridgeAuth` takes the role and the origin's sign-in from the request's
+  own headers, so the process can claim a full browser signed in with the password; `canGrant` then
+  lets it give grants and confirm a finish, and `cliRequest` is false, so a `!` message and an option
+  that stops a dialog asking are no longer refused. Accepted: the bridge cannot tell such a process
+  from `termote bridge`, and a process of the same user can read the password and sign in as a
+  browser anyway (`server/job_grants.go`, `canGrant`). Every other route stays open on the bridge, the machine proxy
   (`/api/machines/<id>/mux/*`) included: a Termote that reaches this one over the bridge also reaches
   the machines this one added, with the role it was signed in with here, so a view role stays view
   (`server/machine_proxy.go`). A full role here can already run commands as this user and use this
@@ -247,8 +253,10 @@ Part of the [security invariants](README.md): other Termote servers reached over
   machine_incompatible` (a changed host key is `machine_unauthorized`); a write the machine took whole
   whose answer never came is 502 `machine_maybe_sent` instead (it may have taken effect: the CLI says
   so and checks before sending again, `TestMachineProxyHeaderWaitAndMaybeSent`); transport errors are
-  logged only. Writes are logged `audit: machine-request id method path=<first segment> by`
-- **Remote jobs index** (`server/remote_jobs.go`, `GET|POST|DELETE /api/mux/remote-jobs`): which pane of
+  logged only. Writes are logged `audit: machine-request id method path=<first segment> by`. An
+  answer's body is passed on as the machine wrote it: the agents CLI checks the pane and job ids in it
+  before it prints a command holding one (Agents CLI in [`agents.md`](agents.md))
+- **Remote jobs index** (`server/remote_jobs.go`, `GET|POST|PATCH|DELETE /api/mux/remote-jobs`): which pane of
   this server made or started each job its orchestrator owns on a machine (`termote agents --machine`),
   kept in `jobs.json` (`jobFile.Remote`) under the ledger's lock and file rules, at most `maxJobs` rows
   (the oldest goes). The route is the local socket's only (403 `socket_only` elsewhere), a write needs
@@ -262,8 +270,13 @@ Part of the [security invariants](README.md): other Termote servers reached over
   (`TestRemoteJobsRenameAndForget`). The machine keeps only `origin:<instance-id>` for those jobs, never
   a pane of this server. `GET /api/mux/jobs` also reads the index for a full client's `remoteOwned`
   (`{machine, machineLabel, job, owner}`, the owner resolved in this server's snapshot, a row of a
-  machine no longer stored left out), never a view-only one's, and asks no machine anything: a row
-  may name a job the machine has finished (`TestJobListRemoteOwned`)
+  machine no longer stored left out), never a view-only one's, and asks no machine anything. A row's
+  `finished` note (`PATCH {machine, job, finished}`, same checks as a write, never adds a row nor changes
+  its owner) is what this server's CLI last read or wrote there (`noteRemoteJobs`: a job's state, or a job
+  left out of the machine's listing, unless indexed after the listing was asked for); a row noted
+  finished is left out of `remoteOwned` only, the owner checks above still take it, and a new start
+  clears it (`TestRemoteJobsRoute`, `TestJobListRemoteOwned`, `TestAgentsOnMachine`). A job finished on
+  the machine by its own agent or the user there stays counted until the CLI here next reads it
 - **Machines list** (`server/machine_routes.go`): `GET /api/mux/machines` (same-site read, every role)
   → `{machines: [{id, label, status, version?, groups?}]}`, `version` an online machine's Termote release
   from its last connection's greeting (`versionRe` only; cleared when it goes offline, so a stale one never
