@@ -4567,6 +4567,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "image",
  "log",
  "pulldown-cmark",
  "serde",

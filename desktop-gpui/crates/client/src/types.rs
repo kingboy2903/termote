@@ -37,6 +37,8 @@ pub struct Caps {
     pub files: bool,
     /// The backend can tell which agent session a pane runs (the Chat view).
     pub agent_chat: bool,
+    /// Git worktree workspaces can be listed and removed (/api/mux/worktrees).
+    pub worktrees: bool,
 }
 
 impl Caps {
@@ -457,9 +459,52 @@ pub struct PaneText {
     pub more: bool,
 }
 
+/// An image uploaded to the host (POST /api/mux/uploads): its id goes with
+/// a message; path is where the agent reads it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Upload {
+    pub id: String,
+    pub path: String,
+    pub insert: String,
+}
+
+/// The checkouts of a workspace's repository (GET /api/mux/worktrees).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorktreeList {
+    pub repo_name: String,
+    pub worktrees: Vec<WorktreeEntry>,
+}
+
+/// One checkout. path: none for a view-only device. group_id: the
+/// workspace showing it, when one does.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorktreeEntry {
+    pub path: String,
+    pub branch: String,
+    pub linked: bool,
+    pub group_id: String,
+}
+
+impl WorktreeList {
+    /// The linked checkout group shows, with its folder: what a remove
+    /// names. None once it is gone (or on a view-only device).
+    pub fn linked_of(&self, group: &str) -> Option<&WorktreeEntry> {
+        self.worktrees.iter().find(|w| w.group_id == group && w.linked && !w.path.is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_parses() {
+        let u: Upload = serde_json::from_str(r#"{"id":"u1","path":"/tmp/a b.png","insert":"'/tmp/a b.png'"}"#).unwrap();
+        assert_eq!((u.id.as_str(), u.path.as_str()), ("u1", "/tmp/a b.png"));
+    }
 
     #[test]
     fn reads_a_snapshot() {
@@ -471,6 +516,25 @@ mod tests {
         .unwrap();
         assert_eq!(s.groups[0].tabs[0].panes[0].label(), "claude");
         assert!(s.caps.rename_tab && s.caps.can_write());
+    }
+
+    #[test]
+    fn worktrees_parse() {
+        let s: Snapshot = serde_json::from_str(
+            r#"{"caps":{"worktrees":true},"groups":[{"id":"w2","name":"fix","tabs":[],
+            "worktree":{"linked":true,"branch":"fix/a","parent":"w1"}}]}"#,
+        )
+        .unwrap();
+        assert!(s.caps.worktrees);
+        assert_eq!(s.groups[0].worktree.as_ref().map(|w| (w.linked, w.parent.as_str())), Some((true, "w1")));
+        let l: WorktreeList = serde_json::from_str(
+            r#"{"repoName":"tyd","worktrees":[{"path":"/r","branch":"develop","linked":false,"openable":false,"groupId":"w1"},
+            {"path":"/r-fix","branch":"fix/a","linked":true,"openable":true,"groupId":"w2","setup":{"runId":"1","state":"ok"}},
+            {"branch":"view-only","linked":true,"openable":true,"groupId":"w3"}],"branches":["develop"]}"#,
+        )
+        .unwrap();
+        assert_eq!(l.linked_of("w2").map(|w| (w.path.as_str(), w.branch.as_str())), Some(("/r-fix", "fix/a")));
+        assert!(l.linked_of("w1").is_none() && l.linked_of("w3").is_none() && l.linked_of("gone").is_none());
     }
 
     #[test]

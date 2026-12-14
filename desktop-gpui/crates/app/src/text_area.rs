@@ -75,6 +75,9 @@ pub enum TextAreaEvent {
     /// Tab or → pressed while the box is empty (the Chat takes the agent's
     /// suggestion, as Claude Code's terminal input does).
     TabEmpty,
+    /// An image pasted (Ctrl+V) into a box that takes images
+    /// (set_accepts_images): the owner uploads it and calls insert_image_token.
+    PasteImage(gpui::Image),
 }
 
 /// One drawn paragraph (a line between newlines), wrapped, with where it
@@ -101,6 +104,8 @@ pub struct TextArea {
     /// Enter submits and a pasted line break becomes a space: for a typed
     /// answer, which the agent takes on one line.
     single_line: bool,
+    /// Ctrl+V of an image emits PasteImage instead of pasting text.
+    accepts_images: bool,
     /// Enter sends and Shift+Enter adds a line (the Chat's "Enter to send").
     enter_sends: bool,
 }
@@ -122,6 +127,7 @@ impl TextArea {
             line_height: px(20.),
             is_selecting: false,
             single_line: false,
+            accepts_images: false,
             enter_sends: false,
         }
     }
@@ -141,6 +147,23 @@ impl TextArea {
 
     pub fn set_single_line(&mut self, on: bool) {
         self.single_line = on;
+    }
+
+    pub fn set_accepts_images(&mut self, on: bool) {
+        self.accepts_images = on;
+    }
+
+    /// Puts image n's "[Image #n]" token where the caret (or selection) is,
+    /// apart from the words around it, the caret after it.
+    pub fn insert_image_token(&mut self, n: u32, cx: &mut Context<Self>) {
+        let r = self.marked_range.clone().unwrap_or(self.selected_range.clone());
+        let (text, caret) = crate::image_tokens::insert_image_token(&self.content, r.start, r.end, n);
+        self.content = text;
+        self.selected_range = caret..caret;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(TextAreaEvent::Changed);
+        cx.notify();
     }
 
     pub fn text(&self) -> String {
@@ -300,7 +323,20 @@ impl TextArea {
         self.move_to(end, window, cx);
     }
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let item = cx.read_from_clipboard();
+        if self.accepts_images {
+            let image = item.as_ref().and_then(|i| {
+                i.entries().iter().find_map(|e| match e {
+                    gpui::ClipboardEntry::Image(img) => Some(img.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(image) = image {
+                cx.emit(TextAreaEvent::PasteImage(image));
+                return;
+            }
+        }
+        if let Some(text) = item.and_then(|item| item.text()) {
             let text = text.replace("\r\n", "\n");
             let text = if self.single_line { text.replace(['\n', '\r'], " ") } else { text };
             self.replace_text_in_range(None, &text, window, cx);

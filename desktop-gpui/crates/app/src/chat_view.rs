@@ -5,6 +5,7 @@
 //! to the agent. Every write carries the cursor of the latest read, which
 //! ties it to the session the user saw.
 
+mod attach;
 mod orchestra;
 mod prompt;
 mod scroll;
@@ -244,6 +245,8 @@ pub struct ChatView {
     ask: prompt::Ask,
     /// The jobs and subagents working for this pane's agent.
     orch: orchestra::Orchestra,
+    /// The images pasted into the composer, for its next message.
+    attach: attach::Attachments,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -262,7 +265,11 @@ impl Focusable for ChatView {
 
 impl ChatView {
     pub fn new(client: Client, pane: String, mono: SharedString, cx: &mut Context<Self>) -> Self {
-        let composer = cx.new(|cx| TextArea::new(cx, "Message"));
+        let composer = cx.new(|cx| {
+            let mut a = TextArea::new(cx, "Message");
+            a.set_accepts_images(true);
+            a
+        });
         let sub = cx.subscribe(&composer, |this: &mut Self, _, ev: &TextAreaEvent, cx| match ev {
             TextAreaEvent::Submit => this.send(cx),
             TextAreaEvent::Changed => {
@@ -271,6 +278,7 @@ impl ChatView {
             }
             TextAreaEvent::Cancel => this.close_orchestra(cx),
             TextAreaEvent::TabEmpty => this.take_suggestion(None, cx),
+            TextAreaEvent::PasteImage(image) => this.paste_image(attach::Target::Composer, image.clone(), cx),
         });
         let focus = cx.focus_handle();
         let sel = cx.new(|_| ChatSelection::new(focus.clone()));
@@ -308,6 +316,7 @@ impl ChatView {
             enter_sends: false,
             copy_on_select: true,
             orch: orchestra::Orchestra::default(),
+            attach: attach::Attachments::default(),
             sel,
             copied: None,
             _sub: sub,
@@ -401,6 +410,7 @@ impl ChatView {
         // where the last one was scrolled to.
         self.reset_scroll();
         self.orch = orchestra::Orchestra::default();
+        self.attach.clear();
         self._tasks.clear();
         let generation = self.generation;
         self.start_orchestra(generation, cx);
@@ -628,15 +638,23 @@ impl ChatView {
             cx.notify();
             return;
         }
+        if let Some(why) = self.attach.not_ready() {
+            self.error = Some(why.into());
+            cx.notify();
+            return;
+        }
         self.confirm_shell = false;
         self.composer.update(cx, |c, cx| c.set_text("", cx));
-        self.deliver(text, Restore::Composer, cx);
+        let images = self.attach.ready();
+        self.deliver(text, images, Restore::Composer, cx);
     }
 
     /// Sends text to the agent with the latest cursor, shown as a pending
     /// bubble until the transcript has it; if it does not go, it is put back
     /// where restore says, with why.
-    fn deliver(&mut self, text: String, restore: Restore, cx: &mut Context<Self>) {
+    /// images: the uploaded images (their token numbers and upload ids), each
+    /// pasted where its "[Image #n]" token is.
+    fn deliver(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, cx: &mut Context<Self>) {
         self.sending = true;
         let after = said_ids(&self.entries).pop();
         self.pending.push(Pending { text: text.clone(), after });
@@ -644,11 +662,17 @@ impl ChatView {
         self.scroll.scroll_to_bottom();
         let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
         cx.spawn(async move |this, cx| {
-            let r = client.agent_message(&pane, &text, &cursor).await;
+            let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
+            let r = client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 if this.generation != generation {
                     return;
+                }
+                if r.is_ok() {
+                    // Sent: their chips go; a failed message keeps them.
+                    this.attach.forget(&ids);
+                    this.orch.images.forget(&ids);
                 }
                 if let Err(e) = r {
                     this.pending.retain(|p| p.text != text);
@@ -1214,6 +1238,7 @@ impl ChatView {
                     .border_1()
                     .border_color(if focused { t.accent } else { t.border_strong })
                     .bg(t.raised)
+                    .children(self.attachment_chips(attach::Target::Composer, t, cx))
                     .child(
                         div()
                             .id("composer-text")

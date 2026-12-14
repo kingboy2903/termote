@@ -23,8 +23,9 @@ termote start --web=false
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
   worktrees folded under their checkout), the Agents panel and the plan limits; the header with the tabs (agent
   logo, status, close), the host's load, the pane's usage and the connection; the pane strip of a split tab; the
-  right-hand rail. Right click a workspace or a tab, or use the `…` and pane buttons, for their actions. The
-  sidebar's edge drags (208 to 560 px). The tree follows the server's desktop events, plus a poll (3 to 60 s).
+  right-hand rail. Right click a workspace or a tab, or use the `…` and pane buttons, for their actions. A
+  worktree's menu has Close worktree (the checkout stays) and Remove worktree (after naming the checkout it
+  deletes, and asking again when it has uncommitted changes). The sidebar's edge drags (208 to 560 px). The tree follows the server's desktop events, plus a poll (3 to 60 s).
 - One terminal per session, as the PWA has: alacritty's terminal model, drawn cell by cell on the GPU. It supports
   256 and true colour, bold, italic, underline, wide characters, mouse reporting, and bracketed paste. Typed text
   goes through the IME, so Vietnamese Telex and other IMEs work.
@@ -62,7 +63,10 @@ termote start --web=false
   a line), asks again before a message starting with `!`, and has Stop while the agent works. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
   the agent cut short only shows). "Show earlier
-  messages" loads older entries and keeps your place. The list follows the newest message until you scroll up; a
+  messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
+  "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
+  as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
+  text shows it with × to remove it. The list follows the newest message until you scroll up; a
   scroll bar sits on its right edge, and a round ↓ button (or Ctrl+End) jumps back to the latest message, with a
   dot when new ones came meanwhile. The messages' text can be selected (drag, also from one block into the next;
   double-click a word, triple-click a line; Shift+click extends) and copied with Ctrl+C, and each message has a copy
@@ -103,7 +107,7 @@ not exist yet:
 - Files, Changes (git) and HTML preview.
 - Tasks and jobs, the orchestrator's questions, and agent start.
 - Machines (other Termotes over SSH).
-- Worktrees, uploads, plan limits, settings proposals.
+- Making or opening a worktree (removing and closing one are there), uploads, plan limits, settings proposals.
 - Updating Termote or itself.
 - The PWA's other views on the rail (Files, Changes, Tasks) are drawn dimmed.
   So is the sidebar's search, the overview and the list of hidden workspaces.

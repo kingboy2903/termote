@@ -219,7 +219,7 @@ impl ChatView {
                 cx.notify();
             }
             TextAreaEvent::Changed => cx.notify(),
-            TextAreaEvent::TabEmpty => {}
+            TextAreaEvent::TabEmpty | TextAreaEvent::PasteImage(_) => {}
         }));
         window.focus(&input.focus_handle(cx), cx);
         self.ask.free = Some(input);

@@ -29,11 +29,14 @@ pub(super) struct Orchestra {
     /// The panes of this server's snapshot: a job's row opens its pane only
     /// when it is one of them.
     pub(super) known_panes: HashSet<String>,
+    /// The images pasted into the "New agent" dialog: kept while a task that
+    /// did not go reopens it, dropped when the dialog is closed.
+    pub(super) images: super::attach::Attachments,
 }
 
 pub(super) struct NewAgent {
-    input: Entity<TextArea>,
-    error: Option<String>,
+    pub(super) input: Entity<TextArea>,
+    pub(super) error: Option<String>,
     _sub: Subscription,
 }
 
@@ -155,6 +158,7 @@ impl ChatView {
     fn open_new_agent(&mut self, text: &str, error: Option<String>, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
             let mut a = TextArea::new(cx, "What should the new agent do?");
+            a.set_accepts_images(true);
             if !text.is_empty() {
                 a.set_text(text.to_string(), cx);
             }
@@ -162,11 +166,9 @@ impl ChatView {
         });
         let sub = cx.subscribe(&input, |this: &mut Self, _, ev: &TextAreaEvent, cx| match ev {
             TextAreaEvent::Submit => this.submit_new_agent(cx),
-            TextAreaEvent::Cancel => {
-                this.orch.modal = None;
-                cx.notify();
-            }
+            TextAreaEvent::Cancel => this.close_new_agent(cx),
             TextAreaEvent::Changed => cx.notify(),
+            TextAreaEvent::PasteImage(image) => this.paste_image(super::attach::Target::NewAgent, image.clone(), cx),
             TextAreaEvent::TabEmpty => {}
         });
         if let Some(window) = window {
@@ -177,10 +179,22 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Closes the "New agent" dialog, with the images pasted into it.
+    fn close_new_agent(&mut self, cx: &mut Context<Self>) {
+        self.orch.modal = None;
+        self.orch.images.clear();
+        cx.notify();
+    }
+
     fn submit_new_agent(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.orch.modal.as_mut() else { return };
         let task = m.input.read(cx).text();
         if task.trim().is_empty() || self.sending {
+            return;
+        }
+        if let Some(why) = self.orch.images.not_ready() {
+            m.error = Some(why.into());
+            cx.notify();
             return;
         }
         if self.cursor.is_empty() {
@@ -195,7 +209,8 @@ impl ChatView {
             return;
         }
         self.orch.modal = None;
-        self.deliver(text, Restore::NewAgent(task), cx);
+        let images = self.orch.images.ready();
+        self.deliver(text, images, Restore::NewAgent(task), cx);
     }
 
     /// The message did not go: the dialog opens again with the task and why.
@@ -355,13 +370,7 @@ impl ChatView {
                 .justify_center()
                 .bg(gpui::black().opacity(0.4))
                 .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.orch.modal = None;
-                        cx.notify();
-                    }),
-                )
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_new_agent(cx)))
                 .child(
                     div()
                         .id("new-agent")
@@ -398,6 +407,7 @@ impl ChatView {
                                 .line_height(relative(1.5))
                                 .child(m.input.clone()),
                         )
+                        .children(self.attachment_chips(super::attach::Target::NewAgent, t, cx))
                         .children(m.error.clone().map(|e| div().text_size(u(13.)).text_color(t.danger).child(e)))
                         .child(
                             div()
@@ -405,10 +415,8 @@ impl ChatView {
                                 .items_center()
                                 .gap(u(8.))
                                 .child(div().flex_1().text_size(u(12.)).text_color(t.subtle).child("Ctrl+Enter to start"))
-                                .child(button("new-agent-cancel", "Cancel", Kind::Ghost, cx).on_click(cx.listener(|this, _, _, cx| {
-                                    this.orch.modal = None;
-                                    cx.notify();
-                                })))
+                                .child(button("new-agent-cancel", "Cancel", Kind::Ghost, cx)
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_new_agent(cx))))
                                 .child(
                                     button("new-agent-start", "Start", Kind::Primary, cx)
                                         .when(!ok, |d| d.opacity(0.5))

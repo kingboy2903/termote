@@ -81,15 +81,8 @@ impl Workspace {
 
     fn group_menu(&self, g: &Group) -> Vec<(&'static str, MenuItem)> {
         let caps = self.snapshot.as_ref().map(|s| s.caps.clone()).unwrap_or_default();
-        let mut items = Vec::new();
-        if self.can_write() {
-            items.push(("New tab", MenuItem::NewTab(g.id.clone())));
-            if caps.groups {
-                items.push(("Rename", MenuItem::RenameGroup(g.id.clone())));
-                items.push(("Close workspace", MenuItem::CloseGroup(g.id.clone(), g.name.clone())));
-            }
-        }
-        items
+        // A linked worktree's: Close worktree and Remove worktree.
+        super::worktree::group_menu_items(g, &caps)
     }
 
     fn tab_menu(&self, tab: &Tab) -> Vec<(&'static str, MenuItem)> {

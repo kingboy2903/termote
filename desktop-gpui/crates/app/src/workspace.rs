@@ -6,8 +6,10 @@ mod new_tab;
 mod settings_view;
 mod shell;
 mod tab_groups;
+mod worktree;
 
 use tab_groups::{GroupAction, GroupAsk};
+use worktree::WorktreeAsk;
 
 use crate::actions::*;
 use crate::chat_view::{ChatEvent, ChatView, agent_label};
@@ -98,6 +100,10 @@ enum Dialog {
     Settings,
     /// A tab group's name: a new group for a tab, or a group renamed.
     TabGroupName(GroupAsk),
+    /// A worktree's workspace closed; its checkout stays (group, name).
+    CloseWorktree(String, String),
+    /// A worktree's checkout deleted and its workspace closed.
+    RemoveWorktree(WorktreeAsk),
 }
 
 /// What the main area shows for a pane (the PWA's views; Files, Changes and
@@ -128,6 +134,8 @@ enum MenuItem {
     Refresh,
     SignOut,
     TabGroup(GroupAction),
+    CloseWorktree(String, String),
+    RemoveWorktree(String),
 }
 
 /// An open context menu: where, and its items.
@@ -578,6 +586,8 @@ impl Workspace {
             MenuItem::Refresh => self.refresh(cx),
             MenuItem::SignOut => self.sign_out(cx),
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
+            MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
+            MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
         }
         cx.notify();
     }
@@ -804,6 +814,10 @@ impl Workspace {
             }
             Dialog::ClosePane(p) => self.act(cx, move |c| async move { c.close_pane(&p).await }),
             Dialog::CloseGroup(g, _) => self.act(cx, move |c| async move { c.close_group(&g).await }),
+            Dialog::CloseWorktree(g, _) => self.close_worktree(g, cx),
+            // Nothing to remove until the checkout is read.
+            Dialog::RemoveWorktree(ask) if ask.found.is_none() => self.dialog = Some(Dialog::RemoveWorktree(ask)),
+            Dialog::RemoveWorktree(ask) => self.remove_worktree(ask, cx),
             Dialog::SendKeys(p) if !text.is_empty() => {
                 self.act(cx, move |c| async move { c.send_keys(&p, &text).await })
             }
@@ -1042,6 +1056,8 @@ impl Workspace {
                 true,
             ),
             Dialog::TabGroupName(ask) => self.group_name_dialog(ask, cx),
+            Dialog::CloseWorktree(g, name) => self.close_worktree_dialog(g, name, cx),
+            Dialog::RemoveWorktree(ask) => self.remove_worktree_dialog(ask, cx),
             Dialog::Settings => unreachable!("drawn by settings_dialog"),
         };
         div()

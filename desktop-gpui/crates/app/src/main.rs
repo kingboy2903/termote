@@ -7,6 +7,7 @@
 mod actions;
 mod assets;
 mod chat_view;
+mod image_tokens;
 mod markdown;
 mod root;
 mod selectable_text;

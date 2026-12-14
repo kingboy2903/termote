@@ -259,12 +259,37 @@ impl Client {
     /// Sends a message to the pane's agent, tied to the session `cursor`
     /// names. Ok(true): the agent queued it (202).
     pub async fn agent_message(&self, pane: &str, text: &str, cursor: &str) -> ApiResult<bool> {
-        let body = serde_json::to_vec(&json!({"text": text, "cursor": cursor})).unwrap_or_default();
+        self.agent_message_with_images(pane, text, cursor, &[], &[]).await
+    }
+
+    /// agent_message with uploaded images (ids from upload_image), each
+    /// pasted at its UTF-8 byte offset into text (`at`, in order).
+    pub async fn agent_message_with_images(
+        &self,
+        pane: &str,
+        text: &str,
+        cursor: &str,
+        images: &[String],
+        at: &[usize],
+    ) -> ApiResult<bool> {
+        let mut body = json!({"text": text, "cursor": cursor});
+        if !images.is_empty() {
+            body["images"] = json!(images);
+            body["at"] = json!(at);
+        }
+        let body = serde_json::to_vec(&body).unwrap_or_default();
         let r = self
             .request("POST", &format!("/api/mux/panes/{}/agent/message", segment(pane)), Some(("application/json", body)))
             .await?;
         let queued = r.head.status == 202;
         Self::decode::<Value>(r).map(|_| queued)
+    }
+
+    /// Uploads an image (its raw bytes, never multipart) so an agent can
+    /// read it: POST /api/mux/uploads. mime: image/png, image/jpeg,
+    /// image/gif or image/webp; the server takes at most 10 MB.
+    pub async fn upload_image(&self, bytes: Vec<u8>, mime: &str) -> ApiResult<crate::types::Upload> {
+        Self::decode(self.request("POST", "/api/mux/uploads", Some((mime, bytes))).await?)
     }
 
     /// Starts kind (claude, codex, opencode) in the pane's shell, with prompt
@@ -408,6 +433,18 @@ impl Client {
 
     pub async fn close_group(&self, group: &str) -> ApiResult<()> {
         self.write("DELETE", &format!("/api/mux/groups/{}", segment(group)), None).await
+    }
+
+    /// The checkouts of group's repository (caps.worktrees).
+    pub async fn worktrees(&self, group: &str) -> ApiResult<WorktreeList> {
+        self.get(&format!("/api/mux/worktrees?{}", http::query(&[("groupId", group)]))).await
+    }
+
+    /// Deletes the linked worktree group shows and closes the workspace.
+    /// path and branch are what the user confirmed (from worktrees): the
+    /// server removes nothing else. force: even with uncommitted changes.
+    pub async fn remove_worktree(&self, group: &str, path: &str, branch: &str, force: bool) -> ApiResult<()> {
+        self.write("DELETE", &format!("/api/mux/worktrees/{}", segment(group)), Some(json!({"force": force, "path": path, "branch": branch}))).await
     }
 
     // --- events ----------------------------------------------------------------
