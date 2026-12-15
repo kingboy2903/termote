@@ -69,7 +69,11 @@ termote start --web=false
   the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
   a line), asks again before a message starting with `!`, and has Stop while the agent works. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
-  the agent cut short only shows). "Show earlier
+  the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
+  custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
+  as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
+  under the composer shows the model of the agent's last answer; for Claude Code it opens a menu of its models, sent as
+  `/model <alias>` beside your draft, and for Codex it opens Codex's own model menu. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the

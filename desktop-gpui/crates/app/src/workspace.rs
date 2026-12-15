@@ -487,6 +487,11 @@ impl Workspace {
                     // A failed read keeps the last one, as the chips do.
                     if let Ok(o) = o {
                         this.overview = Some(o);
+                        // Each Chat's model chip follows its agent's model.
+                        for c in this.chats.values() {
+                            let model = this.pane_model(c.read(cx).pane());
+                            c.update(cx, |c, cx| c.set_model(model, cx));
+                        }
                     }
                     if let Ok(h) = h {
                         this.host = Some(h);
@@ -963,6 +968,18 @@ impl Workspace {
         chat.update(cx, |c, cx| c.set_shell(term, process, pane_text, write, cx));
         let note = self.update_note(&pane);
         chat.update(cx, |c, cx| c.set_update_note(note, cx));
+        let model = self.pane_model(&pane);
+        chat.update(cx, |c, cx| c.set_model(model, cx));
+    }
+
+    /// The model of a pane's agent's last answer, from the overview.
+    fn pane_model(&self, pane: &str) -> String {
+        self.overview
+            .as_ref()
+            .and_then(|o| o.panes.iter().find(|p| p.pane_id == pane))
+            .and_then(|p| p.usage.as_ref())
+            .map(|u| u.model.clone())
+            .unwrap_or_default()
     }
 
     /// After a change in Settings: every Chat takes the new set.

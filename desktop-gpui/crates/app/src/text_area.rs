@@ -82,6 +82,11 @@ pub enum TextAreaEvent {
     /// walks its history.
     HistoryUp,
     HistoryDown,
+    /// Up, Down, and Enter or Tab while the owner shows a list over the box
+    /// (set_menu_keys): the owner moves in it or picks the row.
+    MenuUp,
+    MenuDown,
+    MenuPick,
 }
 
 /// One drawn paragraph (a line between newlines), wrapped, with where it
@@ -114,6 +119,8 @@ pub struct TextArea {
     enter_sends: bool,
     /// Up on the first line and Down on the last emit HistoryUp/HistoryDown.
     history_keys: bool,
+    /// Up, Down, Enter and Tab go to the owner's list (MenuUp, …).
+    menu_keys: bool,
 }
 
 impl EventEmitter<TextAreaEvent> for TextArea {}
@@ -136,7 +143,32 @@ impl TextArea {
             accepts_images: false,
             enter_sends: false,
             history_keys: false,
+            menu_keys: false,
         }
+    }
+
+    /// While on, Up, Down, Enter and Tab emit MenuUp, MenuDown, MenuPick.
+    pub fn set_menu_keys(&mut self, on: bool) {
+        self.menu_keys = on;
+    }
+
+    /// The caret's offset, None while text is selected.
+    pub fn caret(&self) -> Option<usize> {
+        self.selected_range.is_empty().then(|| self.cursor_offset())
+    }
+
+    /// Replaces the text and puts the caret at `caret` (clamped).
+    pub fn set_text_caret(&mut self, text: impl Into<String>, caret: usize, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let mut c = caret.min(self.content.len());
+        while !self.content.is_char_boundary(c) {
+            c -= 1;
+        }
+        self.selected_range = c..c;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(TextAreaEvent::Changed);
+        cx.notify();
     }
 
     /// Changes the grey text shown while the box is empty.
@@ -301,6 +333,10 @@ impl TextArea {
         }
     }
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_keys && self.marked_range.is_none() {
+            cx.emit(TextAreaEvent::MenuUp);
+            return;
+        }
         if self.history_keys && self.marked_range.is_none() && !self.content[..self.cursor_offset()].contains('\n') {
             cx.emit(TextAreaEvent::HistoryUp);
             return;
@@ -308,6 +344,10 @@ impl TextArea {
         self.move_to(self.vertical(false), window, cx)
     }
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_keys && self.marked_range.is_none() {
+            cx.emit(TextAreaEvent::MenuDown);
+            return;
+        }
         if self.history_keys && self.marked_range.is_none() && !self.content[self.cursor_offset()..].contains('\n') {
             cx.emit(TextAreaEvent::HistoryDown);
             return;
@@ -373,6 +413,10 @@ impl TextArea {
         }
     }
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_keys && self.marked_range.is_none() {
+            cx.emit(TextAreaEvent::MenuPick);
+            return;
+        }
         if self.single_line || self.enter_sends {
             if self.marked_range.is_none() {
                 cx.emit(TextAreaEvent::Submit);
@@ -401,6 +445,10 @@ impl TextArea {
     }
     /// Only an empty box answers Tab; otherwise the key is left alone.
     fn tab(&mut self, _: &Tab, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_keys && self.marked_range.is_none() {
+            cx.emit(TextAreaEvent::MenuPick);
+            return;
+        }
         if self.content.is_empty() && self.marked_range.is_none() {
             cx.emit(TextAreaEvent::TabEmpty);
         } else {

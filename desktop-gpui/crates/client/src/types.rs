@@ -408,6 +408,8 @@ pub struct OverviewPane {
 pub struct PaneUsage {
     pub context_percent: Option<f64>,
     pub exact: bool,
+    /// The model of the agent's last answer, when known.
+    pub model: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

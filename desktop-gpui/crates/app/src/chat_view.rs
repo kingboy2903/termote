@@ -7,11 +7,13 @@
 
 mod attach;
 mod card;
+mod model;
 mod orchestra;
 mod prompt;
 mod screen;
 mod scroll;
 mod shell_chat;
+mod slash;
 mod update;
 pub use update::UpdateNote;
 
@@ -35,6 +37,8 @@ const TEXT_LIMIT: usize = 16 * 1024;
 /// Where a message that did not go is put back.
 enum Restore {
     Composer,
+    /// Nowhere: only why (a command sent beside the draft, as /model).
+    Nothing,
     /// The "New agent" dialog, with the task as typed.
     NewAgent(String),
 }
@@ -269,6 +273,15 @@ pub struct ChatView {
     /// Commands run from the Chat of a pane with no agent
     /// (chat_view/shell_chat.rs).
     shell: shell_chat::Shell,
+    /// The commands offered while one is typed (chat_view/slash.rs), and
+    /// the list this frame shows.
+    slash: slash::Slash,
+    slash_now: Option<slash::Open>,
+    slash_scroll: gpui::UniformListScrollHandle,
+    /// The model of the agent's last answer (the overview's), and whether
+    /// its menu is open (chat_view/model.rs).
+    model: String,
+    model_menu: bool,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -298,7 +311,20 @@ impl ChatView {
                 this.confirm_shell = false;
                 cx.notify();
             }
-            TextAreaEvent::Cancel => this.close_orchestra(cx),
+            TextAreaEvent::Cancel => {
+                // Escape closes the innermost: the command list, the model
+                // menu, then the orchestrator's.
+                if this.slash_dismiss(cx) {
+                } else if this.model_menu {
+                    this.model_menu = false;
+                    cx.notify();
+                } else {
+                    this.close_orchestra(cx);
+                }
+            }
+            TextAreaEvent::MenuUp => this.slash_move(false, cx),
+            TextAreaEvent::MenuDown => this.slash_move(true, cx),
+            TextAreaEvent::MenuPick => this.slash_pick_active(cx),
             TextAreaEvent::TabEmpty => this.take_suggestion(None, cx),
             TextAreaEvent::PasteImage(image) => this.paste_image(attach::Target::Composer, image.clone(), cx),
             TextAreaEvent::HistoryUp => this.shell_history(true, cx),
@@ -345,6 +371,11 @@ impl ChatView {
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
             shell: shell_chat::Shell::default(),
+            slash: slash::Slash::default(),
+            slash_now: None,
+            slash_scroll: gpui::UniformListScrollHandle::new(),
+            model: String::new(),
+            model_menu: false,
             sel,
             copied: None,
             _sub: sub,
@@ -365,6 +396,9 @@ impl ChatView {
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.answered_at = None;
+            // Another pane's agent has its own model.
+            self.model = String::new();
+            self.model_menu = false;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -738,6 +772,7 @@ impl ChatView {
                             this.error = Some(why);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
+                        Restore::Nothing => this.error = Some(why),
                     }
                     if e.unauthorized() {
                         cx.emit(ChatEvent::Unauthorized);
@@ -1299,6 +1334,8 @@ impl ChatView {
                         cx.notify();
                     }))
             }))
+            .children(self.slash_now.as_ref().map(|o| self.slash_list(o, t, cx)))
+            .children(self.model_menu(t, cx))
             .child(
                 div()
                     .mx(u(16.))
@@ -1349,6 +1386,7 @@ impl ChatView {
                                         .on_click(cx.listener(|this, _, window, cx| this.take_suggestion(Some(window), cx))),
                                 )
                             })
+                            .children(self.model_chip(t, cx))
                             .child(div().flex_1())
                             .child(div().text_size(u(12.)).text_color(t.subtle).mr(u(4.)).child(if takeable {
                                 "Tab or → to use the suggestion"
@@ -1394,6 +1432,11 @@ impl ChatView {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_suggestion(cx);
+        // The command list for the word typed, once per frame; while it
+        // shows, ↑/↓/Enter/Tab move in it.
+        self.slash_now = self.slash_open(cx);
+        let menu = self.slash_now.as_ref().is_some_and(|o| !o.rows.is_empty());
+        self.composer.update(cx, |c, _| c.set_menu_keys(menu));
         // The text blocks register again as this frame draws them.
         self.sel.update(cx, |s, _| s.begin_frame());
         let t = cx.global::<Theme>().clone();
