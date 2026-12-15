@@ -1042,12 +1042,15 @@ impl Render for Workspace {
         // Chat's place, until it is answered (the Chat keeps reading, and
         // comes back by itself), unless the user keeps the Chat.
         let asking = chat.as_ref().filter(|c| c.read(cx).needs_terminal()).map(|c| (c.read(cx).pane().to_string(), c.read(cx).agent_name()));
-        if asking.is_some() {
+        // The screen is read while the agent asks, and while a model picker
+        // ("/model" from the model chip) is expected or shown.
+        let reading = chat.as_ref().filter(|c| c.read(cx).wants_screen_menu()).map(|c| c.read(cx).pane().to_string());
+        if reading.is_some() {
             // Its screen is read even while it is not shown.
             self.ensure_terminal(cx);
         }
         let terminal = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).cloned();
-        let screen_term = asking.as_ref().and_then(|(p, _)| terminal.clone().filter(|t| t.read(cx).pane_id() == p));
+        let screen_term = reading.as_ref().and_then(|p| terminal.clone().filter(|t| t.read(cx).pane_id() == p));
         let watching = screen_term.as_ref().map(|t| t.entity_id());
         if watching != self.asking_watch {
             self.asking_sub = screen_term.as_ref().map(|t| cx.observe(t, |_, _, cx| cx.notify()));

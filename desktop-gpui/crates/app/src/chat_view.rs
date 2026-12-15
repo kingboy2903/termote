@@ -282,11 +282,17 @@ pub struct ChatView {
     /// its menu is open (chat_view/model.rs).
     model: String,
     model_menu: bool,
+    /// The menu's "Custom…" field, whether it shows, and why its text was
+    /// refused.
+    model_custom: Entity<crate::text_input::TextInput>,
+    model_custom_on: bool,
+    model_custom_err: Option<&'static str>,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
     copied: Option<(SharedString, Instant)>,
     _sub: gpui::Subscription,
+    _model_sub: gpui::Subscription,
     _tasks: Vec<Task<()>>,
 }
 
@@ -300,6 +306,21 @@ impl Focusable for ChatView {
 
 impl ChatView {
     pub fn new(client: Client, pane: String, mono: SharedString, cx: &mut Context<Self>) -> Self {
+        let model_custom = cx.new(|cx| crate::text_input::TextInput::new(cx, "Model ID or alias, e.g. claude-fable-5-2", false));
+        let model_sub = cx.subscribe(&model_custom, |this: &mut Self, _, ev: &crate::text_input::TextInputEvent, cx| match ev {
+            crate::text_input::TextInputEvent::Submit => this.submit_custom_model(cx),
+            crate::text_input::TextInputEvent::Cancel => {
+                this.model_custom_on = false;
+                this.model_custom_err = None;
+                cx.notify();
+            }
+            crate::text_input::TextInputEvent::Changed => {
+                if this.model_custom_err.take().is_some() {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        });
         let composer = cx.new(|cx| {
             let mut a = TextArea::new(cx, "Message");
             a.set_accepts_images(true);
@@ -376,9 +397,13 @@ impl ChatView {
             slash_scroll: gpui::UniformListScrollHandle::new(),
             model: String::new(),
             model_menu: false,
+            model_custom,
+            model_custom_on: false,
+            model_custom_err: None,
             sel,
             copied: None,
             _sub: sub,
+            _model_sub: model_sub,
             _tasks: Vec::new(),
         };
         v.start(cx);
@@ -399,6 +424,7 @@ impl ChatView {
             // Another pane's agent has its own model.
             self.model = String::new();
             self.model_menu = false;
+            self.model_custom_on = false;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);

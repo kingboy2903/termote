@@ -165,7 +165,9 @@ pub fn screen_choices(screen: &str) -> Option<Choices> {
         (block.last().copied().unwrap_or("").to_string(), String::new())
     };
     let selected = run.iter().position(|o| o.marked);
-    Some(Choices { title, body, options: run.into_iter().map(|o| o.label).collect(), selected })
+    // Columns a menu lines up (a name, then its note) read as one line.
+    let options = run.into_iter().map(|o| o.label.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    Some(Choices { title, body, options, selected })
 }
 
 #[cfg(test)]
@@ -184,6 +186,22 @@ mod tests {
         assert!(c.options[0].ends_with("eval \"$s\"'`)"), "{}", c.options[0]);
         assert_eq!(&c.options[1..], ["Skip", "Skip until next version"]);
         assert_eq!(c.selected, Some(0));
+    }
+
+    #[test]
+    fn claude_code_model_picker() {
+        // Claude Code's /model picker: a title, a wrapped description, the
+        // options with the current one ticked and a column of notes, and a
+        // hint under it.
+        let screen = "> /model\n\n Select model\n Switch between Claude models. Applies to this session and future Claude Code sessions. For\n other/previous model names, specify with --model.\n\n   1. Default (recommended)  Opus 5.5 for up to 50% of usage limits, then Sonnet 5.5\n ❯ 2. Opus                   Opus 5.5 · Most capable for complex work ✔\n   3. Sonnet                 Sonnet 5.5 · Best for everyday tasks\n   4. Haiku                  Haiku 5.5 · Fastest for quick answers\n   5. Fable                  Fable 5.2 · Our most capable model\n\n Enter to confirm · Esc to exit\n";
+        let c = screen_choices(screen).unwrap();
+        assert_eq!(c.title, "Select model");
+        assert_eq!(c.body, "Switch between Claude models. Applies to this session and future Claude Code sessions. For\nother/previous model names, specify with --model.");
+        assert_eq!(c.options.len(), 5);
+        assert_eq!(c.options[0], "Default (recommended) Opus 5.5 for up to 50% of usage limits, then Sonnet 5.5");
+        assert_eq!(c.options[1], "Opus Opus 5.5 · Most capable for complex work ✔");
+        assert_eq!(c.options[4], "Fable Fable 5.2 · Our most capable model");
+        assert_eq!(c.selected, Some(1));
     }
 
     #[test]
