@@ -28,7 +28,7 @@ use gpui::{
 };
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use termote_client::types::{AgentPrompt, Entry, Part};
+use termote_client::types::{AgentPrompt, Entry, Part, Prompt};
 use termote_client::{ApiError, Client};
 
 /// The PWA's limit on a message: 16 KB of UTF-8.
@@ -936,7 +936,7 @@ impl ChatView {
     /// the terminal shows it.
     pub fn needs_terminal(&self) -> bool {
         // An agent away updating asks nothing the Chat should hand over.
-        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt())
     }
 
     /// When the user last answered a question here, while the agent may
@@ -1725,8 +1725,18 @@ pub fn terminal_takeover(asking: bool, since: Option<Instant>, answered: Option<
 
 /// Whether a blocked agent's question is only in the terminal: no card
 /// for it, or one the Chat cannot answer.
-fn asks_in_terminal(status: &str, prompt_kind: Option<&str>) -> bool {
-    status == "blocked" && prompt_kind.is_none_or(|k| k == "unsupported")
+fn asks_in_terminal(status: &str, prompt: Option<&Prompt>) -> bool {
+    status == "blocked" && prompt.is_none_or(read_only)
+}
+
+/// A card nothing in the Chat can answer: one the server cannot read
+/// ("unsupported"), or one with no id and nothing to pick or fill (the
+/// read-only card of a menu an agent shows while it starts, before its
+/// conversation: its title and body only). Its menu is taken from the
+/// terminal's screen instead (chat_view/screen.rs).
+pub(super) fn read_only(q: &Prompt) -> bool {
+    q.kind == "unsupported"
+        || (q.prompt_id.is_empty() && q.options.is_empty() && q.steps.is_empty() && q.fields.is_none() && q.free_text.is_none())
 }
 
 /// A message sent that the transcript does not show yet, and the user
@@ -1792,9 +1802,22 @@ mod tests {
 
     #[test]
     fn terminal_for_unreadable_questions() {
+        let card = |json: &str| serde_json::from_str::<Prompt>(json).unwrap();
+        // An old server: no card while the agent waits.
         assert!(asks_in_terminal("blocked", None));
-        assert!(asks_in_terminal("blocked", Some("unsupported")));
-        assert!(!asks_in_terminal("blocked", Some("select")));
+        // A dialog the server cannot read.
+        assert!(asks_in_terminal("blocked", Some(&card(r#"{"kind":"unsupported","title":"Allow?"}"#))));
+        // A newer server, while an agent it starts shows a menu before its
+        // conversation (Codex's update offer): a read-only card.
+        let update = card(r#"{"kind":"unsupported","title":"Update available · 0.175.0 → 0.177.4","body":"Release notes: https://github.com/openai/codex/releases/latest"}"#);
+        assert!(read_only(&update));
+        assert!(asks_in_terminal("blocked", Some(&update)));
+        // Nothing to pick, whatever its kind.
+        assert!(asks_in_terminal("blocked", Some(&card(r#"{"kind":"select","title":"Pick"}"#))));
+        // A question with options is the Chat's card.
+        let select = card(r#"{"promptId":"p1","kind":"select","title":"Pick","options":[{"label":"A"},{"label":"B"}]}"#);
+        assert!(!read_only(&select));
+        assert!(!asks_in_terminal("blocked", Some(&select)));
         assert!(!asks_in_terminal("working", None));
     }
 

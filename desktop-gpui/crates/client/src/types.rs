@@ -552,6 +552,22 @@ mod tests {
     }
 
     #[test]
+    fn read_only_start_card_parses() {
+        // agent/prompt while an agent Termote starts shows a menu before its
+        // conversation (server startingReadOnly): kind unsupported, its
+        // title and body, no id and no options.
+        let p: AgentPrompt = serde_json::from_str(
+            r#"{"prompt":{"kind":"unsupported","title":"Update available · 0.175.0 → 0.177.4","body":"Release notes: https://github.com/openai/codex/releases/latest"}}"#,
+        )
+        .unwrap();
+        let q = p.prompt.unwrap();
+        assert_eq!(q.kind, "unsupported");
+        assert!(q.title.starts_with("Update available"));
+        assert!(q.body.starts_with("Release notes"));
+        assert!(q.prompt_id.is_empty() && q.options.is_empty() && q.fields.is_none());
+    }
+
+    #[test]
     fn prompt_parses() {
         let j = r#"{"prompt":{"promptId":"p1","kind":"multiselect","title":"Pick","options":[{"index":1,"label":"A","checked":true}],
             "steps":[{"label":"One","current":true}],"freeText":{"index":3,"label":"Type something"},
