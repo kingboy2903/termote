@@ -205,6 +205,7 @@ impl Workspace {
             )
             .child(self.agents_panel(cx))
             .children(self.plan_limits(cx))
+            .child(self.status_row(cx))
             // The resize handle: 8px over the right edge, an accent line on
             // hover.
             .child(
@@ -647,9 +648,12 @@ impl Workspace {
                     .items_center()
                     .gap(u(4.))
                     .mb(u(2.))
-                    .children(self.host_chip(&t).filter(|_| self.settings.show_host_chip))
-                    .children(self.usage_chip(&t))
-                    .child(self.connection(&t, cx))
+                    // With the sidebar shown they sit at its bottom instead.
+                    .when(!self.settings.sidebar, |d| {
+                        d.children(self.host_chip(&t, 28.).filter(|_| self.settings.show_host_chip))
+                            .children(self.usage_chip(&t, 28.))
+                            .child(self.connection(&t, 32., cx))
+                    })
                     .child(icon_btn("app-menu", "ellipsis", 40., 20., cx).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -660,9 +664,32 @@ impl Workspace {
             )
     }
 
-    /// A chip as the header frames it: border, surface, an inner row.
-    fn chip(t: &Theme, tone: Option<Hsla>, child: impl IntoElement) -> gpui::Div {
+    /// The host, usage and connection chips at the sidebar's bottom, under
+    /// the plan limits: one row that wraps when the sidebar is narrow.
+    fn status_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>().clone();
         div()
+            .flex_none()
+            .border_t_1()
+            .border_color(t.border)
+            .px(u(8.))
+            .py(u(6.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(4.))
+            .children(self.host_chip(&t, 24.).filter(|_| self.settings.show_host_chip))
+            .children(self.usage_chip(&t, 24.))
+            .child(self.connection(&t, 24., cx))
+    }
+
+    /// A chip as the header frames it: border, surface, an inner row
+    /// `h` high; its text is cut rather than overflowing a narrow sidebar.
+    fn chip(t: &Theme, tone: Option<Hsla>, h: f32, child: impl IntoElement) -> gpui::Div {
+        div()
+            .min_w_0()
+            .max_w_full()
+            .overflow_hidden()
             .p(u(2.))
             .rounded(u(RADIUS_CONTROL))
             .border_1()
@@ -670,19 +697,22 @@ impl Workspace {
             .bg(t.surface)
             .child(
                 div()
-                    .h(u(28.))
+                    .h(u(h))
                     .px(u(8.))
                     .flex()
                     .items_center()
                     .gap(u(4.))
                     .text_size(u(12.))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     .text_color(tone.unwrap_or(t.muted))
                     .child(child),
             )
     }
 
     /// The host's load: the larger of CPU and memory (host-chip.tsx).
-    fn host_chip(&self, t: &Theme) -> Option<impl IntoElement> {
+    fn host_chip(&self, t: &Theme, height: f32) -> Option<impl IntoElement> {
         let h = self.host.as_ref()?;
         let cpu = h.cpu.as_ref().map(|c| c.percent);
         let mem = h.memory.as_ref().map(|m| (m.percent, m.approx));
@@ -696,6 +726,7 @@ impl Workspace {
         Some(Self::chip(
             t,
             tone,
+            height,
             div()
                 .flex()
                 .items_center()
@@ -707,7 +738,7 @@ impl Workspace {
 
     /// The current pane's context and its account's fullest running window
     /// (usage-chip.tsx).
-    fn usage_chip(&self, t: &Theme) -> Option<impl IntoElement> {
+    fn usage_chip(&self, t: &Theme, h: f32) -> Option<impl IntoElement> {
         let o = self.overview.as_ref()?;
         let pane = self.current_pane()?;
         let p = o.panes.iter().find(|p| p.pane_id == pane)?;
@@ -727,10 +758,10 @@ impl Workspace {
         if parts.is_empty() {
             return None;
         }
-        Some(Self::chip(t, level(used, 70., 90., t), parts.join(" · ")))
+        Some(Self::chip(t, level(used, 70., 90., t), h, parts.join(" · ")))
     }
 
-    fn connection(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn connection(&self, t: &Theme, h: f32, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::terminal_view::StreamState;
         let state = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).map(|v| v.read(cx).state.clone());
         let link_up = !self.client.link().is_closed();
@@ -741,7 +772,8 @@ impl Workspace {
             _ => (t.warn, true),
         };
         div()
-            .h(u(32.))
+            .h(u(h))
+            .flex_none()
             .px(u(8.))
             .flex()
             .items_center()

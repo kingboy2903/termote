@@ -21,8 +21,9 @@ termote start --web=false
   --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
   password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
-  worktrees folded under their checkout), the Agents panel and the plan limits; the header with the tabs (agent
-  logo, status, close), the host's load, the pane's usage and the connection; the pane strip of a split tab; the
+  worktrees folded under their checkout), the Agents panel, the plan limits and, under them, the host's load, the
+  pane's usage and the connection (in the header while the sidebar is hidden); the header with the tabs (agent
+  logo, status, close); the pane strip of a split tab; the
   right-hand rail. Right click a workspace or a tab, or use the `…` and pane buttons, for their actions. A
   worktree's menu has Close worktree (the checkout stays) and Remove worktree (after naming the checkout it
   deletes, and asking again when it has uncommitted changes). The sidebar's edge drags (208 to 560 px). The tree follows the server's desktop events, plus a poll (3 to 60 s).
