@@ -36,7 +36,8 @@ termote start --web=false
   the mouse get wheel events.
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
   tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
-  Down move in it), with the name and an agent's first message on the right; OK makes the tab, starts the agent in
+  Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
+  lines; Enter is OK, Shift+Enter a new line); OK makes the tab, starts the agent in
   its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
   remembered.
 - Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the
@@ -83,7 +84,9 @@ termote start --web=false
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
   sends the keys that pick the option to the pane's terminal (Up or Down to it, then Enter), and the card says
   "Answer sent…" until the menu goes. Only when the screen holds no menu to read does the pane's terminal take the
-  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. Codex's "Update
+  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. It does so only
+  once the question has lasted 1.5 s, and not for 8 s after an answer while the agent's status catches up, so
+  answering a card never flashes the terminal. Codex's "Update
   now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has
   left the pane), the server starts Codex again in that pane's shell, resuming the session the Chat read
   (`agent/resume`, where "here") or else a new one (`agent/start`); a failed update starts nothing and shows the
@@ -111,6 +114,8 @@ termote start --web=false
   long lines scrolled sideways, Ctrl+F to find in it, and a drag that selects (copied as in the Chat, else Ctrl+C);
   Markdown shows rendered (Source shows its text), images as images, and a binary, too large (over 4 MB) or
   sensitive file says so (Show it reveals the last).
+- The Files and Git panels are resized by dragging their left edge (double-click resets it); the width is kept in
+  the settings, one while the panel shows its tree or list and one while it shows a file or a diff.
 
 | Keys           | Action                                                  |
 | -------------- | ------------------------------------------------------- |

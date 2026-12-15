@@ -11,6 +11,7 @@ mod files;
 mod git_panel;
 mod image_tokens;
 mod markdown;
+mod panel_resize;
 mod root;
 mod selectable_text;
 mod settings;
@@ -53,6 +54,12 @@ fn main() {
                 eprintln!("Termote could not open its window: {e}");
                 cx.update(|cx| cx.quit());
             }
+        })
+        .detach();
+        // A settings save still waiting is written before the app ends.
+        cx.on_app_quit(|_| {
+            settings::writer::flush();
+            async {}
         })
         .detach();
         cx.on_window_closed(|cx, _| {

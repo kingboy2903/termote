@@ -5,11 +5,10 @@
 
 use super::Workspace;
 use crate::files::{FilesEvent, FilesView};
-use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder, relative};
+use gpui::{AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use std::collections::{HashMap, HashSet};
 
 use crate::theme::Theme;
-use crate::ui::u;
 
 #[derive(Default)]
 pub(super) struct FilesPanel {
@@ -81,7 +80,7 @@ impl Workspace {
 
     /// The panel as it shows now: narrow with the tree alone, wider once a
     /// file is open, the whole room when maximized.
-    pub(super) fn files_panel_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn files_panel_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let git = self.git_panel.is_some();
         if git && !self.files.git_was_open {
             self.files.open = false;
@@ -100,19 +99,10 @@ impl Workspace {
             v.has_file()
         });
         let t = cx.global::<Theme>().clone();
-        Some(
-            div()
-                .h_full()
-                .min_w_0()
-                .border_l_1()
-                .border_color(t.border)
-                .map(|d| match (maximized, has_file) {
-                    (true, _) => d.flex_1(),
-                    (false, true) => d.flex_none().w(relative(0.62)).min_w(u(620.)),
-                    (false, false) => d.flex_none().w(u(300.)),
-                })
-                .child(view)
-                .into_any_element(),
-        )
+        if maximized {
+            return Some(div().h_full().min_w_0().flex_1().border_l_1().border_color(t.border).child(view).into_any_element());
+        }
+        let panel = div().size_full().min_w_0().border_l_1().border_color(t.border).child(view);
+        Some(self.side_panel_frame("files-resize", has_file, panel, window, cx))
     }
 }

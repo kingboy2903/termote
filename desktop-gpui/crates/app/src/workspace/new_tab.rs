@@ -173,9 +173,34 @@ impl Workspace {
                     .flex_col()
                     .gap_3()
                     .child(field(if agent { "Name (empty: the agent's name)" } else { "Name (optional)" }, self.input.clone(), cx))
-                    .when(agent, |d| d.child(field("First message (optional)", self.input2.clone(), cx)))
+                    .when(agent, |d| d.child(field("First message (optional)", self.first_message_box(&t), cx)))
                     .child(div().text_size(u(12.)).text_color(t.subtle).child(opens)),
             )
+            .into_any_element()
+    }
+
+    /// The first message's box: it wraps, grows from 2 to 6 lines, then
+    /// scrolls; drawn like the single-line fields beside it.
+    fn first_message_box(&self, t: &Theme) -> AnyElement {
+        let line = 18.;
+        div()
+            .id("first-message")
+            .w_full()
+            .min_w_0()
+            .px(u(8.))
+            .py(u(6.))
+            .min_h(u(line * 2. + 12.))
+            .max_h(u(line * 6. + 12.))
+            .overflow_y_scroll()
+            .rounded(u(4.))
+            .border_1()
+            .border_color(t.border)
+            .hover(|s| s.border_color(t.border_strong))
+            .bg(t.input_bg)
+            .text_color(t.text)
+            .text_size(u(13.))
+            .line_height(u(line))
+            .child(self.first_message.clone())
             .into_any_element()
     }
 

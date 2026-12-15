@@ -232,6 +232,10 @@ pub struct ChatView {
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
+    /// When the user last answered or cancelled a question here (a card or
+    /// the screen's menu): the terminal does not take the Chat's place
+    /// while the agent's status still says it asks (terminal_takeover).
+    answered_at: Option<Instant>,
     open_runs: HashSet<String>,
     open_steps: HashSet<String>,
     loading_older: bool,
@@ -320,6 +324,7 @@ impl ChatView {
             pending: Vec::new(),
             confirm_shell: false,
             stopping_until: None,
+            answered_at: None,
             open_runs: HashSet::new(),
             open_steps: HashSet::new(),
             loading_older: false,
@@ -359,6 +364,7 @@ impl ChatView {
             self.pane = pane;
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
+            self.answered_at = None;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -376,6 +382,7 @@ impl ChatView {
     pub fn set_pane_agent(&mut self, name: String, status: String, cx: &mut Context<Self>) {
         if self.pane_agent != (name.clone(), status.clone()) {
             self.pane_agent = (name, status);
+            self.forget_answer();
             cx.notify();
         }
     }
@@ -531,6 +538,7 @@ impl ChatView {
                     self.stopping_until = None;
                 }
                 self.status = t.status;
+                self.forget_answer();
                 self.agent = t.agent;
                 self.update.session = t.session_id;
                 // A message sent shows once the transcript has a user
@@ -883,6 +891,29 @@ impl ChatView {
     pub fn needs_terminal(&self) -> bool {
         // An agent away updating asks nothing the Chat should hand over.
         !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+    }
+
+    /// When the user last answered a question here, while the agent may
+    /// still show as asking.
+    pub fn answered_at(&self) -> Option<Instant> {
+        self.answered_at
+    }
+
+    /// Answered or cancelled a question: see answered_at.
+    pub(super) fn note_answer(&mut self) {
+        self.answered_at = Some(Instant::now());
+    }
+
+    /// The agent asks no more: a later question is a new one.
+    fn forget_answer(&mut self) {
+        if self.agent_status() != "blocked" {
+            self.answered_at = None;
+        }
+    }
+
+    /// An answer was sent moments ago and the agent has not moved on yet.
+    pub(super) fn answer_pending(&self) -> bool {
+        self.answered_at.is_some_and(|at| at.elapsed() < ANSWER_HOLD)
     }
 
     /// The agent's label, for the workspace's bar over the terminal.
@@ -1602,6 +1633,38 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
     selected.filter(|t| enabled && !t.is_empty())
 }
 
+/// After an answer, how long the terminal stays out of the Chat's place
+/// while the agent's status still says it asks (the server's status lags
+/// the dialog closing).
+pub const ANSWER_HOLD: Duration = Duration::from_secs(8);
+/// How long a question only the terminal shows must last before the
+/// terminal takes the Chat's place: a card closing and the next one
+/// opening, or a dialog still being read, shows no terminal in between.
+pub const TAKEOVER_DELAY: Duration = Duration::from_millis(1500);
+
+/// What the Chat's place shows while its agent may ask only in the terminal.
+#[derive(Debug, PartialEq)]
+pub enum Takeover {
+    Chat,
+    /// The Chat, for now: ask again after this long.
+    Wait(Duration),
+    Terminal,
+}
+
+/// `asking`: the agent asks something only the terminal shows (it is
+/// blocked and the Chat has no card for it), since `since`; `answered`:
+/// when the user last answered a question in this Chat.
+pub fn terminal_takeover(asking: bool, since: Option<Instant>, answered: Option<Instant>, now: Instant) -> Takeover {
+    if !asking {
+        return Takeover::Chat;
+    }
+    let mut until = since.unwrap_or(now) + TAKEOVER_DELAY;
+    if let Some(at) = answered.filter(|at| now.saturating_duration_since(*at) < ANSWER_HOLD) {
+        until = until.max(at + ANSWER_HOLD);
+    }
+    if now >= until { Takeover::Terminal } else { Takeover::Wait(until - now) }
+}
+
 /// Whether a blocked agent's question is only in the terminal: no card
 /// for it, or one the Chat cannot answer.
 fn asks_in_terminal(status: &str, prompt_kind: Option<&str>) -> bool {
@@ -1675,6 +1738,24 @@ mod tests {
         assert!(asks_in_terminal("blocked", Some("unsupported")));
         assert!(!asks_in_terminal("blocked", Some("select")));
         assert!(!asks_in_terminal("working", None));
+    }
+
+    #[test]
+    fn terminal_waits_after_an_answer_and_for_a_short_gap() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        // Answered (or cancelled), the agent still shows blocked 2 s later.
+        assert!(matches!(terminal_takeover(true, Some(t0), Some(t0), t0 + s(2)), Takeover::Wait(_)));
+        // ...until the hold is over.
+        assert_eq!(terminal_takeover(true, Some(t0), Some(t0), t0 + s(9)), Takeover::Terminal);
+        // Blocked with nothing to show for 2 s, nothing answered: the terminal.
+        assert_eq!(terminal_takeover(true, Some(t0), None, t0 + s(2)), Takeover::Terminal);
+        // A card closed and none yet 1 s later: still the Chat, asked again in 0.5 s.
+        assert_eq!(terminal_takeover(true, Some(t0), None, t0 + s(1)), Takeover::Wait(Duration::from_millis(500)));
+        // The next card arrived: the Chat.
+        assert_eq!(terminal_takeover(false, None, None, t0 + s(1)), Takeover::Chat);
+        // An old answer does not hold a new question back.
+        assert_eq!(terminal_takeover(true, Some(t0 + s(20)), Some(t0), t0 + s(22)), Takeover::Terminal);
     }
 
     #[test]

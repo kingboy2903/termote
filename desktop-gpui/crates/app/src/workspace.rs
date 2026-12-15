@@ -8,6 +8,7 @@ mod git;
 mod new_tab;
 mod settings_view;
 mod shell;
+mod side_panel;
 mod tab_groups;
 mod worktree;
 
@@ -18,6 +19,7 @@ use crate::actions::*;
 use crate::chat_view::{ChatEvent, ChatView, agent_label};
 use crate::settings::Settings;
 use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::text_area::{TextArea, TextAreaEvent};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::Theme;
 use crate::ui::{Kind, button, field};
@@ -158,6 +160,8 @@ pub struct Workspace {
     dialog: Option<Dialog>,
     input: Entity<TextInput>,
     input2: Entity<TextInput>,
+    /// The new-tab dialog's first message: a box that wraps and grows.
+    first_message: Entity<TextArea>,
     devices: Vec<Device>,
     error: Option<String>,
     focus: FocusHandle,
@@ -181,6 +185,10 @@ pub struct Workspace {
     chats: HashMap<String, Entity<ChatView>>,
     /// Dragging the sidebar's edge.
     resizing: bool,
+    /// Dragging the Files or Git panel's edge (panel_resize).
+    panel_drag: Option<crate::panel_resize::PanelDrag>,
+    /// The terminals' grids are frozen while a divider is dragged.
+    terms_frozen: bool,
     /// Each session's terminal title, for the window's.
     titles: HashMap<String, String>,
     /// The Settings dialog's page, its open dropdown, the device asked to
@@ -213,6 +221,11 @@ pub struct Workspace {
     asking_sub: Option<Subscription>,
     asking_watch: Option<gpui::EntityId>,
     stay_chat: HashSet<String>,
+    /// The pane whose agent asks only in the terminal, and since when; and
+    /// the one-shot timer that renders again when the wait is over
+    /// (terminal_takeover), dropped (cancelled) once the wait ends.
+    asking_since: Option<(String, std::time::Instant)>,
+    asking_wake: Option<(std::time::Instant, gpui::Task<()>)>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
     /// Panes whose agent this app is starting, with its kind.
@@ -242,7 +255,20 @@ impl Workspace {
     pub fn new(client: Client, settings: Settings, targets: Vec<Target>, cx: &mut Context<Self>) -> Workspace {
         let input = cx.new(|cx| TextInput::new(cx, "", false));
         let input2 = cx.new(|cx| TextInput::new(cx, "", false));
+        let first_message = cx.new(|cx| {
+            let mut a = TextArea::new(cx, "");
+            // Enter starts the tab, Shift+Enter adds a line; text only (the
+            // start takes no images).
+            a.set_enter_sends(true);
+            a
+        });
         let subs = vec![
+            cx.subscribe(&first_message, |this, _, ev: &TextAreaEvent, cx| match ev {
+                TextAreaEvent::Submit => this.confirm_dialog(cx),
+                TextAreaEvent::Cancel => this.close_dialog(cx),
+                TextAreaEvent::Changed => cx.notify(),
+                _ => {}
+            }),
             cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
@@ -264,6 +290,7 @@ impl Workspace {
             dialog: None,
             input,
             input2,
+            first_message,
             devices: Vec::new(),
             error: None,
             focus: cx.focus_handle(),
@@ -276,6 +303,8 @@ impl Workspace {
             agents_open: true,
             menu: None,
             resizing: false,
+            panel_drag: None,
+            terms_frozen: false,
             local_sel: HashMap::new(),
             after_close: None,
             pending_select: None,
@@ -284,6 +313,8 @@ impl Workspace {
             asking_sub: None,
             asking_watch: None,
             stay_chat: HashSet::new(),
+            asking_since: None,
+            asking_wake: None,
             new_tab_kind: "terminal".into(),
             starting: HashMap::new(),
             updating: HashMap::new(),
@@ -776,6 +807,7 @@ impl Workspace {
             Dialog::NewGroup => (String::new(), "~".to_string()),
             Dialog::NewTab(_) => {
                 self.reset_new_tab_kind();
+                self.first_message.update(cx, |a, cx| a.set_text(String::new(), cx));
                 (String::new(), String::new())
             }
             Dialog::Settings => (self.settings.font_family.clone(), self.settings.ui_font.clone()),
@@ -837,7 +869,10 @@ impl Workspace {
                 let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
                 self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
             }
-            Dialog::NewTab(g) => self.create_tab(g, text, text2, cx),
+            Dialog::NewTab(g) => {
+                let message = self.first_message.read(cx).text().trim().to_string();
+                self.create_tab(g, text, message, cx)
+            }
             Dialog::CloseTab(t) => {
                 // Closed with Ctrl+W: once it is gone, the tab beside it.
                 let then = self.after_close.take().filter(|(_, closing, _)| *closing == t.id);

@@ -53,6 +53,7 @@ impl ChatView {
     /// Answered: once the grace is over, the card goes unless the screen
     /// still shows a menu (the workspace hands it over again).
     fn mark_sent(&mut self, cx: &mut Context<Self>) {
+        self.note_answer();
         self.screen.sent = true;
         self.screen.sent_at = Some(Instant::now());
         cx.spawn(async move |this, cx| {

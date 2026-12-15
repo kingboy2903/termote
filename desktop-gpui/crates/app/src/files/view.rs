@@ -168,8 +168,9 @@ impl FilesView {
             .child(
                 div()
                     .flex_none()
-                    .p(u(6.))
-                    .child(div().px(u(8.)).h(u(28.)).flex().items_center().rounded(u(6.)).border_1().border_color(t.border).bg(t.input_bg).text_size(u(13.)).child(self.filter.clone())),
+                    .px(u(8.))
+                    .py(u(6.))
+                    .child(crate::text_input::clearable("files-filter-clear", &self.filter, cx)),
             )
             .child(if empty {
                 div().p(u(12.)).text_size(u(12.)).text_color(t.muted).child("No loaded name matches. Ctrl+P searches every file.").into_any_element()
@@ -427,7 +428,7 @@ impl FilesView {
                 .border_b_1()
                 .border_color(t.border)
                 .child(icon("search", 13., t.muted))
-                .child(div().flex_1().h(u(26.)).px(u(6.)).flex().items_center().rounded(u(6.)).border_1().border_color(t.border).bg(t.input_bg).text_size(u(13.)).child(f.input.clone()))
+                .child(div().flex_1().min_w_0().child(f.input.clone()))
                 .child(div().text_size(u(12.)).text_color(t.muted).child(count))
                 .child(icon_button("find-prev", "↑", cx).on_click(cx.listener(|this, _, _, cx| this.find_step(false, cx))))
                 .child(icon_button("find-next", "↓", cx).on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))))
@@ -501,7 +502,7 @@ impl FilesView {
                         .border_color(t.border_strong)
                         .bg(t.raised)
                         .shadow_lg()
-                        .child(div().h(u(32.)).px(u(8.)).flex().items_center().rounded(u(6.)).border_1().border_color(t.accent.opacity(0.6)).bg(t.input_bg).text_size(u(14.)).child(g.input.clone()))
+                        .child(crate::text_input::clearable("goto-clear", &g.input, cx))
                         .children(g.status.clone().map(|s| div().px(u(10.)).py(u(4.)).text_size(u(12.)).text_color(t.muted).child(s)))
                         .child(div().id("goto-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().children(rows)),
                 )

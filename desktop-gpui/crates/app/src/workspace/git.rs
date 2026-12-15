@@ -4,7 +4,7 @@
 
 use super::{Workspace, WorkspaceEvent};
 use crate::git_panel::{GitPanel, GitPanelEvent};
-use gpui::{AnyElement, AppContext, Context, IntoElement, SharedString};
+use gpui::{AnyElement, AppContext, Context, SharedString, Window};
 
 impl Workspace {
     /// The pane the panel reads, whether this device may change files, and
@@ -36,14 +36,17 @@ impl Workspace {
 
     /// The panel, told the pane shown now (another pane reads its own
     /// repository); closed once no pane is shown.
-    pub(super) fn git_panel_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn git_panel_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.git_panel.clone()?;
         let Some((pane, read_only, can_discard)) = self.git_context() else {
             self.git_panel = None;
             return None;
         };
         let mono = SharedString::from(self.settings.font_family.clone());
-        panel.update(cx, |p, cx| p.set_context(&pane, read_only, can_discard, mono, cx));
-        Some(panel.into_any_element())
+        let wide = panel.update(cx, |p, cx| {
+            p.set_context(&pane, read_only, can_discard, mono, cx);
+            p.has_diff()
+        });
+        Some(self.side_panel_frame("git-resize", wide, panel, window, cx))
     }
 }

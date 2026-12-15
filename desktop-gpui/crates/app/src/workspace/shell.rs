@@ -1031,6 +1031,44 @@ impl Render for Workspace {
         let asking = asking.filter(|_| !chat.as_ref().is_some_and(|c| c.read(cx).screen_shown()));
         self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));
         let asking = asking.filter(|(p, _)| !self.stay_chat.contains(p) && terminal.is_some());
+        // Not at once: right after an answer the agent's status still says
+        // it asks, and between one card and the next there is a moment with
+        // none; the terminal would flash up in the Chat's place.
+        let at = std::time::Instant::now();
+        match &asking {
+            Some((p, _)) if self.asking_since.as_ref().is_some_and(|(s, _)| s == p) => {}
+            Some((p, _)) => self.asking_since = Some((p.clone(), at)),
+            None => self.asking_since = None,
+        }
+        let answered = chat.as_ref().and_then(|c| c.read(cx).answered_at());
+        let asking = match crate::chat_view::terminal_takeover(asking.is_some(), self.asking_since.as_ref().map(|s| s.1), answered, at) {
+            crate::chat_view::Takeover::Terminal => {
+                self.asking_wake = None;
+                asking
+            }
+            crate::chat_view::Takeover::Chat => {
+                self.asking_wake = None;
+                None
+            }
+            crate::chat_view::Takeover::Wait(d) => {
+                // One timer per wait, kept while it is still to fire no
+                // later than the wait's end (when it fires early, the rest
+                // is waited by one more).
+                let wake = at + d;
+                if !self.asking_wake.as_ref().is_some_and(|(w, _)| *w > at && *w <= wake) {
+                    let task = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(d).await;
+                        // A fired timer never stands in for the next one.
+                        let _ = this.update(cx, |this, cx| {
+                            this.asking_wake = None;
+                            cx.notify();
+                        });
+                    });
+                    self.asking_wake = Some((wake, task));
+                }
+                None
+            }
+        };
         let now = asking.as_ref().map(|(p, _)| p.clone());
         if now != self.asking_in_terminal {
             if now.is_some() {
@@ -1057,9 +1095,22 @@ impl Render for Workspace {
         window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
         let files_max = self.files_maximized();
+        // A divider drag (the sidebar's, a side panel's) keeps every
+        // terminal's grid until it ends, so the pane is resized once.
+        let dragging = self.resizing || self.panel_drag.is_some();
+        if dragging != self.terms_frozen {
+            self.terms_frozen = dragging;
+            for term in self.terminals.values() {
+                term.update(cx, |t, cx| t.set_resize_frozen(dragging, cx));
+            }
+        }
         div()
             .key_context("Workspace")
-            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                // A side panel's drag (side_panel.rs): nothing without one.
+                if this.panel_drag_move(f32::from(ev.position.x), ev.pressed_button == Some(MouseButton::Left), window, cx) {
+                    return;
+                }
                 if this.resizing {
                     if ev.pressed_button != Some(MouseButton::Left) {
                         this.resizing = false;
@@ -1071,6 +1122,7 @@ impl Render for Workspace {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.panel_drag_end(cx);
                 if this.resizing {
                     this.resizing = false;
                     cx.emit(super::WorkspaceEvent::SettingsChanged(this.settings.clone()));
@@ -1150,8 +1202,8 @@ impl Render for Workspace {
                         }),
                     })),
             )
-            .children(self.git_panel_view(cx))
-            .children(self.files_panel_view(cx))
+            .children(self.git_panel_view(window, cx))
+            .children(self.files_panel_view(window, cx))
             .child(self.rail(cx))
             .children(self.error.clone().map(|e| {
                 div()

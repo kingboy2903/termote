@@ -22,6 +22,11 @@ pub struct Settings {
     pub sidebar: bool,
     /// The sidebar's width in px at 100% zoom (208 to 560, as the PWA's).
     pub sidebar_width: f32,
+    /// The Files and Git panels' width (px at 100% zoom), dragged from their
+    /// left edge; side_panel_wide_width while they show a file or a diff
+    /// (0: none dragged yet, 62% of the window).
+    pub side_panel_width: f32,
+    pub side_panel_wide_width: f32,
     /// Seconds between snapshots when the server's events do not come.
     pub poll_seconds: u64,
     /// The view a pane opens on the first time it shows: "chat" (when the
@@ -77,6 +82,8 @@ impl Default for Settings {
             font_size: 14.0,
             sidebar: true,
             sidebar_width: 256.0,
+            side_panel_width: crate::panel_resize::DEFAULT_NARROW,
+            side_panel_wide_width: 0.0,
             poll_seconds: 5,
             new_tab_view: "chat".into(),
             new_tab_kind: "claude".into(),
@@ -146,6 +153,8 @@ impl Settings {
         s.font_size = s.font_size.clamp(8.0, 32.0);
         s.poll_seconds = s.poll_seconds.clamp(2, 300);
         s.sidebar_width = if s.sidebar_width.is_finite() { s.sidebar_width.clamp(208.0, 560.0) } else { 256.0 };
+        s.side_panel_width = crate::panel_resize::checked_saved(s.side_panel_width, crate::panel_resize::DEFAULT_NARROW);
+        s.side_panel_wide_width = crate::panel_resize::checked_saved(s.side_panel_wide_width, 0.0);
         let d = Settings::default();
         // The first builds' default, before the app followed the PWA's look.
         if s.font_family.trim().is_empty() || s.font_family == "Cascadia Mono" {
@@ -184,14 +193,18 @@ impl Settings {
         s
     }
 
+    /// Writes the settings now, on this thread (see [`writer`]).
     pub fn save(&self) {
-        let Some(dir) = config_dir() else { return };
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
-            let tmp = dir.join("settings.json.tmp");
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(tmp, dir.join("settings.json"));
-            }
+        if let Some(dir) = config_dir() {
+            writer::save_now(&dir, self);
+        }
+    }
+
+    /// Writes the settings on the writer's thread, the newest of a burst
+    /// once (see [`writer`]); [`writer::flush`] writes a pending one at quit.
+    pub fn save_later(&self) {
+        if let Some(dir) = config_dir() {
+            writer::save_later(dir, self.clone());
         }
     }
 
@@ -252,6 +265,18 @@ mod tests {
     }
 
     #[test]
+    fn side_panel_widths_round_trip() {
+        let d = Settings::default();
+        assert_eq!((d.side_panel_width, d.side_panel_wide_width), (crate::panel_resize::DEFAULT_NARROW, 0.0));
+        let mut s = d.clone();
+        (s.side_panel_width, s.side_panel_wide_width) = (412.0, 900.0);
+        let back = Settings::from_json(&serde_json::to_vec(&s).unwrap());
+        assert_eq!((back.side_panel_width, back.side_panel_wide_width), (412.0, 900.0));
+        let bad = Settings::from_json(br#"{"side_panel_width":-3,"side_panel_wide_width":1e9}"#);
+        assert_eq!((bad.side_panel_width, bad.side_panel_wide_width), (crate::panel_resize::DEFAULT_NARROW, 0.0));
+    }
+
+    #[test]
     fn tab_group_settings() {
         // The PWA's defaults; an old file without them takes them.
         let s = Settings::from_json(br#"{"dark":true}"#);
@@ -278,5 +303,140 @@ mod tests {
         assert_eq!((on.ctrl_w_closes_tab, on.after_close_tab.as_str()), (true, "previous"));
         // A value this version does not know: the next tab.
         assert_eq!(Settings::from_json(br#"{"after_close_tab":"first"}"#).after_close_tab, "next");
+    }
+}
+
+/// Every write of the settings file goes through here, so that writes from
+/// the UI thread and the background never mix up: each snapshot takes a
+/// number when it is asked for, the writes are serial (one lock), a write
+/// older than the last one written is skipped, and each goes through a tmp
+/// file of its own before its rename. Background saves keep only the newest
+/// snapshot waiting, written by one thread that ends when none waits.
+pub mod writer {
+    use super::Settings;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    struct Written {
+        generation: u64,
+    }
+    static WRITE: Mutex<Written> = Mutex::new(Written { generation: 0 });
+
+    struct Pending {
+        next: Option<(PathBuf, u64, Settings)>,
+        running: bool,
+    }
+    static PENDING: Mutex<Pending> = Mutex::new(Pending { next: None, running: false });
+
+    /// Writes `s` as generation `generation` into `dir`, unless a newer one
+    /// was written already. Returns whether it wrote.
+    fn write(dir: &Path, generation: u64, s: &Settings) -> bool {
+        let mut w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if generation <= w.generation {
+            return false;
+        }
+        let _ = std::fs::create_dir_all(dir);
+        let Ok(bytes) = serde_json::to_vec_pretty(s) else { return false };
+        let tmp = dir.join(format!("settings.json.{}.{generation}.tmp", std::process::id()));
+        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, dir.join("settings.json")).is_ok() {
+            w.generation = generation;
+            true
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+            false
+        }
+    }
+
+    pub fn save_now(dir: &Path, s: &Settings) {
+        let generation = NEXT.fetch_add(1, Ordering::SeqCst);
+        // A waiting background save is older: it is dropped.
+        {
+            let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            if p.next.as_ref().is_some_and(|(_, g, _)| *g < generation) {
+                p.next = None;
+            }
+        }
+        write(dir, generation, s);
+    }
+
+    pub fn save_later(dir: PathBuf, s: Settings) {
+        let generation = NEXT.fetch_add(1, Ordering::SeqCst);
+        let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        p.next = Some((dir, generation, s));
+        if p.running {
+            return;
+        }
+        p.running = true;
+        drop(p);
+        let spawned = std::thread::Builder::new().name("settings-writer".into()).spawn(|| {
+            loop {
+                let next = {
+                    let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+                    match p.next.take() {
+                        Some(n) => n,
+                        None => {
+                            p.running = false;
+                            return;
+                        }
+                    }
+                };
+                write(&next.0, next.1, &next.2);
+            }
+        });
+        if spawned.is_err() {
+            // No thread: write here rather than lose it.
+            flush();
+        }
+    }
+
+    /// Writes a waiting background save now (at quit).
+    pub fn flush() {
+        let next = {
+            let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            p.next.take()
+        };
+        if let Some((dir, generation, s)) = next {
+            write(&dir, generation, &s);
+        }
+        // A write in progress on the writer's thread ends before this
+        // returns: wait for the lock it holds.
+        drop(WRITE.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_burst_of_saves_leaves_the_newest_parsed() {
+            let dir = std::env::temp_dir().join(format!("termote-settings-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut s = Settings::default();
+            for i in 0..200u32 {
+                s.sidebar_width = 208.0 + i as f32;
+                if i % 7 == 0 {
+                    save_now(&dir, &s);
+                } else {
+                    save_later(dir.clone(), s.clone());
+                }
+            }
+            flush();
+            // The writer thread may still be finishing its own last write.
+            for _ in 0..100 {
+                if !PENDING.lock().unwrap().running {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let text = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+            let read: Settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(read.sidebar_width, 208.0 + 199.0);
+            let leftovers = std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".tmp")).count();
+            assert_eq!(leftovers, 0);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

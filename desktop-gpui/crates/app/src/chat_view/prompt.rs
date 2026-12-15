@@ -148,6 +148,7 @@ impl ChatView {
         if self.ask.busy {
             return;
         }
+        self.note_answer();
         self.ask.busy = true;
         self.ask.notice = None;
         let agent = self.label();
@@ -725,6 +726,10 @@ impl ChatView {
     pub(super) fn waiting_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.agent_status() != "blocked" || self.open_prompt().is_some() {
             return None;
+        }
+        if self.answer_pending() {
+            // The answer went; the agent's status has not caught up yet.
+            return Some(div().mx(u(16.)).mt(u(8.)).px(u(12.)).text_size(u(13.)).text_color(t.muted).child("Answer sent…").into_any_element());
         }
         let text = if self.no_session {
             format!(

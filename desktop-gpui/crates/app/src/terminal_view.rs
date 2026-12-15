@@ -61,6 +61,10 @@ pub struct TerminalView {
     /// The pane's own size while the server draws it at that size (herdr,
     /// not driving): the grid keeps it whatever the window's size.
     server_size: Option<(u16, u16)>,
+    /// While the workspace drags a divider, the grid keeps its size (drawn
+    /// clipped): the pane is resized once, when the drag ends, instead of
+    /// at every column the drag crosses.
+    resize_frozen: bool,
     _task: Option<Task<()>>,
 }
 
@@ -92,6 +96,7 @@ impl TerminalView {
             retries: 0,
             marked: None,
             server_size: None,
+            resize_frozen: false,
             _task: None,
         };
         view.connect(cx);
@@ -115,6 +120,17 @@ impl TerminalView {
             self.term = Terminal::new(self.term.cols(), self.term.rows());
             self.retries = 0;
             self.connect(cx);
+        }
+    }
+
+    /// Keeps the grid's size while a divider is dragged; unfreezing lays it
+    /// out (and resizes the pane) once.
+    pub fn set_resize_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.resize_frozen != frozen {
+            self.resize_frozen = frozen;
+            if !frozen {
+                cx.notify();
+            }
         }
     }
 
@@ -543,7 +559,7 @@ impl TerminalView {
         self.origin = bounds.origin;
         let w = f32::from(bounds.size.width) - 2.0 * PAD;
         let h = f32::from(bounds.size.height) - 2.0 * PAD;
-        if self.server_size.is_some() {
+        if self.server_size.is_some() || self.resize_frozen {
             return metrics;
         }
         let cols = (w / f32::from(metrics.cell_w)).floor().clamp(2.0, 500.0) as u16;
