@@ -19,6 +19,9 @@ pub(super) struct ScreenMenu {
     picker_until: Option<Instant>,
     /// That picker is on screen: its card shows until it goes.
     picker: bool,
+    /// A row of the model picker was picked and the picker left the
+    /// screen: the agent's status may still say it asks for a moment.
+    closed_at: Option<Instant>,
 }
 
 /// How long a model picker is waited for after "/model" was sent.
@@ -29,20 +32,43 @@ pub(super) const PICKER_WAIT: Duration = Duration::from_secs(15);
 /// numbered list in the agent's answer is not.
 pub(super) fn is_model_picker(c: &Choices) -> bool {
     let t = format!("{}\n{}", c.title, c.body).to_ascii_lowercase();
-    t.contains("model")
+    t.contains("model") || is_claude_model_picker(c)
 }
 
-/// Claude Code's "Select model" picker, where "s" picks a row for this
-/// session only. Its other model questions ("Confirm switching the model")
-/// take Enter.
+/// Claude Code's model picker, where "s" picks a row for this session only.
+/// Read off the screen, its question is the text block right above the
+/// rows: "Select model" with its description (2.1.2xx), or, when a blank
+/// line or the search box parts them, the description alone (2.1.347:
+/// "Your pick is the default for new sessions. For other models, use
+/// --model."). With neither read, its rows tell it: a Default row and
+/// others naming Claude models. Its other model questions ("Confirm
+/// switching the model", Yes / No) take Enter.
 pub(super) fn is_claude_model_picker(c: &Choices) -> bool {
-    c.title.trim().to_ascii_lowercase().starts_with("select model")
+    let t = format!("{}\n{}", c.title, c.body).to_ascii_lowercase();
+    if t.trim_start().starts_with("select model")
+        || t.contains("default for new sessions")
+        || t.contains("use --model")
+        || t.contains("specify with --model")
+    {
+        return true;
+    }
+    let names = |o: &String| {
+        let o = o.to_ascii_lowercase();
+        ["opus", "sonnet", "haiku", "fable"].iter().any(|f| o.contains(f))
+    };
+    let default = c.options.iter().any(|o| o.trim_start().to_ascii_lowercase().starts_with("default"));
+    default && c.options.iter().filter(|o| names(o)).count() >= 2
 }
 
 /// How long an answered menu's card stays once the menu has left the
 /// screen, while the agent's status may still say it asks: the terminal
 /// does not flash up in the Chat's place in between.
 const SENT_GRACE: Duration = Duration::from_secs(3);
+
+/// After a pick on the model picker, once it left the screen: how long a
+/// status still saying the agent asks is taken for the server's lag (the
+/// transcript is read every 1.5 s), not a question.
+const PICKER_CLOSE_HOLD: Duration = Duration::from_secs(5);
 
 /// The same question: the cursor moving over it is no new menu.
 fn same_question(a: &Choices, b: &Choices) -> bool {
@@ -54,11 +80,22 @@ impl ChatView {
     pub fn set_screen_menu(&mut self, menu: Option<Choices>, cx: &mut Context<Self>) {
         // While only a model picker is expected, any other menu is none.
         let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || (self.picker_waited() && is_model_picker(c))) };
-        if menu.is_some() && !self.needs_terminal() && !self.screen.picker {
+        // A model picker, even while the status says the agent asks (the
+        // server may read it as a dialog): its rows take "s".
+        let picker = menu.as_ref().is_some_and(|c| !self.needs_terminal() || (self.model_agent() == "claude" && is_claude_model_picker(c)));
+        if picker && !self.screen.picker {
             self.screen.picker = true;
             self.screen.picker_until = None;
         }
         if menu == self.screen.menu {
+            return;
+        }
+        let claude_picker = self.model_agent() == "claude" && self.screen.menu.as_ref().is_some_and(is_claude_model_picker);
+        if menu.is_none() && self.screen.sent && self.screen.picker && claude_picker {
+            // The model picker left the screen after a pick: done, at once.
+            // No grace: the screen says so, and the status's lag is held off
+            // for a moment (picker_just_closed).
+            self.picker_closed(cx);
             return;
         }
         if menu.is_none() && self.screen.sent && self.screen.sent_at.is_some_and(|at| at.elapsed() < SENT_GRACE) {
@@ -76,6 +113,35 @@ impl ChatView {
         // A model picked from the chip: its row, once the picker shows it.
         self.model_auto_pick(false, cx);
         cx.notify();
+    }
+
+    fn picker_closed(&mut self, cx: &mut Context<Self>) {
+        self.screen.menu = None;
+        self.screen.picker = false;
+        self.screen.sent = false;
+        self.screen.sent_at = None;
+        self.screen.closed_at = Some(Instant::now());
+        // A follow-up about the model ("Confirm switching the model") is
+        // still taken for a moment.
+        self.screen.picker_until = Some(Instant::now() + SENT_GRACE);
+        // The hold ends by itself: drawn once more then.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PICKER_CLOSE_HOLD).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A model picker was answered and left the screen moments ago: a
+    /// status still saying the agent asks is the server's lag.
+    pub(super) fn picker_just_closed(&self) -> bool {
+        self.screen.closed_at.is_some_and(|at| at.elapsed() < PICKER_CLOSE_HOLD)
+    }
+
+    /// The agent moved on: the hold is over.
+    pub(super) fn forget_picker_closed(&mut self) {
+        self.screen.closed_at = None;
     }
 
     /// "/model" was sent: its picker is read off the screen for a while.
@@ -179,7 +245,8 @@ impl ChatView {
 
     /// The card for the screen's menu, in the composer's place.
     pub(super) fn screen_card(&self, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.screen_asks() {
+        // The chip picks its row by itself: no card meanwhile.
+        if !self.screen_asks() || self.auto_picking() {
             return None;
         }
         let c = self.screen.menu.as_ref()?;
@@ -258,6 +325,34 @@ mod tests {
         c.title = "Confirm switching the model".into();
         assert!(!is_claude_model_picker(&c));
         assert!(is_model_picker(&c));
+    }
+
+    /// Claude Code 2.1.347's /model picker as the screen shows it: the
+    /// description, parted from "Select model" by the search box, is the
+    /// question read; the current row is ticked.
+    const PICKER_2_1_347: &str = "> /model\n\n Select model\n ╭──────────────────────────────╮\n │ ⌕ Search models…             │\n ╰──────────────────────────────╯\n Your pick is the default for new sessions. For other models, use --model.\n\n   1. Default (recommended)  Opus 5.5 · For complex work and everyday tasks\n ❯ 2. Opus 5.5 ✔             For complex work and everyday tasks\n   3. Fable 5.2              For your toughest challenges\n   4. Sonnet 5.5             Most efficient for simpler tasks\n   5. Haiku 5.5              Fastest for quick answers\n\n Enter to set as default · s this session only · Esc to exit\n";
+
+    #[test]
+    fn claude_code_2_1_347_picker_takes_s() {
+        let c = termote_term::screen_choices(PICKER_2_1_347).unwrap();
+        assert_eq!(c.title, "Your pick is the default for new sessions. For other models, use --model.");
+        assert_eq!(c.options.len(), 5);
+        assert_eq!(c.selected, Some(1));
+        assert!(is_claude_model_picker(&c));
+        assert!(is_model_picker(&c));
+        // "Select model" right above the rows, after a blank line, or no
+        // question read at all: still the picker.
+        let rows = &PICKER_2_1_347[PICKER_2_1_347.find("   1.").unwrap()..];
+        let titled = format!("> /model\n\n Select model\n\n{rows}");
+        assert!(is_claude_model_picker(&termote_term::screen_choices(&titled).unwrap()));
+        let mut bare = c.clone();
+        bare.title.clear();
+        assert!(is_claude_model_picker(&bare));
+        // Claude Code's yes/no about the model takes Enter.
+        let confirm = Choices { title: "Confirm switching the model".into(), body: String::new(), options: vec!["Yes".into(), "No".into()], selected: Some(0) };
+        assert!(!is_claude_model_picker(&confirm));
+        // Its rows are picked with "s", the default left alone.
+        assert_eq!(crate::terminal_view::SESSION_ONLY_KEY, b"s");
     }
 
     #[test]

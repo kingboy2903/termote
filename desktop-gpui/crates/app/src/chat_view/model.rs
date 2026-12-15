@@ -182,6 +182,12 @@ const ROWS_WAIT: Duration = Duration::from_millis(1500);
 /// After an answer, how long the overview may still report the older model.
 const REPORT_WAIT: Duration = Duration::from_secs(12);
 
+/// The chip's text for a switch: its model, or "Switching to <model>…"
+/// while the app still drives the picker.
+pub fn chip_label(label: &str, picking: bool) -> String {
+    if picking { format!("Switching to {label}…") } else { label.to_string() }
+}
+
 /// "claude-opus-4-5-20251101" → "Opus 4.5", "claude-3-5-haiku-20241022" →
 /// "Haiku 3.5"; another agent's model ("gpt-5.1-codex") as it is.
 pub fn short_model(model: &str) -> String {
@@ -231,13 +237,19 @@ impl ChatView {
         }
     }
 
-    /// The model the chip shows: a switch's until it is answered on, else
-    /// the last answer's.
+    /// The model the chip shows: "Switching to …" while its row is still
+    /// to pick, a switch's until it is answered on, else the last answer's.
     fn chip_model(&self) -> Option<String> {
         match &self.model_switch {
-            Some(s) if !s.label.is_empty() => Some(s.label.clone()),
+            Some(s) if !s.label.is_empty() => Some(chip_label(&s.label, s.want.is_some())),
             _ => (!self.model.is_empty()).then(|| short_model(&self.model)),
         }
+    }
+
+    /// The chip drives Claude Code's model picker: "/model" went, and the
+    /// picked model's row is still to press "s" on.
+    pub(super) fn auto_picking(&self) -> bool {
+        self.model_switch.as_ref().is_some_and(|s| s.want.is_some())
     }
 
     /// The switch went no further: the chip shows the reported model.
@@ -404,7 +416,7 @@ impl ChatView {
             .cursor_pointer()
             .hover(|s| s.bg(t.surface).text_color(t.text))
             .child(icon("bot", 13., t.muted))
-            .child(div().max_w(u(160.)).truncate().child(label))
+            .child(div().max_w(u(200.)).truncate().child(label))
             .child(icon("chevron-down", 12., t.muted))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if codex {
@@ -712,5 +724,29 @@ mod tests {
         assert!(custom_model("claude opus").is_err());
         assert!(custom_model("opus\u{7}").is_err());
         assert!(custom_model(&"x".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn rows_of_claude_code_2_1_347_picker() {
+        // The options as read off 2.1.347's picker (columns joined).
+        let rows: Vec<String> = [
+            "Default (recommended) Opus 5.5 · For complex work and everyday tasks",
+            "Opus 5.5 ✔ For complex work and everyday tasks",
+            "Fable 5.2 For your toughest challenges",
+            "Sonnet 5.5 Most efficient for simpler tasks",
+            "Haiku 5.5 Fastest for quick answers",
+        ]
+        .map(String::from)
+        .to_vec();
+        for (arg, row) in [("default", 0), ("claude-opus-5-5", 1), ("claude-fable-5-2", 2), ("claude-sonnet-5-5", 3), ("claude-haiku-5-5", 4)] {
+            assert_eq!(picker_row(&rows, arg, &pick_name(arg)), Some(row), "{arg}");
+        }
+        // An alias, and a model not listed.
+        assert_eq!(picker_row(&rows, "sonnet", "sonnet"), Some(3));
+        assert_eq!(picker_row(&rows, "claude-opus-5", "Opus 5"), None);
+        assert_eq!(option_name(&rows[1]), "Opus 5.5");
+        assert_eq!(option_name(&rows[2]), "Fable 5.2");
+        assert_eq!(chip_label("Fable 5.2", true), "Switching to Fable 5.2…");
+        assert_eq!(chip_label("Fable 5.2", false), "Fable 5.2");
     }
 }
