@@ -172,6 +172,11 @@ pub struct Workspace {
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
+    /// Each session's tab order as the header shows it (tab_groups::
+    /// keep_order): sorted when the session is first read, then kept, a
+    /// new tab or group added at its end; with whether tabs were grouped
+    /// when it was sorted. Not saved: the next start sorts again.
+    tab_order: HashMap<String, (bool, Vec<(String, Option<String>)>)>,
     /// A tab to show at the next frame (which has the window selecting needs).
     pending_select: Option<(String, String)>,
     /// A pane to show at the next frame (a job's, from the Chat's
@@ -294,6 +299,7 @@ impl Workspace {
             font_names: Vec::new(),
             font_other: [false; 2],
             row_last_shown: HashMap::new(),
+            tab_order: HashMap::new(),
             _subs: subs,
             _tasks: Vec::new(),
         };
@@ -384,6 +390,7 @@ impl Workspace {
         }
         let changed = self.snapshot.as_ref() != Some(&s);
         self.snapshot = Some(s);
+        self.keep_tab_order();
         self.ensure_terminal(cx);
         self.sync_terminals(cx);
         self.sync_chat(cx);

@@ -497,16 +497,29 @@ impl Workspace {
         // The row layout's line of tab groups, above the tab bar.
         let group_row = self.group_row(cx);
         let mut prev: Option<usize> = None;
-        for entry in self.strip_for(&gid, &tabs) {
+        let entries = self.strip_for(&gid, &tabs);
+        // The unfolded group whose tabs come now: its "+" after its last.
+        let mut open_group: Option<String> = None;
+        // Inline, each group has its own "+": the one at the end of the
+        // line then opens a tab in no group.
+        let groups_have_plus = entries.iter().any(|e| matches!(e, tab_groups::Item::Group { collapsed: false, .. }));
+        for (at, entry) in entries.iter().cloned().enumerate() {
             let (i, tab_group) = match entry {
                 tab_groups::Item::Group { name, members, collapsed } => {
                     let list: Vec<&Tab> = members.iter().map(|&m| &tabs[m]).collect();
                     items.push(self.group_chip(&gid, &name, &list, collapsed, cx));
+                    open_group = (!collapsed).then_some(name);
                     prev = None;
                     continue;
                 }
                 tab_groups::Item::Tab { index, group } => (index, group),
             };
+            // The group's last tab: its "+" (a new tab in it) follows it.
+            let group_plus = open_group.clone().filter(|g| {
+                can_write
+                    && tab_group.as_deref() == Some(g.as_str())
+                    && !matches!(entries.get(at + 1), Some(tab_groups::Item::Tab { group: Some(n), .. }) if n == g)
+            });
             let tab = &tabs[i];
             let active = Some(i) == active_i;
             // A divider between two tabs that are not the active one.
@@ -516,6 +529,7 @@ impl Workspace {
             prev = Some(i);
             let agent = tab_agent(tab);
             let status = tab_status(tab);
+            let ws_id = gid.clone();
             let (gid, tab_id, tab2) = (gid.clone(), tab.id.clone(), tab.clone());
             let mut menu: Vec<(SharedString, MenuItem)> = self.tab_menu(tab).into_iter().map(|(l, m)| (SharedString::from(l), m)).collect();
             menu.extend(self.tab_group_menu(tab));
@@ -590,6 +604,20 @@ impl Workspace {
                     )
                 });
             items.push(el.into_any_element());
+            if let Some(g) = group_plus {
+                let (gid, name) = (ws_id, g.clone());
+                items.push(
+                    div()
+                        .mb(u(6.))
+                        .flex_none()
+                        .child(
+                            icon_btn(SharedString::from(format!("group-new-tab-{g}")), "plus", 24., 14., cx)
+                                .on_click(cx.listener(move |this, _, w, cx| this.open_new_tab(gid.clone(), Some(name.clone()), w, cx))),
+                        )
+                        .into_any_element(),
+                );
+                prev = None;
+            }
         }
         div()
             .relative()
@@ -626,7 +654,12 @@ impl Workspace {
                     .when(can_write && group.is_some(), |d| {
                         d.child(
                             div().mb(u(2.)).flex_none().child(
-                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_new_tab(&NewTab, w, cx))),
+                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
+                                    match this.current_group.clone().filter(|_| groups_have_plus) {
+                                        Some(g) => this.open_new_tab(g, None, w, cx),
+                                        None => this.on_new_tab(&NewTab, w, cx),
+                                    }
+                                })),
                             ),
                         )
                     }),

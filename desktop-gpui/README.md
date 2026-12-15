@@ -48,9 +48,15 @@ termote start --web=false
   heaviest agent status when folded, and a blocked agent's icon (a question waiting, in any tab or split pane of the
   group) folded or not, and in the row's entry too. Double-clicking a group's chip or row entry renames the group, as
   double-clicking a tab renames it: each of its tabs is renamed, shown under the new name at once.
-- Tabs follow one rule, with no dragging: the tabs in no group and the groups together by name (a group by its group
-  name), then a group's tabs by their label; names compare naturally with case ignored (`PR 2` before `PR 10`), and
-  equal names keep the server's order. The header and Ctrl+Tab use this order, and so does closing the tab on screen
+- Tabs are sorted by one rule, with no dragging, when the app first reads a session: the tabs in no group and the
+  groups together by name (a group by its group name), then a group's tabs by their label; names compare naturally
+  with case ignored (`PR 2` before `PR 10`), and equal names keep the server's order. After that the order is kept
+  until the next start: a new tab goes to the end of its group, a new group or a tab in no group to the end of the
+  line, a closed tab leaves the others in place, a renamed tab or group keeps its place, and a tab renamed into
+  another group (or a group renamed to another group's name) goes to that group's end. Each unfolded group has its
+  own "+" after its last tab for a new tab in it; the "+" at the end of the line then opens a tab in no group (in the
+  row layout it is the picked group's, after its tabs). The header and Ctrl+Tab use this order, and so does closing
+  the tab on screen
   (by its ×, its menu, Ctrl+W, or its program ending): the next tab of its group shows (the previous one when it was
   the group's last, or with "Previous tab" in Settings), and after a group's only tab, the first tab of the next
   group, else of the previous one.
