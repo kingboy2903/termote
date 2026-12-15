@@ -282,6 +282,10 @@ pub struct ChatView {
     /// its menu is open (chat_view/model.rs).
     model: String,
     model_menu: bool,
+    /// The menu's highlighted row (↑/↓/Enter), and when an outside press
+    /// last closed it (so the chip's own click does not open it again).
+    model_active: usize,
+    model_closed_at: Option<Instant>,
     /// The menu's "Custom…" field, whether it shows, and why its text was
     /// refused.
     model_custom: Entity<crate::text_input::TextInput>,
@@ -343,6 +347,9 @@ impl ChatView {
                     this.close_orchestra(cx);
                 }
             }
+            TextAreaEvent::MenuUp if this.model_menu => this.model_move(false, cx),
+            TextAreaEvent::MenuDown if this.model_menu => this.model_move(true, cx),
+            TextAreaEvent::MenuPick if this.model_menu => this.model_pick_active(cx),
             TextAreaEvent::MenuUp => this.slash_move(false, cx),
             TextAreaEvent::MenuDown => this.slash_move(true, cx),
             TextAreaEvent::MenuPick => this.slash_pick_active(cx),
@@ -397,6 +404,8 @@ impl ChatView {
             slash_scroll: gpui::UniformListScrollHandle::new(),
             model: String::new(),
             model_menu: false,
+            model_active: 0,
+            model_closed_at: None,
             model_custom,
             model_custom_on: false,
             model_custom_err: None,
@@ -1372,7 +1381,6 @@ impl ChatView {
                     }))
             }))
             .children(self.slash_now.as_ref().map(|o| self.slash_list(o, t, cx)))
-            .children(self.model_menu(t, cx))
             .child(
                 div()
                     .mx(u(16.))
@@ -1472,7 +1480,7 @@ impl Render for ChatView {
         // The command list for the word typed, once per frame; while it
         // shows, ↑/↓/Enter/Tab move in it.
         self.slash_now = self.slash_open(cx);
-        let menu = self.slash_now.as_ref().is_some_and(|o| !o.rows.is_empty());
+        let menu = self.slash_now.as_ref().is_some_and(|o| !o.rows.is_empty()) || (self.model_menu && !self.model_custom_on);
         self.composer.update(cx, |c, _| c.set_menu_keys(menu));
         // The text blocks register again as this frame draws them.
         self.sel.update(cx, |s, _| s.begin_frame());

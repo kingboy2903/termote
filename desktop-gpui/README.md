@@ -87,7 +87,7 @@ termote start --web=false
   the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
   custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
   as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
-  under the composer shows the model of the agent's last answer; for Claude Code it opens a menu: All models… (Claude Code's
+  under the composer shows the model of the agent's last answer; for Claude Code it opens a small dropdown over it: All models… (Claude Code's
   own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
   Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, each sent as `/model …` beside your
   draft; for Codex it opens Codex's own model menu, also shown as a card. "Show earlier

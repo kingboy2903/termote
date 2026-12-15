@@ -11,7 +11,8 @@
 //! table, CLAUDE_MODELS, to update when new models come out) and
 //! "Custom…", any ID or alias typed in.
 
-use gpui::{AnyElement, Context, Focusable, div, prelude::*};
+use gpui::{Anchor, AnyElement, Context, Focusable, SharedString, anchored, deferred, div, prelude::*, px};
+use std::time::{Duration, Instant};
 
 use super::{ChatView, Restore, visible_unsafe};
 use crate::theme::{RADIUS_CONTROL, Theme};
@@ -122,8 +123,8 @@ impl ChatView {
         self.deliver(text, Vec::new(), Restore::Nothing, cx);
     }
 
-    /// The chip in the composer's footer: Claude Code opens the menu,
-    /// Codex its own menu (as a card); nothing for another agent.
+    /// The chip in the composer's footer: Claude Code opens the dropdown
+    /// over it, Codex its own menu (as a card); nothing for another agent.
     pub(super) fn model_chip(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.model_agent();
         if self.shell_on() || self.cursor.is_empty() || !matches!(agent.as_str(), "claude" | "codex") {
@@ -131,37 +132,77 @@ impl ChatView {
         }
         let label = if self.model.is_empty() { "Model".to_string() } else { visible_unsafe(&short_model(&self.model)) };
         let codex = agent == "codex";
+        let chip = div()
+            .id("model-chip")
+            .h(u(28.))
+            .px(u(8.))
+            .flex()
+            .items_center()
+            .gap(u(4.))
+            .rounded(u(RADIUS_CONTROL))
+            .border_1()
+            .border_color(if self.model_menu { t.accent } else { t.border })
+            .text_size(u(12.))
+            .text_color(t.muted)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface).text_color(t.text))
+            .child(icon("bot", 13., t.muted))
+            .child(div().max_w(u(160.)).truncate().child(label))
+            .child(icon("chevron-down", 12., t.muted))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if codex {
+                    this.switch_model(None, cx);
+                } else if this.model_closed_at.take().is_some_and(|at| at.elapsed() < Duration::from_millis(400)) {
+                    // This press already closed the open menu.
+                } else {
+                    this.open_model_menu(!this.model_menu, cx);
+                }
+                window.focus(&this.composer.focus_handle(cx), cx);
+            }));
+        // The dropdown hangs from the chip's top left, opening upward: it
+        // floats over the Chat and leaves its layout alone.
         Some(
             div()
-                .id("model-chip")
-                .h(u(28.))
-                .px(u(8.))
-                .flex()
-                .items_center()
-                .gap(u(4.))
-                .rounded(u(RADIUS_CONTROL))
-                .border_1()
-                .border_color(if self.model_menu { t.accent } else { t.border })
-                .text_size(u(12.))
-                .text_color(t.muted)
-                .cursor_pointer()
-                .hover(|s| s.bg(t.surface).text_color(t.text))
-                .child(icon("bot", 13., t.muted))
-                .child(div().max_w(u(160.)).truncate().child(label))
-                .child(icon("chevron-down", 12., t.muted))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if codex {
-                        this.switch_model(None, cx);
-                    } else {
-                        this.model_menu = !this.model_menu;
-                        this.model_custom_on = false;
-                        this.model_custom_err = None;
-                        cx.notify();
-                    }
-                    window.focus(&this.composer.focus_handle(cx), cx);
+                .relative()
+                .child(chip)
+                .children(self.model_menu(t, cx).map(|menu| {
+                    div().absolute().top_0().left_0().child(
+                        deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2),
+                    )
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// Opens (on the current model's row) or closes the dropdown.
+    fn open_model_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.model_menu = open;
+        self.model_custom_on = false;
+        self.model_custom_err = None;
+        if open {
+            self.model_active = menu_row_of(current_pick(&self.model));
+        }
+        cx.notify();
+    }
+
+    /// ↑/↓ while the dropdown is open: the next or previous row.
+    pub(super) fn model_move(&mut self, down: bool, cx: &mut Context<Self>) {
+        let n = MENU_ROWS;
+        self.model_active = if down { (self.model_active + 1) % n } else { (self.model_active + n - 1) % n };
+        cx.notify();
+    }
+
+    /// Enter while the dropdown is open: its highlighted row.
+    pub(super) fn model_pick_active(&mut self, cx: &mut Context<Self>) {
+        match self.model_active {
+            0 => self.switch_model(None, cx),
+            i if i <= CLAUDE_MODELS.len() => self.switch_model(Some(CLAUDE_MODELS[i - 1].0), cx),
+            _ => {
+                self.model_custom_on = true;
+                self.model_custom_err = None;
+                cx.notify();
+            }
+        }
     }
 
     /// "Custom…" entered: its text sent as "/model <text>", or why not.
@@ -179,55 +220,54 @@ impl ChatView {
         }
     }
 
-    /// One row of the menu: a check, a name and what it sends.
-    fn model_row(&self, id: (&'static str, usize), name: String, arg: String, on: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    /// One row of the dropdown: a check and a name.
+    fn model_row(&self, id: (&'static str, usize), name: SharedString, row: usize, on: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+        let active = self.model_active == row;
         div()
             .id(id)
-            .h(u(32.))
-            .px(u(12.))
+            .h(u(26.))
+            .px(u(8.))
             .flex()
             .items_center()
-            .gap(u(8.))
+            .gap(u(6.))
+            .rounded(u(RADIUS_CONTROL - 2.))
             .cursor_pointer()
-            .hover(|s| s.bg(t.surface))
+            .map(|d| if active { d.bg(t.surface) } else { d.hover(|s| s.bg(t.surface)) })
             .text_size(u(13.))
             .text_color(t.text)
             .child(div().size(u(14.)).flex_none().children(on.then(|| icon("check", 14., t.accent))))
             .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(div().flex_none().text_size(u(12.)).text_color(t.subtle).child(arg))
     }
 
-    /// Claude Code's models over the composer, the current one checked:
+    /// Claude Code's models in a small dropdown, the current one checked:
     /// All models… (its own picker), the quick picks, Custom….
-    pub(super) fn model_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn model_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.model_menu || self.model_agent() != "claude" {
             return None;
         }
         let current = current_pick(&self.model);
-        let all = self.model_row(("model-all", 0), "All models…".into(), "/model".into(), false, t).on_click(cx.listener(|this, _, window, cx| {
+        let all = self.model_row(("model-all", 0), "All models…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
             this.switch_model(None, cx);
             window.focus(&this.composer.focus_handle(cx), cx);
         }));
         let picks = CLAUDE_MODELS.iter().enumerate().map(|(i, &(arg, name))| {
-            self.model_row(("model-pick", i), name.into(), arg.into(), current == Some(arg), t).on_click(cx.listener(move |this, _, window, cx| {
+            self.model_row(("model-pick", i), name.into(), i + 1, current == Some(arg), t).on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_model(Some(arg), cx);
                 window.focus(&this.composer.focus_handle(cx), cx);
             }))
         });
         let custom: AnyElement = if self.model_custom_on {
             div()
-                .px(u(12.))
-                .py(u(6.))
+                .px(u(4.))
+                .py(u(4.))
                 .flex()
                 .flex_col()
                 .gap(u(4.))
                 .child(self.model_custom.clone())
-                .child(div().text_size(u(11.)).text_color(if self.model_custom_err.is_some() { t.danger } else { t.subtle }).child(
-                    self.model_custom_err.unwrap_or("Enter sends /model <what you typed>; Esc closes."),
-                ))
+                .children(self.model_custom_err.map(|e| div().text_size(u(11.)).text_color(t.danger).child(e)))
                 .into_any_element()
         } else {
-            self.model_row(("model-custom", 0), "Custom…".into(), "any ID or alias".into(), false, t)
+            self.model_row(("model-custom", 0), "Custom…".into(), MENU_ROWS - 1, false, t)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.model_custom_on = true;
                     this.model_custom_err = None;
@@ -236,25 +276,45 @@ impl ChatView {
                 }))
                 .into_any_element()
         };
+        let divider = || div().mx(u(4.)).my(u(3.)).h(u(1.)).bg(t.border);
         Some(
             div()
-                .mx(u(16.))
-                .mt(u(8.))
-                .py(u(4.))
+                .id("model-menu")
+                .occlude()
+                .mb(u(4.))
+                .w(u(240.))
+                .p(u(4.))
+                .flex()
+                .flex_col()
                 .rounded(u(10.))
                 .border_1()
                 .border_color(t.border_strong)
                 .bg(t.raised)
-                .shadow_md()
-                .child(div().px(u(12.)).py(u(4.)).text_size(u(11.)).text_color(t.subtle).child("Switch the model (sent as /model, your draft stays)"))
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    if this.model_menu {
+                        this.model_menu = false;
+                        this.model_custom_on = false;
+                        this.model_closed_at = Some(Instant::now());
+                        cx.notify();
+                    }
+                }))
                 .child(all)
-                .child(div().mx(u(12.)).my(u(2.)).h(u(1.)).bg(t.border))
+                .child(divider())
                 .children(picks)
-                .child(div().mx(u(12.)).my(u(2.)).h(u(1.)).bg(t.border))
+                .child(divider())
                 .child(custom)
                 .into_any_element(),
         )
     }
+}
+
+/// The dropdown's rows: All models…, the quick picks, Custom….
+const MENU_ROWS: usize = CLAUDE_MODELS.len() + 2;
+
+/// The row a quick pick sits on (the first quick pick when none).
+fn menu_row_of(pick: Option<&str>) -> usize {
+    pick.and_then(|p| CLAUDE_MODELS.iter().position(|&(arg, _)| arg == p)).map_or(1, |i| i + 1)
 }
 
 #[cfg(test)]
@@ -289,6 +349,14 @@ mod tests {
         assert_eq!(current_pick("claude-opus-4-5-20251101"), None);
         assert_eq!(current_pick(""), None);
         assert_eq!(current_pick("gpt-5.1-codex"), None);
+    }
+
+    #[test]
+    fn the_menu_opens_on_the_current_model() {
+        assert_eq!(menu_row_of(None), 1);
+        assert_eq!(menu_row_of(Some("claude-opus-5-5")), 3);
+        assert_eq!(menu_row_of(Some("opusplan")), CLAUDE_MODELS.len());
+        assert_eq!(MENU_ROWS, CLAUDE_MODELS.len() + 2);
     }
 
     #[test]
