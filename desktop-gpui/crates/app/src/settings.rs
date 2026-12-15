@@ -1,0 +1,282 @@
+//! The app's own settings and where it keeps them: %APPDATA%\Termote GPUI
+//! on Windows, $XDG_CONFIG_HOME/termote-gpui elsewhere.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use termote_client::Target;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The target's id (Target::id).
+    pub target: String,
+    pub dark: bool,
+    /// The accent colour, as the PWA names it (theme::ACCENTS).
+    pub accent: String,
+    /// The interface's font.
+    pub ui_font: String,
+    /// The interface's zoom in percent, as the desktop app's (75 to 125).
+    pub ui_scale: u32,
+    pub font_family: String,
+    pub font_size: f32,
+    pub sidebar: bool,
+    /// The sidebar's width in px at 100% zoom (208 to 560, as the PWA's).
+    pub sidebar_width: f32,
+    /// Seconds between snapshots when the server's events do not come.
+    pub poll_seconds: u64,
+    /// The view a pane opens on the first time it shows: "chat" (when the
+    /// pane runs an agent the Chat reads) or "terminal" (the PWA's newTabView).
+    pub new_tab_view: String,
+    /// What the new-tab dialog picks first: the last kind used (claude,
+    /// codex, opencode or terminal).
+    pub new_tab_kind: String,
+    /// The header's CPU and memory chip of the machine running Termote.
+    pub show_host_chip: bool,
+    /// Chat: "ctrl-enter" (Enter adds a line) or "enter" (Shift+Enter adds a
+    /// line), the PWA's chatSendKey.
+    pub chat_send_key: String,
+    /// Chat: the conversation's text size in px (CHAT_TEXT_SIZES).
+    pub chat_text_size: u32,
+    /// Chat: how wide the conversation is (CHAT_WIDTHS).
+    pub chat_width: String,
+    /// Chat: text selected with the mouse is copied when the button is
+    /// released (the PWA's copyOnSelect, here for the Chat; on by default).
+    pub chat_copy_on_select: bool,
+    /// Tab groups: a tab named "review/PR 1" shows under the group "review"
+    /// in the tab bar (the PWA's tabGroups).
+    pub tab_groups: bool,
+    /// "inline" (each group's chip before its tabs) or "row" (the groups on
+    /// a line above the tab bar), the PWA's tabGroupsLayout.
+    pub tab_groups_layout: String,
+    /// The header's tabs in the order of their names (tab_groups::order):
+    /// groups and tabs in no group by name, a group's tabs by label. Off:
+    /// the server's order. It replaces the older `tab_groups_sort` (off by
+    /// default, groups only), which a saved file may still hold: that key
+    /// is no longer read, so sorting starts on.
+    pub sort_tabs: bool,
+    /// The folded groups, as "<workspace id>\n<group>".
+    pub tab_groups_collapsed: Vec<String>,
+    /// Ctrl+W closes the tab on screen (after the same question as its ✕).
+    /// Off, Ctrl+W goes to the terminal: the shell's delete-word.
+    pub ctrl_w_closes_tab: bool,
+    /// The tab to show once a tab is closed with Ctrl+W: "next" (the one to
+    /// its right) or "previous".
+    pub after_close_tab: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            target: String::new(),
+            dark: true,
+            accent: "orange".into(),
+            ui_font: "Fira Code".into(),
+            ui_scale: 80,
+            // The PWA's terminal stack falls to Consolas on Windows.
+            font_family: "Consolas".into(),
+            font_size: 14.0,
+            sidebar: true,
+            sidebar_width: 256.0,
+            poll_seconds: 5,
+            new_tab_view: "chat".into(),
+            new_tab_kind: "claude".into(),
+            show_host_chip: true,
+            chat_send_key: "ctrl-enter".into(),
+            chat_text_size: 16,
+            // The PWA's default is "wide"; this app's Chat fills the window.
+            chat_width: "full".into(),
+            chat_copy_on_select: true,
+            tab_groups: true,
+            tab_groups_layout: "inline".into(),
+            sort_tabs: true,
+            tab_groups_collapsed: Vec::new(),
+            ctrl_w_closes_tab: false,
+            after_close_tab: "next".into(),
+        }
+    }
+}
+
+/// What the new-tab dialog can start.
+pub const NEW_TAB_KINDS: &[&str] = &["claude", "codex", "opencode", "terminal"];
+
+/// Where the tab groups show (tab-groups-layout.ts).
+pub const TAB_GROUPS_LAYOUTS: &[&str] = &["inline", "row"];
+
+/// The zooms the desktop app offers (pwa/src/utils/ui-scale.ts).
+pub const UI_SCALES: &[u32] = &[75, 80, 90, 100, 110, 125];
+/// The poll intervals Settings offers, in seconds (use-settings.ts).
+pub const POLL_INTERVALS: &[u64] = &[3, 5, 10, 15, 30, 60, 120, 300];
+/// Chat text sizes in px (utils/chat-text-size.ts).
+pub const CHAT_TEXT_SIZES: &[u32] = &[12, 13, 14, 15, 16, 17, 18];
+/// Chat widths (chat-width.ts).
+pub const CHAT_WIDTHS: &[&str] = &["narrow", "default", "wide", "full"];
+pub const NEW_TAB_VIEWS: &[&str] = &["chat", "terminal"];
+pub const CHAT_SEND_KEYS: &[&str] = &["ctrl-enter", "enter"];
+/// Where Ctrl+W goes once it closed a tab.
+pub const AFTER_CLOSE_TAB: &[&str] = &["next", "previous"];
+
+pub fn config_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Termote GPUI"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|d| d.join("termote-gpui"))
+    }
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        config_dir()
+            .and_then(|d| std::fs::read(d.join("settings.json")).ok())
+            .map(|b| Settings::from_json(&b))
+            .unwrap_or_default()
+    }
+
+    /// A saved file read: a field it lacks takes its default, and a value
+    /// out of range or unknown is put back in range.
+    pub fn from_json(bytes: &[u8]) -> Settings {
+        serde_json::from_slice::<Settings>(bytes).unwrap_or_default().checked()
+    }
+
+    fn checked(self) -> Settings {
+        let mut s = self;
+        s.font_size = s.font_size.clamp(8.0, 32.0);
+        s.poll_seconds = s.poll_seconds.clamp(2, 300);
+        s.sidebar_width = if s.sidebar_width.is_finite() { s.sidebar_width.clamp(208.0, 560.0) } else { 256.0 };
+        let d = Settings::default();
+        // The first builds' default, before the app followed the PWA's look.
+        if s.font_family.trim().is_empty() || s.font_family == "Cascadia Mono" {
+            s.font_family = d.font_family.clone();
+        }
+        if !UI_SCALES.contains(&s.ui_scale) {
+            s.ui_scale = d.ui_scale;
+        }
+        if s.ui_font.trim().is_empty() {
+            s.ui_font = d.ui_font.clone();
+        }
+        if !crate::theme::ACCENTS.iter().any(|a| a.0 == s.accent) {
+            s.accent = d.accent.clone();
+        }
+        if !NEW_TAB_VIEWS.contains(&s.new_tab_view.as_str()) {
+            s.new_tab_view = d.new_tab_view.clone();
+        }
+        if !NEW_TAB_KINDS.contains(&s.new_tab_kind.as_str()) {
+            s.new_tab_kind = d.new_tab_kind.clone();
+        }
+        if !CHAT_SEND_KEYS.contains(&s.chat_send_key.as_str()) {
+            s.chat_send_key = d.chat_send_key.clone();
+        }
+        if !CHAT_WIDTHS.contains(&s.chat_width.as_str()) {
+            s.chat_width = d.chat_width.clone();
+        }
+        if !CHAT_TEXT_SIZES.contains(&s.chat_text_size) {
+            s.chat_text_size = d.chat_text_size;
+        }
+        if !TAB_GROUPS_LAYOUTS.contains(&s.tab_groups_layout.as_str()) {
+            s.tab_groups_layout = d.tab_groups_layout.clone();
+        }
+        if !AFTER_CLOSE_TAB.contains(&s.after_close_tab.as_str()) {
+            s.after_close_tab = d.after_close_tab.clone();
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let Some(dir) = config_dir() else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
+            let tmp = dir.join("settings.json.tmp");
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(tmp, dir.join("settings.json"));
+            }
+        }
+    }
+
+    pub fn target(&self) -> Option<Target> {
+        Target::from_id(&self.target)
+    }
+}
+
+/// Where a target's cookies are kept.
+pub fn cookie_path(target: &Target) -> Option<PathBuf> {
+    let name: String = target
+        .id()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
+        .collect();
+    config_dir().map(|d| d.join("cookies").join(format!("{name}.json")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults() {
+        let d = Settings::default();
+        assert_eq!((d.new_tab_view.as_str(), d.show_host_chip, d.chat_send_key.as_str()), ("chat", true, "ctrl-enter"));
+        assert_eq!((d.chat_text_size, d.chat_width.as_str(), d.poll_seconds), (16, "full", 5));
+        assert!(UI_SCALES.contains(&d.ui_scale) && POLL_INTERVALS.contains(&d.poll_seconds));
+    }
+
+    #[test]
+    fn old_file_without_new_fields_loads() {
+        let old = br#"{"target":"wsl:Ubuntu","dark":false,"accent":"teal","ui_font":"Fira Code","ui_scale":90,
+            "font_family":"Cascadia Mono","font_size":13.0,"sidebar":true,"sidebar_width":361.0,"poll_seconds":15}"#;
+        let s = Settings::from_json(old);
+        assert_eq!((s.target.as_str(), s.dark, s.accent.as_str(), s.ui_scale), ("wsl:Ubuntu", false, "teal", 90));
+        assert_eq!((s.sidebar_width, s.poll_seconds), (361.0, 15));
+        // The first builds' default font moves to the new one.
+        assert_eq!(s.font_family, "Consolas");
+        assert_eq!((s.new_tab_view.as_str(), s.show_host_chip, s.chat_text_size), ("chat", true, 16));
+        assert!(s.chat_copy_on_select);
+        assert_eq!(s.new_tab_kind, "claude");
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let bad = br#"{"font_size":99,"poll_seconds":0,"sidebar_width":5,"ui_scale":33,"accent":"mauve","ui_font":" ",
+            "new_tab_view":"files","chat_send_key":"alt","chat_text_size":40,"chat_width":"huge",
+            "new_tab_kind":"bash"}"#;
+        let s = Settings::from_json(bad);
+        let d = Settings::default();
+        assert_eq!((s.font_size, s.poll_seconds, s.sidebar_width), (32.0, 2, 208.0));
+        assert_eq!((s.ui_scale, s.accent.as_str(), s.ui_font.as_str()), (d.ui_scale, d.accent.as_str(), d.ui_font.as_str()));
+        assert_eq!((s.new_tab_view, s.chat_send_key, s.chat_text_size, s.chat_width), (d.new_tab_view, d.chat_send_key, d.chat_text_size, d.chat_width));
+        assert_eq!(s.new_tab_kind, d.new_tab_kind);
+        // Not JSON at all: the defaults.
+        assert_eq!(Settings::from_json(b"nope").poll_seconds, d.poll_seconds);
+    }
+
+    #[test]
+    fn tab_group_settings() {
+        // The PWA's defaults; an old file without them takes them.
+        let s = Settings::from_json(br#"{"dark":true}"#);
+        assert_eq!((s.tab_groups, s.tab_groups_layout.as_str(), s.sort_tabs), (true, "inline", true));
+        assert!(s.tab_groups_collapsed.is_empty());
+        let s = Settings::from_json(br#"{"tab_groups":false,"tab_groups_layout":"row","sort_tabs":false,"tab_groups_collapsed":["w\ng"]}"#);
+        assert_eq!((s.tab_groups, s.tab_groups_layout.as_str(), s.sort_tabs), (false, "row", false));
+        assert_eq!(s.tab_groups_collapsed, ["w\ng"]);
+        // A file saved before sort_tabs, with the old groups-only switch
+        // off: sorting is on all the same.
+        assert!(Settings::from_json(br#"{"tab_groups_sort":false}"#).sort_tabs);
+        // A layout this version does not know: the default.
+        assert_eq!(Settings::from_json(br#"{"tab_groups_layout":"grid"}"#).tab_groups_layout, "inline");
+    }
+
+    #[test]
+    fn ctrl_w_settings() {
+        // Off by default, and in a file saved before the setting.
+        let d = Settings::default();
+        assert_eq!((d.ctrl_w_closes_tab, d.after_close_tab.as_str()), (false, "next"));
+        let old = Settings::from_json(br#"{"target":"wsl:Ubuntu","font_size":13.0}"#);
+        assert_eq!((old.ctrl_w_closes_tab, old.after_close_tab.as_str()), (false, "next"));
+        let on = Settings::from_json(br#"{"ctrl_w_closes_tab":true,"after_close_tab":"previous"}"#);
+        assert_eq!((on.ctrl_w_closes_tab, on.after_close_tab.as_str()), (true, "previous"));
+        // A value this version does not know: the next tab.
+        assert_eq!(Settings::from_json(br#"{"after_close_tab":"first"}"#).after_close_tab, "next");
+    }
+}

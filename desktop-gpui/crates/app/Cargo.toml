@@ -1,0 +1,22 @@
+[package]
+name = "termote-gpui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+futures = "0.3.34"
+gpui = { version = "=0.3.0", default-features = false }
+# Already built for GPUI: turns a pasted bitmap (BMP) into PNG for upload.
+image = { version = "0.25.10", default-features = false, features = ["bmp", "png"] }
+log = "0.4.35"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+termote_client = { version = "0.1.0", path = "../client" }
+termote_term = { version = "0.1.0", path = "../term" }
+unicode-segmentation = "1.14.0"
+
+[target."cfg(windows)".dependencies]
+gpui_platform = "=0.3.0"

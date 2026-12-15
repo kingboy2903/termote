@@ -1,0 +1,73 @@
+//! Termote's desktop app drawn with GPUI: the sessions of a Termote server,
+//! reached through `termote desktop-link` (no web port), and their terminals.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(not(windows), allow(dead_code))]
+
+mod actions;
+mod assets;
+mod chat_view;
+mod files;
+mod git_panel;
+mod image_tokens;
+mod markdown;
+mod root;
+mod selectable_text;
+mod settings;
+mod terminal_view;
+mod text_area;
+mod text_input;
+mod theme;
+mod ui;
+mod workspace;
+
+#[cfg(windows)]
+fn main() {
+    use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+
+    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
+        let settings = settings::Settings::load();
+        let fonts = assets::FONTS.iter().map(|b| std::borrow::Cow::Borrowed(*b)).collect();
+        if let Err(e) = cx.text_system().add_fonts(fonts) {
+            eprintln!("Termote could not load its fonts: {e}");
+        }
+        theme::Theme::set(settings.dark, &settings.accent, cx);
+        actions::bind_keys(cx);
+        text_input::bind_keys(cx);
+        text_area::bind_keys(cx);
+        selectable_text::bind_keys(cx);
+        files::bind_keys(cx);
+        cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions { title: Some("Termote".into()), ..Default::default() }),
+                window_min_size: Some(size(px(480.), px(320.))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| root::Root::new(window, cx)),
+        );
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                eprintln!("Termote could not open its window: {e}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
+}
+
+/// The app runs on Windows; elsewhere this crate only builds (cargo check).
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("termote-gpui runs on Windows: build it with desktop-gpui/build-windows.sh");
+    std::process::exit(2);
+}

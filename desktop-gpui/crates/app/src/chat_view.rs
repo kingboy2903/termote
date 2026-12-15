@@ -1,0 +1,1761 @@
+//! The Chat view of an agent pane, as the PWA draws it (chat-view.tsx,
+//! chat-transcript-list.tsx, chat-message.tsx, chat-tool-run.tsx,
+//! chat-composer.tsx): the agent's conversation read from the server's
+//! transcript every 1.5 s, the agent's activity, and a composer that sends
+//! to the agent. Every write carries the cursor of the latest read, which
+//! ties it to the session the user saw.
+
+mod attach;
+mod card;
+mod orchestra;
+mod prompt;
+mod screen;
+mod scroll;
+mod shell_chat;
+mod update;
+pub use update::UpdateNote;
+
+use crate::markdown;
+use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
+use crate::text_area::{TextArea, TextAreaEvent};
+use crate::theme::{RADIUS_CONTROL, Theme};
+use crate::ui::{Kind, button, icon, parse_time, status_badge_id, u};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ScrollHandle, SharedString, Task,
+    Window, div, prelude::*, px, relative,
+};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+use termote_client::types::{AgentPrompt, Entry, Part};
+use termote_client::{ApiError, Client};
+
+/// The PWA's limit on a message: 16 KB of UTF-8.
+const TEXT_LIMIT: usize = 16 * 1024;
+
+/// Where a message that did not go is put back.
+enum Restore {
+    Composer,
+    /// The "New agent" dialog, with the task as typed.
+    NewAgent(String),
+}
+
+pub enum ChatEvent {
+    /// The device was signed out.
+    Unauthorized,
+    /// Show the pane's terminal (a dialog to answer there).
+    ShowTerminal,
+    /// Show another pane of this server (a job's, from the orchestrator list).
+    OpenPane { pane: String },
+    /// Pick option `i` (0-based) of the menu on the pane's terminal screen.
+    ScreenChoose(usize),
+    /// Leave the menu on the pane's terminal screen (Esc).
+    ScreenCancel,
+}
+
+/// The agents the Chat reads, with their names (chat-agents.ts).
+pub fn agent_label(agent: &str) -> Option<&'static str> {
+    match agent {
+        "claude" => Some("Claude Code"),
+        "codex" => Some("Codex"),
+        "opencode" => Some("OpenCode"),
+        _ => None,
+    }
+}
+
+/// Text from the agent shown on one line: controls and invisible marks as
+/// ⟨U+XXXX⟩ (utils/unsafe-chars.ts visibleUnsafe), a line break as ↵.
+pub fn visible_unsafe(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.replace("\r\n", "\n").chars() {
+        let u = c as u32;
+        let shown = matches!(u, 0x00..=0x08 | 0x0b..=0x1f | 0x7f..=0x9f | 0xad | 0x61c | 0x115f | 0x1160 | 0x180e
+            | 0x200b | 0x200e | 0x200f | 0x2028..=0x202e | 0x2060..=0x2064 | 0x2066..=0x2069 | 0x3164 | 0xfeff | 0xffa0
+            | 0xfff9..=0xfffb | 0xe0000..=0xe007f);
+        if c == '\n' {
+            out.push('↵');
+        } else if shown {
+            out.push_str(&format!("⟨U+{u:04X}⟩"));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The message the agent proposes in its empty input box: its text, and
+/// whether Tab may take it. None while sending or while a dialog is open
+/// (use-agent-prompt.ts, chat-composer.tsx). One the agent cut to fit a
+/// narrow pane only shows: taking it would send its "…".
+fn suggestion_of(p: Option<&AgentPrompt>, sending: bool) -> Option<(String, bool)> {
+    let p = p?;
+    if sending || p.prompt.is_some() || p.suggestion.trim().is_empty() {
+        return None;
+    }
+    Some((p.suggestion.clone(), !p.suggestion_cut))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    User,
+    Agent,
+    Note,
+}
+
+/// Whose an entry is: a user entry holding only tool results is the agent's.
+fn side(e: &Entry) -> Side {
+    match e.role.as_str() {
+        "user" if !e.parts.is_empty() && e.parts.iter().all(|p| p.kind == "tool") => Side::Agent,
+        "user" => Side::User,
+        "assistant" => Side::Agent,
+        _ => Side::Note,
+    }
+}
+
+/// An agent entry made only of steps (tools, thinking).
+fn is_steps(e: &Entry) -> bool {
+    side(e) == Side::Agent && !e.parts.is_empty() && e.parts.iter().all(|p| p.kind == "tool" || p.kind == "thinking")
+}
+
+#[derive(Clone)]
+enum Item {
+    Entry(usize),
+    Run(usize, usize),
+}
+
+/// The entries as single entries and runs of steps (chatItems).
+fn items(entries: &[Entry]) -> Vec<Item> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let flush = |out: &mut Vec<Item>, start: usize, end: usize| {
+        let tools = entries[start..end].iter().flat_map(|e| &e.parts).any(|p| p.kind == "tool");
+        if tools {
+            out.push(Item::Run(start, end));
+        } else {
+            out.extend((start..end).map(Item::Entry));
+        }
+    };
+    for (i, e) in entries.iter().enumerate() {
+        if is_steps(e) {
+            continue;
+        }
+        flush(&mut out, start, i);
+        out.push(Item::Entry(i));
+        start = i + 1;
+    }
+    flush(&mut out, start, entries.len());
+    out
+}
+
+fn step_kind(p: &Part) -> &'static str {
+    let tool = p.tool.as_str();
+    if p.detail.as_ref().is_some_and(|d| !d.command.is_empty()) || tool == "Bash" {
+        "command"
+    } else if matches!(tool, "Edit" | "MultiEdit" | "Write") {
+        "edit"
+    } else if matches!(tool, "Read" | "ViewImage") {
+        "read"
+    } else {
+        let l = tool.to_ascii_lowercase();
+        if ["grep", "glob", "search", "fetch"].iter().any(|k| l.contains(k)) { "search" } else { "other" }
+    }
+}
+
+/// "2 commands, 1 read" (chat.run.*).
+fn summary(parts: &[&Part]) -> String {
+    let mut out = Vec::new();
+    for (kind, one, many) in [
+        ("command", "command", "commands"),
+        ("edit", "edit", "edits"),
+        ("read", "read", "reads"),
+        ("search", "search", "searches"),
+        ("other", "other step", "other steps"),
+    ] {
+        let n = parts.iter().filter(|p| step_kind(p) == kind).count();
+        if n > 0 {
+            out.push(format!("{n} {}", if n == 1 { one } else { many }));
+        }
+    }
+    out.join(", ")
+}
+
+/// A step in a few words (stepLine).
+fn step_line(p: &Part) -> String {
+    if let Some(d) = p.detail.as_ref() {
+        if !d.description.is_empty() {
+            return d.description.clone();
+        }
+        if !d.command.is_empty() {
+            return format!("Ran {}", d.command.lines().next().unwrap_or(""));
+        }
+    }
+    [if p.orphan { "Result" } else { p.tool.as_str() }, p.input.lines().next().unwrap_or("")]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// "5s", "1m 14s", "1h 2m".
+fn duration(secs: i64) -> String {
+    let s = secs.max(0);
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {}s", s / 60, s % 60)
+    } else {
+        format!("{}h {}m", s / 3600, (s % 3600) / 60)
+    }
+}
+
+pub struct ChatView {
+    client: Client,
+    pane: String,
+    entries: Vec<Entry>,
+    cursor: String,
+    before: String,
+    status: String,
+    agent: String,
+    /// The pane runs no agent session the server can read.
+    no_session: bool,
+    /// The pane's agent and its status as the snapshot has them: what the
+    /// Chat goes by while the agent has no session yet (it may ask a
+    /// question before its first message, which the server cannot read).
+    pane_agent: (String, String),
+    error: Option<String>,
+    prompt: Option<AgentPrompt>,
+    prompt_at: Instant,
+    composer: Entity<TextArea>,
+    sending: bool,
+    /// Messages sent but not in the transcript yet.
+    pending: Vec<Pending>,
+    /// A message starting with ! waits for a second Send.
+    confirm_shell: bool,
+    stopping_until: Option<Instant>,
+    open_runs: HashSet<String>,
+    open_steps: HashSet<String>,
+    loading_older: bool,
+    scroll: ScrollHandle,
+    /// The list follows its newest message; only the reader changes it
+    /// (chat_view/scroll.rs).
+    stick: bool,
+    list_scroll: scroll::ListScroll,
+    generation: u64,
+    focus: FocusHandle,
+    mono: SharedString,
+    text_size: f32,
+    /// The agent being started in this pane, shown while no session reads.
+    starting: Option<String>,
+    width: String,
+    enter_sends: bool,
+    /// Text selected with the mouse goes to the clipboard on release.
+    copy_on_select: bool,
+    /// The card of the dialog the agent has open.
+    ask: prompt::Ask,
+    /// The numbered menu on the pane's terminal screen, while the agent
+    /// asks a question the server reads no dialog of (chat_view/screen.rs).
+    screen: screen::ScreenMenu,
+    /// The session read, and the agent's update after its own menu
+    /// (chat_view/update.rs).
+    update: update::Update,
+    /// The jobs and subagents working for this pane's agent.
+    orch: orchestra::Orchestra,
+    /// The images pasted into the composer, for its next message.
+    attach: attach::Attachments,
+    /// Commands run from the Chat of a pane with no agent
+    /// (chat_view/shell_chat.rs).
+    shell: shell_chat::Shell,
+    /// The text the reader selected, over the messages' blocks.
+    sel: Entity<ChatSelection>,
+    /// The message whose copy button was just pressed ("Copied" for a moment).
+    copied: Option<(SharedString, Instant)>,
+    _sub: gpui::Subscription,
+    _tasks: Vec<Task<()>>,
+}
+
+impl EventEmitter<ChatEvent> for ChatView {}
+
+impl Focusable for ChatView {
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.composer.focus_handle(cx)
+    }
+}
+
+impl ChatView {
+    pub fn new(client: Client, pane: String, mono: SharedString, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| {
+            let mut a = TextArea::new(cx, "Message");
+            a.set_accepts_images(true);
+            a
+        });
+        let sub = cx.subscribe(&composer, |this: &mut Self, _, ev: &TextAreaEvent, cx| match ev {
+            TextAreaEvent::Submit => this.send(cx),
+            TextAreaEvent::Changed => {
+                this.confirm_shell = false;
+                cx.notify();
+            }
+            TextAreaEvent::Cancel => this.close_orchestra(cx),
+            TextAreaEvent::TabEmpty => this.take_suggestion(None, cx),
+            TextAreaEvent::PasteImage(image) => this.paste_image(attach::Target::Composer, image.clone(), cx),
+            TextAreaEvent::HistoryUp => this.shell_history(true, cx),
+            TextAreaEvent::HistoryDown => this.shell_history(false, cx),
+        });
+        let focus = cx.focus_handle();
+        let sel = cx.new(|_| ChatSelection::new(focus.clone()));
+        let mut v = ChatView {
+            client,
+            pane,
+            entries: Vec::new(),
+            cursor: String::new(),
+            before: String::new(),
+            status: String::new(),
+            agent: String::new(),
+            no_session: false,
+            pane_agent: (String::new(), String::new()),
+            error: None,
+            prompt: None,
+            prompt_at: Instant::now(),
+            composer,
+            sending: false,
+            pending: Vec::new(),
+            confirm_shell: false,
+            stopping_until: None,
+            open_runs: HashSet::new(),
+            open_steps: HashSet::new(),
+            loading_older: false,
+            scroll: ScrollHandle::new(),
+            stick: true,
+            list_scroll: scroll::ListScroll::default(),
+            generation: 0,
+            focus,
+            mono,
+            ask: prompt::Ask::default(),
+            screen: screen::ScreenMenu::default(),
+            update: update::Update::default(),
+            text_size: 16.,
+            starting: None,
+            width: "full".into(),
+            enter_sends: false,
+            copy_on_select: true,
+            orch: orchestra::Orchestra::default(),
+            attach: attach::Attachments::default(),
+            shell: shell_chat::Shell::default(),
+            sel,
+            copied: None,
+            _sub: sub,
+            _tasks: Vec::new(),
+        };
+        v.start(cx);
+        v
+    }
+
+    pub fn pane(&self) -> &str {
+        &self.pane
+    }
+
+    /// Shows another pane's conversation.
+    pub fn set_pane(&mut self, pane: String, cx: &mut Context<Self>) {
+        if pane != self.pane {
+            self.pane = pane;
+            // The last pane's screen menu is not this one's.
+            self.screen = screen::ScreenMenu::default();
+            self.start(cx);
+            // A command still running in this pane is read again.
+            self.shell_resume(cx);
+        }
+    }
+
+    pub fn set_mono(&mut self, mono: SharedString, cx: &mut Context<Self>) {
+        self.mono = mono;
+        cx.notify();
+    }
+
+    /// The agent this app is starting in the pane (its label), or None once
+    /// the start is over: the conversation is read again at once.
+    /// The pane's agent (claude, codex...) and status from the snapshot.
+    pub fn set_pane_agent(&mut self, name: String, status: String, cx: &mut Context<Self>) {
+        if self.pane_agent != (name.clone(), status.clone()) {
+            self.pane_agent = (name, status);
+            cx.notify();
+        }
+    }
+
+    pub fn set_starting(&mut self, label: Option<String>, cx: &mut Context<Self>) {
+        if self.starting == label {
+            return;
+        }
+        let was = self.starting.take();
+        self.starting = label;
+        if was.is_some() && self.starting.is_none() {
+            self.start(cx);
+        }
+        cx.notify();
+    }
+
+    /// The Chat settings: text size (px), column width (narrow, default,
+    /// wide or full) and whether Enter sends.
+    pub fn set_options(&mut self, text_size: u32, width: &str, enter_sends: bool, cx: &mut Context<Self>) {
+        let size = text_size as f32;
+        if self.text_size == size && self.width == width && self.enter_sends == enter_sends {
+            return;
+        }
+        self.text_size = size;
+        self.width = width.to_string();
+        self.enter_sends = enter_sends;
+        self.composer.update(cx, |c, _| c.set_enter_sends(enter_sends));
+        cx.notify();
+    }
+
+    /// Settings' "Copy on select" for the Chat.
+    pub fn set_copy_on_select(&mut self, on: bool) {
+        self.copy_on_select = on;
+    }
+
+    /// Wraps a part of the column: full width, or centred at the PWA's
+    /// max-width for the chosen width (chat-width.ts).
+    fn column(&self, child: impl IntoElement) -> gpui::Div {
+        let max = column_max(&self.width);
+        div().w_full().flex().justify_center().child(div().w_full().when_some(max, |d, m| d.max_w(u(m))).child(child))
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.entries.clear();
+        self.cursor.clear();
+        self.before.clear();
+        self.status.clear();
+        self.agent.clear();
+        self.no_session = false;
+        self.error = None;
+        self.prompt = None;
+        self.ask = prompt::Ask::default();
+        self.sel.update(cx, |s, _| s.clear());
+        self.pending.clear();
+        self.open_runs.clear();
+        self.open_steps.clear();
+        // Another conversation: its list starts at its newest message, not
+        // where the last one was scrolled to.
+        self.reset_scroll();
+        self.orch = orchestra::Orchestra::default();
+        self.attach.clear();
+        self._tasks.clear();
+        let generation = self.generation;
+        self.start_orchestra(generation, cx);
+        // The transcript, every 1.5 s; after failures 1.5 s · 2^(n-1), at
+        // most 12 s (use-agent-transcript.ts).
+        let (client, pane) = (self.client.clone(), self.pane.clone());
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            let mut fails = 0u32;
+            loop {
+                let cursor = match this.update(cx, |this, _| (this.generation == generation).then(|| this.cursor.clone())) {
+                    Ok(Some(c)) => c,
+                    _ => break,
+                };
+                let r = client.transcript(&pane, Some(&cursor), None).await;
+                let ok = r.is_ok();
+                if this.update(cx, |this, cx| this.on_transcript(generation, r, cx)).is_err() {
+                    break;
+                }
+                fails = if ok { 0 } else { fails + 1 };
+                let wait = if fails == 0 { 1500 } else { (1500u64 << (fails - 1).min(3)).min(12_000) };
+                cx.background_executor().timer(Duration::from_millis(wait)).await;
+            }
+        }));
+        // The agent's activity: every second while it works, else every 4.
+        let (client, pane) = (self.client.clone(), self.pane.clone());
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                let r = client.agent_prompt(&pane).await;
+                let busy = match this.update(cx, |this, cx| {
+                    if this.generation != generation {
+                        return None;
+                    }
+                    if let Ok(p) = r {
+                        this.prompt = Some(p);
+                        this.prompt_at = Instant::now();
+                        this.sync_prompt(cx);
+                        cx.notify();
+                    }
+                    // Quick while the agent works or asks: a dialog shows
+                    // within a second.
+                    Some(matches!(this.status.as_str(), "working" | "blocked") || this.open_prompt().is_some())
+                }) {
+                    Ok(Some(b)) => b,
+                    _ => break,
+                };
+                cx.background_executor().timer(Duration::from_millis(if busy { 1000 } else { 4000 })).await;
+            }
+        }));
+        // The running line's clock.
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.status == "working" {
+                        cx.notify();
+                    }
+                    this.generation == generation
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn on_transcript(
+        &mut self,
+        generation: u64,
+        r: Result<termote_client::types::Transcript, ApiError>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        match r {
+            Ok(t) => {
+                self.error = None;
+                self.no_session = false;
+                let before = self.entries.len();
+                if t.reset {
+                    self.entries = t.entries;
+                    self.before = t.before;
+                } else {
+                    self.merge(t.entries);
+                }
+                if !t.cursor.is_empty() {
+                    self.cursor = t.cursor;
+                }
+                if self.status != t.status {
+                    self.stopping_until = None;
+                }
+                self.status = t.status;
+                self.agent = t.agent;
+                self.update.session = t.session_id;
+                // A message sent shows once the transcript has a user
+                // message after the one that was last when it was sent,
+                // whatever its text (/new comes back as /clear).
+                if self.entries.len() != before || t.reset {
+                    let said = said_ids(&self.entries);
+                    let gone = arrived(&self.pending, &said);
+                    let mut i = 0;
+                    self.pending.retain(|_| {
+                        i += 1;
+                        !gone[i - 1]
+                    });
+                    // A conversation read anew (another session, /clear):
+                    // its newest message, not the old list's offset.
+                    if t.reset {
+                        self.stick = true;
+                    }
+                    if self.stick {
+                        self.scroll.scroll_to_bottom();
+                    } else {
+                        self.list_scroll.unseen = true;
+                    }
+                    cx.notify();
+                } else {
+                    cx.notify();
+                }
+            }
+            Err(e) if e.status == 404 => {
+                self.no_session = true;
+                self.entries.clear();
+                self.cursor.clear();
+                self.status.clear();
+                cx.notify();
+            }
+            Err(e) if e.unauthorized() => cx.emit(ChatEvent::Unauthorized),
+            Err(_) => {
+                self.error = Some("Reconnecting…".into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Adds new entries; a result whose call came earlier joins that call.
+    fn merge(&mut self, new: Vec<Entry>) {
+        for mut e in new {
+            e.parts.retain(|p| {
+                if !(p.kind == "tool" && p.orphan && !p.tool_id.is_empty()) {
+                    return true;
+                }
+                let call = self
+                    .entries
+                    .iter_mut()
+                    .rev()
+                    .flat_map(|e| e.parts.iter_mut())
+                    .find(|c| c.kind == "tool" && c.tool_id == p.tool_id && !c.orphan);
+                match call {
+                    Some(c) => {
+                        c.result = p.result.clone();
+                        c.is_error = p.is_error;
+                        false
+                    }
+                    None => true,
+                }
+            });
+            if !e.parts.is_empty() {
+                self.entries.push(e);
+            }
+        }
+    }
+
+    fn load_older(&mut self, cx: &mut Context<Self>) {
+        if self.before.is_empty() || self.loading_older {
+            return;
+        }
+        self.loading_older = true;
+        let (client, pane, before, generation) = (self.client.clone(), self.pane.clone(), self.before.clone(), self.generation);
+        cx.spawn(async move |this, cx| {
+            let r = client.transcript(&pane, None, Some(&before)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading_older = false;
+                if this.generation != generation {
+                    return;
+                }
+                if let Ok(t) = r {
+                    let added = !t.entries.is_empty();
+                    let mut older = t.entries;
+                    older.append(&mut this.entries);
+                    this.entries = older;
+                    this.before = t.before;
+                    this.stick = false;
+                    // Keep the reader on the message they were reading.
+                    if added {
+                        this.list_scroll.anchor = Some(this.scroll.max_offset().y);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The suggestion as the composer's grey text while it is empty.
+    fn sync_suggestion(&mut self, cx: &mut Context<Self>) {
+        // A shell takes commands: Up/Down walk them, no images.
+        let shell = self.shell_on();
+        self.composer.update(cx, |c, _| {
+            c.set_history_keys(shell);
+            c.set_accepts_images(!shell);
+        });
+        let placeholder = match (self.shell_placeholder(), suggestion_of(self.prompt.as_ref(), self.sending)) {
+            (Some(p), _) => p.to_string(),
+            (None, Some((text, _))) => visible_unsafe(&text),
+            (None, None) => "Message".to_string(),
+        };
+        self.composer.update(cx, |c, cx| c.set_placeholder(placeholder, cx));
+    }
+
+    /// Tab in the empty composer, or its button: the suggestion fills it,
+    /// to be edited or sent.
+    fn take_suggestion(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some((text, true)) = suggestion_of(self.prompt.as_ref(), self.sending) else { return };
+        if !self.composer.read(cx).text().is_empty() {
+            return;
+        }
+        self.composer.update(cx, |c, cx| c.set_text(text, cx));
+        if let Some(window) = window {
+            window.focus(&self.composer.focus_handle(cx), cx);
+        }
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if self.shell_on() {
+            self.shell_send(cx);
+            return;
+        }
+        let text = self.composer.read(cx).text();
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() || self.sending || self.cursor.is_empty() || text.len() > TEXT_LIMIT {
+            return;
+        }
+        if trimmed.starts_with('!') && !self.confirm_shell {
+            self.confirm_shell = true;
+            cx.notify();
+            return;
+        }
+        if let Some(why) = self.attach.not_ready() {
+            self.error = Some(why.into());
+            cx.notify();
+            return;
+        }
+        self.confirm_shell = false;
+        self.composer.update(cx, |c, cx| c.set_text("", cx));
+        let images = self.attach.ready();
+        self.deliver(text, images, Restore::Composer, cx);
+    }
+
+    /// Sends text to the agent with the latest cursor, shown as a pending
+    /// bubble until the transcript has it; if it does not go, it is put back
+    /// where restore says, with why.
+    /// images: the uploaded images (their token numbers and upload ids), each
+    /// pasted where its "[Image #n]" token is.
+    fn deliver(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, cx: &mut Context<Self>) {
+        self.sending = true;
+        let after = said_ids(&self.entries).pop();
+        self.pending.push(Pending { text: text.clone(), after });
+        self.stick = true;
+        self.scroll.scroll_to_bottom();
+        let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
+        cx.spawn(async move |this, cx| {
+            let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
+            let r = client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                if this.generation != generation {
+                    return;
+                }
+                if r.is_ok() {
+                    // Sent: their chips go; a failed message keeps them.
+                    this.attach.forget(&ids);
+                    this.orch.images.forget(&ids);
+                }
+                if let Err(e) = r {
+                    this.pending.retain(|p| p.text != text);
+                    let why = match e.code.as_deref() {
+                        Some("session_changed") => "The conversation changed meanwhile: check it, then send again.".into(),
+                        Some("input_has_draft") => "The agent's input holds a draft: send or clear it in the terminal first.".into(),
+                        Some("input_not_ready") => "The agent cannot take a message now; try again in a moment.".into(),
+                        Some("target_changed") => "The pane runs another program now.".into(),
+                        Some("view_only") => "This device may only view.".into(),
+                        Some("text_too_long") => "The message is too long (16 KB at most).".into(),
+                        _ => format!("Not sent: {}", e.message),
+                    };
+                    match restore {
+                        Restore::Composer => {
+                            this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
+                            this.error = Some(why);
+                        }
+                        Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
+                    }
+                    if e.unauthorized() {
+                        cx.emit(ChatEvent::Unauthorized);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.cursor.is_empty() || self.stopping_until.is_some_and(|t| t > Instant::now()) {
+            return;
+        }
+        // The server refuses a second Esc within 3 s: it would open Claude
+        // Code's rewind. The button stays "stopping" up to 10 s.
+        self.stopping_until = Some(Instant::now() + Duration::from_secs(10));
+        let (client, pane, cursor) = (self.client.clone(), self.pane.clone(), self.cursor.clone());
+        cx.spawn(async move |this, cx| {
+            let r = client.agent_interrupt(&pane, &cursor).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = r {
+                    this.stopping_until = None;
+                    if e.code.as_deref() != Some("interrupt_pending") {
+                        this.error = Some(format!("Not stopped: {}", e.message));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // --- drawing ---------------------------------------------------------------
+
+    fn md_style(&self, t: &Theme) -> markdown::Style {
+        markdown::Style { theme: t.clone(), mono: self.mono.clone(), size: self.text_size, sel: self.sel.clone() }
+    }
+
+    /// Selectable text in the Chat; `key` names it from frame to frame.
+    fn text(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> SelectableText {
+        SelectableText::new(key, text, &self.sel)
+    }
+
+    fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self.sel.read(cx).selected_text();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    /// The button is up: a link click opens it; a selection made by the
+    /// gesture goes to the clipboard when copy-on-select is on.
+    fn selection_mouse_up(&mut self, cx: &mut Context<Self>) {
+        let (link, selected) = self.sel.update(cx, |s, _| s.end_gesture());
+        if let Some(url) = link {
+            cx.open_url(&url);
+        }
+        if let Some(text) = copy_on_release(self.copy_on_select, selected) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            self.copied = Some((SELECTION_COPIED.into(), Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(1300)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// "Copied" at the Chat's foot for a moment after a copy-on-select.
+    fn copied_toast(&self, t: &Theme) -> Option<AnyElement> {
+        let shown = self.copied.as_ref().is_some_and(|(k, at)| k.as_ref() == SELECTION_COPIED && at.elapsed() < Duration::from_millis(1200));
+        shown.then(|| {
+            div()
+                .absolute()
+                .bottom(u(96.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(6.))
+                        .px(u(10.))
+                        .py(u(4.))
+                        .rounded(u(RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.raised)
+                        .text_size(u(12.))
+                        .text_color(t.text)
+                        .child(icon("check", 14., t.ok))
+                        .child("Copied"),
+                )
+                .into_any_element()
+        })
+    }
+
+    fn select_all_text(&mut self, _: &SelectAllText, _: &mut Window, cx: &mut Context<Self>) {
+        self.sel.update(cx, |s, _| s.select_all());
+        cx.notify();
+    }
+
+    /// A message's copy button, shown while the message is hovered (its
+    /// group), then "Copied" for a moment (chat-copy-button.tsx).
+    fn copy_button(&self, key: SharedString, group: SharedString, text: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let done = self.copied.as_ref().is_some_and(|(k, at)| *k == key && at.elapsed() < Duration::from_millis(1500));
+        div()
+            .id(SharedString::from(format!("copy-{key}")))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(u(4.))
+            .h(u(24.))
+            .px(u(6.))
+            .rounded(u(RADIUS_CONTROL))
+            .text_size(u(11.))
+            .text_color(t.muted)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.raised).text_color(t.text))
+            .when(!done, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+            .child(icon(if done { "check" } else { "copy" }, 14., if done { t.ok } else { t.muted }))
+            .when(done, |d| d.child("Copied"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                this.copied = Some((key.clone(), Instant::now()));
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1600)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }))
+            .into_any_element()
+    }
+
+    fn label(&self) -> String {
+        let agent = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
+        agent_label(agent).map(str::to_string).unwrap_or_else(|| visible_unsafe(agent))
+    }
+
+    /// The agent waits on a question the Chat has no card for (no session
+    /// yet, a dialog the server cannot answer or does not recognise): only
+    /// the terminal shows it.
+    pub fn needs_terminal(&self) -> bool {
+        // An agent away updating asks nothing the Chat should hand over.
+        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+    }
+
+    /// The agent's label, for the workspace's bar over the terminal.
+    pub fn agent_name(&self) -> String {
+        self.label()
+    }
+
+    /// The agent's status: the transcript's, or the snapshot's while there
+    /// is no session.
+    pub(super) fn agent_status(&self) -> &str {
+        if self.status.is_empty() { &self.pane_agent.1 } else { &self.status }
+    }
+
+    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(8.))
+            .px(u(12.))
+            .py(u(4.))
+            .min_h(u(32.))
+            .border_b_1()
+            .border_color(t.border)
+            .text_size(u(12.))
+            .when(!self.status.is_empty(), |d| d.child(status_badge_id("chat-status", &self.status, 14., t)))
+            .child(div().font_weight(FontWeight::MEDIUM).truncate().child(if self.agent.is_empty() { "Chat".to_string() } else { self.label() }))
+            .child(self.orchestra_buttons(t, cx))
+            .children(self.error.as_ref().filter(|e| e.as_str() == "Reconnecting…").map(|e| div().text_color(t.warn).child(e.clone())))
+    }
+
+    fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let border = t.accent.opacity(0.45);
+        let group = SharedString::from(format!("msg-{id}"));
+        let copy = self.copy_button(id.clone(), group.clone(), text.clone(), t, cx);
+        div()
+            .id(id.clone())
+            .group(group)
+            .w_full()
+            .flex()
+            .justify_end()
+            .items_end()
+            .gap(u(4.))
+            .pt(u(8.))
+            .child(copy)
+            .child(
+                div()
+                    .max_w(relative(0.85))
+                    .px(u(14.))
+                    .py(u(10.))
+                    .border_1()
+                    .border_color(border)
+                    .when(pending, |d| d.border_dashed().opacity(0.7))
+                    .bg(t.accent_soft)
+                    .rounded_tl(u(14.))
+                    .rounded_tr(u(14.))
+                    .rounded_bl(u(14.))
+                    .rounded_br(u(4.))
+                    .text_color(t.text)
+                    .child(self.text(format!("{id}-t"), text)),
+            )
+            .into_any_element()
+    }
+
+    fn agent_card(&self, i: usize, e: &Entry, title: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let style = self.md_style(t);
+        let mut body: Vec<AnyElement> = Vec::new();
+        for (pi, p) in e.parts.iter().enumerate() {
+            match p.kind.as_str() {
+                "text" => body.extend(markdown::render(&p.text, &style, &format!("e{i}p{pi}"))),
+                "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
+                _ => {}
+            }
+        }
+        if body.is_empty() {
+            return div().into_any_element();
+        }
+        let key = SharedString::from(if e.id.is_empty() { format!("a{i}") } else { format!("a-{}", e.id) });
+        let group = SharedString::from(format!("msg-{key}"));
+        let raw = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        let copy = self.copy_button(key, group.clone(), raw, t, cx);
+        div()
+            .group(group)
+            .flex()
+            .child(
+                div()
+                    .max_w_full()
+                    .min_w(u(288.))
+                    .flex()
+                    .flex_col()
+                    .gap(u(8.))
+                    .pt(u(10.))
+                    .px(u(16.))
+                    .pb(u(12.))
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .bg(t.surface)
+                    .rounded_tl(u(18.))
+                    .rounded_tr(u(18.))
+                    .rounded_br(u(18.))
+                    .rounded_bl(u(4.))
+                    .line_height(relative(1.65))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(u(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.accent_text_sel)
+                                    .child(title.to_uppercase()),
+                            )
+                            .child(copy),
+                    )
+                    .children(body),
+            )
+            .into_any_element()
+    }
+
+    fn run_row(&self, start: usize, end: usize, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.global::<Theme>().clone();
+        let key = self.entries.get(start).map(|e| if e.id.is_empty() { format!("run{start}") } else { e.id.clone() }).unwrap_or_default();
+        let open = live || self.open_runs.contains(&key);
+        let parts: Vec<&Part> = self.entries[start..end].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool").collect();
+        let failed = parts.iter().filter(|p| p.is_error).count();
+        let pending = parts.iter().any(|p| !p.orphan && p.result.is_empty() && !p.is_error && !p.declined);
+        let first = self.entries.get(start).and_then(|e| parse_time(&e.ts));
+        let next = self.entries.get(end).and_then(|e| parse_time(&e.ts));
+        let title = if live {
+            "Working…".to_string()
+        } else {
+            match (first, next) {
+                (Some(a), Some(b)) => format!("Worked for {}", duration(b - a)),
+                _ => "Worked".into(),
+            }
+        };
+        let dot_color = if failed > 0 { Some(t.danger) } else if pending && live { None } else { Some(t.ok) };
+        let sum = summary(&parts);
+        let steps: Vec<AnyElement> = if open {
+            let shown: Vec<(usize, &Part)> = parts.iter().copied().enumerate().collect();
+            let skip = if live && shown.len() > 6 { shown.len() - 6 } else { 0 };
+            let mut v: Vec<AnyElement> = Vec::new();
+            if skip > 0 {
+                v.push(
+                    div()
+                        .pl(u(20.))
+                        .text_size(u(12.))
+                        .text_color(t.subtle)
+                        .child(format!("{skip} earlier step{} · {}", if skip == 1 { "" } else { "s" }, summary(&parts[..skip])))
+                        .into_any_element(),
+                );
+            }
+            for (si, p) in shown.into_iter().skip(skip) {
+                let skey = format!("{key}/{si}");
+                let step_open = self.open_steps.contains(&skey);
+                let tool_dot = if p.is_error {
+                    t.danger
+                } else if p.declined {
+                    t.subtle
+                } else if !p.result.is_empty() || p.orphan {
+                    t.ok
+                } else {
+                    gpui::transparent_black()
+                };
+                let mono_line = p.detail.as_ref().is_some_and(|d| d.description.is_empty() && !d.command.is_empty());
+                let line = step_line(p);
+                let skey2 = skey.clone();
+                v.push(
+                    div()
+                        .id(SharedString::from(format!("step-{skey}")))
+                        .min_h(u(28.))
+                        .pl(u(20.))
+                        .flex()
+                        .items_center()
+                        .gap(u(8.))
+                        .text_size(u(12.))
+                        .text_color(t.muted)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(t.text))
+                        .child(div().size(u(7.)).flex_none().rounded_full().bg(tool_dot).border_1().border_color(if tool_dot == gpui::transparent_black() { t.subtle } else { tool_dot }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .when(mono_line, |d| d.font_family(self.mono.clone()).text_size(u(11.)))
+                                .child(visible_unsafe(&line)),
+                        )
+                        .when(p.is_error, |d| d.child(div().text_color(t.danger).child("failed")))
+                        .when(p.declined, |d| d.child(div().text_color(t.subtle).child("declined")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.open_steps.remove(&skey2) {
+                                this.open_steps.insert(skey2.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                if step_open {
+                    v.push(self.tool_card(&skey, p, &t));
+                }
+            }
+            v
+        } else {
+            Vec::new()
+        };
+        let key2 = key.clone();
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(SharedString::from(format!("run-{key}")))
+                    .h(u(28.))
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .text_size(u(12.))
+                    .text_color(t.muted)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text))
+                    .child(
+                        div()
+                            .size(u(7.))
+                            .flex_none()
+                            .rounded_full()
+                            .when_some(dot_color, |d, c| d.bg(c))
+                            .when(dot_color.is_none(), |d| d.border_1().border_color(t.subtle)),
+                    )
+                    .child(div().w(u(7.)))
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t.muted))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .when(!sum.is_empty(), |d| d.child(div().text_color(t.subtle).child(format!("· {sum}"))))
+                    .when(failed > 0, |d| d.child(div().text_color(t.danger).child(format!("· {failed} failed"))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open_runs.remove(&key2) {
+                            this.open_runs.insert(key2.clone());
+                        }
+                        cx.notify();
+                    })),
+            )
+            .children(steps)
+            .into_any_element()
+    }
+
+    /// What a step was asked and what came back, clipped.
+    fn tool_card(&self, key: &str, p: &Part, t: &Theme) -> AnyElement {
+        let clip = |s: &str| {
+            let lines: Vec<&str> = s.lines().take(24).collect();
+            let mut out = lines.join("\n");
+            if s.lines().count() > 24 {
+                out.push_str("\n…");
+            }
+            out
+        };
+        let input = p.detail.as_ref().map(|d| d.command.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| p.input.clone());
+        div()
+            .ml(u(40.))
+            .mb(u(4.))
+            .flex()
+            .flex_col()
+            .rounded(u(RADIUS_CONTROL))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.bg)
+            .overflow_hidden()
+            .font_family(self.mono.clone())
+            .text_size(u(12.))
+            .when(!input.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px(u(12.))
+                        .py(u(8.))
+                        .text_color(t.text)
+                        .border_b_1()
+                        .border_color(t.border)
+                        .child(self.text(format!("tool-{key}-in"), clip(&input))),
+                )
+            })
+            .child(
+                div()
+                    .px(u(12.))
+                    .py(u(8.))
+                    .text_color(if p.is_error { t.danger } else { t.muted })
+                    .child(self.text(
+                        format!("tool-{key}-out"),
+                        if p.result.is_empty() { "(no output yet)".to_string() } else { clip(&p.result) },
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn running_line(&self, t: &Theme) -> Option<AnyElement> {
+        if self.status != "working" {
+            return None;
+        }
+        let p = self.prompt.as_ref()?;
+        if p.prompt.is_some() {
+            return None;
+        }
+        let a = p.activity.as_ref()?;
+        let mut parts: Vec<String> = Vec::new();
+        let phase = if a.phase == "thinking" { "Thinking".to_string() } else { visible_unsafe(&a.detail) };
+        if !phase.is_empty() {
+            parts.push(phase);
+        }
+        parts.push(duration(a.elapsed as i64 + self.prompt_at.elapsed().as_secs() as i64));
+        if !a.tokens.is_empty() {
+            parts.push(format!("↓ {} tokens", visible_unsafe(&a.tokens)));
+        }
+        let label = if a.label.is_empty() { format!("{} is working…", self.label()) } else { format!("{}…", visible_unsafe(&a.label)) };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .text_size(u(13.))
+                .text_color(t.muted)
+                .child(div().text_color(t.warn).child("✻"))
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child(label))
+                .child(div().truncate().child(format!("· {}", parts.join(" · "))))
+                .into_any_element(),
+        )
+    }
+
+    fn composer(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text_len = self.composer.read(cx).text().len();
+        let empty = self.composer.read(cx).text().trim().is_empty();
+        let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
+        let working = self.status == "working" && self.prompt.as_ref().and_then(|p| p.activity.as_ref()).is_none_or(|a| a.background.is_empty());
+        let stopping = self.stopping_until.is_some_and(|i| i > Instant::now());
+        let can_send = (!empty || self.shell_running()) && (!self.cursor.is_empty() || self.shell_on()) && !self.sending && text_len <= TEXT_LIMIT;
+        let queued: Vec<String> = self.prompt.as_ref().map(|p| p.queued.clone()).unwrap_or_default();
+        // Tab or the button takes the suggestion while the box is empty.
+        let takeable = self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .children(queued.into_iter().enumerate().map(|(i, q)| {
+                div()
+                    .id(("queued", i))
+                    .mx(u(16.))
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(relative(0.85))
+                            .px(u(12.))
+                            .py(u(6.))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(t.border_strong)
+                            .rounded(u(10.))
+                            .text_size(u(13.))
+                            .text_color(t.muted)
+                            .child(q),
+                    )
+            }))
+            .when(self.confirm_shell, |d| {
+                d.child(div().mx(u(16.)).text_size(u(12.)).text_color(t.warn).child(format!(
+                    "Run this as a shell command in {}? Send again to run it.",
+                    self.label()
+                )))
+            })
+            .when(text_len > TEXT_LIMIT, |d| {
+                d.child(div().mx(u(16.)).text_size(u(12.)).text_color(t.danger).child(format!("{} KB of 16 KB: too long to send.", text_len / 1024)))
+            })
+            .children(self.error.as_ref().filter(|e| e.as_str() != "Reconnecting…").map(|e| {
+                div()
+                    .id("chat-error")
+                    .mx(u(16.))
+                    .text_size(u(12.))
+                    .text_color(t.danger)
+                    .cursor_pointer()
+                    .child(e.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))
+            }))
+            .child(
+                div()
+                    .mx(u(16.))
+                    .my(u(8.))
+                    .flex()
+                    .flex_col()
+                    .rounded(u(10.))
+                    .border_1()
+                    .border_color(if focused { t.accent } else { t.border_strong })
+                    .bg(t.raised)
+                    .children(self.attachment_chips(attach::Target::Composer, t, cx))
+                    .child(
+                        div()
+                            .id("composer-text")
+                            .px(u(12.))
+                            .pt(u(12.))
+                            .pb(u(4.))
+                            .max_h(u(15. * 1.5 * 6. + 16.))
+                            .overflow_y_scroll()
+                            .text_size(u(15.))
+                            .line_height(relative(1.5))
+                            .text_color(t.text)
+                            .child(self.composer.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(u(4.))
+                            .px(u(4.))
+                            .pb(u(4.))
+                            .when(takeable, |d| {
+                                d.child(
+                                    div()
+                                        .id("use-suggestion")
+                                        .h(u(32.))
+                                        .px(u(8.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(u(4.))
+                                        .rounded(u(RADIUS_CONTROL))
+                                        .text_size(u(12.))
+                                        .text_color(t.muted)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(t.surface).text_color(t.text))
+                                        .child(icon("chevron-right", 14., t.muted))
+                                        .child("Use the suggestion")
+                                        .on_click(cx.listener(|this, _, window, cx| this.take_suggestion(Some(window), cx))),
+                                )
+                            })
+                            .child(div().flex_1())
+                            .child(div().text_size(u(12.)).text_color(t.subtle).mr(u(4.)).child(if takeable {
+                                "Tab or → to use the suggestion"
+                            } else {
+                                if self.enter_sends { "Enter to send, Shift+Enter for a new line" } else { "Ctrl+Enter to send" }
+                            }))
+                            .when(working, |d| {
+                                d.child(
+                                    div()
+                                        .id("stop")
+                                        .size(u(40.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(u(RADIUS_CONTROL))
+                                        .bg(t.danger)
+                                        .when(stopping, |d| d.opacity(0.5))
+                                        .cursor_pointer()
+                                        .child(div().size(u(12.)).rounded(px(2.)).bg(t.bg))
+                                        .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                                )
+                            })
+                            .children(self.shell_stop_button(t, cx))
+                            .child(
+                                div()
+                                    .id("send")
+                                    .size(u(40.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(u(RADIUS_CONTROL))
+                                    .bg(t.accent)
+                                    .when(!can_send, |d| d.opacity(0.5))
+                                    .when(can_send, |d| d.cursor_pointer())
+                                    .child(icon("send-horizontal", 18., t.accent_fg))
+                                    .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                            ),
+                    ),
+            )
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_suggestion(cx);
+        // The text blocks register again as this frame draws them.
+        self.sel.update(cx, |s, _| s.begin_frame());
+        let t = cx.global::<Theme>().clone();
+        // A question card is at most most of the window (the PWA's 70dvh).
+        let card_max = window.viewport_size().height * 0.7;
+        // Follow the newest message unless the reader scrolled away.
+        self.settle_scroll(window);
+        let items = items(&self.entries);
+        let mut list: Vec<AnyElement> = Vec::new();
+        if !self.before.is_empty() {
+            list.push(
+                div()
+                    .id("older")
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("older-btn")
+                            .px(u(10.))
+                            .h(u(28.))
+                            .flex()
+                            .items_center()
+                            .rounded(u(RADIUS_CONTROL))
+                            .text_size(u(12.))
+                            .text_color(t.muted)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface).text_color(t.text))
+                            .child(if self.loading_older { "Loading…" } else { "Show earlier messages" })
+                            .on_click(cx.listener(|this, _, _, cx| this.load_older(cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let mut step = 0;
+        let mut prev_run: Option<String> = None;
+        let n = items.len();
+        for (ii, item) in items.iter().enumerate() {
+            match item {
+                Item::Run(s, e) => {
+                    let live = self.status == "working" && ii + 1 == n;
+                    let parts: Vec<&Part> = self.entries[*s..*e].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool").collect();
+                    prev_run = Some(summary(&parts));
+                    list.push(self.run_row(*s, *e, live, cx));
+                }
+                Item::Entry(i) => {
+                    let e = &self.entries[*i];
+                    match side(e) {
+                        Side::User => {
+                            step = 0;
+                            prev_run = None;
+                            let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.clone()).collect::<Vec<_>>().join("\n");
+                            let images = e.parts.iter().filter(|p| p.kind == "image").count();
+                            let text = if images > 0 { format!("{}{text}", "[image] ".repeat(images)) } else { text };
+                            if !text.trim().is_empty() {
+                                let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
+                                list.push(self.user_bubble(SharedString::from(id), text, false, &t, cx));
+                            }
+                        }
+                        Side::Agent => {
+                            if e.parts.iter().any(|p| p.kind == "text" && !p.text.trim().is_empty()) {
+                                step += 1;
+                                let mut title = format!("✦ {} · Step {step}", self.label());
+                                if let Some(sum) = prev_run.take().filter(|s| !s.is_empty()) {
+                                    title.push_str(&format!(" · {sum}"));
+                                }
+                                list.push(self.agent_card(*i, e, title, &t, cx));
+                            }
+                        }
+                        Side::Note => {
+                            let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.clone()).collect::<Vec<_>>().join(" ");
+                            let text = if e.role == "summary" { "Context compacted".to_string() } else { text };
+                            if !text.trim().is_empty() {
+                                let key = if e.id.is_empty() { format!("n{i}") } else { format!("n-{}", e.id) };
+                                list.push(
+                                    div()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(u(12.))
+                                        .text_color(t.subtle)
+                                        .child(self.text(key, visible_unsafe(&text)))
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (pi, p) in self.pending.iter().enumerate() {
+            list.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
+        }
+        if let Some(line) = self.running_line(&t) {
+            list.push(line);
+        }
+        list.extend(self.shell_list(&t, cx));
+        let empty_note: Option<SharedString> = if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
+            Some(n)
+        } else if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
+            Some(format!("Starting {k}…").into())
+        } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
+            // The agent runs but has no conversation yet: a first message
+            // starts one, or it waits on a question in the terminal.
+            Some(format!("{} has no conversation yet.", self.label()).into())
+        } else if let Some(note) = self.shell_empty_note() {
+            Some(note.into())
+        } else if self.no_session && self.shell_on() {
+            None
+        } else if self.no_session {
+            Some("This pane runs no agent the Chat can read.".into())
+        } else if self.entries.is_empty() && self.cursor.is_empty() {
+            Some("Loading…".into())
+        } else if self.entries.is_empty() {
+            Some("No messages yet.".into())
+        } else {
+            None
+        };
+        let popover = self.orchestra_popover(&t, cx);
+        let modal = self.new_agent_modal(&t, cx);
+        div()
+            .track_focus(&self.focus)
+            .key_context("ChatView")
+            .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::select_all_text))
+            // A drag that started in a message's text runs on over the
+            // whole Chat; the button's release ends it (or opens a link).
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                if ev.pressed_button != Some(gpui::MouseButton::Left) {
+                    this.end_bar_drag();
+                    return;
+                }
+                if this.bar_drag_to(ev.position.y, cx) {
+                    return;
+                }
+                if this.sel.update(cx, |s, _| s.drag_to(ev.position)) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.end_bar_drag() {
+                    cx.notify();
+                    return;
+                }
+                this.selection_mouse_up(cx)
+            }))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.end_bar_drag() {
+                    cx.notify();
+                    return;
+                }
+                this.selection_mouse_up(cx)
+            }))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .text_size(u(self.text_size))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.orch.open {
+                    this.close_orchestra(cx);
+                }
+                // Ctrl+End: back to the newest message, wherever the focus is.
+                if ev.keystroke.key == "end" && ev.keystroke.modifiers.control {
+                    this.jump_to_latest(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.header(&t, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                div()
+                    .id("chat-list")
+                    // The reader scrolled: whether the list still follows
+                    // the newest message is read from where it lands.
+                    .on_scroll(cx.listener(|this, _, _, cx| {
+                        this.list_scroll.user_moved = true;
+                        cx.notify();
+                    }))
+                    // A press outside the text (its blocks stop the press)
+                    // drops the selection.
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.sel.update(cx, |s, _| s.clear());
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        self.column(
+                            div()
+                                .w_full()
+                                .px(u(16.))
+                                .py(u(12.))
+                                .flex()
+                                .flex_col()
+                                .gap(u(12.))
+                                .children(empty_note.map(|n| div().pt(u(24.)).flex().justify_center().text_size(u(13.)).text_color(t.muted).child(n)))
+                                .children(list),
+                        ),
+                    ),
+                    )
+                    .children(self.scrollbar(&t, cx))
+                    .children(self.jump_button(&t, cx)),
+            )
+            .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
+            .children(self.update_card(&t, cx).map(|c| self.column(c)))
+            .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
+            .when(!self.screen_shown() && !self.updating(), |d| {
+                d.child(self.column(match self.open_prompt().cloned() {
+                    // The agent asks: its card takes the composer's place.
+                    Some(q) => self.prompt_card(&q, card_max, &t, cx),
+                    None => self.composer(&t, window, cx).into_any_element(),
+                }))
+            })
+            .children(self.copied_toast(&t))
+            .children(popover)
+            .children(modal)
+    }
+}
+
+/// The `copied` key of a copy-on-select (a message's copy button uses its
+/// message's key).
+const SELECTION_COPIED: &str = "\u{0}selection";
+
+/// What a released mouse gesture copies: its selection, when copy-on-select
+/// is on and the gesture selected something.
+fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
+    selected.filter(|t| enabled && !t.is_empty())
+}
+
+/// Whether a blocked agent's question is only in the terminal: no card
+/// for it, or one the Chat cannot answer.
+fn asks_in_terminal(status: &str, prompt_kind: Option<&str>) -> bool {
+    status == "blocked" && prompt_kind.is_none_or(|k| k == "unsupported")
+}
+
+/// A message sent that the transcript does not show yet, and the user
+/// message that was last when it was sent.
+struct Pending {
+    text: String,
+    after: Option<String>,
+}
+
+/// The ids of the user's own messages, in order (a user entry of tool
+/// results only is the agent's). An entry without an id goes by its time.
+fn said_ids(entries: &[Entry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.role == "user" && e.parts.iter().any(|p| p.kind != "tool"))
+        .map(|e| if e.id.is_empty() { format!("ts:{}", e.ts) } else { e.id.clone() })
+        .collect()
+}
+
+/// Which pending messages the transcript shows now (chat-outgoing.ts
+/// matchOutgoing): each is the first user message after the one that was
+/// last when it was sent, not already another's. One sent after a message
+/// the transcript no longer has (a new session) starts from the first.
+fn arrived(pending: &[Pending], said: &[String]) -> Vec<bool> {
+    let mut next = 0;
+    pending
+        .iter()
+        .map(|p| {
+            let from = p.after.as_ref().and_then(|a| said.iter().position(|s| s == a)).map_or(0, |i| i + 1);
+            let start = next.max(from);
+            if start < said.len() {
+                next = start + 1;
+                true
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
+/// The column's max-width in px; None for full (chat-width.ts CHAT_WIDTH_PX).
+fn column_max(width: &str) -> Option<f32> {
+    match width {
+        "narrow" => Some(640.),
+        "default" => Some(768.),
+        "wide" => Some(960.),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_on_release_rules() {
+        assert_eq!(copy_on_release(true, Some("abc".into())), Some("abc".into()));
+        // Off in Settings, or a gesture that selected nothing: no copy.
+        assert_eq!(copy_on_release(false, Some("abc".into())), None);
+        assert_eq!(copy_on_release(true, None), None);
+        assert_eq!(copy_on_release(true, Some(String::new())), None);
+    }
+
+    #[test]
+    fn terminal_for_unreadable_questions() {
+        assert!(asks_in_terminal("blocked", None));
+        assert!(asks_in_terminal("blocked", Some("unsupported")));
+        assert!(!asks_in_terminal("blocked", Some("select")));
+        assert!(!asks_in_terminal("working", None));
+    }
+
+    #[test]
+    fn pending_matches_by_position() {
+        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string) };
+        let said: Vec<String> = ["u1", "u2"].iter().map(|s| s.to_string()).collect();
+        // /new sent after u1 comes back as "/clear" (u2): it has arrived.
+        assert_eq!(arrived(&[p("/new", Some("u1"))], &said), [true]);
+        // Sent after u2: nothing after it yet.
+        assert_eq!(arrived(&[p("hi", Some("u2"))], &said), [false]);
+        // Two sent after u1: only one message came.
+        assert_eq!(arrived(&[p("a", Some("u1")), p("b", Some("u1"))], &said), [true, false]);
+        // After /clear the old ids are gone: the first message of the new session.
+        assert_eq!(arrived(&[p("x", Some("old"))], &["n1".to_string()]), [true]);
+        assert_eq!(arrived(&[p("x", None)], &[]), [false]);
+    }
+
+    #[test]
+    fn column_widths() {
+        assert_eq!(column_max("narrow"), Some(640.));
+        assert_eq!(column_max("wide"), Some(960.));
+        assert_eq!(column_max("full"), None);
+    }
+
+    fn part(kind: &str, tool: &str) -> Part {
+        Part { kind: kind.into(), tool: tool.into(), text: "x".into(), ..Default::default() }
+    }
+    fn entry(role: &str, parts: Vec<Part>) -> Entry {
+        Entry { role: role.into(), parts, ..Default::default() }
+    }
+
+    #[test]
+    fn steps_group_into_runs() {
+        let e = vec![
+            entry("user", vec![part("text", "")]),
+            entry("assistant", vec![part("thinking", "")]),
+            entry("assistant", vec![part("tool", "Bash")]),
+            // Tool results come back in a user entry: still the agent's.
+            entry("user", vec![part("tool", "")]),
+            entry("assistant", vec![part("text", "")]),
+            entry("assistant", vec![part("thinking", "")]),
+        ];
+        let got: Vec<String> = items(&e)
+            .iter()
+            .map(|i| match i {
+                Item::Entry(n) => format!("e{n}"),
+                Item::Run(a, b) => format!("r{a}-{b}"),
+            })
+            .collect();
+        // Thinking alone, with no tool, stays as entries.
+        assert_eq!(got, ["e0", "r1-4", "e4", "e5"]);
+        assert!(side(&e[3]) == Side::Agent);
+    }
+
+    #[test]
+    fn kinds_and_summary() {
+        let (bash, edit, grep, other) = (part("tool", "Bash"), part("tool", "Write"), part("tool", "WebFetch"), part("tool", "Task"));
+        assert_eq!(summary(&[&bash, &bash, &edit, &grep, &other]), "2 commands, 1 edit, 1 search, 1 other step");
+    }
+
+    #[test]
+    fn suggestion_rules() {
+        let p = |s: &str, cut: bool, dialog: bool| AgentPrompt {
+            suggestion: s.into(),
+            suggestion_cut: cut,
+            prompt: dialog.then(Default::default),
+            ..Default::default()
+        };
+        assert_eq!(suggestion_of(Some(&p("Run the tests", false, false)), false), Some(("Run the tests".into(), true)));
+        // Cut by the agent: shown, never taken
+        assert_eq!(suggestion_of(Some(&p("Check the l…", true, false)), false), Some(("Check the l…".into(), false)));
+        // Hidden while sending, with a dialog open, or when there is none
+        assert_eq!(suggestion_of(Some(&p("Run", false, false)), true), None);
+        assert_eq!(suggestion_of(Some(&p("Run", false, true)), false), None);
+        assert_eq!(suggestion_of(Some(&p("  ", false, false)), false), None);
+        assert_eq!(suggestion_of(None, false), None);
+    }
+
+    #[test]
+    fn unsafe_chars_are_shown() {
+        assert_eq!(visible_unsafe("a\u{202e}b\u{1b}c\nd"), "a⟨U+202E⟩b⟨U+001B⟩c↵d");
+        assert_eq!(duration(74), "1m 14s");
+    }
+}
