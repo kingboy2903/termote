@@ -173,6 +173,7 @@ func TestViewRefusedByEveryWriteHandler(t *testing.T) {
 	h, _ := newRoleHandler(t, m, false)
 	cases := []struct{ method, path, body string }{
 		{"POST", "/api/mux/tabs", `{"groupId":"main","name":"x"}`},
+		{"POST", "/api/mux/tabs", `{"groupId":"main","name":"x","cwd":"/tmp"}`},
 		{"PATCH", "/api/mux/tabs/0", `{"name":"x"}`},
 		{"DELETE", "/api/mux/tabs/0", ""},
 		{"POST", "/api/mux/tabs/0/select", "{}"},

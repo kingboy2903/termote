@@ -1151,7 +1151,16 @@ func (m *herdrMux) notifyPaneSizesLocked(sizes map[string]Size) {
 func (*herdrMux) SelectTab(context.Context, string) error { return errUnsupported }
 
 func (m *herdrMux) NewTab(ctx context.Context, groupID, name string) (string, error) {
+	return m.NewTabIn(ctx, groupID, name, "")
+}
+
+// NewTabIn opens a tab as NewTab does, its shell in dir when given
+// (tab.create's cwd, as a task's tab takes it).
+func (m *herdrMux) NewTabIn(ctx context.Context, groupID, name, dir string) (string, error) {
 	params := map[string]any{"focus": false}
+	if dir != "" {
+		params["cwd"] = dir
+	}
 	if groupID != "" {
 		if !herdrWorkspaceIDRe.MatchString(groupID) {
 			return "", inputError("invalid group id")

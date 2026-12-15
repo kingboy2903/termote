@@ -659,6 +659,12 @@ var errZellijNoClient = &codedError{code: "no_client",
 // NewTab opens a tab without focusing it, so no client moves. Zellij needs a
 // client attached to lay a new tab out.
 func (m *zellijMux) NewTab(ctx context.Context, groupID, name string) (string, error) {
+	return m.NewTabIn(ctx, groupID, name, "")
+}
+
+// NewTabIn opens a tab as NewTab does, its shell in dir when given (newTab's
+// new-tab --cwd=, as a task's tab).
+func (m *zellijMux) NewTabIn(ctx context.Context, groupID, name, dir string) (string, error) {
 	session, ok := parseZellijGroupID(groupID)
 	if !ok {
 		return "", inputError("invalid group id")
@@ -666,7 +672,7 @@ func (m *zellijMux) NewTab(ctx context.Context, groupID, name string) (string, e
 	if name != "" && !validZellijTabName(name) {
 		return "", inputError("invalid tab name")
 	}
-	id, _, err := m.newTab(ctx, session, name, "")
+	id, _, err := m.newTab(ctx, session, name, dir)
 	if err != nil {
 		return "", err
 	}

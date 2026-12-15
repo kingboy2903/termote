@@ -168,6 +168,11 @@ type Caps struct {
 	// 3.2 or later (the server's version), not psmux; Zellij; hc once
 	// herdr-app has written its layout.
 	ReorderTabs bool `json:"reorderTabs"`
+	// TabCwd: a new tab can start in a folder the client names
+	// (POST /api/mux/tabs cwd): the backend is a tabDirMux (tmux and psmux,
+	// Herdr, Zellij, hc). Never to a view-only client. Set by the snapshot
+	// route.
+	TabCwd bool `json:"tabCwd"`
 	// PaneLayout: a pane can be split, zoomed, swapped and resized
 	// (/api/mux/panes/{id}/split, zoom, swap, resize): tmux, Herdr 0.9.3 or
 	// later and not on Windows, Zellij 0.45.1 or later. Never on psmux.
@@ -555,6 +560,8 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		snap.Caps.Places = agent.files != nil && len(agent.files.places) > 0 && snap.Caps.Files && !isViewOnly(r)
 		snap.Caps.RenamePane = snap.Caps.RenamePane && !isViewOnly(r)
 		snap.Caps.PaneArrange = snap.Caps.PaneArrange && !isViewOnly(r)
+		_, tabDirs := m.(tabDirMux)
+		snap.Caps.TabCwd = tabDirs && !isViewOnly(r)
 		snap.Caps.Auth = authenticated(r.Context())
 		if snap.Caps.Auth {
 			snap.Caps.Role = string(requestRole(r.Context()))
@@ -601,15 +608,39 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		var body struct {
 			GroupID string `json:"groupId"`
 			Name    string `json:"name"`
+			// Cwd, when not empty, is the folder the tab's shell starts
+			// in, checked as a new group's (resolveTabCwd); empty: the
+			// backend's own choice, as before.
+			Cwd string `json:"cwd"`
 		}
 		if !decodeJSON(w, r, &body) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), muxTimeout)
 		defer cancel()
+		newTab := m.NewTab
+		if body.Cwd = trimCwdInput(body.Cwd); body.Cwd != "" {
+			tm, ok := m.(tabDirMux)
+			if !ok {
+				muxError(w, m, "new tab", errTabCwdUnsupported)
+				return
+			}
+			var deny []string
+			if agent.files != nil {
+				deny = agent.files.deny
+			}
+			dir, err := resolveTabCwd(ctx, body.Cwd, deny)
+			if err != nil {
+				muxError(w, m, "new tab", err)
+				return
+			}
+			newTab = func(ctx context.Context, groupID, name string) (string, error) {
+				return tm.NewTabIn(ctx, groupID, name, dir)
+			}
+		}
 		var id string
 		err := tabLimit.make(ctx, m, 1, func() (err error) {
-			id, err = m.NewTab(ctx, body.GroupID, body.Name)
+			id, err = newTab(ctx, body.GroupID, body.Name)
 			return err
 		})
 		if err != nil {
