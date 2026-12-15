@@ -122,7 +122,9 @@ termote start --web=false
   terminal), and its output is read back from the pane's text once a second (`caps.paneText`, a device that may
   type) until the prompt returns. Each command shows with its output (the last 500 lines; the terminal has the rest);
   while it runs, a line goes to it as input and Ctrl+C stops it; Up and Down walk the commands sent before; a
-  full-screen program (vim, less) says it needs the terminal.
+  full-screen program (vim, less) says it needs the terminal. The rail offers Chat for any pane whose shell waits
+  (or that runs a command sent from the Chat), so a plain terminal tab opens on Chat when Settings names Chat for new
+  tabs; where it can't, the dimmed Chat button's tooltip says why.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its

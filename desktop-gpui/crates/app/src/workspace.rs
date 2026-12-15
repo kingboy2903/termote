@@ -17,7 +17,7 @@ use tab_groups::{GroupAction, GroupAsk};
 use worktree::WorktreeAsk;
 
 use crate::actions::*;
-use crate::chat_view::{ChatEvent, ChatView, agent_label};
+use crate::chat_view::{ChatEvent, ChatView, agent_label, chat_offer, ran_commands};
 use crate::settings::Settings;
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::text_area::{TextArea, TextAreaEvent};
@@ -538,21 +538,23 @@ impl Workspace {
     }
 
     /// Turns the working badges, 8 steps a second, while an agent works.
-    /// Whether the Chat view is offered for a pane: the backend reads agent
-    /// sessions and the pane runs an agent the Chat knows.
+    /// Whether the Chat view is offered for a pane: an agent the Chat reads
+    /// (or one starting or updating there), or a shell the Chat runs
+    /// commands in (chat_view::chat_offer).
     fn chat_offered(&self, pane: &str) -> bool {
-        let Some(s) = self.snapshot.as_ref() else { return false };
+        self.chat_offer(pane).is_ok()
+    }
+
+    /// chat_offered, with why not (the rail's tooltip).
+    pub(super) fn chat_offer(&self, pane: &str) -> Result<(), &'static str> {
+        let Some(s) = self.snapshot.as_ref() else { return Err("Not connected") };
         if s.caps.agent_chat && (self.starting.contains_key(pane) || self.is_updating(pane)) {
-            return true;
+            return Ok(());
         }
-        s.caps.agent_chat
-            && s.groups
-                .iter()
-                .flat_map(|g| &g.tabs)
-                .flat_map(|t| &t.panes)
-                .find(|p| p.id == pane)
-                .and_then(|p| p.agent.as_ref())
-                .is_some_and(|a| agent_label(&a.name.to_ascii_lowercase()).is_some())
+        let p = s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).find(|p| p.id == pane);
+        let agent = p.and_then(|p| p.agent.as_ref()).map(|a| a.name.as_str());
+        let process = p.and_then(|p| p.process.as_ref()).map_or("", |p| p.name.as_str());
+        chat_offer(s.caps.agent_chat, s.caps.pane_text, s.caps.can_write(), agent, process, ran_commands(pane))
     }
 
     fn current_view(&self) -> View {

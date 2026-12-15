@@ -4,7 +4,9 @@
 //! does (server/cli_agents.go tabTarget, startInPane): the tab is made,
 //! its pane read from the next snapshot, then POST .../agent/start with
 //! newTab, followed through GET .../agent/start until it is over. A tab made
-//! for an agent opens on Chat, one for a terminal on Terminal.
+//! for an agent opens on Chat; one for a terminal opens on Chat too when
+//! Settings names Chat for new tabs and the Chat can run its commands
+//! (terminal_opens_on_chat), else on Terminal.
 
 use super::*;
 use crate::theme::RADIUS_CONTROL;
@@ -347,6 +349,14 @@ impl Workspace {
         true
     }
 
+    /// A new terminal tab opens on Chat as a tab first shown does (App.tsx's
+    /// newTabView): Settings names Chat, and the Chat can run commands in its
+    /// shell (the server reads pane text, the device may type).
+    pub(super) fn terminal_opens_on_chat(&self) -> bool {
+        let caps = self.snapshot.as_ref().map(|s| (s.caps.pane_text, s.caps.can_write()));
+        self.settings.new_tab_view == "chat" && caps.is_some_and(|(text, write)| text && write)
+    }
+
     /// The dialog's body: the list on the left, the name (and an agent's
     /// first message) on the right.
     pub(super) fn new_tab_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -385,7 +395,13 @@ impl Workspace {
                     .into_any_element()
             })
             .collect();
-        let opens = if agent { "Opens in Chat; the agent starts in the new tab's shell." } else { "Opens in the terminal." };
+        let opens = if agent {
+            "Opens in Chat; the agent starts in the new tab's shell."
+        } else if self.terminal_opens_on_chat() {
+            "Opens in Chat: what you send runs in the new tab's shell."
+        } else {
+            "Opens in the terminal."
+        };
         div()
             .flex()
             .gap(u(16.))
@@ -552,7 +568,8 @@ impl Workspace {
                     Ok(None) => {}
                     Ok(Some(pane)) => {
                         this.error = None;
-                        this.views.insert(pane.clone(), if agent { View::Chat } else { View::Terminal });
+                        let chat = agent || this.terminal_opens_on_chat();
+                        this.views.insert(pane.clone(), if chat { View::Chat } else { View::Terminal });
                         this.pending_pane = Some((gid.clone(), pane.clone()));
                         if agent {
                             this.start_agent(pane, kind.clone(), prompt.clone(), cx);

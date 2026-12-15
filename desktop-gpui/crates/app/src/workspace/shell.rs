@@ -867,7 +867,8 @@ impl Workspace {
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let view = self.current_view();
-        let chat_offered = self.current_pane().is_some_and(|p| self.chat_offered(&p));
+        let chat_why = self.current_pane().map_or(Err("No pane"), |p| self.chat_offer(&p));
+        let chat_offered = chat_why.is_ok();
         let rail_btn = |id: &'static str, name: &str, on: bool, enabled: bool| {
             div()
                 .id(id)
@@ -910,7 +911,10 @@ impl Workspace {
                     )
                     .child(
                         rail_btn("v-chat", "messages-square", view == View::Chat, chat_offered)
-                            .when(chat_offered, |d| d.on_click(cx.listener(|this, _, w, cx| this.set_view(View::Chat, w, cx)))),
+                            .map(|d| match chat_why {
+                                Ok(()) => d.tooltip(tip("Chat")).on_click(cx.listener(|this, _, w, cx| this.set_view(View::Chat, w, cx))),
+                                Err(why) => d.tooltip(tip(why)),
+                            }),
                     )
                     .child({
                         // Files: a panel docked beside the rail, over any view.

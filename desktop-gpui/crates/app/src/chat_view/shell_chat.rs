@@ -70,6 +70,11 @@ pub fn runs(pane: &str) -> Vec<ShellRun> {
     with_store(|s| s.get(pane).map(|p| p.runs.clone()).unwrap_or_default())
 }
 
+/// Whether a pane has commands sent from its Chat, without copying them.
+pub fn has_runs(pane: &str) -> bool {
+    with_store(|s| s.get(pane).is_some_and(|p| !p.runs.is_empty()))
+}
+
 fn history(pane: &str) -> Vec<String> {
     with_store(|s| s.get(pane).map(|p| p.history.clone()).unwrap_or_default())
 }

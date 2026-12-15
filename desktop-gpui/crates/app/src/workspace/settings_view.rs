@@ -587,7 +587,7 @@ impl Workspace {
             Self::row(
                 t,
                 "New tabs open on",
-                Some("The view a pane opens on the first time you show it here: Chat (the default) for a pane running Claude Code, Codex or OpenCode, or Terminal. A plain shell has no Chat, so it shows Terminal until an agent runs in it; to open a tab straight on an agent's Chat, pick the agent in the New tab dialog. The rail switches views any time, and a pane you left on a view comes back on it".into()),
+                Some("The view a pane opens on the first time you show it here: Chat (the default) or Terminal. Chat reads a pane running Claude Code, Codex or OpenCode; in a plain shell, what you send there runs as a command (when the server reads the pane's text and this device may type). Another program has no Chat and opens on Terminal. The rail switches views any time, and a pane you left on a view comes back on it".into()),
                 true,
                 self.segmented(
                     "new-tab-view",

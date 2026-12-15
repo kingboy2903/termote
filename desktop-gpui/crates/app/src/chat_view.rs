@@ -66,6 +66,44 @@ pub fn agent_label(agent: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a pane offers the Chat (app-views.ts chatAvailable): an agent
+/// whose conversation the Chat reads, or no agent and a shell the Chat runs
+/// commands in (shellChatOffered, canStartAgent's isShell): the server reads
+/// the pane's text and the device may type. A pane that ran a command from
+/// the Chat keeps it while that command's program runs. Err says why not,
+/// for the rail's tooltip.
+pub fn chat_offer(
+    agent_chat: bool,
+    pane_text: bool,
+    can_write: bool,
+    agent: Option<&str>,
+    process: &str,
+    ran_commands: bool,
+) -> Result<(), &'static str> {
+    if let Some(a) = agent {
+        return if agent_chat && agent_label(&a.to_ascii_lowercase()).is_some() {
+            Ok(())
+        } else {
+            Err("The Chat can't read this pane's program")
+        };
+    }
+    if !shell_chat::is_shell(process) && !ran_commands {
+        return Err("The Chat runs commands in a shell; this pane runs another program");
+    }
+    if !pane_text {
+        return Err("This server can't read this pane's text");
+    }
+    if !can_write {
+        return Err("This device is view-only");
+    }
+    Ok(())
+}
+
+/// Whether commands were sent to this pane from its Chat (and are kept).
+pub fn ran_commands(pane: &str) -> bool {
+    shell_chat::has_runs(pane)
+}
+
 /// Text from the agent shown on one line: controls and invisible marks as
 /// ⟨U+XXXX⟩ (utils/unsafe-chars.ts visibleUnsafe), a line break as ↵.
 pub fn visible_unsafe(s: &str) -> String {
@@ -1832,6 +1870,25 @@ mod tests {
         assert_eq!(copy_on_release(false, Some("abc".into())), None);
         assert_eq!(copy_on_release(true, None), None);
         assert_eq!(copy_on_release(true, Some(String::new())), None);
+    }
+
+    #[test]
+    fn chat_offered_for_agents_and_shells() {
+        // An agent the Chat reads, on a server that reads agents' sessions.
+        assert!(chat_offer(true, true, true, Some("claude"), "node", false).is_ok());
+        assert!(chat_offer(true, false, false, Some("Codex"), "codex", false).is_ok());
+        assert!(chat_offer(false, true, true, Some("claude"), "node", false).is_err());
+        // An agent the Chat doesn't know: no Chat, even in a shell.
+        assert!(chat_offer(true, true, true, Some("aider"), "bash", false).is_err());
+        // A plain shell: commands from the Chat, with pane text and a device that types.
+        assert_eq!(chat_offer(true, true, true, None, "bash", false), Ok(()));
+        assert_eq!(chat_offer(false, true, true, None, "pwsh.exe", false), Ok(()));
+        assert_eq!(chat_offer(true, false, true, None, "bash", false), Err("This server can't read this pane's text"));
+        assert_eq!(chat_offer(true, true, false, None, "zsh", false), Err("This device is view-only"));
+        // Another program: no Chat, unless it runs a command sent from the Chat.
+        assert!(chat_offer(true, true, true, None, "vim", false).is_err());
+        assert_eq!(chat_offer(true, true, true, None, "make", true), Ok(()));
+        assert!(chat_offer(true, true, true, None, "", false).is_err());
     }
 
     #[test]
