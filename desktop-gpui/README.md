@@ -44,7 +44,8 @@ termote start --web=false
   groups in a row above the tab bar), which folds and unfolds; its menu adds a tab to the group, renames or ungroups
   it, and a tab's menu moves the tab between groups (a rename on the server, so every device shows the same groups). A group's chip shows its tabs'
   heaviest agent status when folded, and a blocked agent's icon (a question waiting, in any tab or split pane of the
-  group) folded or not, and in the row's entry too.
+  group) folded or not, and in the row's entry too. Double-clicking a group's chip or row entry renames the group, as
+  double-clicking a tab renames it: each of its tabs is renamed, shown under the new name at once.
 - Tabs follow one rule, with no dragging: the tabs in no group and the groups together by name (a group by its group
   name), then a group's tabs by their label; names compare naturally with case ignored (`PR 2` before `PR 10`), and
   equal names keep the server's order. The header and Ctrl+Tab use this order, and so does closing the tab on screen

@@ -76,6 +76,23 @@ pub fn new_tab_name(asked: &str, names: &[String], needs_name: bool) -> String {
 }
 
 /// A name a group may take (validGroupName).
+/// The new names of the tabs of group `from` renamed to `to` (the PWA's
+/// renameAll): "from/label" becomes "to/label", other tabs are left out. A
+/// group that takes an existing group's name joins it.
+pub fn group_renames(names: &[String], from: &str, to: &str) -> Vec<(usize, String)> {
+    if from == to {
+        return Vec::new();
+    }
+    names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| match split(n) {
+            (Some(g), label) if g == from => Some((i, join(Some(to), label))),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn valid_group_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(SEPARATOR) && !PATH_STARTS.contains(&name)
 }
@@ -377,12 +394,17 @@ impl Workspace {
         tab_after_close(&order, &closed, previous).map(|id| (gid, id.to_string()))
     }
 
+    /// Whether tabs (and so tab groups) can be renamed here.
+    pub(super) fn can_rename_tabs(&self) -> bool {
+        self.can_write() && self.snapshot.as_ref().is_some_and(|s| s.caps.rename_tab)
+    }
+
     /// The group chip's menu (the PWA's: new tab, rename, fold, ungroup).
     pub(super) fn group_chip_menu(&self, gid: &str, group: &str, collapsed: bool) -> Vec<(SharedString, MenuItem)> {
         let (g, n) = (gid.to_string(), group.to_string());
         let mut items: Vec<(SharedString, MenuItem)> = Vec::new();
         let write = self.can_write();
-        let rename = write && self.snapshot.as_ref().is_some_and(|s| s.caps.rename_tab);
+        let rename = write && self.can_rename_tabs();
         if write {
             items.push(("New tab in this group".into(), MenuItem::TabGroup(GroupAction::NewTab(g.clone(), n.clone()))));
         }
@@ -446,6 +468,16 @@ impl Workspace {
         if renames.is_empty() {
             return;
         }
+        // Shown under their new names at once; the snapshot read after the
+        // renames (act) puts the server's names back if one failed.
+        if let Some(s) = self.snapshot.as_mut() {
+            for (tab, name) in &renames {
+                if let Some(t) = s.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab.id) {
+                    t.name = name.clone();
+                }
+            }
+        }
+        cx.notify();
         self.act(cx, move |c| async move {
             for (tab, name) in renames {
                 c.rename_tab(&tab, &name).await?;
@@ -513,10 +545,9 @@ impl Workspace {
                 if folded {
                     self.set_folded(&gid, &name, true, cx);
                 }
-                let renames = self.group_members(&gid, &from).into_iter().map(|t| {
-                    let n = join(Some(&name), split(&t.name).1);
-                    (t, n)
-                });
+                let tabs = self.group(&gid).map(|g| g.tabs.clone()).unwrap_or_default();
+                let names: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
+                let renames = group_renames(&names, &from, &name).into_iter().map(|(i, n)| (tabs[i].clone(), n));
                 self.rename_tabs(renames.collect(), cx);
             }
         }
@@ -592,9 +623,15 @@ impl Workspace {
                     })
                     .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-status-{name}")), &s, 11., &t))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
+                // The first click of a double click folded or unfolded it:
+                // undone, and the double click renames the group, as a
+                // tab's does.
                 let fold = !this.is_folded(&g, &n);
                 this.set_folded(&g, &n, fold, cx);
+                if ev.click_count() >= 2 && this.can_rename_tabs() {
+                    this.run_group_action(GroupAction::Rename(g.clone(), n.clone()), w, cx);
+                }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_menu_items(ev.position, menu.clone(), cx)))
             .into_any_element()
@@ -646,7 +683,13 @@ impl Workspace {
                     .child(div().max_w(u(160.)).truncate().child(label))
                     .child(div().text_size(u(11.)).opacity(0.7).child(list.len().to_string()))
                     .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-row-status-{i}")), &s, 11., &t)))
-                    .on_click(cx.listener(move |this, _, w, cx| {
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
+                        if ev.click_count() >= 2 && this.can_rename_tabs() {
+                            if let Some(name) = key.clone() {
+                                this.run_group_action(GroupAction::Rename(gid.clone(), name), w, cx);
+                                return;
+                            }
+                        }
                         let last = this.row_last_shown.get(&(gid.clone(), key.clone())).cloned();
                         let to = last.filter(|l| first.contains(l)).or_else(|| first.first().cloned());
                         if let Some(to) = to {
@@ -757,6 +800,16 @@ mod tests {
         assert_eq!(got, want);
         // Groups off: every tab on its own.
         assert!(full_order(&n, false, false).iter().all(|(g, _)| g.is_none()));
+    }
+
+    #[test]
+    fn a_group_renamed_renames_its_tabs() {
+        let n = names(&["review/PR 1", "plain", "review/PR 2", "other/x", "~/notes"]);
+        assert_eq!(group_renames(&n, "review", "done"), vec![(0, "done/PR 1".to_string()), (2, "done/PR 2".to_string())]);
+        // Joining an existing group.
+        assert_eq!(group_renames(&n, "review", "other"), vec![(0, "other/PR 1".to_string()), (2, "other/PR 2".to_string())]);
+        assert!(group_renames(&n, "review", "review").is_empty());
+        assert!(group_renames(&n, "none", "x").is_empty());
     }
 
     #[test]
