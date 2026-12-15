@@ -52,6 +52,9 @@ pub enum ChatEvent {
     OpenPane { pane: String },
     /// Pick option `i` (0-based) of the menu on the pane's terminal screen.
     ScreenChoose(usize),
+    /// Pick row `i` of Claude Code's model picker with "s": that model for
+    /// this session only, the saved default left alone.
+    ScreenChooseSessionOnly(usize),
     /// Leave the menu on the pane's terminal screen (Esc).
     ScreenCancel,
 }
@@ -329,6 +332,9 @@ pub struct ChatView {
     model_custom: Entity<crate::text_input::TextInput>,
     model_custom_on: bool,
     model_custom_err: Option<&'static str>,
+    /// A switch picked from the chip, for this session only: the chip shows
+    /// its model until the agent reports one (chat_view/model.rs).
+    model_switch: Option<model::Switch>,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -447,6 +453,7 @@ impl ChatView {
             model_custom,
             model_custom_on: false,
             model_custom_err: None,
+            model_switch: None,
             sel,
             copied: None,
             _sub: sub,
@@ -472,6 +479,7 @@ impl ChatView {
             self.model = String::new();
             self.model_menu = false;
             self.model_custom_on = false;
+            self.model_switch = None;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -648,6 +656,12 @@ impl ChatView {
                     self.before = t.before;
                 } else {
                     self.merge(t.entries);
+                }
+                // A switch from the model chip: confirmed, refused or
+                // answered on, by what came after it.
+                if self.entries.len() > before {
+                    let new: Vec<Entry> = self.entries[before..].to_vec();
+                    self.model_switch_heard(&new);
                 }
                 if !t.cursor.is_empty() {
                     self.cursor = t.cursor;
@@ -856,7 +870,10 @@ impl ChatView {
                             this.error = Some(why);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
-                        Restore::Nothing => this.error = Some(why),
+                        Restore::Nothing => {
+                            this.error = Some(why);
+                            this.model_send_failed(cx);
+                        }
                     }
                     if e.unauthorized() {
                         cx.emit(ChatEvent::Unauthorized);
@@ -1864,15 +1881,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_on_release_rules() {
-        assert_eq!(copy_on_release(true, Some("abc".into())), Some("abc".into()));
-        // Off in Settings, or a gesture that selected nothing: no copy.
-        assert_eq!(copy_on_release(false, Some("abc".into())), None);
-        assert_eq!(copy_on_release(true, None), None);
-        assert_eq!(copy_on_release(true, Some(String::new())), None);
-    }
-
-    #[test]
     fn chat_offered_for_agents_and_shells() {
         // An agent the Chat reads, on a server that reads agents' sessions.
         assert!(chat_offer(true, true, true, Some("claude"), "node", false).is_ok());
@@ -1889,6 +1897,15 @@ mod tests {
         assert!(chat_offer(true, true, true, None, "vim", false).is_err());
         assert_eq!(chat_offer(true, true, true, None, "make", true), Ok(()));
         assert!(chat_offer(true, true, true, None, "", false).is_err());
+    }
+
+    #[test]
+    fn copy_on_release_rules() {
+        assert_eq!(copy_on_release(true, Some("abc".into())), Some("abc".into()));
+        // Off in Settings, or a gesture that selected nothing: no copy.
+        assert_eq!(copy_on_release(false, Some("abc".into())), None);
+        assert_eq!(copy_on_release(true, None), None);
+        assert_eq!(copy_on_release(true, Some(String::new())), None);
     }
 
     #[test]

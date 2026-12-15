@@ -643,6 +643,13 @@ impl Workspace {
                     term.update(cx, |t, cx| t.choose(i, cx));
                 }
             }
+            // Claude Code's model picker: the row with "s", this session only.
+            ChatEvent::ScreenChooseSessionOnly(i) => {
+                let i = *i;
+                if let Some(term) = this.screen_terminal(&chat, cx) {
+                    term.update(cx, |t, cx| t.choose_session_only(i, cx));
+                }
+            }
             ChatEvent::ScreenCancel => {
                 if let Some(term) = this.screen_terminal(&chat, cx) {
                     term.update(cx, |t, cx| t.cancel_menu(cx));

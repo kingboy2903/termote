@@ -338,6 +338,16 @@ impl TerminalView {
     /// Picks option `index` of the menu on screen as the keys would: Up or
     /// Down from the highlighted option to it, then Enter.
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.choose_with(index, None, cx);
+    }
+
+    /// The same, with "s" for Enter: Claude Code's model picker takes the
+    /// highlighted row for this session only, the default left alone.
+    pub fn choose_session_only(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.choose_with(index, Some(b"s"), cx);
+    }
+
+    fn choose_with(&mut self, index: usize, last: Option<&[u8]>, cx: &mut Context<Self>) {
         let Some(c) = self.choices() else { return };
         if index >= c.options.len() {
             return;
@@ -350,7 +360,10 @@ impl TerminalView {
         for _ in 0..steps.unsigned_abs() {
             bytes.extend(key(if steps > 0 { "down" } else { "up" }));
         }
-        bytes.extend(key("enter"));
+        match last {
+            Some(b) => bytes.extend_from_slice(b),
+            None => bytes.extend(key("enter")),
+        }
         self.type_bytes(bytes, cx);
     }
 

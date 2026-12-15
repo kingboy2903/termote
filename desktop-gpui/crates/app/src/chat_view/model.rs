@@ -10,11 +10,22 @@
 //! Chat as the screen-menu card), then quick picks by full model ID (one
 //! table, CLAUDE_MODELS, to update when new models come out) and
 //! "Custom…", any ID or alias typed in.
+//!
+//! Every switch is for this session only. "/model <name>" would also save
+//! the model as the default for new sessions (in ~/.claude/settings.json),
+//! and has no session-only form; Claude Code's picker does: "s" on a row
+//! (modelPicker:thisSessionOnly). So a quick pick or Custom… sends a bare
+//! "/model", finds the model's row on the picker read off the screen, and
+//! presses "s" there; a row the user picks on the card takes "s" too. The
+//! chip shows the picked model at once, until the agent answers on it (then
+//! the reported model again), and goes back if Claude Code refuses it.
 
 use gpui::{Anchor, AnyElement, Context, Focusable, SharedString, anchored, deferred, div, prelude::*, px};
 use std::time::{Duration, Instant};
 
+use super::screen::{PICKER_WAIT, is_claude_model_picker};
 use super::{ChatView, Restore, visible_unsafe};
+use termote_client::types::Entry;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{icon, u};
 
@@ -57,6 +68,120 @@ pub fn custom_model(text: &str) -> Result<String, &'static str> {
     Ok(t.to_string())
 }
 
+/// The name a quick pick or custom model is shown by on the chip and looked
+/// for on Claude Code's picker ("claude-fable-5-2" → "Fable 5.2").
+pub fn pick_name(arg: &str) -> String {
+    match CLAUDE_MODELS.iter().find(|&&(a, _)| a == arg) {
+        Some(&(_, name)) => name.trim_end_matches(" (recommended)").to_string(),
+        None => short_model(arg),
+    }
+}
+
+/// Where `needle` stands as whole words in `hay` (both lowercase): not
+/// inside a longer word or version ("opus 5" is not in "opus 5.5").
+fn has_phrase(hay: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(k) = hay[from..].find(needle) {
+        let at = from + k;
+        let end = at + needle.len();
+        let before_ok = hay[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let mut after = hay[end..].chars();
+        let after_ok = match after.next() {
+            None => true,
+            Some('.') => !after.next().is_some_and(|c| c.is_ascii_digit()),
+            Some(c) => !c.is_alphanumeric(),
+        };
+        if before_ok && after_ok {
+            return Some(at);
+        }
+        from = at + needle.chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+/// The row of Claude Code's model picker that a pick names: "default" its
+/// Default row; else a row (not Default's, whose text names other models)
+/// that names the model ("Fable 5.2"), its alias ("sonnet") or its ID, a row
+/// that starts with it first. None: not listed (folded under "More models",
+/// or not offered), and the user picks on the card.
+pub fn picker_row(options: &[String], arg: &str, name: &str) -> Option<usize> {
+    let rows: Vec<String> = options.iter().map(|o| o.trim().to_lowercase()).collect();
+    if arg.eq_ignore_ascii_case("default") {
+        return rows.iter().position(|r| r.starts_with("default"));
+    }
+    let mut needles = vec![name.to_lowercase(), arg.to_lowercase()];
+    if arg.eq_ignore_ascii_case("opusplan") {
+        needles.insert(0, "opus plan".into());
+    }
+    let others: Vec<(usize, &String)> = rows.iter().enumerate().filter(|(_, r)| !r.starts_with("default")).collect();
+    needles.iter().find_map(|n| {
+        let hits: Vec<(usize, usize)> = others.iter().filter_map(|&(i, r)| has_phrase(r, n).map(|at| (i, at))).collect();
+        hits.iter().find(|&&(_, at)| at == 0).or(hits.first()).map(|&(i, _)| i)
+    })
+}
+
+/// The model a picker row names, for the chip: "Default", "Opus Plan
+/// Mode", else its first "<Family> <version>" ("Opus Opus 5.5 · Most
+/// capable…" → "Opus 5.5"), else its first word.
+pub fn option_name(option: &str) -> String {
+    let o = option.trim();
+    let l = o.to_lowercase();
+    if l.starts_with("default") {
+        return "Default".into();
+    }
+    if l.starts_with("opus plan") {
+        return "Opus Plan Mode".into();
+    }
+    let words: Vec<&str> = o.split_whitespace().collect();
+    let version = |w: &str| w.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    words
+        .windows(2)
+        .find(|w| w[0].chars().next().is_some_and(char::is_uppercase) && w[0].chars().all(char::is_alphabetic) && version(w[1]))
+        .map(|w| format!("{} {}", w[0], w[1]))
+        .unwrap_or_else(|| words.first().map(|w| w.to_string()).unwrap_or_default())
+}
+
+/// What Claude Code said about a model switch, in the note of its command
+/// output: Some(Ok(name)) it switched ("Set model to `Fable 5.2` …"; the
+/// name may be empty), Some(Err) it did not (another note about the model:
+/// "Kept the model …", "Couldn't switch model: …"), None another note.
+pub fn model_note(text: &str) -> Option<Result<String, ()>> {
+    let t = text.trim();
+    let l = t.to_lowercase();
+    if l.starts_with("set model to") {
+        let rest = t["set model to".len()..].trim_start();
+        let cut = [" (", " and ", " for ", "\n"].iter().filter_map(|c| rest.find(c)).min().unwrap_or(rest.len());
+        let name = rest[..cut].trim_matches(|c: char| c == '`' || c == '*' || c == '.' || c.is_whitespace());
+        return Some(Ok(name.to_string()));
+    }
+    l.contains("model").then_some(Err(()))
+}
+
+/// A switch picked from the chip, for this session only.
+pub(super) struct Switch {
+    /// What the chip shows meanwhile ("Fable 5.2").
+    label: String,
+    /// The quick pick it is, for the menu's check.
+    pick: Option<&'static str>,
+    /// Still to pick on Claude Code's picker: its "/model" argument.
+    want: Option<String>,
+    /// The model reported when it was picked.
+    before: String,
+    /// When the picker first showed while a row was still wanted.
+    seen: Option<Instant>,
+    /// When an answer came after it.
+    answered: Option<Instant>,
+}
+
+/// How long the picker may take to draw its rows before a model not on it
+/// is given up (the card stays for the user).
+const ROWS_WAIT: Duration = Duration::from_millis(1500);
+/// After an answer, how long the overview may still report the older model.
+const REPORT_WAIT: Duration = Duration::from_secs(12);
+
 /// "claude-opus-4-5-20251101" → "Opus 4.5", "claude-3-5-haiku-20241022" →
 /// "Haiku 3.5"; another agent's model ("gpt-5.1-codex") as it is.
 pub fn short_model(model: &str) -> String {
@@ -90,20 +215,138 @@ pub fn short_model(model: &str) -> String {
 impl ChatView {
     /// The model of the pane's agent, from the overview (empty: unknown).
     pub fn set_model(&mut self, model: String, cx: &mut Context<Self>) {
+        // Answered on since the switch: the reported model is the agent's
+        // own again, once it changed or the overview had time to.
+        let done = self
+            .model_switch
+            .as_ref()
+            .is_some_and(|s| s.want.is_none() && s.answered.is_some_and(|at| model != s.before || at.elapsed() >= REPORT_WAIT));
+        if done {
+            self.model_switch = None;
+            cx.notify();
+        }
         if self.model != model {
             self.model = model;
             cx.notify();
         }
     }
 
-    fn model_agent(&self) -> String {
+    /// The model the chip shows: a switch's until it is answered on, else
+    /// the last answer's.
+    fn chip_model(&self) -> Option<String> {
+        match &self.model_switch {
+            Some(s) if !s.label.is_empty() => Some(s.label.clone()),
+            _ => (!self.model.is_empty()).then(|| short_model(&self.model)),
+        }
+    }
+
+    /// The switch went no further: the chip shows the reported model.
+    pub(super) fn model_switch_failed(&mut self, why: Option<String>, cx: &mut Context<Self>) {
+        if self.model_switch.take().is_some() {
+            if why.is_some() {
+                self.error = why;
+            }
+            cx.notify();
+        }
+    }
+
+    /// A row of the picker was picked with "s" (by the chip, or on the
+    /// card): the chip shows its model.
+    pub(super) fn model_switch_picked(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let before = self.model_switch.as_ref().map_or_else(|| self.model.clone(), |s| s.before.clone());
+        let pick = self.model_switch.as_ref().and_then(|s| s.pick);
+        match name {
+            Some(label) => {
+                let pick = pick.filter(|p| pick_name(p) == label).or_else(|| CLAUDE_MODELS.iter().map(|&(a, _)| a).find(|a| pick_name(a) == label));
+                self.model_switch = Some(Switch { label, pick, want: None, before, seen: None, answered: None });
+            }
+            None => {
+                if let Some(s) = self.model_switch.as_mut() {
+                    s.want = None;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The picker on screen while a quick pick or Custom… waits for it: its
+    /// row picked with "s". A model not on it, once its rows had time to
+    /// draw (last: the timer's call), leaves the card to the user.
+    pub(super) fn model_auto_pick(&mut self, last: bool, cx: &mut Context<Self>) {
+        let Some(arg) = self.model_switch.as_ref().and_then(|s| s.want.clone()) else { return };
+        if self.screen_sent() {
+            return;
+        }
+        let Some(menu) = self.screen_menu().filter(|c| is_claude_model_picker(c)).cloned() else { return };
+        let name = self.model_switch.as_ref().map(|s| s.label.clone()).unwrap_or_default();
+        if let Some(i) = picker_row(&menu.options, &arg, &name) {
+            self.choose_session_only(i, Some(name), cx);
+            return;
+        }
+        if last {
+            self.model_switch_failed(Some(format!("{} is not on Claude Code's list: pick a model below.", visible_unsafe(&name))), cx);
+            return;
+        }
+        let first = match self.model_switch.as_mut() {
+            Some(s) if s.seen.is_none() => {
+                s.seen = Some(Instant::now());
+                true
+            }
+            _ => false,
+        };
+        if first {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ROWS_WAIT).await;
+                let _ = this.update(cx, |this, cx| this.model_auto_pick(true, cx));
+            })
+            .detach();
+        }
+    }
+
+    /// New transcript entries since a switch: Claude Code's note saying it
+    /// switched (its name on the chip) or not (the chip goes back), and an
+    /// answer, after which the reported model is the agent's own.
+    pub(super) fn model_switch_heard(&mut self, new: &[Entry]) {
+        if self.model_switch.is_none() {
+            return;
+        }
+        for e in new {
+            let text = || e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+            match e.role.as_str() {
+                "note" => match model_note(&text()) {
+                    Some(Ok(name)) => {
+                        if let Some(s) = self.model_switch.as_mut() {
+                            s.want = None;
+                            if !name.is_empty() {
+                                s.label = name;
+                            }
+                        }
+                    }
+                    Some(Err(())) => {
+                        self.model_switch = None;
+                        return;
+                    }
+                    None => {}
+                },
+                "assistant" => {
+                    if let Some(s) = self.model_switch.as_mut().filter(|s| s.want.is_none()) {
+                        s.answered.get_or_insert_with(Instant::now);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn model_agent(&self) -> String {
         let a = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
         a.to_ascii_lowercase()
     }
 
-    /// Picks a model: a separate "/model …" message, the draft untouched.
-    /// A bare "/model" opens the agent's own picker, which the Chat then
-    /// shows as the screen-menu card.
+    /// Picks a model: a bare "/model" as its own message, the draft
+    /// untouched. It opens the agent's own picker, which the Chat shows as
+    /// the screen-menu card; for a model picked here (Claude Code), its row
+    /// is then picked with "s", for this session only.
     fn switch_model(&mut self, alias: Option<&str>, cx: &mut Context<Self>) {
         self.model_menu = false;
         self.model_custom_on = false;
@@ -113,14 +356,28 @@ impl ChatView {
             cx.notify();
             return;
         }
-        let text = match alias {
-            Some(a) => format!("/model {a}"),
-            None => {
-                self.expect_picker();
-                "/model".to_string()
-            }
-        };
-        self.deliver(text, Vec::new(), Restore::Nothing, cx);
+        if let Some(arg) = alias {
+            let label = pick_name(arg);
+            let pick = CLAUDE_MODELS.iter().map(|&(a, _)| a).find(|a| *a == arg);
+            self.model_switch = Some(Switch { label, pick, want: Some(arg.to_string()), before: self.model.clone(), seen: None, answered: None });
+            // No picker by then: nothing changed.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PICKER_WAIT + Duration::from_secs(1)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.model_switch.as_ref().is_some_and(|s| s.want.is_some() && s.seen.is_none()) {
+                        this.model_switch_failed(Some("Claude Code's model menu did not open; the model is unchanged.".into()), cx);
+                    }
+                });
+            })
+            .detach();
+        }
+        self.expect_picker();
+        self.deliver("/model".to_string(), Vec::new(), Restore::Nothing, cx);
+    }
+
+    /// "/model" did not go: no switch either.
+    pub(super) fn model_send_failed(&mut self, cx: &mut Context<Self>) {
+        self.model_switch_failed(None, cx);
     }
 
     /// The chip in the composer's footer: Claude Code opens the dropdown
@@ -130,7 +387,7 @@ impl ChatView {
         if self.shell_on() || self.cursor.is_empty() || !matches!(agent.as_str(), "claude" | "codex") {
             return None;
         }
-        let label = if self.model.is_empty() { "Model".to_string() } else { visible_unsafe(&short_model(&self.model)) };
+        let label = self.chip_model().map_or_else(|| "Model".to_string(), |m| visible_unsafe(&m));
         let codex = agent == "codex";
         let chip = div()
             .id("model-chip")
@@ -180,7 +437,7 @@ impl ChatView {
         self.model_custom_on = false;
         self.model_custom_err = None;
         if open {
-            self.model_active = menu_row_of(current_pick(&self.model));
+            self.model_active = menu_row_of(self.checked_pick());
         }
         cx.notify();
     }
@@ -245,7 +502,7 @@ impl ChatView {
         if !self.model_menu || self.model_agent() != "claude" {
             return None;
         }
-        let current = current_pick(&self.model);
+        let current = self.checked_pick();
         let all = self.model_row(("model-all", 0), "All models…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
             this.switch_model(None, cx);
             window.focus(&this.composer.focus_handle(cx), cx);
@@ -309,6 +566,16 @@ impl ChatView {
     }
 }
 
+impl ChatView {
+    /// The quick pick the menu checks: a switch's, else the reported one.
+    fn checked_pick(&self) -> Option<&'static str> {
+        match &self.model_switch {
+            Some(s) => s.pick,
+            None => current_pick(&self.model),
+        }
+    }
+}
+
 /// The dropdown's rows: All models…, the quick picks, Custom….
 const MENU_ROWS: usize = CLAUDE_MODELS.len() + 2;
 
@@ -357,6 +624,83 @@ mod tests {
         assert_eq!(menu_row_of(Some("claude-opus-5-5")), 3);
         assert_eq!(menu_row_of(Some("opusplan")), CLAUDE_MODELS.len());
         assert_eq!(MENU_ROWS, CLAUDE_MODELS.len() + 2);
+    }
+
+    fn rows(r: &[&str]) -> Vec<String> {
+        r.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Claude Code's picker rows, as screen_choices reads them.
+    fn picker() -> Vec<String> {
+        rows(&[
+            "Default (recommended) Opus 5.5 for up to 50% of usage limits, then Sonnet 5.5",
+            "Opus Opus 5.5 · Most capable for complex work ✔",
+            "Sonnet Sonnet 5.5 · Best for everyday tasks",
+            "Haiku Haiku 5.5 · Fastest for quick answers",
+            "Fable Fable 5.2 · Our most capable model",
+            "Opus Plan Mode Opus 5.5 in plan mode, else Sonnet 5.5",
+        ])
+    }
+
+    #[test]
+    fn a_pick_finds_its_row_on_the_picker() {
+        let p = picker();
+        let row = |arg: &str| picker_row(&p, arg, &pick_name(arg));
+        assert_eq!(row("default"), Some(0));
+        assert_eq!(row("claude-opus-5-5"), Some(1));
+        // Default's row names Sonnet 5.5 too: Sonnet's own row is picked.
+        assert_eq!(row("claude-sonnet-5-5"), Some(2));
+        assert_eq!(row("claude-haiku-5-5"), Some(3));
+        assert_eq!(row("claude-fable-5-2"), Some(4));
+        assert_eq!(row("opusplan"), Some(5));
+        // An alias typed in Custom….
+        assert_eq!(row("sonnet"), Some(2));
+        assert_eq!(row("fable"), Some(4));
+        // Not listed: the card is left to the user.
+        assert_eq!(row("claude-opus-4-5-20251101"), None);
+        assert_eq!(row("claude-opus-5"), None);
+        assert_eq!(picker_row(&rows(&["Opus 5.55 · later"]), "claude-opus-5-5", "Opus 5.5"), None);
+    }
+
+    #[test]
+    fn whole_words_only() {
+        assert_eq!(has_phrase("opus 5.5 · x", "opus 5.5"), Some(0));
+        assert_eq!(has_phrase("opus 5.5.", "opus 5.5"), Some(0));
+        assert_eq!(has_phrase("opus 5.5", "opus 5"), None);
+        assert_eq!(has_phrase("magnum opus 5.5", "opus"), Some(7));
+        assert_eq!(has_phrase("opusplan", "opus"), None);
+        assert_eq!(has_phrase("x", ""), None);
+    }
+
+    #[test]
+    fn a_row_names_its_model() {
+        let p = picker();
+        assert_eq!(option_name(&p[0]), "Default");
+        assert_eq!(option_name(&p[1]), "Opus 5.5");
+        assert_eq!(option_name(&p[4]), "Fable 5.2");
+        assert_eq!(option_name(&p[5]), "Opus Plan Mode");
+        assert_eq!(option_name("custom-model-x"), "custom-model-x");
+        assert_eq!(option_name(""), "");
+    }
+
+    #[test]
+    fn quick_picks_have_chip_names() {
+        assert_eq!(pick_name("default"), "Default");
+        assert_eq!(pick_name("claude-fable-5-2"), "Fable 5.2");
+        assert_eq!(pick_name("opusplan"), "Opus Plan Mode");
+        assert_eq!(pick_name("claude-opus-4-5-20251101"), "Opus 4.5");
+        assert_eq!(pick_name("sonnet"), "sonnet");
+    }
+
+    #[test]
+    fn claude_codes_note_confirms_or_refuses() {
+        assert_eq!(model_note("Set model to `Fable 5.2` and saved as your default for new sessions"), Some(Ok("Fable 5.2".into())));
+        assert_eq!(model_note("Set model to **Opus 5.5** for this session only"), Some(Ok("Opus 5.5".into())));
+        assert_eq!(model_note("Set model to Default (Opus 5.5)"), Some(Ok("Default".into())));
+        assert_eq!(model_note("Set model to"), Some(Ok(String::new())));
+        assert_eq!(model_note("Kept the model (nothing was sent)"), Some(Err(())));
+        assert_eq!(model_note("Couldn't switch model: not available"), Some(Err(())));
+        assert_eq!(model_note("Compacted the conversation"), None);
     }
 
     #[test]

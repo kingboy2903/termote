@@ -22,7 +22,7 @@ pub(super) struct ScreenMenu {
 }
 
 /// How long a model picker is waited for after "/model" was sent.
-const PICKER_WAIT: Duration = Duration::from_secs(15);
+pub(super) const PICKER_WAIT: Duration = Duration::from_secs(15);
 
 /// A menu that is a model picker ("Select model", Codex's "Select Model and
 /// Effort"): only such a menu is taken while one is expected, so a
@@ -30,6 +30,13 @@ const PICKER_WAIT: Duration = Duration::from_secs(15);
 pub(super) fn is_model_picker(c: &Choices) -> bool {
     let t = format!("{}\n{}", c.title, c.body).to_ascii_lowercase();
     t.contains("model")
+}
+
+/// Claude Code's "Select model" picker, where "s" picks a row for this
+/// session only. Its other model questions ("Confirm switching the model")
+/// take Enter.
+pub(super) fn is_claude_model_picker(c: &Choices) -> bool {
+    c.title.trim().to_ascii_lowercase().starts_with("select model")
 }
 
 /// How long an answered menu's card stays once the menu has left the
@@ -66,12 +73,23 @@ impl ChatView {
             self.screen.picker = false;
         }
         self.screen.menu = menu;
+        // A model picked from the chip: its row, once the picker shows it.
+        self.model_auto_pick(false, cx);
         cx.notify();
     }
 
     /// "/model" was sent: its picker is read off the screen for a while.
     pub(super) fn expect_picker(&mut self) {
         self.screen.picker_until = Some(Instant::now() + PICKER_WAIT);
+    }
+
+    /// The menu read off the screen, and whether a pick was just sent.
+    pub(super) fn screen_menu(&self) -> Option<&Choices> {
+        self.screen.menu.as_ref()
+    }
+
+    pub(super) fn screen_sent(&self) -> bool {
+        self.screen.sent
     }
 
     fn picker_waited(&self) -> bool {
@@ -121,8 +139,30 @@ impl ChatView {
         if self.screen.sent {
             return;
         }
+        // Claude Code's own model picker: "s" on the row, this session only
+        // (Enter would also save it as the default for new sessions).
+        if self.session_only_picker() {
+            let name = self.screen.menu.as_ref().and_then(|c| c.options.get(i)).map(|o| super::model::option_name(o));
+            self.choose_session_only(i, name, cx);
+            return;
+        }
         self.mark_sent(cx);
         cx.emit(ChatEvent::ScreenChoose(i));
+        cx.notify();
+    }
+
+    /// The card shows Claude Code's model picker (opened by the chip's
+    /// "All models…" or a quick pick), not some other question.
+    pub(super) fn session_only_picker(&self) -> bool {
+        self.screen.picker && self.model_agent() == "claude" && self.screen.menu.as_ref().is_some_and(is_claude_model_picker)
+    }
+
+    /// Picks row i of the model picker with "s"; the chip shows the model
+    /// at once, when its name is known.
+    pub(super) fn choose_session_only(&mut self, i: usize, name: Option<String>, cx: &mut Context<Self>) {
+        self.mark_sent(cx);
+        self.model_switch_picked(name, cx);
+        cx.emit(ChatEvent::ScreenChooseSessionOnly(i));
         cx.notify();
     }
 
@@ -130,6 +170,8 @@ impl ChatView {
         if self.screen.sent {
             return;
         }
+        // The picker left: a quick pick waiting on it is off.
+        self.model_switch_failed(None, cx);
         self.mark_sent(cx);
         cx.emit(ChatEvent::ScreenCancel);
         cx.notify();
@@ -178,6 +220,7 @@ impl ChatView {
                     d.child(button("screen-cancel", "Cancel (Esc)", Kind::Ghost, cx).on_click(cx.listener(|this, _, _, cx| this.screen_cancel(cx))))
                 }
             })
+            .when(!sent && self.session_only_picker(), |d| d.child(div().text_size(u(12.)).text_color(t.muted).child("For this session only")))
             .child(div().flex_1())
             .child(open_terminal);
         let header = div()
@@ -205,6 +248,16 @@ mod tests {
 
     fn menu(selected: usize) -> Choices {
         Choices { title: "Update available".into(), body: String::new(), options: vec!["Update now".into(), "Skip".into()], selected: Some(selected) }
+    }
+
+    #[test]
+    fn only_claude_codes_select_model_takes_s() {
+        let mut c = menu(0);
+        c.title = "Select model".into();
+        assert!(is_claude_model_picker(&c));
+        c.title = "Confirm switching the model".into();
+        assert!(!is_claude_model_picker(&c));
+        assert!(is_model_picker(&c));
     }
 
     #[test]
