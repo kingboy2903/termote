@@ -192,6 +192,65 @@ pub fn strip(names: &[String], collapsed: impl Fn(&str) -> bool, active: Option<
     out
 }
 
+/// Every tab in the order the header shows them, folded groups' tabs too,
+/// each with its group (None: in no group), a group's tabs together where
+/// its first one comes: what closing a tab picks its successor from.
+pub fn full_order(names: &[String], grouped: bool, sorted: bool) -> Vec<(Option<String>, usize)> {
+    let ord = order(names, grouped, sorted);
+    let group_of = |i: usize| if grouped { split(&names[i]).0.map(str::to_string) } else { None };
+    let mut out: Vec<(Option<String>, usize)> = Vec::with_capacity(ord.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    for &i in &ord {
+        match group_of(i) {
+            None => out.push((None, i)),
+            Some(g) => {
+                if seen.insert(g.clone()) {
+                    out.extend(ord.iter().filter(|&&j| group_of(j).as_deref() == Some(&g)).map(|&j| (Some(g.clone()), j)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tab to show once `closed` is closed, from the header's order (each
+/// tab with its group): the next tab of its own group (`previous`: the one
+/// before), else the one on the other side; the only one of its group:
+/// the first tab of the next group (`previous`: the previous group), else
+/// of the group on the other side. Tabs in no group that sit together are
+/// a group of their own. None: it was the only tab, or is not in `order`.
+pub fn tab_after_close<T: Clone + PartialEq>(order: &[(Option<String>, T)], closed: &T, previous: bool) -> Option<T> {
+    let i = order.iter().position(|(_, t)| t == closed)?;
+    let group = &order[i].0;
+    // The run of `order` that is this tab's group.
+    let mut start = i;
+    while start > 0 && &order[start - 1].0 == group {
+        start -= 1;
+    }
+    let mut end = i + 1;
+    while end < order.len() && &order[end].0 == group {
+        end += 1;
+    }
+    let after = (i + 1 < end).then(|| order[i + 1].1.clone());
+    let before = (i > start).then(|| order[i - 1].1.clone());
+    let (first, second) = if previous { (before, after) } else { (after, before) };
+    if let Some(t) = first.or(second) {
+        return Some(t);
+    }
+    // The first tab of the run after this group, or of the run before it.
+    let next = order.get(end).map(|(_, t)| t.clone());
+    let prev = start.checked_sub(1).map(|p| {
+        let g = &order[p].0;
+        let mut s = p;
+        while s > 0 && &order[s - 1].0 == g {
+            s -= 1;
+        }
+        order[s].1.clone()
+    });
+    let (first, second) = if previous { (prev, next) } else { (next, prev) };
+    first.or(second)
+}
+
 /// The row layout's groups (tabGroupRows), in the order their first tab
 /// comes in `order`, each with its tabs in that order, the tabs in no group
 /// as the group None; none at all while no tab is in a group.
@@ -297,6 +356,25 @@ impl Workspace {
                 Item::Group { .. } => None,
             })
             .collect()
+    }
+
+    /// When `closed` is the tab on screen: (its session, the tab to show
+    /// once it is closed), from every tab in the header's order (folded
+    /// groups' too; tab_after_close). None when another tab is on screen
+    /// (closing it changes nothing shown) or no tab is left.
+    pub(super) fn shown_tab_successor(&self, closed: &str) -> Option<(String, String)> {
+        let gid = self.current_group.clone()?;
+        if self.current_tab()?.id != closed {
+            return None;
+        }
+        let g = self.group(&gid)?;
+        let names: Vec<String> = g.tabs.iter().map(|t| t.name.clone()).collect();
+        let order: Vec<(Option<String>, &str)> = full_order(&names, self.settings.tab_groups, self.settings.sort_tabs)
+            .into_iter()
+            .map(|(group, i)| (group, g.tabs[i].id.as_str()))
+            .collect();
+        let previous = self.settings.after_close_tab == "previous";
+        tab_after_close(&order, &closed, previous).map(|id| (gid, id.to_string()))
     }
 
     /// The group chip's menu (the PWA's: new tab, rename, fold, ungroup).
@@ -641,6 +719,44 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_tab_after_a_close() {
+        let o = |list: &[(Option<&str>, &str)]| -> Vec<(Option<String>, String)> {
+            list.iter().map(|(g, t)| (g.map(str::to_string), t.to_string())).collect()
+        };
+        let after = |order: &Vec<(Option<String>, String)>, t: &str, prev: bool| tab_after_close(order, &t.to_string(), prev);
+        let order = o(&[(Some("a"), "a1"), (Some("a"), "a2"), (Some("a"), "a3"), (Some("b"), "b1"), (None, "x"), (None, "y"), (Some("c"), "c1")]);
+        // In the middle of its group: the next one (previous: the one before).
+        assert_eq!(after(&order, "a2", false).as_deref(), Some("a3"));
+        assert_eq!(after(&order, "a2", true).as_deref(), Some("a1"));
+        // The last of its group: the one before it, not the next group.
+        assert_eq!(after(&order, "a3", false).as_deref(), Some("a2"));
+        // The only tab of its group: the next group's first tab.
+        assert_eq!(after(&order, "b1", false).as_deref(), Some("x"));
+        // previous: the previous group's first tab, not its last.
+        assert_eq!(after(&order, "b1", true).as_deref(), Some("a1"));
+        // The only tab of the last group: the previous group's first tab.
+        assert_eq!(after(&order, "c1", false).as_deref(), Some("x"));
+        // Tabs in no group that sit together are a group of their own.
+        assert_eq!(after(&order, "x", false).as_deref(), Some("y"));
+        assert_eq!(after(&order, "y", false).as_deref(), Some("x"));
+        // A single tab, or one not in the order.
+        assert_eq!(after(&o(&[(None, "z")]), "z", false), None);
+        assert_eq!(after(&order, "nope", false), None);
+    }
+
+    #[test]
+    fn full_order_keeps_groups_together_and_folded_tabs() {
+        // Not sorted: the server's order, a group gathered where it starts.
+        let n = names(&["a/1", "x", "a/2", "b/1"]);
+        let got: Vec<(Option<String>, usize)> = full_order(&n, true, false);
+        let want: Vec<(Option<String>, usize)> =
+            vec![(Some("a".into()), 0), (Some("a".into()), 2), (None, 1), (Some("b".into()), 3)];
+        assert_eq!(got, want);
+        // Groups off: every tab on its own.
+        assert!(full_order(&n, false, false).iter().all(|(g, _)| g.is_none()));
     }
 
     #[test]

@@ -32,34 +32,6 @@ use std::time::Duration;
 use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
 use termote_client::{ApiError, Client, Target};
 
-/// The tab to show once `current` is closed: the one after it in `order`
-/// (before it with `previous`), else the one on the other side; None when
-/// it is the only tab or not in the order.
-fn neighbour_tab(order: &[String], current: &str, previous: bool) -> Option<String> {
-    let i = order.iter().position(|id| id == current)?;
-    let after = order.get(i + 1);
-    let before = i.checked_sub(1).and_then(|j| order.get(j));
-    let (first, second) = if previous { (before, after) } else { (after, before) };
-    first.or(second).cloned()
-}
-
-#[cfg(test)]
-mod ctrl_w_tests {
-    use super::neighbour_tab;
-
-    #[test]
-    fn neighbour() {
-        let o: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(neighbour_tab(&o, "b", false).as_deref(), Some("c"));
-        assert_eq!(neighbour_tab(&o, "b", true).as_deref(), Some("a"));
-        // Nothing on that side: the other side.
-        assert_eq!(neighbour_tab(&o, "c", false).as_deref(), Some("b"));
-        assert_eq!(neighbour_tab(&o, "a", true).as_deref(), Some("b"));
-        assert_eq!(neighbour_tab(&o[..1], "a", false), None);
-        assert_eq!(neighbour_tab(&o, "x", false), None);
-    }
-}
-
 /// Where a pane is: its session (group) and tab.
 fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
     s.groups.iter().find_map(|g| g.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).map(|t| (g.id.clone(), t.id.clone())))
@@ -203,9 +175,6 @@ pub struct Workspace {
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
-    /// Ctrl+W asked to close a tab: (session, the tab, the tab to show once
-    /// it is closed).
-    after_close: Option<(String, String, String)>,
     /// A tab to show at the next frame (which has the window selecting needs).
     pending_select: Option<(String, String)>,
     /// A pane to show at the next frame (a job's, from the Chat's
@@ -306,7 +275,6 @@ impl Workspace {
             panel_drag: None,
             terms_frozen: false,
             local_sel: HashMap::new(),
-            after_close: None,
             pending_select: None,
             pending_pane: None,
             asking_in_terminal: None,
@@ -396,6 +364,16 @@ impl Workspace {
     }
 
     fn apply(&mut self, s: Snapshot, cx: &mut Context<Self>) {
+        // The tab on screen is gone (closed elsewhere, or its program
+        // ended): the one beside it, from the order it was shown in.
+        if self.pending_select.is_none() {
+            if let (Some(gid), Some(shown)) = (self.current_group.clone(), self.current_tab().map(|t| t.id.clone())) {
+                let gone = s.groups.iter().find(|g| g.id == gid).is_some_and(|g| !g.tabs.iter().any(|t| t.id == shown));
+                if gone {
+                    self.pending_select = self.shown_tab_successor(&shown);
+                }
+            }
+        }
         let groups: Vec<&Group> = s.groups.iter().collect();
         // Keep the current session, else the first.
         if !self.current_group.as_ref().is_some_and(|id| groups.iter().any(|g| &g.id == id)) {
@@ -874,17 +852,25 @@ impl Workspace {
                 self.create_tab(g, text, message, cx)
             }
             Dialog::CloseTab(t) => {
-                // Closed with Ctrl+W: once it is gone, the tab beside it.
-                let then = self.after_close.take().filter(|(_, closing, _)| *closing == t.id);
+                // The tab on screen: show the one beside it at once
+                // (tab_after_close), not whichever the server picks.
+                let next = self.shown_tab_successor(&t.id);
+                // Selected on the server before the close, so no snapshot
+                // in between shows the tab the server would pick.
+                let server_select = next
+                    .as_ref()
+                    .filter(|_| !self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select))
+                    .map(|(_, id)| id.clone());
+                self.pending_select = next;
                 let client = self.client.clone();
                 cx.spawn(async move |this, cx| {
+                    if let Some(id) = server_select {
+                        let _ = client.select(&id).await;
+                    }
                     let r = client.close_tab(&t).await;
                     let _ = this.update(cx, |this, cx| {
                         match r {
-                            Ok(()) => {
-                                this.error = None;
-                                this.pending_select = then.map(|(gid, _, next)| (gid, next));
-                            }
+                            Ok(()) => this.error = None,
                             Err(e) => this.api_failed(e, cx),
                         }
                         this.refresh(cx);
@@ -1019,28 +1005,19 @@ impl Workspace {
         }
     }
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.after_close = None;
         if let Some(t) = self.current_tab().cloned() {
             self.open_dialog(Dialog::CloseTab(t), window, cx);
         }
     }
     /// Ctrl+W: off in Settings, it goes on to the terminal (^W). On, it
     /// closes the tab on screen as Ctrl+Shift+W does, after the same
-    /// question, then shows the tab beside it.
+    /// question (which then shows the tab beside it).
     fn on_ctrl_w(&mut self, _: &CloseTabCtrlW, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.ctrl_w_closes_tab {
             cx.propagate();
             return;
         }
-        let (Some(gid), Some(t)) = (self.current_group.clone(), self.current_tab().cloned()) else { return };
-        // The order the header shows; the snapshot's when the tab is not in
-        // it (a folded group).
-        let mut order = self.displayed_tab_order(&gid);
-        if !order.contains(&t.id) {
-            order = self.group(&gid).map(|g| g.tabs.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
-        }
-        let previous = self.settings.after_close_tab == "previous";
-        self.after_close = neighbour_tab(&order, &t.id, previous).map(|next| (gid, t.id.clone(), next));
+        let Some(t) = self.current_tab().cloned() else { return };
         self.open_dialog(Dialog::CloseTab(t), window, cx);
     }
     fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {

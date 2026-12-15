@@ -47,7 +47,10 @@ termote start --web=false
   group) folded or not, and in the row's entry too.
 - Tabs follow one rule, with no dragging: the tabs in no group and the groups together by name (a group by its group
   name), then a group's tabs by their label; names compare naturally with case ignored (`PR 2` before `PR 10`), and
-  equal names keep the server's order. The header, Ctrl+Tab and Ctrl+W's next or previous tab all use this order.
+  equal names keep the server's order. The header and Ctrl+Tab use this order, and so does closing the tab on screen
+  (by its ×, its menu, Ctrl+W, or its program ending): the next tab of its group shows (the previous one when it was
+  the group's last, or with "Previous tab" in Settings), and after a group's only tab, the first tab of the next
+  group, else of the previous one.
   "Sort tabs by name" in Settings (on by default) turns it off, for the order the tabs were made in.
 - Panes: split right or down, zoom, rename, close, send tmux keys.
 - Sessions: new (name and folder), rename, close.
