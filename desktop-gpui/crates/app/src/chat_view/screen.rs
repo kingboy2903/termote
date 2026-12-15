@@ -14,6 +14,22 @@ pub(super) struct ScreenMenu {
     /// An option was picked: wait for the menu to go or change.
     sent: bool,
     sent_at: Option<Instant>,
+    /// A bare "/model" was sent until then: the agent's own model picker
+    /// is expected on screen, though its status may not say it asks.
+    picker_until: Option<Instant>,
+    /// That picker is on screen: its card shows until it goes.
+    picker: bool,
+}
+
+/// How long a model picker is waited for after "/model" was sent.
+const PICKER_WAIT: Duration = Duration::from_secs(15);
+
+/// A menu that is a model picker ("Select model", Codex's "Select Model and
+/// Effort"): only such a menu is taken while one is expected, so a
+/// numbered list in the agent's answer is not.
+pub(super) fn is_model_picker(c: &Choices) -> bool {
+    let t = format!("{}\n{}", c.title, c.body).to_ascii_lowercase();
+    t.contains("model")
 }
 
 /// How long an answered menu's card stays once the menu has left the
@@ -29,6 +45,12 @@ fn same_question(a: &Choices, b: &Choices) -> bool {
 impl ChatView {
     /// The menu on the pane's terminal screen, or None when it shows none.
     pub fn set_screen_menu(&mut self, menu: Option<Choices>, cx: &mut Context<Self>) {
+        // While only a model picker is expected, any other menu is none.
+        let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || (self.picker_waited() && is_model_picker(c))) };
+        if menu.is_some() && !self.needs_terminal() && !self.screen.picker {
+            self.screen.picker = true;
+            self.screen.picker_until = None;
+        }
         if menu == self.screen.menu {
             return;
         }
@@ -40,14 +62,38 @@ impl ChatView {
             self.screen.sent = false;
             self.screen.sent_at = None;
         }
+        if menu.is_none() {
+            self.screen.picker = false;
+        }
         self.screen.menu = menu;
         cx.notify();
+    }
+
+    /// "/model" was sent: its picker is read off the screen for a while.
+    pub(super) fn expect_picker(&mut self) {
+        self.screen.picker_until = Some(Instant::now() + PICKER_WAIT);
+    }
+
+    fn picker_waited(&self) -> bool {
+        self.screen.picker_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// The workspace reads the pane's screen for a menu: the agent asks
+    /// something only the terminal shows, or a model picker is expected or
+    /// shown.
+    pub fn wants_screen_menu(&self) -> bool {
+        self.needs_terminal() || self.screen.picker || self.picker_waited()
+    }
+
+    /// The screen's menu is offered as a card.
+    fn screen_asks(&self) -> bool {
+        self.needs_terminal() || self.screen.picker
     }
 
     /// The agent waits on a question only the terminal shows, and its
     /// screen holds a menu the Chat can offer.
     pub fn screen_shown(&self) -> bool {
-        self.needs_terminal() && self.screen.menu.is_some()
+        self.screen_asks() && self.screen.menu.is_some()
     }
 
     /// Answered: once the grace is over, the card goes unless the screen
@@ -61,6 +107,7 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 if this.screen.sent && this.screen.sent_at.is_some_and(|at| at.elapsed() >= SENT_GRACE) {
                     this.screen.menu = None;
+                    this.screen.picker = false;
                     this.screen.sent = false;
                     this.screen.sent_at = None;
                     cx.notify();
@@ -90,7 +137,7 @@ impl ChatView {
 
     /// The card for the screen's menu, in the composer's place.
     pub(super) fn screen_card(&self, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.needs_terminal() {
+        if !self.screen_asks() {
             return None;
         }
         let c = self.screen.menu.as_ref()?;

@@ -87,8 +87,10 @@ termote start --web=false
   the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
   custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
   as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
-  under the composer shows the model of the agent's last answer; for Claude Code it opens a menu of its models, sent as
-  `/model <alias>` beside your draft, and for Codex it opens Codex's own model menu. "Show earlier
+  under the composer shows the model of the agent's last answer; for Claude Code it opens a menu: All models… (Claude Code's
+  own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
+  Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, each sent as `/model …` beside your
+  draft; for Codex it opens Codex's own model menu, also shown as a card. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
