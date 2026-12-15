@@ -5,7 +5,7 @@
 use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
 use crate::theme::{RADIUS_CONTROL, Theme};
-use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, u};
+use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, tip, u};
 use gpui::{
     Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
 };
@@ -113,16 +113,6 @@ impl Workspace {
             items.push(("Close pane", MenuItem::ClosePane(p)));
         }
         items
-    }
-
-    fn app_menu(&self) -> Vec<(&'static str, MenuItem)> {
-        vec![
-            ("Settings", MenuItem::Settings),
-            ("Devices", MenuItem::Devices),
-            ("Reconnect terminal", MenuItem::Reconnect),
-            ("Refresh", MenuItem::Refresh),
-            ("Sign out", MenuItem::SignOut),
-        ]
     }
 
     // --- sidebar ---------------------------------------------------------------
@@ -653,14 +643,7 @@ impl Workspace {
                         d.children(self.host_chip(&t, 28.).filter(|_| self.settings.show_host_chip))
                             .children(self.usage_chip(&t, 28.))
                             .child(self.connection(&t, 32., cx))
-                    })
-                    .child(icon_btn("app-menu", "ellipsis", 40., 20., cx).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            let items = this.app_menu();
-                            this.open_menu(ev.position, items, cx)
-                        }),
-                    )),
+                    }),
             )
     }
 
@@ -922,7 +905,19 @@ impl Workspace {
             })
             .child(div().flex_1())
             .child(icon_btn("zoom-pane", "maximize", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_zoom(&ToggleZoom, w, cx))))
-            .child(icon_btn("settings", "settings", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_settings(&OpenSettings, w, cx))))
+            // The app's own area, apart from the pane's: Settings (Devices
+            // is one of its pages) and Sign out, which asks first.
+            .child(div().w(u(20.)).h(u(1.)).my(u(4.)).bg(t.border))
+            .child(
+                icon_btn("settings", "settings", 32., 16., cx)
+                    .tooltip(tip("Settings"))
+                    .on_click(cx.listener(|this, _, w, cx| this.on_settings(&OpenSettings, w, cx))),
+            )
+            .child(
+                icon_btn("sign-out", "log-out", 32., 16., cx)
+                    .tooltip(tip("Sign out"))
+                    .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::SignOut, w, cx))),
+            )
     }
 
     fn menu_view(&self, menu: &Menu, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -966,7 +961,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(menu.items.iter().enumerate().map(|(i, (label, item))| {
                         let item = item.clone();
-                        let danger = label.starts_with("Close") || label.as_ref() == "Sign out";
+                        let danger = label.starts_with("Close");
                         div()
                             .id(("menu-item", i))
                             .h(u(30.))

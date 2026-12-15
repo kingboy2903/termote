@@ -4,7 +4,7 @@
 use crate::assets;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Div, ElementId, Hsla, Img, SharedString, Stateful, Svg, Transformation, div, img, percentage, prelude::*,
+    Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, ElementId, Hsla, Img, SharedString, Stateful, Svg, Transformation, div, img, percentage, prelude::*,
     svg,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -13,6 +13,30 @@ use unicode_segmentation::UnicodeSegmentation;
 /// zoom (Settings::ui_scale), so everything drawn with it scales.
 pub fn u(x: f32) -> gpui::Rems {
     gpui::rems(x / 16.0)
+}
+
+/// A one-line tooltip: `.tooltip(tip("Settings"))` on a Stateful element.
+pub fn tip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut App) -> AnyView {
+    move |_, cx| cx.new(|_| Tip(text)).into()
+}
+
+struct Tip(&'static str);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>();
+        div()
+            .px(u(8.))
+            .py(u(4.))
+            .rounded(u(6.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.raised)
+            .text_size(u(12.))
+            .text_color(t.text)
+            .shadow_md()
+            .child(self.0)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

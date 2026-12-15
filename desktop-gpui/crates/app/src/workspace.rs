@@ -81,6 +81,8 @@ enum Dialog {
     CloseWorktree(String, String),
     /// A worktree's checkout deleted and its workspace closed.
     RemoveWorktree(WorktreeAsk),
+    /// This app signed out of the server (the rail's log-out icon).
+    SignOut,
 }
 
 /// What the main area shows for a pane (the PWA's views; Files, Changes and
@@ -105,11 +107,6 @@ enum MenuItem {
     Zoom,
     ClosePane(String),
     SendKeys(String),
-    Settings,
-    Devices,
-    Reconnect,
-    Refresh,
-    SignOut,
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
@@ -638,14 +635,6 @@ impl Workspace {
             MenuItem::Zoom => self.on_zoom(&ToggleZoom, window, cx),
             MenuItem::ClosePane(p) => self.open_dialog(Dialog::ClosePane(p), window, cx),
             MenuItem::SendKeys(p) => self.open_dialog(Dialog::SendKeys(p), window, cx),
-            MenuItem::Settings => self.open_dialog(Dialog::Settings, window, cx),
-            MenuItem::Devices => {
-                self.settings_page = settings_view::Page::Devices;
-                self.open_dialog(Dialog::Settings, window, cx)
-            }
-            MenuItem::Reconnect => self.on_reconnect(&Reconnect, window, cx),
-            MenuItem::Refresh => self.refresh(cx),
-            MenuItem::SignOut => self.sign_out(cx),
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
@@ -887,6 +876,7 @@ impl Workspace {
             Dialog::ClosePane(p) => self.act(cx, move |c| async move { c.close_pane(&p).await }),
             Dialog::CloseGroup(g, _) => self.act(cx, move |c| async move { c.close_group(&g).await }),
             Dialog::CloseWorktree(g, _) => self.close_worktree(g, cx),
+            Dialog::SignOut => self.sign_out(cx),
             // Nothing to remove until the checkout is read.
             Dialog::RemoveWorktree(ask) if ask.found.is_none() => self.dialog = Some(Dialog::RemoveWorktree(ask)),
             Dialog::RemoveWorktree(ask) => self.remove_worktree(ask, cx),
@@ -1151,6 +1141,16 @@ impl Workspace {
             Dialog::TabGroupName(ask) => self.group_name_dialog(ask, cx),
             Dialog::CloseWorktree(g, name) => self.close_worktree_dialog(g, name, cx),
             Dialog::RemoveWorktree(ask) => self.remove_worktree_dialog(ask, cx),
+            Dialog::SignOut => (
+                "Sign out?".into(),
+                div()
+                    .text_sm()
+                    .text_color(t.muted)
+                    .child("Signs this app out of the server. Its sign-in page then offers Pair automatically, or another user with a pairing code or the password.")
+                    .into_any_element(),
+                Some("Sign out"),
+                true,
+            ),
             Dialog::Settings => unreachable!("drawn by settings_dialog"),
         };
         div()
