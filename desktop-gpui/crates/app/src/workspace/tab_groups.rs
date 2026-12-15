@@ -465,12 +465,11 @@ impl Workspace {
 
     /// A group's coloured chip in the tab bar: a click folds or unfolds it,
     /// a right click opens its menu; folded, it counts its tabs and shows
-    /// their heaviest agent status.
+    /// their heaviest agent status, and unfolded still shows a blocked one.
     pub(super) fn group_chip(&self, gid: &str, name: &str, members: &[&Tab], collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
         let fill = t.avatar(name);
-        let statuses: Vec<String> = members.iter().filter_map(|m| super::shell::tab_status(m)).collect();
-        let status = super::shell::worst(statuses.iter().map(String::as_str));
+        let status = chip_status(members.iter().copied(), collapsed);
         let menu = self.group_chip_menu(gid, name, collapsed);
         let (g, n) = (gid.to_string(), name.to_string());
         let count = members.len();
@@ -512,8 +511,8 @@ impl Workspace {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(count.to_string()),
                         )
-                        .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-status-{name}")), &s, 11., &t)))
-                    }),
+                    })
+                    .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-status-{name}")), &s, 11., &t))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let fold = !this.is_folded(&g, &n);
@@ -546,6 +545,7 @@ impl Workspace {
                 let label = name.as_deref().map(crate::chat_view::visible_unsafe).unwrap_or_else(|| "No group".into());
                 let fill = name.as_deref().map(|n| t.avatar(n));
                 let first: Vec<String> = list.iter().map(|&i| g.tabs[i].id.clone()).collect();
+                let status = chip_status(list.iter().map(|&i| &g.tabs[i]), true);
                 let (gid, key) = (gid.clone(), name.clone());
                 div()
                     .id(("tab-group-row", i))
@@ -567,6 +567,7 @@ impl Workspace {
                     .when_some(fill.filter(|_| !selected), |d, f| d.child(div().size(u(8.)).flex_none().rounded_full().bg(f)))
                     .child(div().max_w(u(160.)).truncate().child(label))
                     .child(div().text_size(u(11.)).opacity(0.7).child(list.len().to_string()))
+                    .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-row-status-{i}")), &s, 11., &t)))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         let last = this.row_last_shown.get(&(gid.clone(), key.clone())).cloned();
                         let to = last.filter(|l| first.contains(l)).or_else(|| first.first().cloned());
@@ -620,9 +621,23 @@ impl Workspace {
     }
 }
 
+/// The status a group's chip shows: its tabs' heaviest agent status, every
+/// pane of every tab counted (not only the shown one), as the PWA's folded chip and row entry show it;
+/// unfolded, where its tabs show their own, only a blocked one, so a question
+/// waiting in the group is never missed.
+pub(super) fn chip_status<'a>(tabs: impl Iterator<Item = &'a Tab>, folded: bool) -> Option<String> {
+    let statuses: Vec<&str> = tabs.flat_map(|t| &t.panes).filter_map(|p| p.agent.as_ref()).map(|a| a.status.as_str()).collect();
+    if statuses.contains(&"blocked") {
+        // First, as in the PWA's order, even beside an error of the same rank.
+        return Some("blocked".into());
+    }
+    if folded { super::shell::worst(statuses.into_iter()) } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use termote_client::types::{Agent, Pane};
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -656,6 +671,31 @@ mod tests {
         assert_eq!(new_tab_name("", &list, false), "");
         assert_eq!(new_tab_name("named", &list, false), "named");
         assert_eq!(new_tab_name("~/", &list, false), "~/");
+    }
+
+    fn tab(statuses: &[&str]) -> Tab {
+        let panes = statuses
+            .iter()
+            .map(|s| Pane { agent: (!s.is_empty()).then(|| Agent { status: s.to_string(), ..Default::default() }), ..Default::default() })
+            .collect();
+        Tab { panes, ..Default::default() }
+    }
+
+    #[test]
+    fn chip_shows_a_blocked_agent_folded_or_not() {
+        // Blocked in a split pane of a tab that is not shown.
+        let tabs = [tab(&["working"]), tab(&["", "blocked"])];
+        assert_eq!(chip_status(tabs.iter(), true).as_deref(), Some("blocked"));
+        assert_eq!(chip_status(tabs.iter(), false).as_deref(), Some("blocked"));
+        // Blocked wins over an error of the same rank, either order.
+        let tabs = [tab(&["error"]), tab(&["blocked"])];
+        assert_eq!(chip_status(tabs.iter(), false).as_deref(), Some("blocked"));
+        assert_eq!(chip_status(tabs.iter().rev(), true).as_deref(), Some("blocked"));
+        // Without one: folded shows the heaviest, unfolded nothing.
+        let tabs = [tab(&["done"]), tab(&["working", "idle"])];
+        assert_eq!(chip_status(tabs.iter(), true).as_deref(), Some("working"));
+        assert_eq!(chip_status(tabs.iter(), false), None);
+        assert_eq!(chip_status([tab(&[""])].iter(), true), None);
     }
 
     #[test]
