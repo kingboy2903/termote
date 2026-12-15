@@ -267,6 +267,10 @@ pub struct ChatView {
     /// Chat goes by while the agent has no session yet (it may ask a
     /// question before its first message, which the server cannot read).
     pane_agent: (String, String),
+    /// Until when the Chat's reads stay quick while the pane has no session
+    /// yet (FRESH): from each start, and again from a first message sent to
+    /// a Codex that has none.
+    fresh_until: Instant,
     error: Option<String>,
     prompt: Option<AgentPrompt>,
     prompt_at: Instant,
@@ -414,6 +418,7 @@ impl ChatView {
             agent: String::new(),
             no_session: false,
             pane_agent: (String::new(), String::new()),
+            fresh_until: Instant::now(),
             error: None,
             prompt: None,
             prompt_at: Instant::now(),
@@ -569,7 +574,7 @@ impl ChatView {
         // started (Codex has no session before its first message is taken)
         // gets one within seconds, and backing off would show it up to 12 s
         // late.
-        let fresh_until = Instant::now() + FRESH;
+        self.fresh_until = Instant::now() + FRESH;
         let (client, pane) = (self.client.clone(), self.pane.clone());
         self._tasks.push(cx.spawn(async move |this, cx| {
             let mut fails = 0u32;
@@ -581,9 +586,12 @@ impl ChatView {
                 let r = client.transcript(&pane, Some(&cursor), None).await;
                 let ok = r.is_ok();
                 let r_status = r.as_ref().err().map(|e| e.status);
-                if this.update(cx, |this, cx| this.on_transcript(generation, r, cx)).is_err() {
+                let Ok(fresh_until) = this.update(cx, |this, cx| {
+                    this.on_transcript(generation, r, cx);
+                    this.fresh_until
+                }) else {
                     break;
-                }
+                };
                 let fresh_404 = Instant::now() < fresh_until && matches!(&r_status, Some(404));
                 fails = if ok || fresh_404 { 0 } else { fails + 1 };
                 let wait = if fails == 0 { 1500 } else { (1500u64 << (fails - 1).min(3)).min(12_000) };
@@ -610,7 +618,7 @@ impl ChatView {
                     Some(
                         matches!(this.status.as_str(), "working" | "blocked")
                             || this.open_prompt().is_some()
-                            || Instant::now() < fresh_until,
+                            || Instant::now() < this.fresh_until,
                     )
                 }) {
                     Ok(Some(b)) => b,
@@ -809,7 +817,8 @@ impl ChatView {
         }
         let text = self.composer.read(cx).text();
         let trimmed = text.trim().to_string();
-        if trimmed.is_empty() || self.sending || self.cursor.is_empty() || text.len() > TEXT_LIMIT {
+        let how = send_as(&self.cursor, self.no_session, &self.pane_agent.0);
+        if trimmed.is_empty() || self.sending || how == SendAs::Not || text.len() > TEXT_LIMIT {
             return;
         }
         if trimmed.starts_with('!') && !self.confirm_shell {
@@ -819,6 +828,12 @@ impl ChatView {
         }
         if let Some(why) = self.attach.not_ready() {
             self.error = Some(why.into());
+            cx.notify();
+            return;
+        }
+        // The server takes a starting Codex's first message as text alone.
+        if how == SendAs::Starting && !self.attach.ready().is_empty() {
+            self.error = Some(format!("{}'s first message is text alone: remove the images, send them next.", self.label()));
             cx.notify();
             return;
         }
@@ -840,9 +855,19 @@ impl ChatView {
         self.stick = true;
         self.scroll.scroll_to_bottom();
         let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
+        let starting = send_as(&cursor, self.no_session, &self.pane_agent.0) == SendAs::Starting;
+        if starting {
+            // Codex makes its conversation only once it takes this message:
+            // the reads stay quick until it shows.
+            self.fresh_until = Instant::now() + FRESH;
+        }
         cx.spawn(async move |this, cx| {
             let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
-            let r = client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await;
+            let r = if starting {
+                client.agent_first_message(&pane, &message).await
+            } else {
+                client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await
+            };
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 if this.generation != generation {
@@ -856,6 +881,7 @@ impl ChatView {
                 if let Err(e) = r {
                     this.pending.retain(|p| p.text != text);
                     let why = match e.code.as_deref() {
+                        Some("session_changed") if starting => "The conversation started meanwhile: send again.".into(),
                         Some("session_changed") => "The conversation changed meanwhile: check it, then send again.".into(),
                         Some("input_has_draft") => "The agent's input holds a draft: send or clear it in the terminal first.".into(),
                         Some("input_not_ready") => "The agent cannot take a message now; try again in a moment.".into(),
@@ -1385,7 +1411,10 @@ impl ChatView {
         let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
         let working = self.status == "working" && self.prompt.as_ref().and_then(|p| p.activity.as_ref()).is_none_or(|a| a.background.is_empty());
         let stopping = self.stopping_until.is_some_and(|i| i > Instant::now());
-        let can_send = (!empty || self.shell_running()) && (!self.cursor.is_empty() || self.shell_on()) && !self.sending && text_len <= TEXT_LIMIT;
+        let can_send = (!empty || self.shell_running())
+            && (send_as(&self.cursor, self.no_session, &self.pane_agent.0) != SendAs::Not || self.shell_on())
+            && !self.sending
+            && text_len <= TEXT_LIMIT;
         let queued: Vec<String> = self.prompt.as_ref().map(|p| p.queued.clone()).unwrap_or_default();
         // Tab or the button takes the suggestion while the box is empty.
         let takeable = self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
@@ -1779,6 +1808,32 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
 /// After an answer, how long the terminal stays out of the Chat's place
 /// while the agent's status still says it asks (the server's status lags
 /// the dialog closing).
+/// How a message goes to the pane's agent.
+#[derive(Debug, PartialEq)]
+pub enum SendAs {
+    /// With the conversation's cursor.
+    Cursor,
+    /// As the first message of a Codex that has no session yet, without a
+    /// cursor: the server's startingSend (agent_input_starting.go), what
+    /// `termote agents send` does. Codex makes its session only once it
+    /// takes a first message; the server refuses any other agent.
+    Starting,
+    /// Not at all: no conversation read yet, or no agent that takes one.
+    Not,
+}
+
+/// cursor: the conversation's; no_session: the transcript reads none
+/// (404); pane_agent: the agent the snapshot names in the pane.
+pub fn send_as(cursor: &str, no_session: bool, pane_agent: &str) -> SendAs {
+    if !cursor.is_empty() {
+        SendAs::Cursor
+    } else if no_session && pane_agent == "codex" {
+        SendAs::Starting
+    } else {
+        SendAs::Not
+    }
+}
+
 /// How long after the Chat starts following a pane (a new tab, an agent
 /// just started) its reads stay quick while the pane has no session yet.
 const FRESH: Duration = Duration::from_secs(60);
@@ -1878,6 +1933,22 @@ fn column_max(width: &str) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn send_as_starting_only_for_a_codex_without_a_session() {
+        // A conversation read: its cursor, whatever the agent.
+        assert_eq!(send_as("c1", false, "codex"), SendAs::Cursor);
+        assert_eq!(send_as("c1", false, "claude"), SendAs::Cursor);
+        // A Codex before its first message: sent as a starting one.
+        assert_eq!(send_as("", true, "codex"), SendAs::Starting);
+        // Any other agent with no session: the server refuses a starting
+        // send, so nothing goes.
+        assert_eq!(send_as("", true, "claude"), SendAs::Not);
+        assert_eq!(send_as("", true, "opencode"), SendAs::Not);
+        assert_eq!(send_as("", true, ""), SendAs::Not);
+        // Still loading (no 404 yet): wait for the transcript.
+        assert_eq!(send_as("", false, "codex"), SendAs::Not);
+    }
     use super::*;
 
     #[test]

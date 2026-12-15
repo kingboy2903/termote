@@ -285,6 +285,19 @@ impl Client {
         Self::decode::<Value>(r).map(|_| queued)
     }
 
+    /// The first message of a Codex that has no session yet: text alone,
+    /// with `starting` and no cursor (the server's startingSend). The server
+    /// sends it only while the pane's composer shows empty, and answers
+    /// session_changed once a session exists (send with its cursor then).
+    pub async fn agent_first_message(&self, pane: &str, text: &str) -> ApiResult<bool> {
+        let body = serde_json::to_vec(&json!({"text": text, "starting": true})).unwrap_or_default();
+        let r = self
+            .request("POST", &format!("/api/mux/panes/{}/agent/message", segment(pane)), Some(("application/json", body)))
+            .await?;
+        let queued = r.head.status == 202;
+        Self::decode::<Value>(r).map(|_| queued)
+    }
+
     /// Uploads an image (its raw bytes, never multipart) so an agent can
     /// read it: POST /api/mux/uploads. mime: image/png, image/jpeg,
     /// image/gif or image/webp; the server takes at most 10 MB.
