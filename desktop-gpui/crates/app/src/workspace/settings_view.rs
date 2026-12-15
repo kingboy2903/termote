@@ -738,6 +738,17 @@ impl Workspace {
                 }),
             )
             .into_any_element(),
+            Self::row(
+                t,
+                "Show the corrected-message line",
+                Some("Show an answer's leading \"Corrected message\" line as a small note above it. Off, it is hidden".into()),
+                false,
+                self.switch("chat-show-corrected", self.settings.chat_show_corrected, cx, |this, cx| {
+                    this.settings.chat_show_corrected = !this.settings.chat_show_corrected;
+                    this.changed(cx);
+                }),
+            )
+            .into_any_element(),
         ]
     }
 

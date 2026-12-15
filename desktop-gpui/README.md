@@ -108,7 +108,9 @@ termote start --web=false
   dot when new ones came meanwhile. The messages' text can be selected (drag, also from one block into the next;
   double-click a word, triple-click a line; Shift+click extends) and copied with Ctrl+C, and each message has a copy
   button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
-  button is released. A dialog the agent has open (a permission, a question with its options, tabs and
+  button is released. An answer that starts with a `**Corrected message:**` paragraph shows it as a small muted note
+  above the answer ("no changes" as a pill), with a line under it; Settings' "Show the corrected-message line" (on by
+  default) hides it. The copy button still copies the whole answer. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
   as a card in the composer's place and is answered there; the card is at most 70% of the window's height, its
   middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. When the agent waits on a question the server has no

@@ -48,6 +48,9 @@ pub struct Settings {
     /// Chat: text selected with the mouse is copied when the button is
     /// released (the PWA's copyOnSelect, here for the Chat; on by default).
     pub chat_copy_on_select: bool,
+    /// Chat: an answer's leading "**Corrected message:** …" paragraph shows
+    /// as a small note above it (on by default); off, it is hidden.
+    pub chat_show_corrected: bool,
     /// Tab groups: a tab named "review/PR 1" shows under the group "review"
     /// in the tab bar (the PWA's tabGroups).
     pub tab_groups: bool,
@@ -94,6 +97,7 @@ impl Default for Settings {
             // The PWA's default is "wide"; this app's Chat fills the window.
             chat_width: "full".into(),
             chat_copy_on_select: true,
+            chat_show_corrected: true,
             tab_groups: true,
             tab_groups_layout: "inline".into(),
             sort_tabs: true,
@@ -247,6 +251,7 @@ mod tests {
         assert_eq!(s.font_family, "Consolas");
         assert_eq!((s.new_tab_view.as_str(), s.show_host_chip, s.chat_text_size), ("chat", true, 16));
         assert!(s.chat_copy_on_select);
+        assert!(s.chat_show_corrected);
         assert_eq!(s.new_tab_kind, "claude");
     }
 
