@@ -584,6 +584,42 @@ func TestShellAgentStartNewTabReadErrors(t *testing.T) {
 	}
 }
 
+// A Codex started that opens another dialog before it has a session (its
+// update offer, which it waits on before it takes the first message) asks
+// the user too: blocked. Its composer is ready, and so is the same dialog
+// once a session exists (the session's status decides then).
+func TestShellAgentStartStateStartupDialog(t *testing.T) {
+	update := codexCapture(t, "0.175.0-update-available")
+	for _, c := range []struct {
+		name, screen, state string
+		session             *AgentSession
+	}{
+		{name: "update offer", screen: update, state: "blocked"},
+		{name: "folder access", screen: codexCapture(t, "0.172.0-folder-access"), state: "blocked"},
+		{name: "composer", screen: codexCapture(t, "0.175.0-input-empty"), state: "ready"},
+		{name: "session found", screen: update, state: "ready",
+			session: &AgentSession{Agent: "codex", ID: "019a0000-0000-7000-8000-000000000000", Status: "idle", Target: shellStartPane}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, _, f := shellStartAPI(t)
+			if status, code := postShellStart(t, h, "codex"); status != http.StatusOK {
+				t.Fatalf("POST = %d %q", status, code)
+			}
+			setShellStartProc(t, "codex")
+			f.mu.Lock()
+			f.starting = &AgentSession{Agent: "codex", Starting: true, Target: shellStartPane}
+			f.screen = c.screen
+			if c.session != nil {
+				f.session, f.found = *c.session, true
+			}
+			f.mu.Unlock()
+			if _, body := getShellStart(t, h); body["state"] != c.state {
+				t.Errorf("GET = %v, want %s", body, c.state)
+			}
+		})
+	}
+}
+
 // A Claude Code started that shows its trust dialog before it has a session
 // asks the user: blocked, not ready. Any other screen of it is ready.
 func TestShellAgentStartStateTrustDialog(t *testing.T) {

@@ -314,7 +314,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   before anything is typed or written, as a message is (`shellEscape`; `termote agents start` refuses it
   before it makes a tab or a worktree), and every start the CLI asks for is logged as `audit: agent_start`
   (pane, kind, the prompt's SHA-256 and length, never the prompt, started, by, peer_pid;
-  `TestAgentStartFromCLIRefusesShellEscape`); the PWA's user may still start with one. The PWA's start composer
+  `TestAgentStartFromCLIRefusesShellEscape`); the PWA's user may still start with one. Every start made is
+  logged with its alias, kind, pane and whether it has a prompt, and its final state once with the milliseconds it
+  took (`agentStarts.end` records it once), never the prompt or its hash. The PWA's start composer
   (every backend with `caps.agentStart`, `pwa/src/components/start-composer.tsx`, never on a view-only
   device; the PWA has no start without a message) sends the first
   message's text as `prompt`; a message with images starts without it, as does one refused with 409
@@ -428,8 +430,10 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   agent with no session yet: Codex before its first message): an agent of the kind in the
   foreground → `ready`, its status `blocked` (Claude Code's session file, Codex's rollout,
   OpenCode's service) → `blocked`, an agent of the kind starting with no session yet
-  (`startingAgentLocator`, on tmux and hc a fresh `findStartingSessionNow` walk) whose screen shows a `trust` card
-  → `blocked` (`trustWaits`: `agents start` then exits 3, `agentsExitDialog`, and `agents answer` answers it), another
+  (`startingAgentLocator`, on tmux and hc a fresh `findStartingSessionNow` walk) whose screen shows a dialog its
+  reader recognises → `blocked` (`dialogWaits`: `agents start` then exits 3, `agentsExitDialog`; `agents answer`
+  answers a `trust` card, any other dialog at start, such as Codex's update offer, which it waits on before it
+  takes the first message, is answered in the terminal), another
   agent, a gone pane, or no agent and an idle shell 4 s after the start → `exited`; `timeout` and
   the 60 s keep as on Herdr. Accepted gap: what runs in the pane after the line is typed is the
   shell's, so a `claude` alias or function in the user's shell runs instead of the program

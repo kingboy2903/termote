@@ -1277,9 +1277,10 @@ func (a *agentAPI) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc), Activity: sc.activity, Suggestion: sc.suggestion, SuggestionCut: sc.suggestionCut, Queued: sc.queued})
 }
 
-// startingPrompt answers the prompt route for an agent still starting: only
-// a trust dialog on its screen is a card; anything else is no dialog, and no
-// activity, suggestion or queue is read for it.
+// startingPrompt answers the prompt route for an agent still starting: a
+// trust dialog on its screen is a card, any other dialog it recognises a
+// read-only card (startingReadOnly), anything else no dialog; no activity,
+// suggestion or queue is read for it.
 func (a *agentAPI) startingPrompt(w http.ResponseWriter, r *http.Request, paneID string, wr agentWriter, s AgentSession) {
 	screen, err := a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
@@ -1291,9 +1292,17 @@ func (a *agentAPI) startingPrompt(w http.ResponseWriter, r *http.Request, paneID
 		return
 	}
 	sc := readAgentScreen(s.Agent, screen)
-	if sc.prompt == nil || sc.prompt.Kind != "trust" {
+	if sc.prompt == nil {
 		a.input.answered(paneID, "")
 		jsonOK(w, promptResponse{})
+		return
+	}
+	if sc.prompt.Kind != "trust" {
+		// Any other dialog at start (Codex's update offer, a sign-in menu)
+		// is a read-only card: it is answered in the terminal, the client
+		// shows it at once rather than nothing until the agent has a session.
+		a.input.answered(paneID, "")
+		jsonOK(w, promptResponse{Prompt: startingReadOnly(sc.prompt)})
 		return
 	}
 	if isViewOnly(r) {
@@ -1301,6 +1310,13 @@ func (a *agentAPI) startingPrompt(w http.ResponseWriter, r *http.Request, paneID
 		return
 	}
 	jsonOK(w, promptResponse{Prompt: a.promptOf(paneID, s, sc)})
+}
+
+// startingReadOnly is the card of a dialog other than a trust dialog that a
+// starting agent shows: its title and body only, no options and no id, so
+// nothing can be answered through it.
+func startingReadOnly(p *AgentPrompt) *AgentPrompt {
+	return &AgentPrompt{Kind: "unsupported", Title: p.Title, Body: p.Body}
 }
 
 // errShellFromCLI refuses a message from the CLI that the agent would run as

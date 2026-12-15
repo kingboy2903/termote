@@ -228,7 +228,9 @@ var shellStartProc = func(rootPID int) (string, bool) {
 
 // AgentStartState reads the pane as it is now: the agent started is ready
 // once its process runs there in the foreground, blocked when its status
-// says so or, before it has a session, it shows its trust dialog; the pane showing only its shell again agentStartSettle after the
+// says so or, before it has a session, it shows a dialog (its trust dialog,
+// Codex's update offer or any other menu it opens at start, which it waits
+// on before it takes the first message); the pane showing only its shell again agentStartSettle after the
 // line was typed, with no agent seen, or another agent there, is exited.
 // Each read gets its own agentStartCallTimeout.
 func (s shellStarter) AgentStartState(ctx context.Context, paneID, _, kind string, elapsed time.Duration) (string, error) {
@@ -252,9 +254,10 @@ func (s shellStarter) AgentStartState(ctx context.Context, paneID, _, kind strin
 	case found:
 		return startReady, nil
 	}
-	// Its trust dialog at start, before it has a session: it asks the user
-	// (answered from the Chat), it is not ready.
-	if s.trustWaits(ctx, paneID, kind) {
+	// A dialog at start, before it has a session: it asks the user (a trust
+	// dialog answered from the Chat, any other one in the terminal), it is
+	// not ready.
+	if s.dialogWaits(ctx, paneID, kind) {
 		return startBlocked, nil
 	}
 	var pid int
@@ -281,9 +284,10 @@ func (s shellStarter) AgentStartState(ctx context.Context, paneID, _, kind strin
 	return startStarting, nil
 }
 
-// trustWaits: the agent of kind starting in the pane (no session yet) shows
-// its trust dialog at start.
-func (s shellStarter) trustWaits(ctx context.Context, paneID, kind string) bool {
+// dialogWaits: the agent of kind starting in the pane (no session yet) shows
+// a dialog its screen reader recognises (its trust dialog, Codex's update
+// offer, a sign-in or other menu): it waits on the user, not on a message.
+func (s shellStarter) dialogWaits(ctx context.Context, paneID, kind string) bool {
 	sl, ok := s.wr.(startingAgentLocator)
 	if !ok {
 		return false
@@ -303,8 +307,7 @@ func (s shellStarter) trustWaits(ctx context.Context, paneID, kind string) bool 
 	}); err != nil {
 		return false
 	}
-	p := readAgentScreen(kind, screen).prompt
-	return p != nil && p.Kind == "trust"
+	return readAgentScreen(kind, screen).prompt != nil
 }
 
 // callStep runs one backend call of a start with its own timeout. A call
