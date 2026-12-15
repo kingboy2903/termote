@@ -78,6 +78,10 @@ pub enum TextAreaEvent {
     /// An image pasted (Ctrl+V) into a box that takes images
     /// (set_accepts_images): the owner uploads it and calls insert_image_token.
     PasteImage(gpui::Image),
+    /// Up on the first line, Down on the last (set_history_keys): the owner
+    /// walks its history.
+    HistoryUp,
+    HistoryDown,
 }
 
 /// One drawn paragraph (a line between newlines), wrapped, with where it
@@ -108,6 +112,8 @@ pub struct TextArea {
     accepts_images: bool,
     /// Enter sends and Shift+Enter adds a line (the Chat's "Enter to send").
     enter_sends: bool,
+    /// Up on the first line and Down on the last emit HistoryUp/HistoryDown.
+    history_keys: bool,
 }
 
 impl EventEmitter<TextAreaEvent> for TextArea {}
@@ -129,6 +135,7 @@ impl TextArea {
             single_line: false,
             accepts_images: false,
             enter_sends: false,
+            history_keys: false,
         }
     }
 
@@ -151,6 +158,10 @@ impl TextArea {
 
     pub fn set_accepts_images(&mut self, on: bool) {
         self.accepts_images = on;
+    }
+
+    pub fn set_history_keys(&mut self, on: bool) {
+        self.history_keys = on;
     }
 
     /// Puts image n's "[Image #n]" token where the caret (or selection) is,
@@ -290,9 +301,17 @@ impl TextArea {
         }
     }
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.history_keys && self.marked_range.is_none() && !self.content[..self.cursor_offset()].contains('\n') {
+            cx.emit(TextAreaEvent::HistoryUp);
+            return;
+        }
         self.move_to(self.vertical(false), window, cx)
     }
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.history_keys && self.marked_range.is_none() && !self.content[self.cursor_offset()..].contains('\n') {
+            cx.emit(TextAreaEvent::HistoryDown);
+            return;
+        }
         self.move_to(self.vertical(true), window, cx)
     }
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {

@@ -39,6 +39,9 @@ pub struct Caps {
     pub agent_chat: bool,
     /// Git worktree workspaces can be listed and removed (/api/mux/worktrees).
     pub worktrees: bool,
+    /// Discarding a change keeps the file in Termote's trash (Changes'
+    /// Discard is offered only then).
+    pub trash: bool,
 }
 
 impl Caps {

@@ -864,8 +864,20 @@ impl Workspace {
                         rail_btn("v-chat", "messages-square", view == View::Chat, chat_offered)
                             .when(chat_offered, |d| d.on_click(cx.listener(|this, _, w, cx| this.set_view(View::Chat, w, cx)))),
                     )
-                    .child(rail_btn("v-files", "folder-tree", false, false))
-                    .child(rail_btn("v-changes", "git-compare", false, false))
+                    .child({
+                        // Files: a panel docked beside the rail, over any view.
+                        let on = self.files_open() && self.files_offered();
+                        let enabled = self.files_offered();
+                        rail_btn("v-files", "folder-tree", on, enabled)
+                            .when(enabled, |d| d.on_click(cx.listener(|this, _, w, cx| this.toggle_files(w, cx))))
+                    })
+                    .child({
+                        // Git: a panel docked beside the rail, over any view.
+                        let on = self.git_panel.is_some();
+                        let enabled = self.current_pane().is_some() && self.snapshot.as_ref().is_some_and(|s| s.caps.files);
+                        rail_btn("v-changes", "git-compare", on, enabled || on)
+                            .when(enabled || on, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_git(cx))))
+                    })
                     .child(rail_btn("v-tasks", "list-checks", false, false)),
             )
             .when(!pane_items.is_empty(), |d| {
@@ -1012,6 +1024,7 @@ impl Render for Workspace {
         };
         window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
+        let files_max = self.files_maximized();
         div()
             .key_context("Workspace")
             .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
@@ -1063,6 +1076,8 @@ impl Render for Workspace {
                     .h_full()
                     .flex()
                     .flex_col()
+                    // Files maximized takes the views' room.
+                    .when(files_max, |d| d.hidden())
                     .child(self.header(cx))
                     .children(self.pane_strip(cx))
                     .child(div().flex_1().min_h_0().w_full().bg(t.term_bg).map(|d| match (chat, terminal) {
@@ -1103,6 +1118,8 @@ impl Render for Workspace {
                         }),
                     })),
             )
+            .children(self.git_panel_view(cx))
+            .children(self.files_panel_view(cx))
             .child(self.rail(cx))
             .children(self.error.clone().map(|e| {
                 div()

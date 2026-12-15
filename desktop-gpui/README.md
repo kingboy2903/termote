@@ -82,10 +82,32 @@ termote start --web=false
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
   sends the keys that pick the option to the pane's terminal (Up or Down to it, then Enter), and the card says
   "Answer sent…" until the menu goes. Only when the screen holds no menu to read does the pane's terminal take the
-  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead.
+  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. Codex's "Update
+  now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has
+  left the pane), the server starts Codex again in that pane's shell, resuming the session the Chat read
+  (`agent/resume`, where "here") or else a new one (`agent/start`); a failed update starts nothing and shows the
+  terminal.
+- Commands from Chat in a pane with no agent, as the PWA's: what you send is typed into the pane's shell (its
+  terminal), and its output is read back from the pane's text once a second (`caps.paneText`, a device that may
+  type) until the prompt returns. Each command shows with its output (the last 500 lines; the terminal has the rest);
+  while it runs, a line goes to it as input and Ctrl+C stops it; Up and Down walk the commands sent before; a
+  full-screen program (vim, less) says it needs the terminal.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own).
+- Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository
+  (its branch; Conflicts, Staged, Changes, Untracked; a filter past 15 files), read every 5 s while it shows. A
+  file opens its diff beside the list, drawn line by line only where on screen, with both line numbers and long
+  lines scrolled sideways. A file or one hunk is staged, unstaged or discarded as in the PWA: a discard is asked
+  first and Undo brings the file back from Termote's trash, a sensitive file is asked about before it is staged or
+  shown, and a view-only device only reads. "Last commit" shows HEAD's message and files with their diffs.
+- Files, from the rail's folder icon: a panel beside the rail (one of Files and Git at a time, maximizable) with the
+  current pane's folder or a Place as a tree, read only. Folders load when opened, and the tree and a file's lines
+  are drawn only where on screen, so large folders and files stay smooth; arrows move and open, the filter narrows
+  what is loaded and Ctrl+P finds any file by name. A file shows with line numbers, colours for common languages,
+  long lines scrolled sideways, Ctrl+F to find in it, and a drag that selects (copied as in the Chat, else Ctrl+C);
+  Markdown shows rendered (Source shows its text), images as images, and a binary, too large (over 4 MB) or
+  sensitive file says so (Show it reveals the last).
 
 | Keys           | Action                                                  |
 | -------------- | ------------------------------------------------------- |
@@ -109,12 +131,14 @@ not exist yet:
 
 - Chat's pictures (shown as `[image]`), slash commands, file mentions, attachments, a Claude Code question's
   notes, and editing a queued message.
-- Files, Changes (git) and HTML preview.
+- In Files: editing, new files and folders, rename, delete and the trash, uploads, downloads, the content search,
+  previews of HTML, PDF, Office files and tables. In Git: editing a file from its diff, images as images, the branch's changes since its
+  base, blame and the "Changed by this session" filter.
 - Tasks and jobs, the orchestrator's questions, and agent start.
 - Machines (other Termotes over SSH).
 - Making or opening a worktree (removing and closing one are there), uploads, plan limits, settings proposals.
 - Updating Termote or itself.
-- The PWA's other views on the rail (Files, Changes, Tasks) are drawn dimmed.
+- The PWA's other views on the rail (Tasks) are drawn dimmed.
   So is the sidebar's search, the overview and the list of hidden workspaces.
 - Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
   to the window.

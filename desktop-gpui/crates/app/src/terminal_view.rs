@@ -283,6 +283,21 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Types text as keys (no bracketed paste): a command from the Chat and
+    /// its Enter. false when the stream is not open, so nothing was typed.
+    pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.input.is_none() {
+            return false;
+        }
+        self.type_bytes(text.as_bytes().to_vec(), cx);
+        true
+    }
+
+    /// A full-screen program (vim, less, top) has the terminal.
+    pub fn alt_screen(&self) -> bool {
+        self.term.alt_screen()
+    }
+
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let bytes = paste_bytes(text, self.term.bracketed_paste());
         self.type_bytes(bytes, cx);

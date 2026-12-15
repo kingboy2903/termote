@@ -3,6 +3,8 @@
 
 pub mod api;
 pub mod cookies;
+pub mod files;
+pub mod git;
 pub mod http;
 pub mod jobs;
 pub mod link;

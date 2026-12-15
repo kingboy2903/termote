@@ -11,6 +11,9 @@ mod orchestra;
 mod prompt;
 mod screen;
 mod scroll;
+mod shell_chat;
+mod update;
+pub use update::UpdateNote;
 
 use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
@@ -252,10 +255,16 @@ pub struct ChatView {
     /// The numbered menu on the pane's terminal screen, while the agent
     /// asks a question the server reads no dialog of (chat_view/screen.rs).
     screen: screen::ScreenMenu,
+    /// The session read, and the agent's update after its own menu
+    /// (chat_view/update.rs).
+    update: update::Update,
     /// The jobs and subagents working for this pane's agent.
     orch: orchestra::Orchestra,
     /// The images pasted into the composer, for its next message.
     attach: attach::Attachments,
+    /// Commands run from the Chat of a pane with no agent
+    /// (chat_view/shell_chat.rs).
+    shell: shell_chat::Shell,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -288,6 +297,8 @@ impl ChatView {
             TextAreaEvent::Cancel => this.close_orchestra(cx),
             TextAreaEvent::TabEmpty => this.take_suggestion(None, cx),
             TextAreaEvent::PasteImage(image) => this.paste_image(attach::Target::Composer, image.clone(), cx),
+            TextAreaEvent::HistoryUp => this.shell_history(true, cx),
+            TextAreaEvent::HistoryDown => this.shell_history(false, cx),
         });
         let focus = cx.focus_handle();
         let sel = cx.new(|_| ChatSelection::new(focus.clone()));
@@ -320,6 +331,7 @@ impl ChatView {
             mono,
             ask: prompt::Ask::default(),
             screen: screen::ScreenMenu::default(),
+            update: update::Update::default(),
             text_size: 16.,
             starting: None,
             width: "full".into(),
@@ -327,6 +339,7 @@ impl ChatView {
             copy_on_select: true,
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
+            shell: shell_chat::Shell::default(),
             sel,
             copied: None,
             _sub: sub,
@@ -347,6 +360,8 @@ impl ChatView {
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.start(cx);
+            // A command still running in this pane is read again.
+            self.shell_resume(cx);
         }
     }
 
@@ -517,6 +532,7 @@ impl ChatView {
                 }
                 self.status = t.status;
                 self.agent = t.agent;
+                self.update.session = t.session_id;
                 // A message sent shows once the transcript has a user
                 // message after the one that was last when it was sent,
                 // whatever its text (/new comes back as /clear).
@@ -619,9 +635,16 @@ impl ChatView {
 
     /// The suggestion as the composer's grey text while it is empty.
     fn sync_suggestion(&mut self, cx: &mut Context<Self>) {
-        let placeholder = match suggestion_of(self.prompt.as_ref(), self.sending) {
-            Some((text, _)) => visible_unsafe(&text),
-            None => "Message".to_string(),
+        // A shell takes commands: Up/Down walk them, no images.
+        let shell = self.shell_on();
+        self.composer.update(cx, |c, _| {
+            c.set_history_keys(shell);
+            c.set_accepts_images(!shell);
+        });
+        let placeholder = match (self.shell_placeholder(), suggestion_of(self.prompt.as_ref(), self.sending)) {
+            (Some(p), _) => p.to_string(),
+            (None, Some((text, _))) => visible_unsafe(&text),
+            (None, None) => "Message".to_string(),
         };
         self.composer.update(cx, |c, cx| c.set_placeholder(placeholder, cx));
     }
@@ -640,6 +663,10 @@ impl ChatView {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
+        if self.shell_on() {
+            self.shell_send(cx);
+            return;
+        }
         let text = self.composer.read(cx).text();
         let trimmed = text.trim().to_string();
         if trimmed.is_empty() || self.sending || self.cursor.is_empty() || text.len() > TEXT_LIMIT {
@@ -854,7 +881,8 @@ impl ChatView {
     /// yet, a dialog the server cannot answer or does not recognise): only
     /// the terminal shows it.
     pub fn needs_terminal(&self) -> bool {
-        asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+        // An agent away updating asks nothing the Chat should hand over.
+        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
     }
 
     /// The agent's label, for the workspace's bar over the terminal.
@@ -1190,7 +1218,7 @@ impl ChatView {
         let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
         let working = self.status == "working" && self.prompt.as_ref().and_then(|p| p.activity.as_ref()).is_none_or(|a| a.background.is_empty());
         let stopping = self.stopping_until.is_some_and(|i| i > Instant::now());
-        let can_send = !empty && !self.cursor.is_empty() && !self.sending && text_len <= TEXT_LIMIT;
+        let can_send = (!empty || self.shell_running()) && (!self.cursor.is_empty() || self.shell_on()) && !self.sending && text_len <= TEXT_LIMIT;
         let queued: Vec<String> = self.prompt.as_ref().map(|p| p.queued.clone()).unwrap_or_default();
         // Tab or the button takes the suggestion while the box is empty.
         let takeable = self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
@@ -1312,6 +1340,7 @@ impl ChatView {
                                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                                 )
                             })
+                            .children(self.shell_stop_button(t, cx))
                             .child(
                                 div()
                                     .id("send")
@@ -1428,12 +1457,19 @@ impl Render for ChatView {
         if let Some(line) = self.running_line(&t) {
             list.push(line);
         }
-        let empty_note: Option<SharedString> = if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
+        list.extend(self.shell_list(&t, cx));
+        let empty_note: Option<SharedString> = if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
+            Some(n)
+        } else if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
             Some(format!("Starting {k}…").into())
         } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
             // The agent runs but has no conversation yet: a first message
             // starts one, or it waits on a question in the terminal.
             Some(format!("{} has no conversation yet.", self.label()).into())
+        } else if let Some(note) = self.shell_empty_note() {
+            Some(note.into())
+        } else if self.no_session && self.shell_on() {
+            None
         } else if self.no_session {
             Some("This pane runs no agent the Chat can read.".into())
         } else if self.entries.is_empty() && self.cursor.is_empty() {
@@ -1541,8 +1577,9 @@ impl Render for ChatView {
                     .children(self.jump_button(&t, cx)),
             )
             .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
-            .children((!self.screen_shown()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
-            .when(!self.screen_shown(), |d| {
+            .children(self.update_card(&t, cx).map(|c| self.column(c)))
+            .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
+            .when(!self.screen_shown() && !self.updating(), |d| {
                 d.child(self.column(match self.open_prompt().cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),

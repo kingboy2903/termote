@@ -304,6 +304,15 @@ impl Client {
         self.send::<Value>("POST", &format!("/api/mux/panes/{}/agent/start", segment(pane)), Some(body)).await.map(|_| ())
     }
 
+    /// Resumes session `session` of agent (claude, codex, opencode) from the
+    /// history: where "here" types the resume line into the pane's idle
+    /// shell (409 pane_busy while something else runs there), "tab" opens a
+    /// new tab of the pane's group.
+    pub async fn agent_resume(&self, pane: &str, agent: &str, session: &str, where_: &str) -> ApiResult<()> {
+        let body = json!({"agent": agent, "session": session, "where": where_});
+        self.send::<Value>("POST", &format!("/api/mux/panes/{}/agent/resume", segment(pane)), Some(body)).await.map(|_| ())
+    }
+
     /// The pane's latest start, as the server follows it (404 no_start: none).
     pub async fn agent_start_state(&self, pane: &str) -> ApiResult<StartState> {
         self.get(&format!("/api/mux/panes/{}/agent/start", segment(pane))).await

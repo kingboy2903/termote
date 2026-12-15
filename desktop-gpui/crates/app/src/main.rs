@@ -7,6 +7,8 @@
 mod actions;
 mod assets;
 mod chat_view;
+mod files;
+mod git_panel;
 mod image_tokens;
 mod markdown;
 mod root;
@@ -34,6 +36,7 @@ fn main() {
         text_input::bind_keys(cx);
         text_area::bind_keys(cx);
         selectable_text::bind_keys(cx);
+        files::bind_keys(cx);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(

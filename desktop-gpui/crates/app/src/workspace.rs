@@ -2,6 +2,9 @@
 //! sidebar, the current session's tabs on top, its terminal, dialogs for
 //! renaming and closing, settings, and the paired devices.
 
+mod agent_update;
+mod files;
+mod git;
 mod new_tab;
 mod settings_view;
 mod shell;
@@ -214,6 +217,15 @@ pub struct Workspace {
     new_tab_kind: String,
     /// Panes whose agent this app is starting, with its kind.
     starting: HashMap<String, String>,
+    /// Panes whose agent updates itself, to start it again after
+    /// (workspace/agent_update.rs).
+    updating: HashMap<String, agent_update::Updating>,
+    /// The Git panel, while it shows (it polls git status): docked beside
+    /// the rail, following the current pane.
+    git_panel: Option<Entity<crate::git_panel::GitPanel>>,
+    /// The Files panel (workspace/files.rs): docked beside the rail, one
+    /// Files per pane.
+    files: files::FilesPanel,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -274,6 +286,9 @@ impl Workspace {
             stay_chat: HashSet::new(),
             new_tab_kind: "terminal".into(),
             starting: HashMap::new(),
+            updating: HashMap::new(),
+            git_panel: None,
+            files: Default::default(),
             views: HashMap::new(),
             chats: HashMap::new(),
             titles: HashMap::new(),
@@ -482,7 +497,7 @@ impl Workspace {
     /// sessions and the pane runs an agent the Chat knows.
     fn chat_offered(&self, pane: &str) -> bool {
         let Some(s) = self.snapshot.as_ref() else { return false };
-        if s.caps.agent_chat && self.starting.contains_key(pane) {
+        if s.caps.agent_chat && (self.starting.contains_key(pane) || self.is_updating(pane)) {
             return true;
         }
         s.caps.agent_chat
@@ -555,6 +570,8 @@ impl Workspace {
             ChatEvent::ScreenChoose(i) => {
                 let i = *i;
                 if let Some(term) = this.screen_terminal(&chat, cx) {
+                    // Codex's "Update now": followed, to start it again after.
+                    this.note_screen_choice(&chat, &term, i, cx);
                     term.update(cx, |t, cx| t.choose(i, cx));
                 }
             }
@@ -571,7 +588,9 @@ impl Workspace {
                 }
             }
         }));
-        self.chats.insert(gid, chat);
+        self.chats.insert(gid, chat.clone());
+        // Now that it is a Chat of this group: its terminal too.
+        self.push_chat_options(&chat, cx);
     }
 
     /// The terminal of a Chat's pane (its session's, on the same pane): the
@@ -906,6 +925,24 @@ impl Workspace {
             .map(|a| (a.name.to_ascii_lowercase(), a.status.clone()))
             .unwrap_or_default();
         chat.update(cx, |c, cx| c.set_pane_agent(name, status, cx));
+        // A pane with no agent takes commands from the Chat: typed into
+        // its terminal (when that streams this pane), read back from its text.
+        let process = self
+            .snapshot
+            .iter()
+            .flat_map(|s| &s.groups)
+            .flat_map(|g| &g.tabs)
+            .flat_map(|t| &t.panes)
+            .find(|p| p.id == pane)
+            .and_then(|p| p.process.as_ref())
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let term = self.screen_terminal(chat, cx);
+        let pane_text = self.snapshot.as_ref().is_some_and(|s| s.caps.pane_text);
+        let write = self.can_write();
+        chat.update(cx, |c, cx| c.set_shell(term, process, pane_text, write, cx));
+        let note = self.update_note(&pane);
+        chat.update(cx, |c, cx| c.set_update_note(note, cx));
     }
 
     /// After a change in Settings: every Chat takes the new set.
