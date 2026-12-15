@@ -42,6 +42,9 @@ pub struct Caps {
     /// Discarding a change keeps the file in Termote's trash (Changes'
     /// Discard is offered only then).
     pub trash: bool,
+    /// A new tab can start in a folder the client names (POST
+    /// /api/mux/tabs cwd); never for a view-only device, absent before it.
+    pub tab_cwd: bool,
 }
 
 impl Caps {
@@ -521,6 +524,10 @@ mod tests {
         .unwrap();
         assert_eq!(s.groups[0].tabs[0].panes[0].label(), "claude");
         assert!(s.caps.rename_tab && s.caps.can_write());
+        // A server before tabCwd says nothing: no folder choice.
+        assert!(!s.caps.tab_cwd);
+        let c: Caps = serde_json::from_str(r#"{"tabCwd":true}"#).unwrap();
+        assert!(c.tab_cwd);
     }
 
     #[test]

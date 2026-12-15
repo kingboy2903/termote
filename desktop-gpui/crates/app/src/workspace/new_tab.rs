@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::theme::RADIUS_CONTROL;
-use crate::ui::{agent_logo, icon, tip, u};
+use crate::ui::{agent_logo, icon, u};
 use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, relative};
 use std::time::Instant;
 use termote_client::types::Caps;
@@ -177,6 +177,7 @@ impl Workspace {
         self.group_pick = 0;
         self.group_pick_off = false;
         self.new_tab_hint = None;
+        self.reset_start_folder();
     }
 
     /// A kind picked: the name follows it unless the user typed their own.
@@ -302,6 +303,7 @@ impl Workspace {
 
     /// Focuses the name row's field the events asked for (at render).
     pub(super) fn apply_name_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_folder_focus(window, cx);
         let Some(f) = self.name_focus.take() else { return };
         if !matches!(self.dialog, Some(Dialog::NewTab(_))) {
             return;
@@ -322,6 +324,9 @@ impl Workspace {
             "down" => 1,
             _ => return false,
         };
+        if self.folder_pick_key(step, cx) {
+            return true;
+        }
         let groups = self.shown_group_suggestions(cx);
         if !groups.is_empty() {
             let n = groups.len() as isize;
@@ -389,7 +394,14 @@ impl Workspace {
                     .gap_3()
                     .child(field("Name", self.name_row(&t, cx), cx))
                     .when(agent, |d| d.child(field("First message (optional)", self.first_message_box(&t), cx)))
-                    .child(self.starts_in(&t))
+                    .child({
+                        let gid = match &self.dialog {
+                            Some(Dialog::NewTab(g)) => g.as_str(),
+                            _ => "",
+                        };
+                        let guess = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
+                        self.starts_in_view(guess, &t, cx)
+                    })
                     .child(div().text_size(u(12.)).text_color(t.subtle).child(opens)),
             )
             .into_any_element()
@@ -456,31 +468,6 @@ impl Workspace {
         div().flex().flex_col().gap_1().child(row).child(note).into_any_element()
     }
 
-    /// Where the tab starts: its session's folder. The server opens a new
-    /// tab there and takes no other folder (POST /api/mux/tabs has none).
-    fn starts_in(&self, t: &Theme) -> AnyElement {
-        let gid = match &self.dialog {
-            Some(Dialog::NewTab(g)) => g.as_str(),
-            _ => "",
-        };
-        let folder = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
-        div()
-            .id("starts-in")
-            .flex()
-            .items_center()
-            .gap(u(6.))
-            .min_w_0()
-            .text_size(u(12.))
-            .text_color(t.muted)
-            .child(icon("folder", 14., t.muted))
-            .child(div().flex_none().child("Starts in this session's folder"))
-            .children(folder.map(|f| {
-                div().min_w_0().truncate().font_family(self.settings.font_family.clone()).text_color(t.text).child(f)
-            }))
-            .tooltip(tip("The server opens a new tab in its session's folder (where its first tab started); it cannot start one elsewhere yet."))
-            .into_any_element()
-    }
-
     /// The first message's box: it wraps, grows from 2 to 6 lines, then
     /// scrolls; drawn like the single-line fields beside it.
     fn first_message_box(&self, t: &Theme) -> AnyElement {
@@ -508,7 +495,9 @@ impl Workspace {
 
     /// OK: the tab is made, then its agent started; the tab is shown in
     /// Chat (agent) or Terminal.
-    pub(super) fn create_tab(&mut self, gid: String, name: String, prompt: String, cx: &mut Context<Self>) {
+    /// cwd: the folder the user picked (caps.tabCwd); while it is sent the
+    /// dialog stays open, and a refusal is shown in it.
+    pub(super) fn create_tab(&mut self, gid: String, name: String, prompt: String, cwd: Option<String>, cx: &mut Context<Self>) {
         let kind = self.new_tab_kind.clone();
         if self.settings.new_tab_kind != kind {
             self.settings.new_tab_kind = kind.clone();
@@ -518,7 +507,18 @@ impl Workspace {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let made: Result<Option<String>, ApiError> = async {
-                let tab = client.new_tab(&gid, &name).await?;
+                let tab = client.new_tab(&gid, &name, cwd.as_deref()).await?;
+                // Made in the user's folder: the dialog that waited goes.
+                if let Some(dir) = &cwd {
+                    let _ = this.update(cx, |this, cx| {
+                        this.folder_used(dir);
+                        this.start_folder.creating = false;
+                        if matches!(this.dialog, Some(Dialog::NewTab(_))) {
+                            this.dialog = None;
+                        }
+                        cx.notify();
+                    });
+                }
                 // The new tab's pane, from the next snapshot (a backend may
                 // take a moment to report it).
                 for _ in 0..6 {
@@ -532,8 +532,18 @@ impl Workspace {
             }
             .await;
             let _ = this.update(cx, |this, cx| {
+                this.start_folder.creating = false;
                 match made {
-                    Err(e) => this.api_failed(e, cx),
+                    Err(e) if cwd.is_some() && folder_pick::cwd_error_text(e.code.as_deref()).is_some() => {
+                        this.start_folder.error = folder_pick::cwd_error_text(e.code.as_deref());
+                    }
+                    Err(e) => {
+                        // The dialog waited for this answer: it goes now.
+                        if cwd.is_some() && matches!(this.dialog, Some(Dialog::NewTab(_))) {
+                            this.dialog = None;
+                        }
+                        this.api_failed(e, cx)
+                    }
                     Ok(None) => {}
                     Ok(Some(pane)) => {
                         this.error = None;

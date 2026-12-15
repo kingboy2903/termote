@@ -4,6 +4,7 @@
 
 mod agent_update;
 mod files;
+mod folder_pick;
 mod git;
 mod new_tab;
 mod settings_view;
@@ -212,6 +213,8 @@ pub struct Workspace {
     name_focus: Option<new_tab::NameField>,
     /// Why OK did nothing (an empty name, a "/" in it).
     new_tab_hint: Option<&'static str>,
+    /// The new tab's start folder and its picker (folder_pick.rs).
+    start_folder: folder_pick::StartFolder,
     /// Panes whose agent this app is starting, with its kind.
     starting: HashMap<String, String>,
     /// Panes whose agent updates itself, to start it again after
@@ -309,6 +312,7 @@ impl Workspace {
             group_pick_off: false,
             name_focus: None,
             new_tab_hint: None,
+            start_folder: Default::default(),
             starting: HashMap::new(),
             updating: HashMap::new(),
             git_panel: None,
@@ -872,10 +876,20 @@ impl Workspace {
                 let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
                 self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
             }
+            // A start already sent: wait for its answer.
+            Dialog::NewTab(g) if self.start_folder.creating => self.dialog = Some(Dialog::NewTab(g)),
             Dialog::NewTab(g) => match self.new_tab_full_name(cx) {
                 Ok(name) => {
                     let message = self.first_message.read(cx).text().trim().to_string();
-                    self.create_tab(g, name, message, cx)
+                    // In a folder of the user's, the dialog stays until the
+                    // server took it: a refusal is shown under Starts in.
+                    let cwd = self.chosen_cwd();
+                    if cwd.is_some() {
+                        self.start_folder.creating = true;
+                        self.start_folder.picker = None;
+                        self.dialog = Some(Dialog::NewTab(g.clone()));
+                    }
+                    self.create_tab(g, name, message, cwd, cx)
                 }
                 // Kept open, saying why.
                 Err(hint) => {
@@ -1193,7 +1207,7 @@ impl Workspace {
             Dialog::Settings => unreachable!("drawn by settings_dialog"),
         };
         // OK looks off while the new tab has no valid name.
-        let confirm_off = matches!(d, Dialog::NewTab(_)) && self.new_tab_full_name(cx).is_err();
+        let confirm_off = matches!(d, Dialog::NewTab(_)) && (self.new_tab_full_name(cx).is_err() || self.start_folder.creating);
         div()
             .absolute()
             .inset_0()
