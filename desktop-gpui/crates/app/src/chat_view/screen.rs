@@ -53,6 +53,7 @@ impl ChatView {
     /// Answered: once the grace is over, the card goes unless the screen
     /// still shows a menu (the workspace hands it over again).
     fn mark_sent(&mut self, cx: &mut Context<Self>) {
+        self.note_answer();
         self.screen.sent = true;
         self.screen.sent_at = Some(Instant::now());
         cx.spawn(async move |this, cx| {
@@ -95,7 +96,11 @@ impl ChatView {
         let c = self.screen.menu.as_ref()?;
         let agent = self.label();
         let sent = self.screen.sent;
-        let title = visible_unsafe(&c.title);
+        // The screen's own text first; else the server's read-only card of
+        // the same dialog (its title and body), when it sent one.
+        let server = self.open_prompt().filter(|q| super::read_only(q));
+        let title = visible_unsafe(if c.title.is_empty() { server.map_or("", |q| q.title.as_str()) } else { &c.title });
+        let body = if c.body.is_empty() && c.title.is_empty() { server.map_or("", |q| q.body.as_str()).to_string() } else { c.body.clone() };
         let rows: Vec<AnyElement> = c
             .options
             .iter()
@@ -139,8 +144,8 @@ impl ChatView {
             .child(format!("{agent} is asking"))
             .into_any_element();
         let mut middle: Vec<AnyElement> = vec![div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element()];
-        if !c.body.is_empty() {
-            middle.push(self.body_box("screen-body".into(), &c.body, false, t, cx));
+        if !body.is_empty() {
+            middle.push(self.body_box("screen-body".into(), &body, false, t, cx));
         }
         middle.push(div().flex().flex_col().gap(u(6.)).children(rows).into_any_element());
         Some(self.card_frame("screen-card", max_h, vec![header], middle, actions.into_any_element(), t, cx))

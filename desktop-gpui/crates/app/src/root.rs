@@ -210,7 +210,8 @@ impl Root {
             WorkspaceEvent::SwitchTarget(t) => this.switch_target(t.clone(), cx),
             WorkspaceEvent::SettingsChanged(s) => {
                 this.settings = s.clone();
-                this.settings.save();
+                // Written off the UI thread: a slow disk never stalls a frame.
+                s.save_later();
             }
         });
         self._subs.push(sub);

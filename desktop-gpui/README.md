@@ -21,9 +21,12 @@ termote start --web=false
   --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
   password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
-  worktrees folded under their checkout), the Agents panel and the plan limits; the header with the tabs (agent
-  logo, status, close), the host's load, the pane's usage and the connection; the pane strip of a split tab; the
-  right-hand rail. Right click a workspace or a tab, or use the `…` and pane buttons, for their actions. A
+  worktrees folded under their checkout), the Agents panel, the plan limits and, under them, the host's load, the
+  pane's usage and the connection (in the header while the sidebar is hidden); the header with the tabs (agent
+  logo, status, close); the pane strip of a split tab; the
+  right-hand rail, whose bottom holds Settings (Devices is one of its pages) and Sign out (after asking). Right
+  click a workspace or a tab, or use the pane button, for their actions. The terminal reconnects by itself, with a
+  Reconnect button (or Ctrl+Shift+R) once it gives up. A
   worktree's menu has Close worktree (the checkout stays) and Remove worktree (after naming the checkout it
   deletes, and asking again when it has uncommitted changes). The sidebar's edge drags (208 to 560 px). The tree follows the server's desktop events, plus a poll (3 to 60 s).
 - One terminal per session, as the PWA has: alacritty's terminal model, drawn cell by cell on the GPU. It supports
@@ -35,17 +38,34 @@ termote start --web=false
   the mouse get wheel events.
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
   tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
-  Down move in it), with the name and an agent's first message on the right; OK makes the tab, starts the agent in
+  Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
+  lines; Enter is OK, Shift+Enter a new line). The name is two fields with a `/` between them: an optional group
+  (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
+  agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
+  on to the name. The dialog says the tab starts in its session's folder; where the server takes a folder for a new
+  tab (`caps.tabCwd`), Change… opens a picker that browses this session's folder and the server's Places (folders
+  only, one level at a time), takes a full path typed into its field (the server checks it when the tab is made, and
+  the dialog stays open with its refusal) and offers the last five folders used. OK makes the tab, starts the agent in
   its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
   remembered.
 - Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the
   groups in a row above the tab bar), which folds and unfolds; its menu adds a tab to the group, renames or ungroups
   it, and a tab's menu moves the tab between groups (a rename on the server, so every device shows the same groups). A group's chip shows its tabs'
   heaviest agent status when folded, and a blocked agent's icon (a question waiting, in any tab or split pane of the
-  group) folded or not, and in the row's entry too.
-- Tabs follow one rule, with no dragging: the tabs in no group and the groups together by name (a group by its group
-  name), then a group's tabs by their label; names compare naturally with case ignored (`PR 2` before `PR 10`), and
-  equal names keep the server's order. The header, Ctrl+Tab and Ctrl+W's next or previous tab all use this order.
+  group) folded or not, and in the row's entry too. Double-clicking a group's chip or row entry renames the group, as
+  double-clicking a tab renames it: each of its tabs is renamed, shown under the new name at once.
+- Tabs are sorted by one rule, with no dragging, when the app first reads a session: the tabs in no group and the
+  groups together by name (a group by its group name), then a group's tabs by their label; names compare naturally
+  with case ignored (`PR 2` before `PR 10`), and equal names keep the server's order. After that the order is kept
+  until the next start: a new tab goes to the end of its group, a new group or a tab in no group to the end of the
+  line, a closed tab leaves the others in place, a renamed tab or group keeps its place, and a tab renamed into
+  another group (or a group renamed to another group's name) goes to that group's end. Each unfolded group has its
+  own "+" after its last tab for a new tab in it; the "+" at the end of the line then opens a tab in no group (in the
+  row layout it is the picked group's, after its tabs). The header and Ctrl+Tab use this order, and so does closing
+  the tab on screen
+  (by its ×, its menu, Ctrl+W, or its program ending): the next tab of its group shows (the previous one when it was
+  the group's last, or with "Previous tab" in Settings), and after a group's only tab, the first tab of the next
+  group, else of the previous one.
   "Sort tabs by name" in Settings (on by default) turns it off, for the order the tabs were made in.
 - Panes: split right or down, zoom, rename, close, send tmux keys.
 - Sessions: new (name and folder), rename, close.
@@ -64,7 +84,11 @@ termote start --web=false
   the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
   a line), asks again before a message starting with `!`, and has Stop while the agent works. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
-  the agent cut short only shows). "Show earlier
+  the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
+  custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
+  as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
+  under the composer shows the model of the agent's last answer; for Claude Code it opens a menu of its models, sent as
+  `/model <alias>` beside your draft, and for Codex it opens Codex's own model menu. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
@@ -82,7 +106,9 @@ termote start --web=false
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
   sends the keys that pick the option to the pane's terminal (Up or Down to it, then Enter), and the card says
   "Answer sent…" until the menu goes. Only when the screen holds no menu to read does the pane's terminal take the
-  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. Codex's "Update
+  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. It does so only
+  once the question has lasted 1.5 s, and not for 8 s after an answer while the agent's status catches up, so
+  answering a card never flashes the terminal. Codex's "Update
   now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has
   left the pane), the server starts Codex again in that pane's shell, resuming the session the Chat read
   (`agent/resume`, where "here") or else a new one (`agent/start`); a failed update starts nothing and shows the
@@ -110,6 +136,8 @@ termote start --web=false
   long lines scrolled sideways, Ctrl+F to find in it, and a drag that selects (copied as in the Chat, else Ctrl+C);
   Markdown shows rendered (Source shows its text), images as images, and a binary, too large (over 4 MB) or
   sensitive file says so (Show it reveals the last).
+- The Files and Git panels are resized by dragging their left edge (double-click resets it); the width is kept in
+  the settings, one while the panel shows its tree or list and one while it shows a file or a diff.
 
 | Keys           | Action                                                  |
 | -------------- | ------------------------------------------------------- |

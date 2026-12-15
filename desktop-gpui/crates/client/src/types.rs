@@ -42,6 +42,9 @@ pub struct Caps {
     /// Discarding a change keeps the file in Termote's trash (Changes'
     /// Discard is offered only then).
     pub trash: bool,
+    /// A new tab can start in a folder the client names (POST
+    /// /api/mux/tabs cwd); never for a view-only device, absent before it.
+    pub tab_cwd: bool,
 }
 
 impl Caps {
@@ -408,6 +411,8 @@ pub struct OverviewPane {
 pub struct PaneUsage {
     pub context_percent: Option<f64>,
     pub exact: bool,
+    /// The model of the agent's last answer, when known.
+    pub model: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -519,6 +524,10 @@ mod tests {
         .unwrap();
         assert_eq!(s.groups[0].tabs[0].panes[0].label(), "claude");
         assert!(s.caps.rename_tab && s.caps.can_write());
+        // A server before tabCwd says nothing: no folder choice.
+        assert!(!s.caps.tab_cwd);
+        let c: Caps = serde_json::from_str(r#"{"tabCwd":true}"#).unwrap();
+        assert!(c.tab_cwd);
     }
 
     #[test]
@@ -547,6 +556,22 @@ mod tests {
         assert!(s.is_final() && !StartState { state: "starting".into(), ..Default::default() }.is_final());
         let c: Caps = serde_json::from_str(r#"{"agentStart":true,"agentStartCodex":true}"#).unwrap();
         assert!(c.agent_start && c.agent_start_codex);
+    }
+
+    #[test]
+    fn read_only_start_card_parses() {
+        // agent/prompt while an agent Termote starts shows a menu before its
+        // conversation (server startingReadOnly): kind unsupported, its
+        // title and body, no id and no options.
+        let p: AgentPrompt = serde_json::from_str(
+            r#"{"prompt":{"kind":"unsupported","title":"Update available · 0.175.0 → 0.177.4","body":"Release notes: https://github.com/openai/codex/releases/latest"}}"#,
+        )
+        .unwrap();
+        let q = p.prompt.unwrap();
+        assert_eq!(q.kind, "unsupported");
+        assert!(q.title.starts_with("Update available"));
+        assert!(q.body.starts_with("Release notes"));
+        assert!(q.prompt_id.is_empty() && q.options.is_empty() && q.fields.is_none());
     }
 
     #[test]

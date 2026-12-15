@@ -5,7 +5,7 @@
 use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
 use crate::theme::{RADIUS_CONTROL, Theme};
-use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, u};
+use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, tip, u};
 use gpui::{
     Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
 };
@@ -115,16 +115,6 @@ impl Workspace {
         items
     }
 
-    fn app_menu(&self) -> Vec<(&'static str, MenuItem)> {
-        vec![
-            ("Settings", MenuItem::Settings),
-            ("Devices", MenuItem::Devices),
-            ("Reconnect terminal", MenuItem::Reconnect),
-            ("Refresh", MenuItem::Refresh),
-            ("Sign out", MenuItem::SignOut),
-        ]
-    }
-
     // --- sidebar ---------------------------------------------------------------
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -205,6 +195,7 @@ impl Workspace {
             )
             .child(self.agents_panel(cx))
             .children(self.plan_limits(cx))
+            .child(self.status_row(cx))
             // The resize handle: 8px over the right edge, an accent line on
             // hover.
             .child(
@@ -506,16 +497,29 @@ impl Workspace {
         // The row layout's line of tab groups, above the tab bar.
         let group_row = self.group_row(cx);
         let mut prev: Option<usize> = None;
-        for entry in self.strip_for(&gid, &tabs) {
+        let entries = self.strip_for(&gid, &tabs);
+        // The unfolded group whose tabs come now: its "+" after its last.
+        let mut open_group: Option<String> = None;
+        // Inline, each group has its own "+": the one at the end of the
+        // line then opens a tab in no group.
+        let groups_have_plus = entries.iter().any(|e| matches!(e, tab_groups::Item::Group { collapsed: false, .. }));
+        for (at, entry) in entries.iter().cloned().enumerate() {
             let (i, tab_group) = match entry {
                 tab_groups::Item::Group { name, members, collapsed } => {
                     let list: Vec<&Tab> = members.iter().map(|&m| &tabs[m]).collect();
                     items.push(self.group_chip(&gid, &name, &list, collapsed, cx));
+                    open_group = (!collapsed).then_some(name);
                     prev = None;
                     continue;
                 }
                 tab_groups::Item::Tab { index, group } => (index, group),
             };
+            // The group's last tab: its "+" (a new tab in it) follows it.
+            let group_plus = open_group.clone().filter(|g| {
+                can_write
+                    && tab_group.as_deref() == Some(g.as_str())
+                    && !matches!(entries.get(at + 1), Some(tab_groups::Item::Tab { group: Some(n), .. }) if n == g)
+            });
             let tab = &tabs[i];
             let active = Some(i) == active_i;
             // A divider between two tabs that are not the active one.
@@ -525,6 +529,7 @@ impl Workspace {
             prev = Some(i);
             let agent = tab_agent(tab);
             let status = tab_status(tab);
+            let ws_id = gid.clone();
             let (gid, tab_id, tab2) = (gid.clone(), tab.id.clone(), tab.clone());
             let mut menu: Vec<(SharedString, MenuItem)> = self.tab_menu(tab).into_iter().map(|(l, m)| (SharedString::from(l), m)).collect();
             menu.extend(self.tab_group_menu(tab));
@@ -599,6 +604,20 @@ impl Workspace {
                     )
                 });
             items.push(el.into_any_element());
+            if let Some(g) = group_plus {
+                let (gid, name) = (ws_id, g.clone());
+                items.push(
+                    div()
+                        .mb(u(6.))
+                        .flex_none()
+                        .child(
+                            icon_btn(SharedString::from(format!("group-new-tab-{g}")), "plus", 24., 14., cx)
+                                .on_click(cx.listener(move |this, _, w, cx| this.open_new_tab(gid.clone(), Some(name.clone()), w, cx))),
+                        )
+                        .into_any_element(),
+                );
+                prev = None;
+            }
         }
         div()
             .relative()
@@ -635,7 +654,12 @@ impl Workspace {
                     .when(can_write && group.is_some(), |d| {
                         d.child(
                             div().mb(u(2.)).flex_none().child(
-                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_new_tab(&NewTab, w, cx))),
+                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
+                                    match this.current_group.clone().filter(|_| groups_have_plus) {
+                                        Some(g) => this.open_new_tab(g, None, w, cx),
+                                        None => this.on_new_tab(&NewTab, w, cx),
+                                    }
+                                })),
                             ),
                         )
                     }),
@@ -647,22 +671,41 @@ impl Workspace {
                     .items_center()
                     .gap(u(4.))
                     .mb(u(2.))
-                    .children(self.host_chip(&t).filter(|_| self.settings.show_host_chip))
-                    .children(self.usage_chip(&t))
-                    .child(self.connection(&t, cx))
-                    .child(icon_btn("app-menu", "ellipsis", 40., 20., cx).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            let items = this.app_menu();
-                            this.open_menu(ev.position, items, cx)
-                        }),
-                    )),
+                    // With the sidebar shown they sit at its bottom instead.
+                    .when(!self.settings.sidebar, |d| {
+                        d.children(self.host_chip(&t, 28.).filter(|_| self.settings.show_host_chip))
+                            .children(self.usage_chip(&t, 28.))
+                            .child(self.connection(&t, 32., cx))
+                    }),
             )
     }
 
-    /// A chip as the header frames it: border, surface, an inner row.
-    fn chip(t: &Theme, tone: Option<Hsla>, child: impl IntoElement) -> gpui::Div {
+    /// The host, usage and connection chips at the sidebar's bottom, under
+    /// the plan limits: one row that wraps when the sidebar is narrow.
+    fn status_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>().clone();
         div()
+            .flex_none()
+            .border_t_1()
+            .border_color(t.border)
+            .px(u(8.))
+            .py(u(6.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(4.))
+            .children(self.host_chip(&t, 24.).filter(|_| self.settings.show_host_chip))
+            .children(self.usage_chip(&t, 24.))
+            .child(self.connection(&t, 24., cx))
+    }
+
+    /// A chip as the header frames it: border, surface, an inner row
+    /// `h` high; its text is cut rather than overflowing a narrow sidebar.
+    fn chip(t: &Theme, tone: Option<Hsla>, h: f32, child: impl IntoElement) -> gpui::Div {
+        div()
+            .min_w_0()
+            .max_w_full()
+            .overflow_hidden()
             .p(u(2.))
             .rounded(u(RADIUS_CONTROL))
             .border_1()
@@ -670,19 +713,22 @@ impl Workspace {
             .bg(t.surface)
             .child(
                 div()
-                    .h(u(28.))
+                    .h(u(h))
                     .px(u(8.))
                     .flex()
                     .items_center()
                     .gap(u(4.))
                     .text_size(u(12.))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     .text_color(tone.unwrap_or(t.muted))
                     .child(child),
             )
     }
 
     /// The host's load: the larger of CPU and memory (host-chip.tsx).
-    fn host_chip(&self, t: &Theme) -> Option<impl IntoElement> {
+    fn host_chip(&self, t: &Theme, height: f32) -> Option<impl IntoElement> {
         let h = self.host.as_ref()?;
         let cpu = h.cpu.as_ref().map(|c| c.percent);
         let mem = h.memory.as_ref().map(|m| (m.percent, m.approx));
@@ -696,6 +742,7 @@ impl Workspace {
         Some(Self::chip(
             t,
             tone,
+            height,
             div()
                 .flex()
                 .items_center()
@@ -707,7 +754,7 @@ impl Workspace {
 
     /// The current pane's context and its account's fullest running window
     /// (usage-chip.tsx).
-    fn usage_chip(&self, t: &Theme) -> Option<impl IntoElement> {
+    fn usage_chip(&self, t: &Theme, h: f32) -> Option<impl IntoElement> {
         let o = self.overview.as_ref()?;
         let pane = self.current_pane()?;
         let p = o.panes.iter().find(|p| p.pane_id == pane)?;
@@ -727,10 +774,10 @@ impl Workspace {
         if parts.is_empty() {
             return None;
         }
-        Some(Self::chip(t, level(used, 70., 90., t), parts.join(" · ")))
+        Some(Self::chip(t, level(used, 70., 90., t), h, parts.join(" · ")))
     }
 
-    fn connection(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn connection(&self, t: &Theme, h: f32, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::terminal_view::StreamState;
         let state = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).map(|v| v.read(cx).state.clone());
         let link_up = !self.client.link().is_closed();
@@ -741,7 +788,8 @@ impl Workspace {
             _ => (t.warn, true),
         };
         div()
-            .h(u(32.))
+            .h(u(h))
+            .flex_none()
             .px(u(8.))
             .flex()
             .items_center()
@@ -890,7 +938,19 @@ impl Workspace {
             })
             .child(div().flex_1())
             .child(icon_btn("zoom-pane", "maximize", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_zoom(&ToggleZoom, w, cx))))
-            .child(icon_btn("settings", "settings", 32., 16., cx).on_click(cx.listener(|this, _, w, cx| this.on_settings(&OpenSettings, w, cx))))
+            // The app's own area, apart from the pane's: Settings (Devices
+            // is one of its pages) and Sign out, which asks first.
+            .child(div().w(u(20.)).h(u(1.)).my(u(4.)).bg(t.border))
+            .child(
+                icon_btn("settings", "settings", 32., 16., cx)
+                    .tooltip(tip("Settings"))
+                    .on_click(cx.listener(|this, _, w, cx| this.on_settings(&OpenSettings, w, cx))),
+            )
+            .child(
+                icon_btn("sign-out", "log-out", 32., 16., cx)
+                    .tooltip(tip("Sign out"))
+                    .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::SignOut, w, cx))),
+            )
     }
 
     fn menu_view(&self, menu: &Menu, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -934,7 +994,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(menu.items.iter().enumerate().map(|(i, (label, item))| {
                         let item = item.clone();
-                        let danger = label.starts_with("Close") || label.as_ref() == "Sign out";
+                        let danger = label.starts_with("Close");
                         div()
                             .id(("menu-item", i))
                             .h(u(30.))
@@ -956,6 +1016,7 @@ use gpui::SharedString;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_name_focus(window, cx);
         // The tab beside one Ctrl+W closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
             if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.id == id)) {
@@ -999,6 +1060,44 @@ impl Render for Workspace {
         let asking = asking.filter(|_| !chat.as_ref().is_some_and(|c| c.read(cx).screen_shown()));
         self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));
         let asking = asking.filter(|(p, _)| !self.stay_chat.contains(p) && terminal.is_some());
+        // Not at once: right after an answer the agent's status still says
+        // it asks, and between one card and the next there is a moment with
+        // none; the terminal would flash up in the Chat's place.
+        let at = std::time::Instant::now();
+        match &asking {
+            Some((p, _)) if self.asking_since.as_ref().is_some_and(|(s, _)| s == p) => {}
+            Some((p, _)) => self.asking_since = Some((p.clone(), at)),
+            None => self.asking_since = None,
+        }
+        let answered = chat.as_ref().and_then(|c| c.read(cx).answered_at());
+        let asking = match crate::chat_view::terminal_takeover(asking.is_some(), self.asking_since.as_ref().map(|s| s.1), answered, at) {
+            crate::chat_view::Takeover::Terminal => {
+                self.asking_wake = None;
+                asking
+            }
+            crate::chat_view::Takeover::Chat => {
+                self.asking_wake = None;
+                None
+            }
+            crate::chat_view::Takeover::Wait(d) => {
+                // One timer per wait, kept while it is still to fire no
+                // later than the wait's end (when it fires early, the rest
+                // is waited by one more).
+                let wake = at + d;
+                if !self.asking_wake.as_ref().is_some_and(|(w, _)| *w > at && *w <= wake) {
+                    let task = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(d).await;
+                        // A fired timer never stands in for the next one.
+                        let _ = this.update(cx, |this, cx| {
+                            this.asking_wake = None;
+                            cx.notify();
+                        });
+                    });
+                    self.asking_wake = Some((wake, task));
+                }
+                None
+            }
+        };
         let now = asking.as_ref().map(|(p, _)| p.clone());
         if now != self.asking_in_terminal {
             if now.is_some() {
@@ -1025,9 +1124,22 @@ impl Render for Workspace {
         window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
         let files_max = self.files_maximized();
+        // A divider drag (the sidebar's, a side panel's) keeps every
+        // terminal's grid until it ends, so the pane is resized once.
+        let dragging = self.resizing || self.panel_drag.is_some();
+        if dragging != self.terms_frozen {
+            self.terms_frozen = dragging;
+            for term in self.terminals.values() {
+                term.update(cx, |t, cx| t.set_resize_frozen(dragging, cx));
+            }
+        }
         div()
             .key_context("Workspace")
-            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                // A side panel's drag (side_panel.rs): nothing without one.
+                if this.panel_drag_move(f32::from(ev.position.x), ev.pressed_button == Some(MouseButton::Left), window, cx) {
+                    return;
+                }
                 if this.resizing {
                     if ev.pressed_button != Some(MouseButton::Left) {
                         this.resizing = false;
@@ -1039,6 +1151,7 @@ impl Render for Workspace {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.panel_drag_end(cx);
                 if this.resizing {
                     this.resizing = false;
                     cx.emit(super::WorkspaceEvent::SettingsChanged(this.settings.clone()));
@@ -1118,8 +1231,8 @@ impl Render for Workspace {
                         }),
                     })),
             )
-            .children(self.git_panel_view(cx))
-            .children(self.files_panel_view(cx))
+            .children(self.git_panel_view(window, cx))
+            .children(self.files_panel_view(window, cx))
             .child(self.rail(cx))
             .children(self.error.clone().map(|e| {
                 div()

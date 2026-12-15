@@ -706,20 +706,7 @@ impl GitPanel {
             .flex_col()
             .when(filtered, |d| {
                 d.child(
-                    div()
-                        .flex_none()
-                        .mx(u(10.))
-                        .my(u(6.))
-                        .px(u(8.))
-                        .h(u(30.))
-                        .flex()
-                        .items_center()
-                        .rounded(u(RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.input_bg)
-                        .text_size(u(13.))
-                        .child(self.filter.clone()),
+                    div().flex_none().px(u(10.)).py(u(6.)).child(crate::text_input::clearable("git-filter-clear", &self.filter, cx)),
                 )
             })
             .when_some(self.error, |d, e| d.child(Self::message(e, &t).text_color(t.danger)))
@@ -1015,6 +1002,14 @@ impl GitPanel {
     }
 }
 
+impl GitPanel {
+    /// A diff is open: the panel is wide (its width is the workspace's,
+    /// panel_resize).
+    pub fn has_diff(&self) -> bool {
+        self.open.is_some()
+    }
+}
+
 impl Render for GitPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
@@ -1024,13 +1019,11 @@ impl Render for GitPanel {
             .id("git-panel")
             .track_focus(&self.focus)
             .relative()
-            .h_full()
-            .flex_none()
+            .size_full()
             .flex()
             .bg(t.surface)
             .border_l_1()
             .border_color(t.border)
-            .map(|d| if has_diff { d.w(relative(0.62)).min_w(u(620.)) } else { d.w(u(340.)) })
             .child(
                 div()
                     .h_full()

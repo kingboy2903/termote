@@ -12,7 +12,6 @@
 //! stays in the bar.
 
 use super::*;
-use crate::theme::RADIUS_CONTROL;
 use crate::ui::{status_badge_id, u};
 use gpui::{AnyElement, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 use std::cmp::Ordering;
@@ -50,32 +49,24 @@ pub fn renamed(current: &str, name: &str) -> String {
     join(split(current).0, name)
 }
 
-/// The name a new tab is created with (newTabName): a name ending in the
-/// separator ("review/") puts it in that group, numbered after the group's
-/// numbered tabs; empty, it is numbered only when the backend needs a name.
-pub fn new_tab_name(asked: &str, names: &[String], needs_name: bool) -> String {
-    let name = asked.trim();
-    let group = if !name.is_empty() {
-        let Some(g) = name.strip_suffix(SEPARATOR) else { return name.to_string() };
-        let g = g.trim();
-        if g.is_empty() || PATH_STARTS.contains(&g) {
-            return name.to_string();
-        }
-        Some(g)
-    } else if !needs_name {
-        return String::new();
-    } else {
-        None
-    };
-    let taken: HashSet<&str> = names.iter().map(|n| split(n)).filter(|(g, _)| *g == group).map(|(_, l)| l).collect();
-    let mut n = 1;
-    while taken.contains(n.to_string().as_str()) {
-        n += 1;
+/// A name a group may take (validGroupName).
+/// The new names of the tabs of group `from` renamed to `to` (the PWA's
+/// renameAll): "from/label" becomes "to/label", other tabs are left out. A
+/// group that takes an existing group's name joins it.
+pub fn group_renames(names: &[String], from: &str, to: &str) -> Vec<(usize, String)> {
+    if from == to {
+        return Vec::new();
     }
-    join(group, &n.to_string())
+    names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| match split(n) {
+            (Some(g), label) if g == from => Some((i, join(Some(to), label))),
+            _ => None,
+        })
+        .collect()
 }
 
-/// A name a group may take (validGroupName).
 pub fn valid_group_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(SEPARATOR) && !PATH_STARTS.contains(&name)
 }
@@ -192,6 +183,65 @@ pub fn strip(names: &[String], collapsed: impl Fn(&str) -> bool, active: Option<
     out
 }
 
+/// Every tab in the order the header shows them, folded groups' tabs too,
+/// each with its group (None: in no group), a group's tabs together where
+/// its first one comes: what closing a tab picks its successor from.
+pub fn full_order(names: &[String], grouped: bool, sorted: bool) -> Vec<(Option<String>, usize)> {
+    let ord = order(names, grouped, sorted);
+    let group_of = |i: usize| if grouped { split(&names[i]).0.map(str::to_string) } else { None };
+    let mut out: Vec<(Option<String>, usize)> = Vec::with_capacity(ord.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    for &i in &ord {
+        match group_of(i) {
+            None => out.push((None, i)),
+            Some(g) => {
+                if seen.insert(g.clone()) {
+                    out.extend(ord.iter().filter(|&&j| group_of(j).as_deref() == Some(&g)).map(|&j| (Some(g.clone()), j)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tab to show once `closed` is closed, from the header's order (each
+/// tab with its group): the next tab of its own group (`previous`: the one
+/// before), else the one on the other side; the only one of its group:
+/// the first tab of the next group (`previous`: the previous group), else
+/// of the group on the other side. Tabs in no group that sit together are
+/// a group of their own. None: it was the only tab, or is not in `order`.
+pub fn tab_after_close<T: Clone + PartialEq>(order: &[(Option<String>, T)], closed: &T, previous: bool) -> Option<T> {
+    let i = order.iter().position(|(_, t)| t == closed)?;
+    let group = &order[i].0;
+    // The run of `order` that is this tab's group.
+    let mut start = i;
+    while start > 0 && &order[start - 1].0 == group {
+        start -= 1;
+    }
+    let mut end = i + 1;
+    while end < order.len() && &order[end].0 == group {
+        end += 1;
+    }
+    let after = (i + 1 < end).then(|| order[i + 1].1.clone());
+    let before = (i > start).then(|| order[i - 1].1.clone());
+    let (first, second) = if previous { (before, after) } else { (after, before) };
+    if let Some(t) = first.or(second) {
+        return Some(t);
+    }
+    // The first tab of the run after this group, or of the run before it.
+    let next = order.get(end).map(|(_, t)| t.clone());
+    let prev = start.checked_sub(1).map(|p| {
+        let g = &order[p].0;
+        let mut s = p;
+        while s > 0 && &order[s - 1].0 == g {
+            s -= 1;
+        }
+        order[s].1.clone()
+    });
+    let (first, second) = if previous { (prev, next) } else { (next, prev) };
+    first.or(second)
+}
+
 /// The row layout's groups (tabGroupRows), in the order their first tab
 /// comes in `order`, each with its tabs in that order, the tabs in no group
 /// as the group None; none at all while no tab is in a group.
@@ -205,6 +255,63 @@ pub fn rows(names: &[String], sorted: bool) -> Vec<(Option<String>, Vec<usize>)>
         match out.iter_mut().find(|(name, _)| *name == g) {
             Some((_, list)) => list.push(i),
             None => out.push((g, vec![i])),
+        }
+    }
+    out
+}
+
+/// The header's order kept between snapshots: each tab's id with the group
+/// it had then. `keep_order` brings it up to date with the tabs now (id,
+/// group, in the server's order): a tab gone leaves without moving the
+/// others; a tab that stays in its group stays where it is; a tab moved
+/// into a group that has other tabs goes to that group's end (a group
+/// renamed to an existing group's name: its tabs at that group's end),
+/// while a whole group renamed, or a tab whose new group has no other tab,
+/// keeps its place; a new tab goes to the end of its group, else (a new
+/// group, or no group) to the end of the line, several new ones in the
+/// server's order.
+pub fn keep_order(prev: &[(String, Option<String>)], now: &[(String, Option<String>)]) -> Vec<(String, Option<String>)> {
+    let cur: HashMap<&str, &Option<String>> = now.iter().map(|(id, g)| (id.as_str(), g)).collect();
+    // (id, group now, whether it had that group before)
+    let mut list: Vec<(String, Option<String>, bool)> = prev
+        .iter()
+        .filter_map(|(id, was)| cur.get(id.as_str()).map(|g| (id.clone(), (*g).clone(), *g == was)))
+        .collect();
+    // Each group's tabs together: where its tabs that stayed are (all of
+    // them when none stayed), those moved in after them.
+    let mut groups: Vec<String> = Vec::new();
+    for (_, g, _) in &list {
+        if let Some(g) = g {
+            if !groups.contains(g) {
+                groups.push(g.clone());
+            }
+        }
+    }
+    for g in groups {
+        let at: Vec<usize> = list.iter().enumerate().filter(|(_, (_, h, _))| h.as_ref() == Some(&g)).map(|(i, _)| i).collect();
+        let any_stayed = at.iter().any(|&i| list[i].2);
+        let anchor: Vec<usize> = at.iter().copied().filter(|&i| !any_stayed || list[i].2).collect();
+        let moved: Vec<usize> = at.iter().copied().filter(|i| !anchor.contains(i)).collect();
+        let together = at.windows(2).all(|w| w[1] == w[0] + 1);
+        let in_order = anchor.iter().chain(moved.iter()).copied().eq(at.iter().copied());
+        if together && in_order {
+            continue;
+        }
+        let first = anchor[0];
+        let block: Vec<(String, Option<String>, bool)> = anchor.iter().chain(moved.iter()).map(|&i| list[i].clone()).collect();
+        // Where the block goes: the anchor's first place, counted without
+        // the group's tabs before it.
+        let pos = first - at.iter().filter(|&&i| i < first).count();
+        list = list.into_iter().enumerate().filter(|(i, _)| !at.contains(i)).map(|(_, e)| e).collect();
+        list.splice(pos..pos, block);
+    }
+    let mut out: Vec<(String, Option<String>)> = list.into_iter().map(|(id, g, _)| (id, g)).collect();
+    let known: HashSet<&str> = prev.iter().map(|(id, _)| id.as_str()).collect();
+    for (id, g) in now.iter().filter(|(id, _)| !known.contains(id.as_str())) {
+        let end = g.as_ref().and_then(|g| out.iter().rposition(|(_, h)| h.as_ref() == Some(g)));
+        match end {
+            Some(i) => out.insert(i + 1, (id.clone(), g.clone())),
+            None => out.push((id.clone(), g.clone())),
         }
     }
     out
@@ -264,25 +371,87 @@ impl Workspace {
         self.current_tab().and_then(|t| split(&t.name).0.map(str::to_string))
     }
 
+    /// Brings every session's kept tab order up to date with the snapshot
+    /// (keep_order): sorted the first time a session is read (or after
+    /// grouping is turned on or off), then kept. Sorting off: the server's
+    /// order, nothing kept, so turning it on sorts again.
+    pub(super) fn keep_tab_order(&mut self) {
+        let Some(s) = self.snapshot.as_ref() else { return };
+        if !self.settings.sort_tabs {
+            self.tab_order.clear();
+            return;
+        }
+        let grouped = self.settings.tab_groups;
+        let mut next: HashMap<String, (bool, Vec<(String, Option<String>)>)> = HashMap::new();
+        for g in &s.groups {
+            let now: Vec<(String, Option<String>)> =
+                g.tabs.iter().map(|t| (t.id.clone(), split(&t.name).0.map(str::to_string))).collect();
+            let kept = match self.tab_order.get(&g.id) {
+                Some((was_grouped, prev)) if *was_grouped == grouped => keep_order(prev, &now),
+                _ => {
+                    let names: Vec<String> = g.tabs.iter().map(|t| t.name.clone()).collect();
+                    order(&names, grouped, true).into_iter().map(|i| now[i].clone()).collect()
+                }
+            };
+            next.insert(g.id.clone(), (grouped, kept));
+        }
+        self.tab_order = next;
+    }
+
+    /// A session's tab names in the order the header shows them, with the
+    /// index in `tabs` of each, and whether the order functions should
+    /// still sort them: the kept order when there is one (then they keep
+    /// it: not sorted), else the server's order.
+    fn shown_names(&self, gid: &str, tabs: &[Tab]) -> (Vec<String>, Vec<usize>, bool) {
+        let sorted = self.settings.sort_tabs;
+        // Kept while sorting, with grouping as it was sorted (else sorted
+        // here until the next snapshot sorts and keeps it again).
+        let kept = self.tab_order.get(gid).filter(|(grouped, _)| sorted && *grouped == self.settings.tab_groups);
+        let Some((_, kept)) = kept else {
+            return (tabs.iter().map(|t| t.name.clone()).collect(), (0..tabs.len()).collect(), sorted);
+        };
+        let at: HashMap<&str, usize> = tabs.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+        let mut map: Vec<usize> = kept.iter().filter_map(|(id, _)| at.get(id.as_str()).copied()).collect();
+        // A tab not kept yet (a name shown before its snapshot): at the end.
+        let mut seen = vec![false; tabs.len()];
+        for &i in &map {
+            seen[i] = true;
+        }
+        map.extend((0..tabs.len()).filter(|&i| !seen[i]));
+        (map.iter().map(|&i| tabs[i].name.clone()).collect(), map, false)
+    }
+
     /// The tab bar's items for a workspace's tabs; in the row layout, only
     /// the tabs of the active tab's group (the tabs in no group when it is
     /// in none).
     pub(super) fn strip_for(&self, gid: &str, tabs: &[Tab]) -> Vec<Item> {
-        let names: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
-        let active = tabs.iter().position(|t| t.active);
-        let sorted = self.settings.sort_tabs;
+        let (names, map, sorted) = self.shown_names(gid, tabs);
+        let back = |items: Vec<Item>| -> Vec<Item> {
+            items
+                .into_iter()
+                .map(|it| match it {
+                    Item::Tab { index, group } => Item::Tab { index: map[index], group },
+                    Item::Group { name, members, collapsed } => {
+                        Item::Group { name, members: members.into_iter().map(|m| map[m]).collect(), collapsed }
+                    }
+                })
+                .collect()
+        };
+        let active = names.iter().enumerate().position(|(i, _)| tabs[map[i]].active);
         if !self.settings.tab_groups {
-            return order(&names, false, sorted).into_iter().map(|i| Item::Tab { index: i, group: None }).collect();
+            return back(order(&names, false, sorted).into_iter().map(|i| Item::Tab { index: i, group: None }).collect());
         }
         if self.settings.tab_groups_layout == "row" && !rows(&names, sorted).is_empty() {
             let picked = active.and_then(|a| split(&names[a]).0.map(str::to_string));
-            return order(&names, true, sorted)
-                .into_iter()
-                .filter(|&i| split(&names[i]).0.map(str::to_string) == picked)
-                .map(|i| Item::Tab { index: i, group: picked.clone() })
-                .collect();
+            return back(
+                order(&names, true, sorted)
+                    .into_iter()
+                    .filter(|&i| split(&names[i]).0.map(str::to_string) == picked)
+                    .map(|i| Item::Tab { index: i, group: picked.clone() })
+                    .collect(),
+            );
         }
-        strip(&names, |g| self.is_folded(gid, g), active, sorted)
+        back(strip(&names, |g| self.is_folded(gid, g), active, sorted))
     }
 
     /// The ids of a session's tabs in the order the header shows them
@@ -299,12 +468,36 @@ impl Workspace {
             .collect()
     }
 
+    /// When `closed` is the tab on screen: (its session, the tab to show
+    /// once it is closed), from every tab in the header's order (folded
+    /// groups' too; tab_after_close). None when another tab is on screen
+    /// (closing it changes nothing shown) or no tab is left.
+    pub(super) fn shown_tab_successor(&self, closed: &str) -> Option<(String, String)> {
+        let gid = self.current_group.clone()?;
+        if self.current_tab()?.id != closed {
+            return None;
+        }
+        let g = self.group(&gid)?;
+        let (names, map, sorted) = self.shown_names(&gid, &g.tabs);
+        let order: Vec<(Option<String>, &str)> = full_order(&names, self.settings.tab_groups, sorted)
+            .into_iter()
+            .map(|(group, i)| (group, g.tabs[map[i]].id.as_str()))
+            .collect();
+        let previous = self.settings.after_close_tab == "previous";
+        tab_after_close(&order, &closed, previous).map(|id| (gid, id.to_string()))
+    }
+
+    /// Whether tabs (and so tab groups) can be renamed here.
+    pub(super) fn can_rename_tabs(&self) -> bool {
+        self.can_write() && self.snapshot.as_ref().is_some_and(|s| s.caps.rename_tab)
+    }
+
     /// The group chip's menu (the PWA's: new tab, rename, fold, ungroup).
     pub(super) fn group_chip_menu(&self, gid: &str, group: &str, collapsed: bool) -> Vec<(SharedString, MenuItem)> {
         let (g, n) = (gid.to_string(), group.to_string());
         let mut items: Vec<(SharedString, MenuItem)> = Vec::new();
         let write = self.can_write();
-        let rename = write && self.snapshot.as_ref().is_some_and(|s| s.caps.rename_tab);
+        let rename = write && self.can_rename_tabs();
         if write {
             items.push(("New tab in this group".into(), MenuItem::TabGroup(GroupAction::NewTab(g.clone(), n.clone()))));
         }
@@ -346,20 +539,13 @@ impl Workspace {
         items
     }
 
-    /// The new tab dialog, already naming the group ("review/") when the
-    /// tab goes into one: it is then numbered in it unless named.
+    /// The new tab dialog, its group field already naming the group the tab
+    /// goes into (a group's own +, Ctrl+T in a grouped tab).
     pub(super) fn open_new_tab(&mut self, gid: String, group: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(Dialog::NewTab(gid), window, cx);
         if let Some(g) = group.filter(|_| self.settings.tab_groups) {
-            self.input.update(cx, |i, cx| i.set_text(format!("{g}{SEPARATOR}"), cx));
+            self.new_tab_group.update(cx, |i, cx| i.set_text(g, cx));
         }
-    }
-
-    /// A new tab's name: grouped as typed, numbered in its group when the
-    /// name only gives the group.
-    pub(super) fn new_tab_name_for(&self, gid: &str, typed: &str) -> String {
-        let names: Vec<String> = self.group(gid).map(|g| g.tabs.iter().map(|t| t.name.clone()).collect()).unwrap_or_default();
-        if self.settings.tab_groups { new_tab_name(typed, &names, false) } else { typed.to_string() }
     }
 
     /// Renames tabs one after the other, then reads the snapshot again.
@@ -368,6 +554,19 @@ impl Workspace {
         if renames.is_empty() {
             return;
         }
+        // Shown under their new names at once; the snapshot read after the
+        // renames (act) puts the server's names back if one failed.
+        if let Some(s) = self.snapshot.as_mut() {
+            for (tab, name) in &renames {
+                if let Some(t) = s.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab.id) {
+                    t.name = name.clone();
+                }
+            }
+        }
+        // Placed by their new names now (a tab moved into a group: at its
+        // end), not when the server's names come back.
+        self.keep_tab_order();
+        cx.notify();
         self.act(cx, move |c| async move {
             for (tab, name) in renames {
                 c.rename_tab(&tab, &name).await?;
@@ -435,10 +634,9 @@ impl Workspace {
                 if folded {
                     self.set_folded(&gid, &name, true, cx);
                 }
-                let renames = self.group_members(&gid, &from).into_iter().map(|t| {
-                    let n = join(Some(&name), split(&t.name).1);
-                    (t, n)
-                });
+                let tabs = self.group(&gid).map(|g| g.tabs.clone()).unwrap_or_default();
+                let names: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
+                let renames = group_renames(&names, &from, &name).into_iter().map(|(i, n)| (tabs[i].clone(), n));
                 self.rename_tabs(renames.collect(), cx);
             }
         }
@@ -514,9 +712,15 @@ impl Workspace {
                     })
                     .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-status-{name}")), &s, 11., &t))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
+                // The first click of a double click folded or unfolded it:
+                // undone, and the double click renames the group, as a
+                // tab's does.
                 let fold = !this.is_folded(&g, &n);
                 this.set_folded(&g, &n, fold, cx);
+                if ev.click_count() >= 2 && this.can_rename_tabs() {
+                    this.run_group_action(GroupAction::Rename(g.clone(), n.clone()), w, cx);
+                }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_menu_items(ev.position, menu.clone(), cx)))
             .into_any_element()
@@ -529,8 +733,9 @@ impl Workspace {
             return None;
         }
         let g = self.current()?;
-        let names: Vec<String> = g.tabs.iter().map(|t| t.name.clone()).collect();
-        let rows = rows(&names, self.settings.sort_tabs);
+        let (names, map, sorted) = self.shown_names(&g.id, &g.tabs);
+        let rows: Vec<(Option<String>, Vec<usize>)> =
+            rows(&names, sorted).into_iter().map(|(name, list)| (name, list.into_iter().map(|i| map[i]).collect())).collect();
         if rows.is_empty() {
             return None;
         }
@@ -568,7 +773,13 @@ impl Workspace {
                     .child(div().max_w(u(160.)).truncate().child(label))
                     .child(div().text_size(u(11.)).opacity(0.7).child(list.len().to_string()))
                     .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-row-status-{i}")), &s, 11., &t)))
-                    .on_click(cx.listener(move |this, _, w, cx| {
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
+                        if ev.click_count() >= 2 && this.can_rename_tabs() {
+                            if let Some(name) = key.clone() {
+                                this.run_group_action(GroupAction::Rename(gid.clone(), name), w, cx);
+                                return;
+                            }
+                        }
                         let last = this.row_last_shown.get(&(gid.clone(), key.clone())).cloned();
                         let to = last.filter(|l| first.contains(l)).or_else(|| first.first().cloned());
                         if let Some(to) = to {
@@ -585,27 +796,9 @@ impl Workspace {
                 .items_center()
                 .gap(u(4.))
                 .pt(u(4.))
+                // No "+" here: the tab line's own, after the picked group's
+                // tabs, opens a tab in that group.
                 .children(chips)
-                .when(self.can_write(), |d| {
-                    d.child(
-                        div()
-                            .id("tab-group-add")
-                            .size(u(24.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded(u(RADIUS_CONTROL - 2.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.raised))
-                            .child(crate::ui::icon("plus", 14., t.muted))
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                if let Some(g) = this.current_group.clone() {
-                                    this.open_new_tab(g, None, w, cx);
-                                }
-                            })),
-                    )
-                })
                 .into_any_element(),
         )
     }
@@ -643,6 +836,100 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    /// (id, group) pairs from "id:group" ("id" alone: no group).
+    fn tabs(list: &[&str]) -> Vec<(String, Option<String>)> {
+        list.iter()
+            .map(|e| match e.split_once(':') {
+                Some((id, g)) => (id.to_string(), Some(g.to_string())),
+                None => (e.to_string(), None),
+            })
+            .collect()
+    }
+    fn ids(order: &[(String, Option<String>)]) -> Vec<&str> {
+        order.iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_order_is_kept_after_the_first_sort() {
+        // Seeded sorted: what keep_tab_order does the first time.
+        let n = names(&["b", "g/2", "a", "g/1"]);
+        let seeded: Vec<usize> = order(&n, true, true);
+        // a, b, then the group g by its tabs' labels: g/1, g/2.
+        assert_eq!(seeded, [2, 0, 3, 1]);
+        let prev = tabs(&["a", "1:g", "2:g", "b"]);
+        // A new tab in a group: at that group's end, not by its name.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["a", "1:g", "2:g", "b", "0:g"]))), ["a", "1", "2", "0", "b"]);
+        // A new tab in no group, and a new group: at the end of the line.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["0", "a", "1:g", "2:g", "b", "9:aa"]))), ["a", "1", "2", "b", "0", "9"]);
+        // A second new tab of that new group joins it.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["a", "1:g", "2:g", "b", "8:new", "x", "9:new"]))), ["a", "1", "2", "b", "8", "9", "x"]);
+        // A close: the others keep their places.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["a", "2:g", "b"]))), ["a", "2", "b"]);
+        // A rename in its group (same ids, same group): no move.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["b", "2:g", "1:g", "a"]))), ["a", "1", "2", "b"]);
+        // The single tab "a" renamed into g: at g's end.
+        assert_eq!(ids(&keep_order(&prev, &tabs(&["a:g", "1:g", "2:g", "b"]))), ["1", "2", "a", "b"]);
+        // The whole group renamed: in its place.
+        let r = keep_order(&prev, &tabs(&["a", "1:h", "2:h", "b"]));
+        assert_eq!(ids(&r), ["a", "1", "2", "b"]);
+        assert_eq!(r[1].1.as_deref(), Some("h"));
+        // A group renamed to an existing group's name: merged at its end.
+        let prev2 = tabs(&["1:g", "2:g", "a", "3:h", "4:h"]);
+        assert_eq!(ids(&keep_order(&prev2, &tabs(&["1:g", "2:g", "a", "3:g", "4:g"]))), ["1", "2", "3", "4", "a"]);
+        // A group renamed tab by tab (one snapshot in between): no jump.
+        let mid = keep_order(&prev, &tabs(&["a", "1:h", "2:g", "b"]));
+        assert_eq!(ids(&mid), ["a", "1", "2", "b"]);
+        assert_eq!(ids(&keep_order(&mid, &tabs(&["a", "1:h", "2:h", "b"]))), ["a", "1", "2", "b"]);
+    }
+
+    #[test]
+    fn the_tab_after_a_close() {
+        let o = |list: &[(Option<&str>, &str)]| -> Vec<(Option<String>, String)> {
+            list.iter().map(|(g, t)| (g.map(str::to_string), t.to_string())).collect()
+        };
+        let after = |order: &Vec<(Option<String>, String)>, t: &str, prev: bool| tab_after_close(order, &t.to_string(), prev);
+        let order = o(&[(Some("a"), "a1"), (Some("a"), "a2"), (Some("a"), "a3"), (Some("b"), "b1"), (None, "x"), (None, "y"), (Some("c"), "c1")]);
+        // In the middle of its group: the next one (previous: the one before).
+        assert_eq!(after(&order, "a2", false).as_deref(), Some("a3"));
+        assert_eq!(after(&order, "a2", true).as_deref(), Some("a1"));
+        // The last of its group: the one before it, not the next group.
+        assert_eq!(after(&order, "a3", false).as_deref(), Some("a2"));
+        // The only tab of its group: the next group's first tab.
+        assert_eq!(after(&order, "b1", false).as_deref(), Some("x"));
+        // previous: the previous group's first tab, not its last.
+        assert_eq!(after(&order, "b1", true).as_deref(), Some("a1"));
+        // The only tab of the last group: the previous group's first tab.
+        assert_eq!(after(&order, "c1", false).as_deref(), Some("x"));
+        // Tabs in no group that sit together are a group of their own.
+        assert_eq!(after(&order, "x", false).as_deref(), Some("y"));
+        assert_eq!(after(&order, "y", false).as_deref(), Some("x"));
+        // A single tab, or one not in the order.
+        assert_eq!(after(&o(&[(None, "z")]), "z", false), None);
+        assert_eq!(after(&order, "nope", false), None);
+    }
+
+    #[test]
+    fn full_order_keeps_groups_together_and_folded_tabs() {
+        // Not sorted: the server's order, a group gathered where it starts.
+        let n = names(&["a/1", "x", "a/2", "b/1"]);
+        let got: Vec<(Option<String>, usize)> = full_order(&n, true, false);
+        let want: Vec<(Option<String>, usize)> =
+            vec![(Some("a".into()), 0), (Some("a".into()), 2), (None, 1), (Some("b".into()), 3)];
+        assert_eq!(got, want);
+        // Groups off: every tab on its own.
+        assert!(full_order(&n, false, false).iter().all(|(g, _)| g.is_none()));
+    }
+
+    #[test]
+    fn a_group_renamed_renames_its_tabs() {
+        let n = names(&["review/PR 1", "plain", "review/PR 2", "other/x", "~/notes"]);
+        assert_eq!(group_renames(&n, "review", "done"), vec![(0, "done/PR 1".to_string()), (2, "done/PR 2".to_string())]);
+        // Joining an existing group.
+        assert_eq!(group_renames(&n, "review", "other"), vec![(0, "other/PR 1".to_string()), (2, "other/PR 2".to_string())]);
+        assert!(group_renames(&n, "review", "review").is_empty());
+        assert!(group_renames(&n, "none", "x").is_empty());
+    }
+
     #[test]
     fn group_key_rules() {
         assert_eq!(split("review/PR 1"), (Some("review"), "PR 1"));
@@ -660,17 +947,6 @@ mod tests {
         assert_eq!(renamed("review/PR 1", "other/x"), "other/x");
         assert_eq!(renamed("plain", "x"), "x");
         assert!(valid_group_name("review") && !valid_group_name("a/b") && !valid_group_name("~") && !valid_group_name(""));
-    }
-
-    #[test]
-    fn new_tabs_are_numbered_in_their_group() {
-        let list = names(&["review/1", "review/2", "other/1", "3"]);
-        assert_eq!(new_tab_name("review/", &list, false), "review/3");
-        assert_eq!(new_tab_name("fresh/", &list, false), "fresh/1");
-        assert_eq!(new_tab_name("", &list, true), "1");
-        assert_eq!(new_tab_name("", &list, false), "");
-        assert_eq!(new_tab_name("named", &list, false), "named");
-        assert_eq!(new_tab_name("~/", &list, false), "~/");
     }
 
     fn tab(statuses: &[&str]) -> Tab {

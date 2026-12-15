@@ -7,11 +7,13 @@
 
 mod attach;
 mod card;
+mod model;
 mod orchestra;
 mod prompt;
 mod screen;
 mod scroll;
 mod shell_chat;
+mod slash;
 mod update;
 pub use update::UpdateNote;
 
@@ -26,7 +28,7 @@ use gpui::{
 };
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use termote_client::types::{AgentPrompt, Entry, Part};
+use termote_client::types::{AgentPrompt, Entry, Part, Prompt};
 use termote_client::{ApiError, Client};
 
 /// The PWA's limit on a message: 16 KB of UTF-8.
@@ -35,6 +37,8 @@ const TEXT_LIMIT: usize = 16 * 1024;
 /// Where a message that did not go is put back.
 enum Restore {
     Composer,
+    /// Nowhere: only why (a command sent beside the draft, as /model).
+    Nothing,
     /// The "New agent" dialog, with the task as typed.
     NewAgent(String),
 }
@@ -232,6 +236,10 @@ pub struct ChatView {
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
+    /// When the user last answered or cancelled a question here (a card or
+    /// the screen's menu): the terminal does not take the Chat's place
+    /// while the agent's status still says it asks (terminal_takeover).
+    answered_at: Option<Instant>,
     open_runs: HashSet<String>,
     open_steps: HashSet<String>,
     loading_older: bool,
@@ -265,6 +273,15 @@ pub struct ChatView {
     /// Commands run from the Chat of a pane with no agent
     /// (chat_view/shell_chat.rs).
     shell: shell_chat::Shell,
+    /// The commands offered while one is typed (chat_view/slash.rs), and
+    /// the list this frame shows.
+    slash: slash::Slash,
+    slash_now: Option<slash::Open>,
+    slash_scroll: gpui::UniformListScrollHandle,
+    /// The model of the agent's last answer (the overview's), and whether
+    /// its menu is open (chat_view/model.rs).
+    model: String,
+    model_menu: bool,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -294,7 +311,20 @@ impl ChatView {
                 this.confirm_shell = false;
                 cx.notify();
             }
-            TextAreaEvent::Cancel => this.close_orchestra(cx),
+            TextAreaEvent::Cancel => {
+                // Escape closes the innermost: the command list, the model
+                // menu, then the orchestrator's.
+                if this.slash_dismiss(cx) {
+                } else if this.model_menu {
+                    this.model_menu = false;
+                    cx.notify();
+                } else {
+                    this.close_orchestra(cx);
+                }
+            }
+            TextAreaEvent::MenuUp => this.slash_move(false, cx),
+            TextAreaEvent::MenuDown => this.slash_move(true, cx),
+            TextAreaEvent::MenuPick => this.slash_pick_active(cx),
             TextAreaEvent::TabEmpty => this.take_suggestion(None, cx),
             TextAreaEvent::PasteImage(image) => this.paste_image(attach::Target::Composer, image.clone(), cx),
             TextAreaEvent::HistoryUp => this.shell_history(true, cx),
@@ -320,6 +350,7 @@ impl ChatView {
             pending: Vec::new(),
             confirm_shell: false,
             stopping_until: None,
+            answered_at: None,
             open_runs: HashSet::new(),
             open_steps: HashSet::new(),
             loading_older: false,
@@ -340,6 +371,11 @@ impl ChatView {
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
             shell: shell_chat::Shell::default(),
+            slash: slash::Slash::default(),
+            slash_now: None,
+            slash_scroll: gpui::UniformListScrollHandle::new(),
+            model: String::new(),
+            model_menu: false,
             sel,
             copied: None,
             _sub: sub,
@@ -359,6 +395,10 @@ impl ChatView {
             self.pane = pane;
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
+            self.answered_at = None;
+            // Another pane's agent has its own model.
+            self.model = String::new();
+            self.model_menu = false;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -376,6 +416,7 @@ impl ChatView {
     pub fn set_pane_agent(&mut self, name: String, status: String, cx: &mut Context<Self>) {
         if self.pane_agent != (name.clone(), status.clone()) {
             self.pane_agent = (name, status);
+            self.forget_answer();
             cx.notify();
         }
     }
@@ -442,7 +483,12 @@ impl ChatView {
         let generation = self.generation;
         self.start_orchestra(generation, cx);
         // The transcript, every 1.5 s; after failures 1.5 s · 2^(n-1), at
-        // most 12 s (use-agent-transcript.ts).
+        // most 12 s (use-agent-transcript.ts). A pane with no session yet
+        // (404) is not backed off for FRESH after this start: an agent just
+        // started (Codex has no session before its first message is taken)
+        // gets one within seconds, and backing off would show it up to 12 s
+        // late.
+        let fresh_until = Instant::now() + FRESH;
         let (client, pane) = (self.client.clone(), self.pane.clone());
         self._tasks.push(cx.spawn(async move |this, cx| {
             let mut fails = 0u32;
@@ -453,10 +499,12 @@ impl ChatView {
                 };
                 let r = client.transcript(&pane, Some(&cursor), None).await;
                 let ok = r.is_ok();
+                let r_status = r.as_ref().err().map(|e| e.status);
                 if this.update(cx, |this, cx| this.on_transcript(generation, r, cx)).is_err() {
                     break;
                 }
-                fails = if ok { 0 } else { fails + 1 };
+                let fresh_404 = Instant::now() < fresh_until && matches!(&r_status, Some(404));
+                fails = if ok || fresh_404 { 0 } else { fails + 1 };
                 let wait = if fails == 0 { 1500 } else { (1500u64 << (fails - 1).min(3)).min(12_000) };
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
             }
@@ -478,7 +526,11 @@ impl ChatView {
                     }
                     // Quick while the agent works or asks: a dialog shows
                     // within a second.
-                    Some(matches!(this.status.as_str(), "working" | "blocked") || this.open_prompt().is_some())
+                    Some(
+                        matches!(this.status.as_str(), "working" | "blocked")
+                            || this.open_prompt().is_some()
+                            || Instant::now() < fresh_until,
+                    )
                 }) {
                     Ok(Some(b)) => b,
                     _ => break,
@@ -531,6 +583,7 @@ impl ChatView {
                     self.stopping_until = None;
                 }
                 self.status = t.status;
+                self.forget_answer();
                 self.agent = t.agent;
                 self.update.session = t.session_id;
                 // A message sent shows once the transcript has a user
@@ -730,6 +783,7 @@ impl ChatView {
                             this.error = Some(why);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
+                        Restore::Nothing => this.error = Some(why),
                     }
                     if e.unauthorized() {
                         cx.emit(ChatEvent::Unauthorized);
@@ -882,7 +936,30 @@ impl ChatView {
     /// the terminal shows it.
     pub fn needs_terminal(&self) -> bool {
         // An agent away updating asks nothing the Chat should hand over.
-        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt().map(|q| q.kind.as_str()))
+        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt())
+    }
+
+    /// When the user last answered a question here, while the agent may
+    /// still show as asking.
+    pub fn answered_at(&self) -> Option<Instant> {
+        self.answered_at
+    }
+
+    /// Answered or cancelled a question: see answered_at.
+    pub(super) fn note_answer(&mut self) {
+        self.answered_at = Some(Instant::now());
+    }
+
+    /// The agent asks no more: a later question is a new one.
+    fn forget_answer(&mut self) {
+        if self.agent_status() != "blocked" {
+            self.answered_at = None;
+        }
+    }
+
+    /// An answer was sent moments ago and the agent has not moved on yet.
+    pub(super) fn answer_pending(&self) -> bool {
+        self.answered_at.is_some_and(|at| at.elapsed() < ANSWER_HOLD)
     }
 
     /// The agent's label, for the workspace's bar over the terminal.
@@ -1268,6 +1345,8 @@ impl ChatView {
                         cx.notify();
                     }))
             }))
+            .children(self.slash_now.as_ref().map(|o| self.slash_list(o, t, cx)))
+            .children(self.model_menu(t, cx))
             .child(
                 div()
                     .mx(u(16.))
@@ -1318,6 +1397,7 @@ impl ChatView {
                                         .on_click(cx.listener(|this, _, window, cx| this.take_suggestion(Some(window), cx))),
                                 )
                             })
+                            .children(self.model_chip(t, cx))
                             .child(div().flex_1())
                             .child(div().text_size(u(12.)).text_color(t.subtle).mr(u(4.)).child(if takeable {
                                 "Tab or → to use the suggestion"
@@ -1363,6 +1443,11 @@ impl ChatView {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_suggestion(cx);
+        // The command list for the word typed, once per frame; while it
+        // shows, ↑/↓/Enter/Tab move in it.
+        self.slash_now = self.slash_open(cx);
+        let menu = self.slash_now.as_ref().is_some_and(|o| !o.rows.is_empty());
+        self.composer.update(cx, |c, _| c.set_menu_keys(menu));
         // The text blocks register again as this frame draws them.
         self.sel.update(cx, |s, _| s.begin_frame());
         let t = cx.global::<Theme>().clone();
@@ -1602,10 +1687,56 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
     selected.filter(|t| enabled && !t.is_empty())
 }
 
+/// After an answer, how long the terminal stays out of the Chat's place
+/// while the agent's status still says it asks (the server's status lags
+/// the dialog closing).
+/// How long after the Chat starts following a pane (a new tab, an agent
+/// just started) its reads stay quick while the pane has no session yet.
+const FRESH: Duration = Duration::from_secs(60);
+
+pub const ANSWER_HOLD: Duration = Duration::from_secs(8);
+/// How long a question only the terminal shows must last before the
+/// terminal takes the Chat's place: a card closing and the next one
+/// opening, or a dialog still being read, shows no terminal in between.
+pub const TAKEOVER_DELAY: Duration = Duration::from_millis(1500);
+
+/// What the Chat's place shows while its agent may ask only in the terminal.
+#[derive(Debug, PartialEq)]
+pub enum Takeover {
+    Chat,
+    /// The Chat, for now: ask again after this long.
+    Wait(Duration),
+    Terminal,
+}
+
+/// `asking`: the agent asks something only the terminal shows (it is
+/// blocked and the Chat has no card for it), since `since`; `answered`:
+/// when the user last answered a question in this Chat.
+pub fn terminal_takeover(asking: bool, since: Option<Instant>, answered: Option<Instant>, now: Instant) -> Takeover {
+    if !asking {
+        return Takeover::Chat;
+    }
+    let mut until = since.unwrap_or(now) + TAKEOVER_DELAY;
+    if let Some(at) = answered.filter(|at| now.saturating_duration_since(*at) < ANSWER_HOLD) {
+        until = until.max(at + ANSWER_HOLD);
+    }
+    if now >= until { Takeover::Terminal } else { Takeover::Wait(until - now) }
+}
+
 /// Whether a blocked agent's question is only in the terminal: no card
 /// for it, or one the Chat cannot answer.
-fn asks_in_terminal(status: &str, prompt_kind: Option<&str>) -> bool {
-    status == "blocked" && prompt_kind.is_none_or(|k| k == "unsupported")
+fn asks_in_terminal(status: &str, prompt: Option<&Prompt>) -> bool {
+    status == "blocked" && prompt.is_none_or(read_only)
+}
+
+/// A card nothing in the Chat can answer: one the server cannot read
+/// ("unsupported"), or one with no id and nothing to pick or fill (the
+/// read-only card of a menu an agent shows while it starts, before its
+/// conversation: its title and body only). Its menu is taken from the
+/// terminal's screen instead (chat_view/screen.rs).
+pub(super) fn read_only(q: &Prompt) -> bool {
+    q.kind == "unsupported"
+        || (q.prompt_id.is_empty() && q.options.is_empty() && q.steps.is_empty() && q.fields.is_none() && q.free_text.is_none())
 }
 
 /// A message sent that the transcript does not show yet, and the user
@@ -1671,10 +1802,41 @@ mod tests {
 
     #[test]
     fn terminal_for_unreadable_questions() {
+        let card = |json: &str| serde_json::from_str::<Prompt>(json).unwrap();
+        // An old server: no card while the agent waits.
         assert!(asks_in_terminal("blocked", None));
-        assert!(asks_in_terminal("blocked", Some("unsupported")));
-        assert!(!asks_in_terminal("blocked", Some("select")));
+        // A dialog the server cannot read.
+        assert!(asks_in_terminal("blocked", Some(&card(r#"{"kind":"unsupported","title":"Allow?"}"#))));
+        // A newer server, while an agent it starts shows a menu before its
+        // conversation (Codex's update offer): a read-only card.
+        let update = card(r#"{"kind":"unsupported","title":"Update available · 0.175.0 → 0.177.4","body":"Release notes: https://github.com/openai/codex/releases/latest"}"#);
+        assert!(read_only(&update));
+        assert!(asks_in_terminal("blocked", Some(&update)));
+        // Nothing to pick, whatever its kind.
+        assert!(asks_in_terminal("blocked", Some(&card(r#"{"kind":"select","title":"Pick"}"#))));
+        // A question with options is the Chat's card.
+        let select = card(r#"{"promptId":"p1","kind":"select","title":"Pick","options":[{"label":"A"},{"label":"B"}]}"#);
+        assert!(!read_only(&select));
+        assert!(!asks_in_terminal("blocked", Some(&select)));
         assert!(!asks_in_terminal("working", None));
+    }
+
+    #[test]
+    fn terminal_waits_after_an_answer_and_for_a_short_gap() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        // Answered (or cancelled), the agent still shows blocked 2 s later.
+        assert!(matches!(terminal_takeover(true, Some(t0), Some(t0), t0 + s(2)), Takeover::Wait(_)));
+        // ...until the hold is over.
+        assert_eq!(terminal_takeover(true, Some(t0), Some(t0), t0 + s(9)), Takeover::Terminal);
+        // Blocked with nothing to show for 2 s, nothing answered: the terminal.
+        assert_eq!(terminal_takeover(true, Some(t0), None, t0 + s(2)), Takeover::Terminal);
+        // A card closed and none yet 1 s later: still the Chat, asked again in 0.5 s.
+        assert_eq!(terminal_takeover(true, Some(t0), None, t0 + s(1)), Takeover::Wait(Duration::from_millis(500)));
+        // The next card arrived: the Chat.
+        assert_eq!(terminal_takeover(false, None, None, t0 + s(1)), Takeover::Chat);
+        // An old answer does not hold a new question back.
+        assert_eq!(terminal_takeover(true, Some(t0 + s(20)), Some(t0), t0 + s(22)), Takeover::Terminal);
     }
 
     #[test]

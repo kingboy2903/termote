@@ -25,7 +25,7 @@ fn main() {
         let snap = client.snapshot().await.expect("snapshot");
         println!("caps role={:?} groups={}", snap.caps.role, snap.groups.len());
         let group = snap.groups.first().expect("a group").clone();
-        let tab_id = client.new_tab(&group.id, "gpui-smoke").await.expect("new tab");
+        let tab_id = client.new_tab(&group.id, "gpui-smoke", None).await.expect("new tab");
         println!("new tab {tab_id}");
         let snap = client.snapshot().await.expect("snapshot 2");
         let tab = snap.groups.iter().flat_map(|g| &g.tabs).find(|t| t.name == "gpui-smoke").expect("tab").clone();

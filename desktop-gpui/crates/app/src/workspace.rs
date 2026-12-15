@@ -4,10 +4,12 @@
 
 mod agent_update;
 mod files;
+mod folder_pick;
 mod git;
 mod new_tab;
 mod settings_view;
 mod shell;
+mod side_panel;
 mod tab_groups;
 mod worktree;
 
@@ -18,6 +20,7 @@ use crate::actions::*;
 use crate::chat_view::{ChatEvent, ChatView, agent_label};
 use crate::settings::Settings;
 use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::text_area::{TextArea, TextAreaEvent};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::Theme;
 use crate::ui::{Kind, button, field};
@@ -29,34 +32,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
 use termote_client::{ApiError, Client, Target};
-
-/// The tab to show once `current` is closed: the one after it in `order`
-/// (before it with `previous`), else the one on the other side; None when
-/// it is the only tab or not in the order.
-fn neighbour_tab(order: &[String], current: &str, previous: bool) -> Option<String> {
-    let i = order.iter().position(|id| id == current)?;
-    let after = order.get(i + 1);
-    let before = i.checked_sub(1).and_then(|j| order.get(j));
-    let (first, second) = if previous { (before, after) } else { (after, before) };
-    first.or(second).cloned()
-}
-
-#[cfg(test)]
-mod ctrl_w_tests {
-    use super::neighbour_tab;
-
-    #[test]
-    fn neighbour() {
-        let o: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(neighbour_tab(&o, "b", false).as_deref(), Some("c"));
-        assert_eq!(neighbour_tab(&o, "b", true).as_deref(), Some("a"));
-        // Nothing on that side: the other side.
-        assert_eq!(neighbour_tab(&o, "c", false).as_deref(), Some("b"));
-        assert_eq!(neighbour_tab(&o, "a", true).as_deref(), Some("b"));
-        assert_eq!(neighbour_tab(&o[..1], "a", false), None);
-        assert_eq!(neighbour_tab(&o, "x", false), None);
-    }
-}
 
 /// Where a pane is: its session (group) and tab.
 fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
@@ -107,6 +82,8 @@ enum Dialog {
     CloseWorktree(String, String),
     /// A worktree's checkout deleted and its workspace closed.
     RemoveWorktree(WorktreeAsk),
+    /// This app signed out of the server (the rail's log-out icon).
+    SignOut,
 }
 
 /// What the main area shows for a pane (the PWA's views; Files, Changes and
@@ -131,11 +108,6 @@ enum MenuItem {
     Zoom,
     ClosePane(String),
     SendKeys(String),
-    Settings,
-    Devices,
-    Reconnect,
-    Refresh,
-    SignOut,
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
@@ -158,6 +130,8 @@ pub struct Workspace {
     dialog: Option<Dialog>,
     input: Entity<TextInput>,
     input2: Entity<TextInput>,
+    /// The new-tab dialog's first message: a box that wraps and grows.
+    first_message: Entity<TextArea>,
     devices: Vec<Device>,
     error: Option<String>,
     focus: FocusHandle,
@@ -181,6 +155,10 @@ pub struct Workspace {
     chats: HashMap<String, Entity<ChatView>>,
     /// Dragging the sidebar's edge.
     resizing: bool,
+    /// Dragging the Files or Git panel's edge (panel_resize).
+    panel_drag: Option<crate::panel_resize::PanelDrag>,
+    /// The terminals' grids are frozen while a divider is dragged.
+    terms_frozen: bool,
     /// Each session's terminal title, for the window's.
     titles: HashMap<String, String>,
     /// The Settings dialog's page, its open dropdown, the device asked to
@@ -195,9 +173,11 @@ pub struct Workspace {
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
-    /// Ctrl+W asked to close a tab: (session, the tab, the tab to show once
-    /// it is closed).
-    after_close: Option<(String, String, String)>,
+    /// Each session's tab order as the header shows it (tab_groups::
+    /// keep_order): sorted when the session is first read, then kept, a
+    /// new tab or group added at its end; with whether tabs were grouped
+    /// when it was sorted. Not saved: the next start sorts again.
+    tab_order: HashMap<String, (bool, Vec<(String, Option<String>)>)>,
     /// A tab to show at the next frame (which has the window selecting needs).
     pending_select: Option<(String, String)>,
     /// A pane to show at the next frame (a job's, from the Chat's
@@ -213,8 +193,28 @@ pub struct Workspace {
     asking_sub: Option<Subscription>,
     asking_watch: Option<gpui::EntityId>,
     stay_chat: HashSet<String>,
+    /// The pane whose agent asks only in the terminal, and since when; and
+    /// the one-shot timer that renders again when the wait is over
+    /// (terminal_takeover), dropped (cancelled) once the wait ends.
+    asking_since: Option<(String, std::time::Instant)>,
+    asking_wake: Option<(std::time::Instant, gpui::Task<()>)>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
+    /// The new-tab dialog's name row: its group (optional) and the tab's
+    /// name, joined as "group/name" (new_tab.rs compose_tab_name).
+    new_tab_group: Entity<TextInput>,
+    new_tab_name: Entity<TextInput>,
+    /// The group suggestion highlighted, and whether the list was closed
+    /// (a pick, Esc) until the group is typed again.
+    group_pick: usize,
+    group_pick_off: bool,
+    /// The field of the name row to focus at the next render (the events
+    /// that ask for it come without a window).
+    name_focus: Option<new_tab::NameField>,
+    /// Why OK did nothing (an empty name, a "/" in it).
+    new_tab_hint: Option<&'static str>,
+    /// The new tab's start folder and its picker (folder_pick.rs).
+    start_folder: folder_pick::StartFolder,
     /// Panes whose agent this app is starting, with its kind.
     starting: HashMap<String, String>,
     /// Panes whose agent updates itself, to start it again after
@@ -242,17 +242,34 @@ impl Workspace {
     pub fn new(client: Client, settings: Settings, targets: Vec<Target>, cx: &mut Context<Self>) -> Workspace {
         let input = cx.new(|cx| TextInput::new(cx, "", false));
         let input2 = cx.new(|cx| TextInput::new(cx, "", false));
+        let new_tab_group = cx.new(|cx| TextInput::new(cx, "Group (optional)", false).with_tab_events());
+        let new_tab_name = cx.new(|cx| TextInput::new(cx, "Tab name", false).with_tab_events());
+        let first_message = cx.new(|cx| {
+            let mut a = TextArea::new(cx, "");
+            // Enter starts the tab, Shift+Enter adds a line; text only (the
+            // start takes no images).
+            a.set_enter_sends(true);
+            a
+        });
         let subs = vec![
+            cx.subscribe(&first_message, |this, _, ev: &TextAreaEvent, cx| match ev {
+                TextAreaEvent::Submit => this.confirm_dialog(cx),
+                TextAreaEvent::Cancel => this.close_dialog(cx),
+                TextAreaEvent::Changed => cx.notify(),
+                _ => {}
+            }),
             cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
             }),
             cx.subscribe(&input2, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
             }),
+            cx.subscribe(&new_tab_group, |this, _, ev: &TextInputEvent, cx| this.on_group_field(ev, cx)),
+            cx.subscribe(&new_tab_name, |this, _, ev: &TextInputEvent, cx| this.on_name_field(ev, cx)),
         ];
         let mut ws = Workspace {
             client,
@@ -264,6 +281,7 @@ impl Workspace {
             dialog: None,
             input,
             input2,
+            first_message,
             devices: Vec::new(),
             error: None,
             focus: cx.focus_handle(),
@@ -276,15 +294,25 @@ impl Workspace {
             agents_open: true,
             menu: None,
             resizing: false,
+            panel_drag: None,
+            terms_frozen: false,
             local_sel: HashMap::new(),
-            after_close: None,
             pending_select: None,
             pending_pane: None,
             asking_in_terminal: None,
             asking_sub: None,
             asking_watch: None,
             stay_chat: HashSet::new(),
+            asking_since: None,
+            asking_wake: None,
             new_tab_kind: "terminal".into(),
+            new_tab_group,
+            new_tab_name,
+            group_pick: 0,
+            group_pick_off: false,
+            name_focus: None,
+            new_tab_hint: None,
+            start_folder: Default::default(),
             starting: HashMap::new(),
             updating: HashMap::new(),
             git_panel: None,
@@ -298,6 +326,7 @@ impl Workspace {
             font_names: Vec::new(),
             font_other: [false; 2],
             row_last_shown: HashMap::new(),
+            tab_order: HashMap::new(),
             _subs: subs,
             _tasks: Vec::new(),
         };
@@ -365,6 +394,16 @@ impl Workspace {
     }
 
     fn apply(&mut self, s: Snapshot, cx: &mut Context<Self>) {
+        // The tab on screen is gone (closed elsewhere, or its program
+        // ended): the one beside it, from the order it was shown in.
+        if self.pending_select.is_none() {
+            if let (Some(gid), Some(shown)) = (self.current_group.clone(), self.current_tab().map(|t| t.id.clone())) {
+                let gone = s.groups.iter().find(|g| g.id == gid).is_some_and(|g| !g.tabs.iter().any(|t| t.id == shown));
+                if gone {
+                    self.pending_select = self.shown_tab_successor(&shown);
+                }
+            }
+        }
         let groups: Vec<&Group> = s.groups.iter().collect();
         // Keep the current session, else the first.
         if !self.current_group.as_ref().is_some_and(|id| groups.iter().any(|g| &g.id == id)) {
@@ -378,6 +417,7 @@ impl Workspace {
         }
         let changed = self.snapshot.as_ref() != Some(&s);
         self.snapshot = Some(s);
+        self.keep_tab_order();
         self.ensure_terminal(cx);
         self.sync_terminals(cx);
         self.sync_chat(cx);
@@ -478,6 +518,11 @@ impl Workspace {
                     // A failed read keeps the last one, as the chips do.
                     if let Ok(o) = o {
                         this.overview = Some(o);
+                        // Each Chat's model chip follows its agent's model.
+                        for c in this.chats.values() {
+                            let model = this.pane_model(c.read(cx).pane());
+                            c.update(cx, |c, cx| c.set_model(model, cx));
+                        }
                     }
                     if let Ok(h) = h {
                         this.host = Some(h);
@@ -624,14 +669,6 @@ impl Workspace {
             MenuItem::Zoom => self.on_zoom(&ToggleZoom, window, cx),
             MenuItem::ClosePane(p) => self.open_dialog(Dialog::ClosePane(p), window, cx),
             MenuItem::SendKeys(p) => self.open_dialog(Dialog::SendKeys(p), window, cx),
-            MenuItem::Settings => self.open_dialog(Dialog::Settings, window, cx),
-            MenuItem::Devices => {
-                self.settings_page = settings_view::Page::Devices;
-                self.open_dialog(Dialog::Settings, window, cx)
-            }
-            MenuItem::Reconnect => self.on_reconnect(&Reconnect, window, cx),
-            MenuItem::Refresh => self.refresh(cx),
-            MenuItem::SignOut => self.sign_out(cx),
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
@@ -775,7 +812,7 @@ impl Workspace {
             Dialog::RenameGroup(g) => (self.group(g).map(|g| g.name.clone()).unwrap_or_default(), String::new()),
             Dialog::NewGroup => (String::new(), "~".to_string()),
             Dialog::NewTab(_) => {
-                self.reset_new_tab_kind();
+                self.reset_new_tab(cx);
                 (String::new(), String::new())
             }
             Dialog::Settings => (self.settings.font_family.clone(), self.settings.ui_font.clone()),
@@ -789,7 +826,6 @@ impl Workspace {
                 | Dialog::RenamePane(_)
                 | Dialog::RenameGroup(_)
                 | Dialog::NewGroup
-                | Dialog::NewTab(_)
                 | Dialog::SendKeys(_)
                 | Dialog::TabGroupName(_)
         );
@@ -799,8 +835,11 @@ impl Workspace {
             self.load_devices(cx);
             self.font_names = cx.text_system().all_font_names();
         }
+        let new_tab = matches!(d, Dialog::NewTab(_));
         self.dialog = Some(d);
-        if focus_input {
+        if new_tab {
+            window.focus(&self.new_tab_name.focus_handle(cx), cx);
+        } else if focus_input {
             window.focus(&self.input.focus_handle(cx), cx);
         } else {
             window.focus(&self.focus, cx);
@@ -837,19 +876,48 @@ impl Workspace {
                 let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
                 self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
             }
-            Dialog::NewTab(g) => self.create_tab(g, text, text2, cx),
+            // A start already sent: wait for its answer.
+            Dialog::NewTab(g) if self.start_folder.creating => self.dialog = Some(Dialog::NewTab(g)),
+            Dialog::NewTab(g) => match self.new_tab_full_name(cx) {
+                Ok(name) => {
+                    let message = self.first_message.read(cx).text().trim().to_string();
+                    // In a folder of the user's, the dialog stays until the
+                    // server took it: a refusal is shown under Starts in.
+                    let cwd = self.chosen_cwd();
+                    if cwd.is_some() {
+                        self.start_folder.creating = true;
+                        self.start_folder.picker = None;
+                        self.dialog = Some(Dialog::NewTab(g.clone()));
+                    }
+                    self.create_tab(g, name, message, cwd, cx)
+                }
+                // Kept open, saying why.
+                Err(hint) => {
+                    self.new_tab_hint = Some(hint);
+                    self.dialog = Some(Dialog::NewTab(g));
+                    cx.notify();
+                }
+            },
             Dialog::CloseTab(t) => {
-                // Closed with Ctrl+W: once it is gone, the tab beside it.
-                let then = self.after_close.take().filter(|(_, closing, _)| *closing == t.id);
+                // The tab on screen: show the one beside it at once
+                // (tab_after_close), not whichever the server picks.
+                let next = self.shown_tab_successor(&t.id);
+                // Selected on the server before the close, so no snapshot
+                // in between shows the tab the server would pick.
+                let server_select = next
+                    .as_ref()
+                    .filter(|_| !self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select))
+                    .map(|(_, id)| id.clone());
+                self.pending_select = next;
                 let client = self.client.clone();
                 cx.spawn(async move |this, cx| {
+                    if let Some(id) = server_select {
+                        let _ = client.select(&id).await;
+                    }
                     let r = client.close_tab(&t).await;
                     let _ = this.update(cx, |this, cx| {
                         match r {
-                            Ok(()) => {
-                                this.error = None;
-                                this.pending_select = then.map(|(gid, _, next)| (gid, next));
-                            }
+                            Ok(()) => this.error = None,
                             Err(e) => this.api_failed(e, cx),
                         }
                         this.refresh(cx);
@@ -861,6 +929,7 @@ impl Workspace {
             Dialog::ClosePane(p) => self.act(cx, move |c| async move { c.close_pane(&p).await }),
             Dialog::CloseGroup(g, _) => self.act(cx, move |c| async move { c.close_group(&g).await }),
             Dialog::CloseWorktree(g, _) => self.close_worktree(g, cx),
+            Dialog::SignOut => self.sign_out(cx),
             // Nothing to remove until the checkout is read.
             Dialog::RemoveWorktree(ask) if ask.found.is_none() => self.dialog = Some(Dialog::RemoveWorktree(ask)),
             Dialog::RemoveWorktree(ask) => self.remove_worktree(ask, cx),
@@ -942,6 +1011,18 @@ impl Workspace {
         chat.update(cx, |c, cx| c.set_shell(term, process, pane_text, write, cx));
         let note = self.update_note(&pane);
         chat.update(cx, |c, cx| c.set_update_note(note, cx));
+        let model = self.pane_model(&pane);
+        chat.update(cx, |c, cx| c.set_model(model, cx));
+    }
+
+    /// The model of a pane's agent's last answer, from the overview.
+    fn pane_model(&self, pane: &str) -> String {
+        self.overview
+            .as_ref()
+            .and_then(|o| o.panes.iter().find(|p| p.pane_id == pane))
+            .and_then(|p| p.usage.as_ref())
+            .map(|u| u.model.clone())
+            .unwrap_or_default()
     }
 
     /// After a change in Settings: every Chat takes the new set.
@@ -984,28 +1065,19 @@ impl Workspace {
         }
     }
     fn on_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.after_close = None;
         if let Some(t) = self.current_tab().cloned() {
             self.open_dialog(Dialog::CloseTab(t), window, cx);
         }
     }
     /// Ctrl+W: off in Settings, it goes on to the terminal (^W). On, it
     /// closes the tab on screen as Ctrl+Shift+W does, after the same
-    /// question, then shows the tab beside it.
+    /// question (which then shows the tab beside it).
     fn on_ctrl_w(&mut self, _: &CloseTabCtrlW, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.ctrl_w_closes_tab {
             cx.propagate();
             return;
         }
-        let (Some(gid), Some(t)) = (self.current_group.clone(), self.current_tab().cloned()) else { return };
-        // The order the header shows; the snapshot's when the tab is not in
-        // it (a folded group).
-        let mut order = self.displayed_tab_order(&gid);
-        if !order.contains(&t.id) {
-            order = self.group(&gid).map(|g| g.tabs.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
-        }
-        let previous = self.settings.after_close_tab == "previous";
-        self.after_close = neighbour_tab(&order, &t.id, previous).map(|next| (gid, t.id.clone(), next));
+        let Some(t) = self.current_tab().cloned() else { return };
         self.open_dialog(Dialog::CloseTab(t), window, cx);
     }
     fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -1122,8 +1194,20 @@ impl Workspace {
             Dialog::TabGroupName(ask) => self.group_name_dialog(ask, cx),
             Dialog::CloseWorktree(g, name) => self.close_worktree_dialog(g, name, cx),
             Dialog::RemoveWorktree(ask) => self.remove_worktree_dialog(ask, cx),
+            Dialog::SignOut => (
+                "Sign out?".into(),
+                div()
+                    .text_sm()
+                    .text_color(t.muted)
+                    .child("Signs this app out of the server. Its sign-in page then offers Pair automatically, or another user with a pairing code or the password.")
+                    .into_any_element(),
+                Some("Sign out"),
+                true,
+            ),
             Dialog::Settings => unreachable!("drawn by settings_dialog"),
         };
+        // OK looks off while the new tab has no valid name.
+        let confirm_off = matches!(d, Dialog::NewTab(_)) && (self.new_tab_full_name(cx).is_err() || self.start_folder.creating);
         div()
             .absolute()
             .inset_0()
@@ -1172,12 +1256,15 @@ impl Workspace {
                                 }),
                             ))
                             .children(confirm.map(|label| {
-                                button("confirm", label, if danger { Kind::Danger } else { Kind::Primary }, cx).on_click(cx.listener(
-                                    |this, _, w, cx| {
+                                button("confirm", label, if danger { Kind::Danger } else { Kind::Primary }, cx)
+                                    .when(confirm_off, |b| b.opacity(0.5))
+                                    .on_click(cx.listener(|this, _, w, cx| {
                                         this.confirm_dialog(cx);
-                                        this.focus_terminal(w, cx);
-                                    },
-                                ))
+                                        // Still open (a name missing): its field keeps the focus.
+                                        if this.dialog.is_none() {
+                                            this.focus_terminal(w, cx);
+                                        }
+                                    }))
                             })),
                     ),
             )

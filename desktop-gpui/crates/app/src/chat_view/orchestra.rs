@@ -209,7 +209,7 @@ impl ChatView {
             TextAreaEvent::Cancel => this.close_new_agent(cx),
             TextAreaEvent::Changed => cx.notify(),
             TextAreaEvent::PasteImage(image) => this.paste_image(super::attach::Target::NewAgent, image.clone(), cx),
-            TextAreaEvent::TabEmpty | TextAreaEvent::HistoryUp | TextAreaEvent::HistoryDown => {}
+            _ => {}
         });
         if let Some(window) = window {
             window.focus(&input.focus_handle(cx), cx);

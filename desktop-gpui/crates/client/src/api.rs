@@ -369,8 +369,10 @@ impl Client {
 
     // --- tabs, panes and groups ------------------------------------------------
 
-    pub async fn new_tab(&self, group: &str, name: &str) -> ApiResult<String> {
-        let v: Value = self.send("POST", "/api/mux/tabs", Some(json!({"groupId": group, "name": name}))).await?;
+    /// A new tab in session `group`; cwd: the folder it starts in (only
+    /// where caps.tabCwd says the server takes one), else the session's.
+    pub async fn new_tab(&self, group: &str, name: &str, cwd: Option<&str>) -> ApiResult<String> {
+        let v: Value = self.send("POST", "/api/mux/tabs", Some(new_tab_body(group, name, cwd))).await?;
         Ok(v.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
     }
 
@@ -493,5 +495,26 @@ impl Client {
             }
         }
         Ok(())
+    }
+}
+
+/// POST /api/mux/tabs's body: cwd only when one is named (blank is none),
+/// so a server before tabCwd sees the request it always did.
+fn new_tab_body(group: &str, name: &str, cwd: Option<&str>) -> Value {
+    match cwd.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => json!({"groupId": group, "name": name, "cwd": c}),
+        None => json!({"groupId": group, "name": name}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_tab_sends_cwd_only_when_named() {
+        assert_eq!(new_tab_body("$1", "a/b", None), json!({"groupId": "$1", "name": "a/b"}));
+        assert_eq!(new_tab_body("$1", "x", Some("  ")), json!({"groupId": "$1", "name": "x"}));
+        assert_eq!(new_tab_body("$1", "x", Some(" ~/src ")), json!({"groupId": "$1", "name": "x", "cwd": "~/src"}));
     }
 }

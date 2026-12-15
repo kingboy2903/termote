@@ -2,6 +2,7 @@
 //! desktop-link`. No UI here: the app crate draws it.
 
 pub mod api;
+pub mod commands;
 pub mod cookies;
 pub mod files;
 pub mod git;

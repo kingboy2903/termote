@@ -148,6 +148,7 @@ impl ChatView {
         if self.ask.busy {
             return;
         }
+        self.note_answer();
         self.ask.busy = true;
         self.ask.notice = None;
         let agent = self.label();
@@ -222,7 +223,7 @@ impl ChatView {
                 cx.notify();
             }
             TextAreaEvent::Changed => cx.notify(),
-            TextAreaEvent::TabEmpty | TextAreaEvent::PasteImage(_) | TextAreaEvent::HistoryUp | TextAreaEvent::HistoryDown => {}
+            _ => {}
         }));
         window.focus(&input.focus_handle(cx), cx);
         self.ask.free = Some(input);
@@ -533,7 +534,8 @@ impl ChatView {
     /// The card in the composer's place while the agent asks.
     pub(super) fn prompt_card(&self, q: &Prompt, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let agent = self.label();
-        let answerable = q.kind != "unsupported" && !q.prompt_id.is_empty() && !self.ask.sent;
+        let read_only = super::read_only(q);
+        let answerable = !read_only && !q.prompt_id.is_empty() && !self.ask.sent;
         let multi = q.kind == "multiselect";
         let title = if self.agent == "opencode" && q.kind == "permission" && !q.action.is_empty() {
             format!("Allow {}?", visible_unsafe(&q.action))
@@ -541,7 +543,7 @@ impl ChatView {
             visible_unsafe(&q.title)
         };
         let confirming = q.options.iter().find(|o| o.grants && Some(o.index) == self.ask.confirming).cloned();
-        let notice = self.ask.notice.clone().or_else(|| (q.kind == "unsupported").then(|| "Answer this dialog in the terminal.".to_string()));
+        let notice = self.ask.notice.clone().or_else(|| read_only.then(|| "Answer this dialog in the terminal.".to_string()));
 
         let steps: Vec<AnyElement> = q
             .steps
@@ -677,7 +679,7 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .gap(u(8.))
-                .when(q.kind != "unsupported", |d| {
+                .when(!read_only, |d| {
                     d.child(div().text_size(u(13.)).text_color(t.muted).child(if self.ask.sent { "Answer sent…".to_string() } else { format!("Waiting for {agent}…") }))
                 })
                 .child(div().flex_1())
@@ -710,7 +712,7 @@ impl ChatView {
         if let Some(n) = notice {
             middle.push(div().text_size(u(13.)).text_color(t.warn).child(n).into_any_element());
         }
-        if q.kind == "unsupported" || (!answerable && q.fields.is_some()) {
+        if read_only || (!answerable && q.fields.is_some()) {
             // Shown only: what it asks, and its options, to read before
             // answering in the terminal.
             middle.extend(q.options.iter().map(|o| div().text_size(u(13.)).text_color(t.muted).child(format!("{}. {}", o.index, visible_unsafe(&o.label))).into_any_element()));
@@ -725,6 +727,10 @@ impl ChatView {
     pub(super) fn waiting_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.agent_status() != "blocked" || self.open_prompt().is_some() {
             return None;
+        }
+        if self.answer_pending() {
+            // The answer went; the agent's status has not caught up yet.
+            return Some(div().mx(u(16.)).mt(u(8.)).px(u(12.)).text_size(u(13.)).text_color(t.muted).child("Answer sent…").into_any_element());
         }
         let text = if self.no_session {
             format!(
