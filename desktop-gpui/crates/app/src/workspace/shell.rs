@@ -74,7 +74,8 @@ impl Workspace {
 
     /// A menu whose labels are made at run time (a tab group's name).
     pub(super) fn open_menu_items(&mut self, pos: Point<Pixels>, items: Vec<(SharedString, MenuItem)>, cx: &mut Context<Self>) {
-        self.menu = Some(Menu { pos, items });
+        self.menu = Some(Menu { pos, items, active: None, sub: None, sub_active: None, in_sub: false });
+        self.menu_sub_task = None;
         cx.notify();
     }
 
@@ -862,12 +863,13 @@ impl Workspace {
     }
 
     /// The right-hand rail (toolbar-rail.tsx): the views, then the pane's
-    /// actions. Only the terminal view is drawn here; the others are the
-    /// PWA's (Chat, Files, Changes, Tasks), shown dimmed.
+    /// actions: Terminal, Chat, Files and Changes. The PWA's Tasks view is
+    /// not built here, so it has no button.
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let view = self.current_view();
-        let chat_offered = self.current_pane().is_some_and(|p| self.chat_offered(&p));
+        let chat_why = self.current_pane().map_or(Err("No pane"), |p| self.chat_offer(&p));
+        let chat_offered = chat_why.is_ok();
         let rail_btn = |id: &'static str, name: &str, on: bool, enabled: bool| {
             div()
                 .id(id)
@@ -910,7 +912,10 @@ impl Workspace {
                     )
                     .child(
                         rail_btn("v-chat", "messages-square", view == View::Chat, chat_offered)
-                            .when(chat_offered, |d| d.on_click(cx.listener(|this, _, w, cx| this.set_view(View::Chat, w, cx)))),
+                            .map(|d| match chat_why {
+                                Ok(()) => d.tooltip(tip("Chat")).on_click(cx.listener(|this, _, w, cx| this.set_view(View::Chat, w, cx))),
+                                Err(why) => d.tooltip(tip(why)),
+                            }),
                     )
                     .child({
                         // Files: a panel docked beside the rail, over any view.
@@ -925,8 +930,7 @@ impl Workspace {
                         let enabled = self.current_pane().is_some() && self.snapshot.as_ref().is_some_and(|s| s.caps.files);
                         rail_btn("v-changes", "git-compare", on, enabled || on)
                             .when(enabled || on, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_git(cx))))
-                    })
-                    .child(rail_btn("v-tasks", "list-checks", false, false)),
+                    }),
             )
             .when(!pane_items.is_empty(), |d| {
                 d.child(
@@ -953,63 +957,6 @@ impl Workspace {
             )
     }
 
-    fn menu_view(&self, menu: &Menu, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = cx.global::<Theme>().clone();
-        let w = 200.0 * self.settings.ui_scale as f32 / 100.0;
-        let h = (menu.items.len() as f32 * 30.0 + 8.0) * self.settings.ui_scale as f32 / 100.0;
-        let size = window.viewport_size();
-        let x = menu.pos.x.min(size.width - px(w + 4.));
-        let y = if menu.pos.y + px(h) > size.height { menu.pos.y - px(h) } else { menu.pos.y };
-        div()
-            .id("menu-backdrop")
-            .absolute()
-            .inset_0()
-            // While a menu is open, nothing under it scrolls or reacts.
-            .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("menu")
-                    .absolute()
-                    .left(x)
-                    .top(y)
-                    .w(u(200.))
-                    .p(u(4.))
-                    .flex()
-                    .flex_col()
-                    .rounded(u(10.))
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.raised)
-                    .shadow_lg()
-                    .text_size(u(13.))
-                    .text_color(t.text)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(menu.items.iter().enumerate().map(|(i, (label, item))| {
-                        let item = item.clone();
-                        let danger = label.starts_with("Close");
-                        div()
-                            .id(("menu-item", i))
-                            .h(u(30.))
-                            .px(u(8.))
-                            .flex()
-                            .items_center()
-                            .rounded(u(RADIUS_CONTROL - 2.))
-                            .cursor_pointer()
-                            .when(danger, |d| d.text_color(t.danger))
-                            .hover(|s| s.bg(t.accent_soft))
-                            .child(div().truncate().child(label.clone()))
-                            .on_click(cx.listener(move |this, _, w, cx| this.run_menu(item.clone(), w, cx)))
-                    })),
-            )
-    }
 }
 
 use gpui::SharedString;
@@ -1017,6 +964,7 @@ use gpui::SharedString;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_name_focus(window, cx);
+        self.menu_focus_step(window, cx);
         // The tab beside one Ctrl+W closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
             if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.id == id)) {

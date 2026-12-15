@@ -6,6 +6,7 @@ mod agent_update;
 mod files;
 mod folder_pick;
 mod git;
+mod menu;
 mod new_tab;
 mod settings_view;
 mod shell;
@@ -17,7 +18,7 @@ use tab_groups::{GroupAction, GroupAsk};
 use worktree::WorktreeAsk;
 
 use crate::actions::*;
-use crate::chat_view::{ChatEvent, ChatView, agent_label};
+use crate::chat_view::{ChatEvent, ChatView, agent_label, chat_offer, ran_commands};
 use crate::settings::Settings;
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::text_area::{TextArea, TextAreaEvent};
@@ -111,13 +112,25 @@ enum MenuItem {
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
+    /// A row that opens a menu beside it (menu.rs).
+    Submenu(Vec<(SharedString, MenuItem)>),
+    /// A line between rows.
+    Divider,
+    /// The tab's own group in Add to tab group: checked, does nothing.
+    Current,
 }
 
-/// An open context menu: where, and its items.
+/// An open context menu: where, its items, the row the keys or the
+/// pointer are on, and the submenu open beside one row (menu.rs).
 #[derive(Clone)]
 struct Menu {
     pos: gpui::Point<gpui::Pixels>,
     items: Vec<(SharedString, MenuItem)>,
+    active: Option<usize>,
+    sub: Option<usize>,
+    sub_active: Option<usize>,
+    /// The pointer is over the submenu: it stays open.
+    in_sub: bool,
 }
 
 pub struct Workspace {
@@ -145,6 +158,11 @@ pub struct Workspace {
     collapsed: HashSet<String>,
     agents_open: bool,
     menu: Option<Menu>,
+    /// The open menu takes the keys (menu.rs); the focus it took is given
+    /// back when it closes. The timer closes a submenu the pointer left.
+    menu_focus: FocusHandle,
+    menu_prev_focus: Option<FocusHandle>,
+    menu_sub_task: Option<Task<()>>,
     /// Each session's selected tab and pane, kept here when the server
     /// leaves selection to the client (caps.clientSideSelect: Herdr).
     local_sel: HashMap<String, (String, Option<String>)>,
@@ -261,12 +279,12 @@ impl Workspace {
             cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             }),
             cx.subscribe(&input2, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             }),
             cx.subscribe(&new_tab_group, |this, _, ev: &TextInputEvent, cx| this.on_group_field(ev, cx)),
             cx.subscribe(&new_tab_name, |this, _, ev: &TextInputEvent, cx| this.on_name_field(ev, cx)),
@@ -293,6 +311,9 @@ impl Workspace {
             collapsed: HashSet::new(),
             agents_open: true,
             menu: None,
+            menu_focus: cx.focus_handle(),
+            menu_prev_focus: None,
+            menu_sub_task: None,
             resizing: false,
             panel_drag: None,
             terms_frozen: false,
@@ -538,21 +559,23 @@ impl Workspace {
     }
 
     /// Turns the working badges, 8 steps a second, while an agent works.
-    /// Whether the Chat view is offered for a pane: the backend reads agent
-    /// sessions and the pane runs an agent the Chat knows.
+    /// Whether the Chat view is offered for a pane: an agent the Chat reads
+    /// (or one starting or updating there), or a shell the Chat runs
+    /// commands in (chat_view::chat_offer).
     fn chat_offered(&self, pane: &str) -> bool {
-        let Some(s) = self.snapshot.as_ref() else { return false };
+        self.chat_offer(pane).is_ok()
+    }
+
+    /// chat_offered, with why not (the rail's tooltip).
+    pub(super) fn chat_offer(&self, pane: &str) -> Result<(), &'static str> {
+        let Some(s) = self.snapshot.as_ref() else { return Err("Not connected") };
         if s.caps.agent_chat && (self.starting.contains_key(pane) || self.is_updating(pane)) {
-            return true;
+            return Ok(());
         }
-        s.caps.agent_chat
-            && s.groups
-                .iter()
-                .flat_map(|g| &g.tabs)
-                .flat_map(|t| &t.panes)
-                .find(|p| p.id == pane)
-                .and_then(|p| p.agent.as_ref())
-                .is_some_and(|a| agent_label(&a.name.to_ascii_lowercase()).is_some())
+        let p = s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).find(|p| p.id == pane);
+        let agent = p.and_then(|p| p.agent.as_ref()).map(|a| a.name.as_str());
+        let process = p.and_then(|p| p.process.as_ref()).map_or("", |p| p.name.as_str());
+        chat_offer(s.caps.agent_chat, s.caps.pane_text, s.caps.can_write(), agent, process, ran_commands(pane))
     }
 
     fn current_view(&self) -> View {
@@ -620,6 +643,13 @@ impl Workspace {
                     term.update(cx, |t, cx| t.choose(i, cx));
                 }
             }
+            // Claude Code's model picker: the row with "s", this session only.
+            ChatEvent::ScreenChooseSessionOnly(i) => {
+                let i = *i;
+                if let Some(term) = this.screen_terminal(&chat, cx) {
+                    term.update(cx, |t, cx| t.choose_session_only(i, cx));
+                }
+            }
             ChatEvent::ScreenCancel => {
                 if let Some(term) = this.screen_terminal(&chat, cx) {
                     term.update(cx, |t, cx| t.cancel_menu(cx));
@@ -656,7 +686,11 @@ impl Workspace {
     }
 
     fn run_menu(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(item, MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current) {
+            return;
+        }
         self.menu = None;
+        self.menu_sub_task = None;
         match item {
             MenuItem::NewTab(g) => self.open_dialog(Dialog::NewTab(g), window, cx),
             MenuItem::RenameGroup(g) => self.open_dialog(Dialog::RenameGroup(g), window, cx),
@@ -672,6 +706,7 @@ impl Workspace {
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
+            MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current => {}
         }
         cx.notify();
     }

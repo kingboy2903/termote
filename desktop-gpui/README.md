@@ -43,14 +43,19 @@ termote start --web=false
   (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
   agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
   on to the name. The dialog says the tab starts in its session's folder; where the server takes a folder for a new
-  tab (`caps.tabCwd`), Change… opens a picker that browses this session's folder and the server's Places (folders
-  only, one level at a time), takes a full path typed into its field (the server checks it when the tab is made, and
-  the dialog stays open with its refusal) and offers the last five folders used. OK makes the tab, starts the agent in
+  tab (`caps.tabCwd`), Change… opens a picker that browses any folder where the server lists them (`caps.folders`):
+  Home, Up (also Alt+Up, or Backspace in an empty path field), the drives on Windows and a breadcrumb, sub-folders with
+  the dot-named ones last and dimmed (double-click or Enter opens one, "Use <name>" picks it); an older server's picker
+  browses only this session's folder and the server's Places, and says so for a path outside them. A full path typed
+  into its field is gone to with Enter (the server checks the folder when the tab is made, and the dialog stays open
+  with its refusal), and the picker offers the last five folders used. OK makes the tab, starts the agent in
   its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
   remembered.
 - Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the
   groups in a row above the tab bar), which folds and unfolds; its menu adds a tab to the group, renames or ungroups
-  it, and a tab's menu moves the tab between groups (a rename on the server, so every device shows the same groups). A group's chip shows its tabs'
+  it, and a tab's menu moves the tab between groups (a rename on the server, so every device shows the same groups):
+  its one Add to tab group row opens, on hover or →, a submenu of the session's groups (the tab's own checked), New
+  tab group… and Remove from tab group; it scrolls past 12 groups. A group's chip shows its tabs'
   heaviest agent status when folded, and a blocked agent's icon (a question waiting, in any tab or split pane of the
   group) folded or not, and in the row's entry too. Double-clicking a group's chip or row entry renames the group, as
   double-clicking a tab renames it: each of its tabs is renamed, shown under the new name at once.
@@ -89,8 +94,10 @@ termote start --web=false
   as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
   under the composer shows the model of the agent's last answer; for Claude Code it opens a small dropdown over it: All models… (Claude Code's
   own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
-  Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, each sent as `/model …` beside your
-  draft; for Codex it opens Codex's own model menu, also shown as a card. "Show earlier
+  Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, beside your draft. A Claude Code switch
+  is for this session only: the app opens Claude Code's picker and presses `s` on the model's row, since `/model <name>`
+  would also save it as your default for new sessions; the chip shows the picked model at once, until the next answer
+  reports one, and goes back if Claude Code refuses it. For Codex it opens Codex's own model menu, also shown as a card. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
@@ -119,7 +126,9 @@ termote start --web=false
   terminal), and its output is read back from the pane's text once a second (`caps.paneText`, a device that may
   type) until the prompt returns. Each command shows with its output (the last 500 lines; the terminal has the rest);
   while it runs, a line goes to it as input and Ctrl+C stops it; Up and Down walk the commands sent before; a
-  full-screen program (vim, less) says it needs the terminal.
+  full-screen program (vim, less) says it needs the terminal. The rail offers Chat for any pane whose shell waits
+  (or that runs a command sent from the Chat), so a plain terminal tab opens on Chat when Settings names Chat for new
+  tabs; where it can't, the dimmed Chat button's tooltip says why.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its
@@ -170,8 +179,8 @@ not exist yet:
 - Machines (other Termotes over SSH).
 - Making or opening a worktree (removing and closing one are there), uploads, plan limits, settings proposals.
 - Updating Termote or itself.
-- The PWA's other views on the rail (Tasks) are drawn dimmed.
-  So is the sidebar's search, the overview and the list of hidden workspaces.
+- The PWA's Tasks view (it has no button on the rail).
+  The sidebar's search, the overview and the list of hidden workspaces are drawn dimmed.
 - Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
   to the window.
 - The Wails app's tray, badge, notifications and global shortcuts. Notifications are left out on purpose.

@@ -200,7 +200,7 @@ impl FilesView {
                 this.rebuild_rows();
                 cx.notify();
             }
-            TextInputEvent::Submit | TextInputEvent::Tab(_) => {}
+            TextInputEvent::Submit | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
         })];
         let focus = cx.focus_handle();
         let md_sel = cx.new(|_| ChatSelection::new(focus.clone()));
@@ -480,7 +480,7 @@ impl FilesView {
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }
-                TextInputEvent::Tab(_) => {}
+                TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             });
             self._subs.push(sub);
             self.goto = Some(GoTo { input, results: Vec::new(), at: 0, seq: 0, status: None });
@@ -592,7 +592,7 @@ impl FilesView {
                     window.focus(&this.text_focus, cx);
                     cx.notify();
                 }
-                TextInputEvent::Tab(_) => {}
+                TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             });
             self._subs.push(sub);
             self.find = Some(FindBar { input, matches: Vec::new(), current: 0 });

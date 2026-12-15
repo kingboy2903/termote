@@ -52,6 +52,9 @@ pub enum ChatEvent {
     OpenPane { pane: String },
     /// Pick option `i` (0-based) of the menu on the pane's terminal screen.
     ScreenChoose(usize),
+    /// Pick row `i` of Claude Code's model picker with "s": that model for
+    /// this session only, the saved default left alone.
+    ScreenChooseSessionOnly(usize),
     /// Leave the menu on the pane's terminal screen (Esc).
     ScreenCancel,
 }
@@ -64,6 +67,44 @@ pub fn agent_label(agent: &str) -> Option<&'static str> {
         "opencode" => Some("OpenCode"),
         _ => None,
     }
+}
+
+/// Whether a pane offers the Chat (app-views.ts chatAvailable): an agent
+/// whose conversation the Chat reads, or no agent and a shell the Chat runs
+/// commands in (shellChatOffered, canStartAgent's isShell): the server reads
+/// the pane's text and the device may type. A pane that ran a command from
+/// the Chat keeps it while that command's program runs. Err says why not,
+/// for the rail's tooltip.
+pub fn chat_offer(
+    agent_chat: bool,
+    pane_text: bool,
+    can_write: bool,
+    agent: Option<&str>,
+    process: &str,
+    ran_commands: bool,
+) -> Result<(), &'static str> {
+    if let Some(a) = agent {
+        return if agent_chat && agent_label(&a.to_ascii_lowercase()).is_some() {
+            Ok(())
+        } else {
+            Err("The Chat can't read this pane's program")
+        };
+    }
+    if !shell_chat::is_shell(process) && !ran_commands {
+        return Err("The Chat runs commands in a shell; this pane runs another program");
+    }
+    if !pane_text {
+        return Err("This server can't read this pane's text");
+    }
+    if !can_write {
+        return Err("This device is view-only");
+    }
+    Ok(())
+}
+
+/// Whether commands were sent to this pane from its Chat (and are kept).
+pub fn ran_commands(pane: &str) -> bool {
+    shell_chat::has_runs(pane)
 }
 
 /// Text from the agent shown on one line: controls and invisible marks as
@@ -291,6 +332,9 @@ pub struct ChatView {
     model_custom: Entity<crate::text_input::TextInput>,
     model_custom_on: bool,
     model_custom_err: Option<&'static str>,
+    /// A switch picked from the chip, for this session only: the chip shows
+    /// its model until the agent reports one (chat_view/model.rs).
+    model_switch: Option<model::Switch>,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -409,6 +453,7 @@ impl ChatView {
             model_custom,
             model_custom_on: false,
             model_custom_err: None,
+            model_switch: None,
             sel,
             copied: None,
             _sub: sub,
@@ -434,6 +479,7 @@ impl ChatView {
             self.model = String::new();
             self.model_menu = false;
             self.model_custom_on = false;
+            self.model_switch = None;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -610,6 +656,12 @@ impl ChatView {
                     self.before = t.before;
                 } else {
                     self.merge(t.entries);
+                }
+                // A switch from the model chip: confirmed, refused or
+                // answered on, by what came after it.
+                if self.entries.len() > before {
+                    let new: Vec<Entry> = self.entries[before..].to_vec();
+                    self.model_switch_heard(&new);
                 }
                 if !t.cursor.is_empty() {
                     self.cursor = t.cursor;
@@ -818,7 +870,10 @@ impl ChatView {
                             this.error = Some(why);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
-                        Restore::Nothing => this.error = Some(why),
+                        Restore::Nothing => {
+                            this.error = Some(why);
+                            this.model_send_failed(cx);
+                        }
                     }
                     if e.unauthorized() {
                         cx.emit(ChatEvent::Unauthorized);
@@ -1824,6 +1879,25 @@ fn column_max(width: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_offered_for_agents_and_shells() {
+        // An agent the Chat reads, on a server that reads agents' sessions.
+        assert!(chat_offer(true, true, true, Some("claude"), "node", false).is_ok());
+        assert!(chat_offer(true, false, false, Some("Codex"), "codex", false).is_ok());
+        assert!(chat_offer(false, true, true, Some("claude"), "node", false).is_err());
+        // An agent the Chat doesn't know: no Chat, even in a shell.
+        assert!(chat_offer(true, true, true, Some("aider"), "bash", false).is_err());
+        // A plain shell: commands from the Chat, with pane text and a device that types.
+        assert_eq!(chat_offer(true, true, true, None, "bash", false), Ok(()));
+        assert_eq!(chat_offer(false, true, true, None, "pwsh.exe", false), Ok(()));
+        assert_eq!(chat_offer(true, false, true, None, "bash", false), Err("This server can't read this pane's text"));
+        assert_eq!(chat_offer(true, true, false, None, "zsh", false), Err("This device is view-only"));
+        // Another program: no Chat, unless it runs a command sent from the Chat.
+        assert!(chat_offer(true, true, true, None, "vim", false).is_err());
+        assert_eq!(chat_offer(true, true, true, None, "make", true), Ok(()));
+        assert!(chat_offer(true, true, true, None, "", false).is_err());
+    }
 
     #[test]
     fn copy_on_release_rules() {

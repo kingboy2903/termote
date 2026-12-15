@@ -30,7 +30,8 @@ pub struct Settings {
     /// Seconds between snapshots when the server's events do not come.
     pub poll_seconds: u64,
     /// The view a pane opens on the first time it shows: "chat" (when the
-    /// pane runs an agent the Chat reads) or "terminal" (the PWA's newTabView).
+    /// pane offers it: an agent the Chat reads, or a shell it runs commands
+    /// in) or "terminal" (the PWA's newTabView).
     pub new_tab_view: String,
     /// What the new-tab dialog picks first: the last kind used (claude,
     /// codex, opencode or terminal).

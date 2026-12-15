@@ -5,6 +5,7 @@ pub mod api;
 pub mod commands;
 pub mod cookies;
 pub mod files;
+pub mod folders;
 pub mod git;
 pub mod http;
 pub mod jobs;

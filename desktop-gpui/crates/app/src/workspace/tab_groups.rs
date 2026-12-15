@@ -511,8 +511,8 @@ impl Workspace {
         items
     }
 
-    /// The tab menu's group items: the other groups to add it to, a new
-    /// group, and out of its own.
+    /// The tab menu's one group row, Add to tab group, whose submenu holds
+    /// the session's groups (its own checked), a new group, and out of its own.
     pub(super) fn tab_group_menu(&self, tab: &Tab) -> Vec<(SharedString, MenuItem)> {
         let rename = self.can_write() && self.snapshot.as_ref().is_some_and(|s| s.caps.rename_tab);
         if !self.settings.tab_groups || !rename {
@@ -527,16 +527,7 @@ impl Workspace {
                 }
             }
         }
-        let mut items: Vec<(SharedString, MenuItem)> = groups
-            .into_iter()
-            .filter(|g| Some(g) != own.as_ref())
-            .map(|g| (format!("Add to tab group: {}", crate::chat_view::visible_unsafe(&g)).into(), MenuItem::TabGroup(GroupAction::MoveTo(tab.clone(), Some(g)))))
-            .collect();
-        items.push(("New tab group…".into(), MenuItem::TabGroup(GroupAction::NewGroupFor(tab.clone()))));
-        if own.is_some() {
-            items.push(("Remove from tab group".into(), MenuItem::TabGroup(GroupAction::MoveTo(tab.clone(), None))));
-        }
-        items
+        vec![("Add to tab group".into(), MenuItem::Submenu(add_to_group_items(tab, &groups, own.as_deref())))]
     }
 
     /// The new tab dialog, its group field already naming the group the tab
@@ -827,10 +818,53 @@ pub(super) fn chip_status<'a>(tabs: impl Iterator<Item = &'a Tab>, folded: bool)
     if folded { super::shell::worst(statuses.into_iter()) } else { None }
 }
 
+/// The Add to tab group submenu (the PWA's group of the same name): every
+/// group of the session, the tab's own checked and doing nothing, then a
+/// line, a new group, and out of its own when it has one.
+fn add_to_group_items(tab: &Tab, groups: &[String], own: Option<&str>) -> Vec<(SharedString, MenuItem)> {
+    let mut items: Vec<(SharedString, MenuItem)> = groups
+        .iter()
+        .map(|g| {
+            let label = SharedString::from(crate::chat_view::visible_unsafe(g));
+            if Some(g.as_str()) == own {
+                (label, MenuItem::Current)
+            } else {
+                (label, MenuItem::TabGroup(GroupAction::MoveTo(tab.clone(), Some(g.clone()))))
+            }
+        })
+        .collect();
+    if !items.is_empty() {
+        items.push((SharedString::default(), MenuItem::Divider));
+    }
+    items.push(("New tab group…".into(), MenuItem::TabGroup(GroupAction::NewGroupFor(tab.clone()))));
+    if own.is_some() {
+        items.push(("Remove from tab group".into(), MenuItem::TabGroup(GroupAction::MoveTo(tab.clone(), None))));
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use termote_client::types::{Agent, Pane};
+
+    #[test]
+    fn add_to_group_submenu() {
+        let tab: Tab = serde_json::from_str(r#"{"id":"t1","name":"aws/api","panes":[]}"#).unwrap();
+        let groups = vec!["aws".to_string(), "bugs".to_string()];
+        let items = add_to_group_items(&tab, &groups, Some("aws"));
+        let labels: Vec<&str> = items.iter().map(|(l, _)| l.as_ref()).collect();
+        assert_eq!(labels, ["aws", "bugs", "", "New tab group…", "Remove from tab group"]);
+        assert!(matches!(items[0].1, MenuItem::Current));
+        assert!(matches!(&items[1].1, MenuItem::TabGroup(GroupAction::MoveTo(_, Some(g))) if g == "bugs"));
+        assert!(matches!(items[2].1, MenuItem::Divider));
+        // A tab in no group: no Remove; no groups at all: no line either.
+        let plain: Tab = serde_json::from_str(r#"{"id":"t2","name":"api","panes":[]}"#).unwrap();
+        let items = add_to_group_items(&plain, &groups, None);
+        assert_eq!(items.last().map(|(l, _)| l.as_ref()), Some("New tab group…"));
+        let items = add_to_group_items(&plain, &[], None);
+        assert_eq!(items.len(), 1);
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

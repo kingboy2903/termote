@@ -52,6 +52,8 @@ pub struct TextInput {
     /// Tab and Shift+Tab are told to the owner (TextInputEvent::Tab), which
     /// moves the focus, instead of going on to the window.
     tab_events: bool,
+    /// Backspace in an empty field is told to the owner.
+    backspace_events: bool,
 }
 
 /// Room kept between the caret and the field's edges while scrolling.
@@ -88,6 +90,9 @@ pub enum TextInputEvent {
     /// Tab (false) or Shift+Tab (true), for a field that asked for them
     /// (with_tab_events).
     Tab(bool),
+    /// Backspace in an empty field, for a field that asked for it
+    /// (with_backspace_events): a folder picker goes up.
+    BackspaceEmpty,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -129,6 +134,7 @@ impl TextInput {
             scroll_x: px(0.),
             is_selecting: false,
             tab_events: false,
+            backspace_events: false,
         }
     }
 
@@ -136,6 +142,13 @@ impl TextInput {
     /// never typed into the field.
     pub fn with_tab_events(mut self) -> Self {
         self.tab_events = true;
+        self
+    }
+
+    /// Backspace in an empty field is told to the owner
+    /// (TextInputEvent::BackspaceEmpty) instead of ringing the bell.
+    pub fn with_backspace_events(mut self) -> Self {
+        self.backspace_events = true;
         self
     }
 
@@ -247,6 +260,10 @@ impl TextInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backspace_events && self.content.is_empty() {
+            cx.emit(TextInputEvent::BackspaceEmpty);
+            return;
+        }
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
