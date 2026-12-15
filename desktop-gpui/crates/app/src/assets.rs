@@ -36,7 +36,6 @@ static FILES: &[(&str, &[u8])] = files![
     "icons/info.svg",
     "icons/keyboard.svg",
     "icons/layout-dashboard.svg",
-    "icons/list-checks.svg",
     "icons/loader-circle.svg",
     "icons/lock.svg",
     "icons/log-out.svg",

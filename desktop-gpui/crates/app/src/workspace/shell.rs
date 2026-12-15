@@ -862,8 +862,8 @@ impl Workspace {
     }
 
     /// The right-hand rail (toolbar-rail.tsx): the views, then the pane's
-    /// actions. Only the terminal view is drawn here; the others are the
-    /// PWA's (Chat, Files, Changes, Tasks), shown dimmed.
+    /// actions: Terminal, Chat, Files and Changes. The PWA's Tasks view is
+    /// not built here, so it has no button.
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let view = self.current_view();
@@ -925,8 +925,7 @@ impl Workspace {
                         let enabled = self.current_pane().is_some() && self.snapshot.as_ref().is_some_and(|s| s.caps.files);
                         rail_btn("v-changes", "git-compare", on, enabled || on)
                             .when(enabled || on, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_git(cx))))
-                    })
-                    .child(rail_btn("v-tasks", "list-checks", false, false)),
+                    }),
             )
             .when(!pane_items.is_empty(), |d| {
                 d.child(

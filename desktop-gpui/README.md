@@ -170,8 +170,8 @@ not exist yet:
 - Machines (other Termotes over SSH).
 - Making or opening a worktree (removing and closing one are there), uploads, plan limits, settings proposals.
 - Updating Termote or itself.
-- The PWA's other views on the rail (Tasks) are drawn dimmed.
-  So is the sidebar's search, the overview and the list of hidden workspaces.
+- The PWA's Tasks view (it has no button on the rail).
+  The sidebar's search, the overview and the list of hidden workspaces are drawn dimmed.
 - Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
   to the window.
 - The Wails app's tray, badge, notifications and global shortcuts. Notifications are left out on purpose.
