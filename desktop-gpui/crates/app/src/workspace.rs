@@ -1006,10 +1006,11 @@ impl Workspace {
     /// Hands the Chat settings to a Chat view (it skips an unchanged set).
     fn push_chat_options(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
         let (size, width, enter) = (self.settings.chat_text_size, self.settings.chat_width.clone(), self.settings.chat_send_key == "enter");
-        let copy = self.settings.chat_copy_on_select;
+        let (copy, corrected) = (self.settings.chat_copy_on_select, self.settings.chat_show_corrected);
         chat.update(cx, |c, cx| {
             c.set_options(size, &width, enter, cx);
             c.set_copy_on_select(copy);
+            c.set_show_corrected(corrected, cx);
         });
         let panes: HashSet<String> =
             self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();

@@ -7,6 +7,7 @@
 
 mod attach;
 mod card;
+mod corrected;
 mod model;
 mod orchestra;
 mod prompt;
@@ -299,6 +300,8 @@ pub struct ChatView {
     enter_sends: bool,
     /// Text selected with the mouse goes to the clipboard on release.
     copy_on_select: bool,
+    /// Answers' leading "Corrected message" line shows as a note above them.
+    show_corrected: bool,
     /// The card of the dialog the agent has open.
     ask: prompt::Ask,
     /// The numbered menu on the pane's terminal screen, while the agent
@@ -440,6 +443,7 @@ impl ChatView {
             width: "full".into(),
             enter_sends: false,
             copy_on_select: true,
+            show_corrected: true,
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
             shell: shell_chat::Shell::default(),
@@ -531,6 +535,14 @@ impl ChatView {
     /// Settings' "Copy on select" for the Chat.
     pub fn set_copy_on_select(&mut self, on: bool) {
         self.copy_on_select = on;
+    }
+
+    /// Settings' "Show the corrected-message line" for the Chat.
+    pub fn set_show_corrected(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.show_corrected != on {
+            self.show_corrected = on;
+            cx.notify();
+        }
     }
 
     /// Wraps a part of the column: full width, or centred at the PWA's
@@ -1117,8 +1129,16 @@ impl ChatView {
     fn agent_card(&self, i: usize, e: &Entry, title: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let style = self.md_style(t);
         let mut body: Vec<AnyElement> = Vec::new();
+        let first_text = e.parts.iter().position(|p| p.kind == "text");
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
+                "text" if first_text == Some(pi) => {
+                    let (corrected, rest) = corrected::split_corrected(&p.text);
+                    if let Some(c) = corrected.filter(|_| self.show_corrected) {
+                        body.push(self.corrected_note(format!("e{i}p{pi}-c"), &c, t));
+                    }
+                    body.extend(markdown::render(rest, &style, &format!("e{i}p{pi}")));
+                }
                 "text" => body.extend(markdown::render(&p.text, &style, &format!("e{i}p{pi}"))),
                 "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
                 _ => {}
