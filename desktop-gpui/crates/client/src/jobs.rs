@@ -88,6 +88,34 @@ pub fn jobs_of<'a>(jobs: &'a [Job], pane: &str) -> Vec<&'a Job> {
 #[serde(rename_all = "camelCase", default)]
 pub struct Subagents {
     pub nodes: Vec<SubagentNode>,
+    /// The session's background commands still running, oldest first
+    /// (server/agent_bg_commands.go).
+    pub commands: Vec<BgCommand>,
+    /// The last ones to end, the last first.
+    pub ended: Vec<BgCommand>,
+}
+
+/// A background command of a Claude Code session: a Bash call run in the
+/// background, a Monitor or a Workflow.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BgCommand {
+    pub id: String,
+    pub title: String,
+    /// shell, monitor or workflow.
+    pub kind: String,
+    pub start_ts: String,
+    /// Empty while it runs; done, stopped or error once it ended.
+    pub status: String,
+    pub end_ts: String,
+}
+
+/// The commands a tracker lists: the running ones, then the ended ones not
+/// also named running (a stale read could name one in both).
+pub fn background_tasks(s: &Subagents) -> Vec<BgCommand> {
+    let mut out = s.commands.clone();
+    out.extend(s.ended.iter().filter(|e| !s.commands.iter().any(|c| c.id == e.id)).cloned());
+    out
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -176,5 +204,22 @@ mod tests {
         let s: Subagents = serde_json::from_str(j).unwrap();
         let ids: Vec<&str> = running_subagents(&s.nodes).iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["b", "c"]);
+    }
+
+    #[test]
+    fn background_tasks_parse_and_order() {
+        let j = r#"{"nodes":[],
+            "commands":[{"id":"b1","title":"Build exe","kind":"shell","startTs":"2026-12-15T01:00:00Z"},
+                        {"id":"m1","title":"Watch CI","kind":"monitor","startTs":"2026-12-15T01:01:00Z"}],
+            "ended":[{"id":"b0","title":"Tests","kind":"shell","startTs":"2026-12-15T00:50:00Z","status":"done","endTs":"2026-12-15T00:55:00Z"},
+                     {"id":"m1","title":"Watch CI","kind":"monitor","status":"stopped"}]}"#;
+        let s: Subagents = serde_json::from_str(j).unwrap();
+        let tasks = background_tasks(&s);
+        let ids: Vec<&str> = tasks.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["b1", "m1", "b0"]);
+        assert_eq!(s.ended[0].status, "done");
+        assert_eq!(s.commands[0].start_ts, "2026-12-15T01:00:00Z");
+        let empty: Subagents = serde_json::from_str(r#"{"nodes":[]}"#).unwrap();
+        assert!(background_tasks(&empty).is_empty());
     }
 }

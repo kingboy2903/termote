@@ -13,7 +13,7 @@
 use super::*;
 use crate::ui::{agent_logo, ago, status_badge_id};
 use gpui::{MouseButton, Subscription};
-use termote_client::jobs::{Job, SubagentNode, jobs_of, running_subagents};
+use termote_client::jobs::{BgCommand, Job, SubagentNode, background_tasks, jobs_of, running_subagents};
 
 const POLL: Duration = Duration::from_secs(4);
 
@@ -24,6 +24,9 @@ pub(super) struct Orchestra {
     kept_through: String,
     /// The running subagents, flattened.
     subagents: Vec<SubagentNode>,
+    /// The session's background commands: the running ones, then the last
+    /// to end.
+    commands: Vec<BgCommand>,
     pub(super) open: bool,
     pub(super) modal: Option<NewAgent>,
     /// The panes of this server's snapshot: a job's row opens its pane only
@@ -67,6 +70,39 @@ fn subagent_badge(status: &str) -> &'static str {
         "done" => "done",
         _ => "idle",
     }
+}
+
+/// A background command is running until the server names how it ended.
+fn task_running(c: &BgCommand) -> bool {
+    c.status.is_empty() || c.status == "running"
+}
+
+/// "12 s", "3 min", "2 h".
+fn duration_text(secs: i64) -> String {
+    let s = secs.max(0);
+    match s {
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min", s / 60),
+        s => format!("{} h", s / 3600),
+    }
+}
+
+/// "shell · running · 3 min": its kind, state and how long it ran or has
+/// been running (now: the time it is read at).
+fn task_facts(c: &BgCommand, now: i64) -> String {
+    let state = if task_running(c) {
+        "running"
+    } else {
+        match c.status.as_str() {
+            "done" => "done",
+            "stopped" => "stopped",
+            _ => "failed",
+        }
+    };
+    let end = if task_running(c) { Some(now) } else { parse_time(&c.end_ts) };
+    let took = parse_time(&c.start_ts).zip(end).map(|(a, b)| duration_text(b - a));
+    let kind = if c.kind.is_empty() { "shell" } else { c.kind.as_str() };
+    [Some(kind.to_string()), Some(state.to_string()), took].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// What the agent is sent for a new job.
@@ -133,12 +169,16 @@ impl ChatView {
                         if this.generation != generation {
                             return;
                         }
-                        let running: Vec<SubagentNode> = match r {
-                            Ok(s) => running_subagents(&s.nodes).into_iter().cloned().collect(),
-                            Err(_) => Vec::new(),
+                        let (running, commands): (Vec<SubagentNode>, Vec<BgCommand>) = match r {
+                            Ok(s) => (running_subagents(&s.nodes).into_iter().cloned().collect(), background_tasks(&s)),
+                            Err(_) => (Vec::new(), Vec::new()),
                         };
-                        if running != this.orch.subagents {
+                        // A running command's time moves on: redraw the
+                        // open list at each read.
+                        let ticking = this.orch.open && commands.iter().any(task_running);
+                        if running != this.orch.subagents || commands != this.orch.commands || ticking {
                             this.orch.subagents = running;
+                            this.orch.commands = commands;
                             cx.notify();
                         }
                     });
@@ -221,8 +261,11 @@ impl ChatView {
     /// The icon and count (while anything runs) and "+" (while the pane runs
     /// an agent), for the header line.
     pub(super) fn orchestra_buttons(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let total = self.orch.jobs.len() + self.orch.subagents.len();
-        let running = self.orch.jobs.iter().filter(|j| job_running(j)).count() + self.orch.subagents.len();
+        // Ended commands are listed but not counted: they come and go with
+        // the server's last-ended list.
+        let commands = self.orch.commands.iter().filter(|c| task_running(c)).count();
+        let total = self.orch.jobs.len() + self.orch.subagents.len() + commands;
+        let running = self.orch.jobs.iter().filter(|j| job_running(j)).count() + self.orch.subagents.len() + commands;
         let can_add = !self.agent.is_empty() && !self.no_session;
         let open = self.orch.open;
         div()
@@ -284,7 +327,7 @@ impl ChatView {
                 None => d,
             })
             .child(div().flex_1().min_w_0().truncate().child(title))
-            .when(!sub.is_empty(), |d| d.child(div().flex_none().max_w(u(120.)).truncate().text_size(u(12.)).text_color(t.subtle).child(sub)))
+            .when(!sub.is_empty(), |d| d.child(div().flex_none().max_w(u(170.)).truncate().text_size(u(12.)).text_color(t.subtle).child(sub)))
             .children(when.map(|w| div().flex_none().text_size(u(12.)).text_color(t.subtle).child(ago(now_secs() - w))))
     }
 
@@ -329,6 +372,15 @@ impl ChatView {
                 let title = visible_unsafe(if n.description.is_empty() { &n.kind } else { &n.description });
                 let sub = if n.last_tool.is_empty() { visible_unsafe(&n.kind) } else { visible_unsafe(&n.last_tool) };
                 rows.push(self.orchestra_row(SharedString::from(format!("sub-{i}")), None, true, title, sub, subagent_badge(&n.status), parse_time(&n.start_ts), t).into_any_element());
+            }
+        }
+        if !self.orch.commands.is_empty() {
+            rows.push(section("Background tasks").into_any_element());
+            let now = now_secs();
+            for (i, c) in self.orch.commands.iter().enumerate() {
+                let title = if c.title.is_empty() { "Untitled command".to_string() } else { visible_unsafe(&c.title) };
+                let badge = if task_running(c) { "working" } else { subagent_badge(&c.status) };
+                rows.push(self.orchestra_row(SharedString::from(format!("task-{i}")), None, false, title, task_facts(c, now), badge, None, t).into_any_element());
             }
         }
         Some(
@@ -443,6 +495,24 @@ mod tests {
         assert!(!job_running(&j("idle")) && !job_running(&j("gone")) && !job_running(&j("")));
         assert_eq!(job_badge("background"), "working");
         assert_eq!(subagent_badge("running"), "working");
+    }
+
+    #[test]
+    fn task_facts_text() {
+        let c = |status: &str, end: &str| BgCommand {
+            id: "b".into(),
+            title: "Build".into(),
+            kind: "shell".into(),
+            start_ts: "2026-12-15T01:00:00Z".into(),
+            status: status.into(),
+            end_ts: end.into(),
+        };
+        let start = parse_time("2026-12-15T01:00:00Z").unwrap();
+        assert_eq!(task_facts(&c("", ""), start + 200), "shell · running · 3 min");
+        assert_eq!(task_facts(&c("done", "2026-12-15T01:00:42Z"), start + 9999), "shell · done · 42 s");
+        assert_eq!(task_facts(&c("error", "2026-12-15T03:30:00Z"), 0), "shell · failed · 2 h");
+        assert_eq!(task_facts(&c("stopped", ""), 0), "shell · stopped");
+        assert!(task_running(&c("", "")) && !task_running(&c("done", "")));
     }
 
     #[test]

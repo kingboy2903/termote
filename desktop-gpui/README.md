@@ -94,7 +94,9 @@ termote start --web=false
   full-screen program (vim, less) says it needs the terminal.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
-  asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own).
+  asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its
+  background commands (a build run in the background, a Monitor, a Workflow) are listed under Background tasks, the
+  running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran.
 - Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository
   (its branch; Conflicts, Staged, Changes, Untracked; a filter past 15 files), read every 5 s while it shows. A
   file opens its diff beside the list, drawn line by line only where on screen, with both line numbers and long
