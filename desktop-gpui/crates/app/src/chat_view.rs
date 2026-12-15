@@ -483,7 +483,12 @@ impl ChatView {
         let generation = self.generation;
         self.start_orchestra(generation, cx);
         // The transcript, every 1.5 s; after failures 1.5 s · 2^(n-1), at
-        // most 12 s (use-agent-transcript.ts).
+        // most 12 s (use-agent-transcript.ts). A pane with no session yet
+        // (404) is not backed off for FRESH after this start: an agent just
+        // started (Codex has no session before its first message is taken)
+        // gets one within seconds, and backing off would show it up to 12 s
+        // late.
+        let fresh_until = Instant::now() + FRESH;
         let (client, pane) = (self.client.clone(), self.pane.clone());
         self._tasks.push(cx.spawn(async move |this, cx| {
             let mut fails = 0u32;
@@ -494,10 +499,12 @@ impl ChatView {
                 };
                 let r = client.transcript(&pane, Some(&cursor), None).await;
                 let ok = r.is_ok();
+                let r_status = r.as_ref().err().map(|e| e.status);
                 if this.update(cx, |this, cx| this.on_transcript(generation, r, cx)).is_err() {
                     break;
                 }
-                fails = if ok { 0 } else { fails + 1 };
+                let fresh_404 = Instant::now() < fresh_until && matches!(&r_status, Some(404));
+                fails = if ok || fresh_404 { 0 } else { fails + 1 };
                 let wait = if fails == 0 { 1500 } else { (1500u64 << (fails - 1).min(3)).min(12_000) };
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
             }
@@ -519,7 +526,11 @@ impl ChatView {
                     }
                     // Quick while the agent works or asks: a dialog shows
                     // within a second.
-                    Some(matches!(this.status.as_str(), "working" | "blocked") || this.open_prompt().is_some())
+                    Some(
+                        matches!(this.status.as_str(), "working" | "blocked")
+                            || this.open_prompt().is_some()
+                            || Instant::now() < fresh_until,
+                    )
                 }) {
                     Ok(Some(b)) => b,
                     _ => break,
@@ -1679,6 +1690,10 @@ fn copy_on_release(enabled: bool, selected: Option<String>) -> Option<String> {
 /// After an answer, how long the terminal stays out of the Chat's place
 /// while the agent's status still says it asks (the server's status lags
 /// the dialog closing).
+/// How long after the Chat starts following a pane (a new tab, an agent
+/// just started) its reads stay quick while the pane has no session yet.
+const FRESH: Duration = Duration::from_secs(60);
+
 pub const ANSWER_HOLD: Duration = Duration::from_secs(8);
 /// How long a question only the terminal shows must last before the
 /// terminal takes the Chat's place: a card closing and the next one
