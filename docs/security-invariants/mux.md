@@ -610,6 +610,24 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   through `tmuxLiteral` (`#` doubled: tmux expands `-c` as a format and runs `#()` through `/bin/sh`), psmux the
   same with a `#` refused (400 `invalid_cwd`), Herdr `tab.create` `cwd`, Zellij `new-tab --cwd=`, herdr-core
   `run` `cwd`. A backend that is no `tabDirMux` answers 501 `unsupported` before anything is checked or made.
+- **Folder list** (`GET /api/mux/folders?path=<abs or ~/…>` → `{path, parent, home, roots, folders: [{name,
+  hidden?}], truncated?}`; `server/mux_folders.go`, `caps.folders`): what a new tab's folder picker browses before
+  `POST /api/mux/tabs` `cwd`. `requireMethod(GET)`, `requireWriteRole` first (a view-only client gets 403 `view_only`,
+  and its snapshot never says `folders`: it opens no tab), then `crossSiteRejection` (another site's page gets 403;
+  `writeGuard` lets GETs by), `Cache-Control: no-store`, `muxTimeout` around the whole read (503 `busy`). The folder
+  goes through `resolveTabCwd`, the new tab's own check (empty or `~` the home, `~/dir` under it, otherwise absolute,
+  on Windows only `X:\…`, an existing directory, symlinks resolved, neither form under the files deny list nor with a
+  `.git` element): 400 `invalid_path`/`not_found`, 409 `not_directory`, 403 `not_allowed`, never an OS error or the
+  path; a read error is logged and answered 403 `not_allowed`. Only folder names are sent: no file, no size, no
+  time, no content. An entry is listed only when a new tab could start there: a directory (or a symlink whose
+  resolved target is a directory outside any `.git`), not named `.git` (any case), and neither its path nor its
+  resolved form under the deny list, so `~/.ssh`, `~/.gnupg` and links to them never appear. At most 20000
+  directory entries are read and 2000 folders sent (`truncated`), the visible ones first, then those named with a
+  dot (`hidden`), each part by name. `roots` is `/`, or on Windows the local drives from the drive mask without
+  touching a drive (a mapped network drive is left out: reaching it would open an SMB connection). In container
+  mode it lists the container's file system. As for the new tab's folder, this keeps a mistake out and is **not a
+  security boundary**: a full client can open a shell, which can list any folder. Without the files API (none
+  registered) the route answers 501 `unsupported` and `caps.folders` is off, never a list without the deny list.
 - **Tab limit** (`start --max-tabs <n>`, saved as `TERMOTE_MAX_TABS` / `MaxTabs`; `server/tab_limit.go`
   `tabLimit`): 0 (the default) is no limit, at most 10000. Every route that makes a tab counts the tabs of every
   group (`peekSnapshot`, no side effects) and refuses with 409 `too_many_tabs` when the new one would pass the limit,

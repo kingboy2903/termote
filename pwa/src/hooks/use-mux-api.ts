@@ -159,6 +159,10 @@ export interface MuxSnapshot {
     // tmux, psmux, Herdr, Zellij and herdr-core; never to a view-only
     // client. The PWA does not offer it yet.
     tabCwd?: boolean
+    // A folder's sub-folders can be listed by absolute path
+    // (GET /folders?path=), for a new tab's folder picker; never to a
+    // view-only client. The PWA does not offer it yet.
+    folders?: boolean
     // A pane can be split, zoomed, swapped and resized (/panes/{id}/split,
     // zoom, swap, resize)
     paneLayout?: boolean

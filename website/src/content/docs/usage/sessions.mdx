@@ -695,6 +695,7 @@ Sessions are managed via Termote's `/api/mux/*` endpoints:
 | ------------------------------- | ----------- | ------------------- |
 | `/api/mux/snapshot`             | GET         | List all groups/tabs/panes |
 | `/api/mux/tabs`                 | POST        | Create tab (body: `{groupId, name, cwd?}`; `cwd`, with `caps.tabCwd`, is the folder its shell starts in, checked as a new group's) |
+| `/api/mux/folders?path=`        | GET         | A folder's sub-folders, by name, for a new tab's folder picker (`caps.folders`; not for a view-only device): `{path, parent, home, roots, folders: [{name, hidden?}], truncated?}` |
 | `/api/mux/tabs/{id}/select`     | POST        | Switch tab (tmux; Herdr and Zellij select client-side and answer 501) |
 | `/api/mux/tabs/{id}`            | PATCH       | Rename tab (body: `{name, key}`; the tab's `key` refuses a stale id with 409) |
 | `/api/mux/tabs/{id}?key=`       | DELETE      | Remove tab (same `key` check) |

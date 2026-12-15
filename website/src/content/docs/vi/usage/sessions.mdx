@@ -684,6 +684,7 @@ Phiên được quản lý qua các endpoint `/api/mux/*` của Termote:
 | --------------------------- | ------ | ------------------------------------------------ |
 | `/api/mux/snapshot`         | GET    | Liệt kê tất cả group/tab/pane                    |
 | `/api/mux/tabs`             | POST   | Tạo tab (nội dung: `{groupId, name, cwd?}`; `cwd`, khi có `caps.tabCwd`, là thư mục shell của tab bắt đầu, được check như `cwd` của group mới) |
+| `/api/mux/folders?path=`    | GET    | Các thư mục con của một thư mục, chỉ có tên, cho phần chọn thư mục của tab mới (`caps.folders`; không có cho thiết bị chỉ xem): `{path, parent, home, roots, folders: [{name, hidden?}], truncated?}` |
 | `/api/mux/tabs/{id}/select` | POST   | Chuyển tab (tmux; Herdr và Zellij chọn phía client và trả 501) |
 | `/api/mux/tabs/{id}`        | PATCH  | Đổi tên tab (nội dung: `{name, key}`; `key` của tab khiến id đã cũ bị từ chối với 409) |
 | `/api/mux/tabs/{id}?key=`   | DELETE | Xóa tab (cùng kiểm tra `key`)                    |

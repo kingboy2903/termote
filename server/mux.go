@@ -173,6 +173,10 @@ type Caps struct {
 	// Herdr, Zellij, hc). Never to a view-only client. Set by the snapshot
 	// route.
 	TabCwd bool `json:"tabCwd"`
+	// Folders: a folder's sub-folders can be listed by absolute path (GET
+	// /api/mux/folders), for a new tab's "start in" picker. Never to a
+	// view-only client. Set by the snapshot route.
+	Folders bool `json:"folders"`
 	// PaneLayout: a pane can be split, zoomed, swapped and resized
 	// (/api/mux/panes/{id}/split, zoom, swap, resize): tmux, Herdr 0.9.3 or
 	// later and not on Windows, Zellij 0.45.1 or later. Never on psmux.
@@ -562,6 +566,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		snap.Caps.PaneArrange = snap.Caps.PaneArrange && !isViewOnly(r)
 		_, tabDirs := m.(tabDirMux)
 		snap.Caps.TabCwd = tabDirs && !isViewOnly(r)
+		snap.Caps.Folders = agent.files != nil && !isViewOnly(r)
 		snap.Caps.Auth = authenticated(r.Context())
 		if snap.Caps.Auth {
 			snap.Caps.Role = string(requestRole(r.Context()))
@@ -600,6 +605,9 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		}
 		jsonOK(w, snap)
 	})
+
+	// agent is set further down: read it when a request comes.
+	mux.HandleFunc("/api/mux/folders", func(w http.ResponseWriter, r *http.Request) { folderListHandler(agent)(w, r) })
 
 	mux.HandleFunc("/api/mux/tabs", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) || !requireWriteRole(w, r) {
