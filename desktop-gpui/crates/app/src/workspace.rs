@@ -261,12 +261,12 @@ impl Workspace {
             cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             }),
             cx.subscribe(&input2, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             }),
             cx.subscribe(&new_tab_group, |this, _, ev: &TextInputEvent, cx| this.on_group_field(ev, cx)),
             cx.subscribe(&new_tab_name, |this, _, ev: &TextInputEvent, cx| this.on_name_field(ev, cx)),

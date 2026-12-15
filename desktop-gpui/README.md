@@ -43,9 +43,12 @@ termote start --web=false
   (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
   agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
   on to the name. The dialog says the tab starts in its session's folder; where the server takes a folder for a new
-  tab (`caps.tabCwd`), Change… opens a picker that browses this session's folder and the server's Places (folders
-  only, one level at a time), takes a full path typed into its field (the server checks it when the tab is made, and
-  the dialog stays open with its refusal) and offers the last five folders used. OK makes the tab, starts the agent in
+  tab (`caps.tabCwd`), Change… opens a picker that browses any folder where the server lists them (`caps.folders`):
+  Home, Up (also Alt+Up, or Backspace in an empty path field), the drives on Windows and a breadcrumb, sub-folders with
+  the dot-named ones last and dimmed (double-click or Enter opens one, "Use <name>" picks it); an older server's picker
+  browses only this session's folder and the server's Places, and says so for a path outside them. A full path typed
+  into its field is gone to with Enter (the server checks the folder when the tab is made, and the dialog stays open
+  with its refusal), and the picker offers the last five folders used. OK makes the tab, starts the agent in
   its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
   remembered.
 - Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the

@@ -271,6 +271,7 @@ impl Workspace {
                 }
                 self.name_focus = Some(to);
             }
+            TextInputEvent::BackspaceEmpty => {}
         }
         cx.notify();
     }
@@ -297,6 +298,7 @@ impl Workspace {
                     self.name_focus = Some(tab_focus(NameField::Name, *back, false).1);
                 }
             }
+            TextInputEvent::BackspaceEmpty => {}
         }
         cx.notify();
     }
@@ -319,6 +321,9 @@ impl Workspace {
     /// Up and Down move in the group suggestions while they show, else in
     /// the list of kinds.
     pub(super) fn new_tab_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if ev.keystroke.key == "up" && ev.keystroke.modifiers.alt && self.folder_pick_up(cx) {
+            return true;
+        }
         let step: isize = match ev.keystroke.key.as_str() {
             "up" => -1,
             "down" => 1,

@@ -10,6 +10,7 @@ macro_rules! files { ($($p:literal),* $(,)?) => { &[$(($p, include_bytes!(concat
 
 static FILES: &[(&str, &[u8])] = files![
     "icons/arrow-down.svg",
+    "icons/arrow-up.svg",
     "icons/bot.svg",
     "icons/check.svg",
     "icons/chevron-down.svg",
@@ -33,6 +34,7 @@ static FILES: &[(&str, &[u8])] = files![
     "icons/gauge.svg",
     "icons/git-branch.svg",
     "icons/git-compare.svg",
+    "icons/house.svg",
     "icons/info.svg",
     "icons/keyboard.svg",
     "icons/layout-dashboard.svg",

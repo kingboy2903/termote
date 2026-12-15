@@ -45,6 +45,9 @@ pub struct Caps {
     /// A new tab can start in a folder the client names (POST
     /// /api/mux/tabs cwd); never for a view-only device, absent before it.
     pub tab_cwd: bool,
+    /// Any folder's sub-folders can be listed (GET /api/mux/folders), for
+    /// the start-folder picker; never for a view-only device.
+    pub folders: bool,
 }
 
 impl Caps {
@@ -528,6 +531,9 @@ mod tests {
         assert!(!s.caps.tab_cwd);
         let c: Caps = serde_json::from_str(r#"{"tabCwd":true}"#).unwrap();
         assert!(c.tab_cwd);
+        assert!(!s.caps.folders);
+        let c: Caps = serde_json::from_str(r#"{"tabCwd":true,"folders":true}"#).unwrap();
+        assert!(c.folders);
     }
 
     #[test]
