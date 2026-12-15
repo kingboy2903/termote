@@ -594,6 +594,22 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   own layout, above) or the space's `name` into herdr-app's document (`doc.set`, above;
   `caps.renameGroup` only once that document is read, a space not in it → 404 `unknown_group`). A group created with a directory is
   recorded in the recent groups (below), after the mutex is released. Closing a group ends every process in it
+- **New tab** (`POST /api/mux/tabs` `{groupId, name, cwd?}` → `{ok, id}`; `server/mux.go`,
+  `server/mux_tab_cwd.go`, `caps.tabCwd`): auth, `hostGuard`, `writeGuard` (same-site JSON), 8 KB body,
+  `requireWriteRole` first (a view-only client gets 403 `view_only`, and its snapshot never says `tabCwd`),
+  `muxTimeout`, the tab limit (below). Without `cwd` (or with one that is only spaces and invisible format
+  characters) the backend's `NewTab` runs as it always did. A `cwd` goes through `resolveTabCwd`: the groups'
+  `resolveGroupCwd` (trimmed, empty or `~` the server user's home, `~/dir` under it, otherwise absolute only, on
+  Windows only `X:\…`, an existing directory, `EvalSymlinks` + `Stat` bounded by `muxTimeout`, neither the path
+  nor its resolved form under the files deny list: `/proc`, `/sys`, `/dev`, `~/.ssh`, `~/.gnupg`, Termote's
+  config and state dirs) and then neither the path as given nor its resolved form may have a `.git` element (any
+  case): 400 `invalid_cwd`/`not_found`, 409 `not_directory`, 403 `not_allowed`, 503 `busy`, the same codes and
+  messages as a group's, never an OS error or the path. As for a group or a split, this keeps a mistake out and is
+  **not a security boundary**: the shell that opens can `cd` anywhere, and signing in is the boundary. Only the
+  resolved path reaches the backend, through argv or RPC, never a shell or a typed line: tmux `new-window -c`
+  through `tmuxLiteral` (`#` doubled: tmux expands `-c` as a format and runs `#()` through `/bin/sh`), psmux the
+  same with a `#` refused (400 `invalid_cwd`), Herdr `tab.create` `cwd`, Zellij `new-tab --cwd=`, herdr-core
+  `run` `cwd`. A backend that is no `tabDirMux` answers 501 `unsupported` before anything is checked or made.
 - **Tab limit** (`start --max-tabs <n>`, saved as `TERMOTE_MAX_TABS` / `MaxTabs`; `server/tab_limit.go`
   `tabLimit`): 0 (the default) is no limit, at most 10000. Every route that makes a tab counts the tabs of every
   group (`peekSnapshot`, no side effects) and refuses with 409 `too_many_tabs` when the new one would pass the limit,

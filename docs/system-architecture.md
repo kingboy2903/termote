@@ -348,7 +348,7 @@ GET    /api/mux/snapshot          → {apiVersion, backend, caps, serverNow, gro
 GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex"|"claude",plan?,email?,state?,source?,windows:[{usedPercent,windowMinutes,resetsAt?,kind?,model?,label?}],updatedAt?}]}
 GET    /api/mux/activity?after=   → {events:[{seq,ts,key,groupId,tabId,paneId,agent,from,to}], latest, oldest, reset?, serverNow} | 400 invalid_after
 GET    /api/mux/panes/{id}/agent/subagents → {nodes:[{id,type,description?,status:running|done|stopped|error,statusGuessed?,startTs?,endTs?,lastTool?,tokens?,depth,children}], truncated?} | 404
-POST   /api/mux/tabs               body: {groupId, name}       → {ok, id}
+POST   /api/mux/tabs               body: {groupId, name, cwd?} → {ok, id} | {error, code}   (cwd: caps.tabCwd)
 PATCH  /api/mux/tabs/{id}          body: {name, key?}          → {ok} | 409 changed
 DELETE /api/mux/tabs/{id}?key=                                  → {ok} | 409 changed
 POST   /api/mux/tabs/{id}/select                                 → {ok}

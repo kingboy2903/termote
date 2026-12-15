@@ -1151,16 +1151,29 @@ func (tmuxMux) SelectTab(ctx context.Context, tabID string) error {
 
 // NewTab opens a window in a group: the default session when groupID is
 // empty.
-func (tmuxMux) NewTab(ctx context.Context, groupID, name string) (string, error) {
+func (t tmuxMux) NewTab(ctx context.Context, groupID, name string) (string, error) {
+	return t.NewTabIn(ctx, groupID, name, "")
+}
+
+// NewTabIn opens a window as NewTab does, its shell in dir when given (-c,
+// through tmuxLiteral: tmux expands it as a format; psmux, unchecked,
+// refuses '#' as a new session's directory does).
+func (tmuxMux) NewTabIn(ctx context.Context, groupID, name, dir string) (string, error) {
 	session, ok := parseTmuxGroupID(groupID)
 	if !ok {
 		return "", inputError("unknown group")
+	}
+	if tmuxIsPsmux && strings.Contains(dir, "#") {
+		return "", errInvalidCwd
 	}
 	isDefault := session == defaultSessionTarget()
 	// The ':' makes the target a session: without it tmux first looks for a
 	// window of that name in the current session.
 	args := []string{"new-window", "-t", session + ":", "-P", "-F",
 		"#{session_id}:#{window_index}:#{session_name}"}
+	if dir != "" {
+		args = append(args, "-c", tmuxLiteral(dir))
+	}
 	if name != "" {
 		if !validTmuxName(name) {
 			return "", inputError("invalid tab name")

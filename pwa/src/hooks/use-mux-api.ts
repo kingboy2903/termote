@@ -155,6 +155,10 @@ export interface MuxSnapshot {
     // A tab can be moved within its group (/tabs/{id}/move): Herdr 0.8.0
     // or later, tmux 3.2 or later, not psmux nor Herdr on Windows.
     reorderTabs?: boolean
+    // A new tab can start in a folder the client names (POST /tabs cwd):
+    // tmux, psmux, Herdr, Zellij and herdr-core; never to a view-only
+    // client. The PWA does not offer it yet.
+    tabCwd?: boolean
     // A pane can be split, zoomed, swapped and resized (/panes/{id}/split,
     // zoom, swap, resize)
     paneLayout?: boolean

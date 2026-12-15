@@ -183,6 +183,12 @@ const hcNameWait = 15 * time.Second
 // which holds it only once herdr-app has taken it in: name is written then,
 // and a tab herdr-app does not take in is placed there (placeOnceAdopted).
 func (m *hcMux) NewTab(ctx context.Context, groupID, name string) (string, error) {
+	return m.NewTabIn(ctx, groupID, name, "")
+}
+
+// NewTabIn opens a tab as NewTab does, its terminal in dir when given (run's
+// cwd, as a task's tab), else in the space's folder (folderFor).
+func (m *hcMux) NewTabIn(ctx context.Context, groupID, name, dir string) (string, error) {
 	if name != "" && !validHcName(name) {
 		return "", inputError("invalid tab name")
 	}
@@ -190,7 +196,10 @@ func (m *hcMux) NewTab(ctx context.Context, groupID, name string) (string, error
 	if err != nil {
 		return "", err
 	}
-	tab, err := m.newNamedTab(ctx, g, name, m.folderFor(g), true)
+	if dir == "" {
+		dir = m.folderFor(g)
+	}
+	tab, err := m.newNamedTab(ctx, g, name, dir, true)
 	return tab.TabID, err
 }
 
