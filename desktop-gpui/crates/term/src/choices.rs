@@ -3,11 +3,12 @@
 //! an option: what the server's dialog reader does for the dialogs it
 //! knows, for any other numbered menu.
 
-/// A menu on screen: its question, its options in order and the one the
-/// program has highlighted.
+/// A menu on screen: its question (a title line and the lines under it),
+/// its options in order and the one the program has highlighted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
     pub title: String,
+    pub body: String,
     pub options: Vec<String>,
     /// The option the cursor is on (0-based), when the screen marks one.
     pub selected: Option<usize>,
@@ -44,65 +45,146 @@ fn strip_frame(line: &str) -> &str {
     line.trim().trim_matches(|c: char| matches!(c, '│' | '┃' | '|' | '║')).trim()
 }
 
-/// The last numbered menu on screen: options 1, 2, 3… in order (other
-/// lines, such as an option's wrapped text, may sit between them), at
-/// least two of them, within the screen's last 40 lines.
+/// A line that only draws a box's edge or a rule.
+fn is_rule(line: &str) -> bool {
+    let l = strip_frame(line);
+    !l.is_empty() && l.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘'))
+}
+
+/// How far a line is indented (in characters, after a box's edge).
+fn indent(line: &str) -> usize {
+    let l = line.trim_start();
+    let inside = l.strip_prefix(['│', '┃', '║']).unwrap_or(l);
+    let lead = if inside.len() == l.len() { line.chars().count() - l.chars().count() } else { 0 };
+    lead + inside.chars().take_while(|c| c.is_whitespace()).count()
+}
+
+/// One option as read: its line, whether it is marked, its label and the
+/// indent its text starts at (where wrapped lines continue).
+struct Opt {
+    line: usize,
+    marked: bool,
+    label: String,
+    text_indent: usize,
+}
+
+fn opt(i: usize, line: &str, marked: bool, label: String) -> Opt {
+    // The label's own column: a wrapped line of it starts there (or
+    // further in), a line further out is something else.
+    let lead = indent(line);
+    let before_label = strip_frame(line).find(label.as_str()).map(|b| strip_frame(line)[..b].chars().count()).unwrap_or(0);
+    Opt { line: i, marked, label, text_indent: lead + before_label }
+}
+
+/// The last numbered menu on screen: options 1, 2, 3… in order, at least
+/// two of them, within the screen's last 40 lines. An option's wrapped
+/// lines (further in, up to the next option or a blank line) join its
+/// label; a hint under the menu after a blank line ("enter continue · esc
+/// skip") is no option. The text block above the options is the question:
+/// its first line the title, the rest the body.
 pub fn screen_choices(screen: &str) -> Option<Choices> {
     let lines: Vec<&str> = screen.lines().collect();
     let from = lines.len().saturating_sub(40);
-    let mut best: Option<(usize, Vec<(usize, bool, String)>)> = None;
-    let mut run: Vec<(usize, bool, String)> = Vec::new();
-    let mut run_start = 0;
+    let mut best: Option<Vec<Opt>> = None;
+    let mut run: Vec<Opt> = Vec::new();
     let mut gap = 0;
+    // The last option still takes wrapped lines (none blank between).
+    let mut open = false;
     for (i, line) in lines.iter().enumerate().skip(from) {
         match option_line(line) {
             Some((marked, n, label)) if n as usize == run.len() + 1 => {
-                if run.is_empty() {
-                    run_start = i;
-                }
-                run.push((i, marked, label));
+                run.push(opt(i, line, marked, label));
                 gap = 0;
+                open = true;
             }
             Some((marked, 1, label)) => {
                 // A new menu starts.
                 if run.len() >= 2 {
-                    best = Some((run_start, std::mem::take(&mut run)));
+                    best = Some(std::mem::take(&mut run));
                 }
-                run = vec![(i, marked, label)];
-                run_start = i;
+                run = vec![opt(i, line, marked, label)];
                 gap = 0;
+                open = true;
             }
             _ if !run.is_empty() => {
+                let text = strip_frame(line);
+                let last = run.last_mut().expect("run is not empty");
+                if open && !text.is_empty() && !is_rule(line) && indent(line) >= last.text_indent.max(1) {
+                    last.label.push(' ');
+                    last.label.push_str(text);
+                    continue;
+                }
+                if text.is_empty() {
+                    open = false;
+                }
                 gap += 1;
                 if gap > 3 {
                     if run.len() >= 2 {
-                        best = Some((run_start, std::mem::take(&mut run)));
+                        best = Some(std::mem::take(&mut run));
                     }
                     run.clear();
                     gap = 0;
+                    open = false;
                 }
             }
             _ => {}
         }
     }
     if run.len() >= 2 {
-        best = Some((run_start, run));
+        best = Some(run);
     }
-    let (start, run) = best?;
-    let title = lines[from.min(start)..start]
-        .iter()
-        .rev()
-        .map(|l| strip_frame(l))
-        .find(|l| !l.is_empty() && !l.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘')))
-        .unwrap_or("")
-        .to_string();
-    let selected = run.iter().position(|(_, marked, _)| *marked);
-    Some(Choices { title, options: run.into_iter().map(|(_, _, l)| l).collect(), selected })
+    let run = best?;
+    let start = run[0].line;
+    // The question: the text block right above the options, skipping the
+    // blank lines between, up to a blank line, a box's edge or 4 lines.
+    let mut block: Vec<&str> = Vec::new();
+    let mut bounded = false;
+    for l in lines[from.min(start)..start].iter().rev() {
+        let text = strip_frame(l);
+        if text.is_empty() || is_rule(l) {
+            if block.is_empty() && !is_rule(l) {
+                continue;
+            }
+            bounded = true;
+            break;
+        }
+        if block.len() == 4 {
+            break;
+        }
+        block.push(text);
+    }
+    // Fewer than 4 lines before the screen's top: the whole block.
+    bounded = bounded || block.len() < 4;
+    block.reverse();
+    // A block cut at 4 lines may be output, not the question: only its
+    // last line is taken then.
+    let (title, body) = if bounded || block.len() <= 1 {
+        let mut it = block.into_iter();
+        (it.next().unwrap_or("").to_string(), it.collect::<Vec<_>>().join("\n"))
+    } else {
+        (block.last().copied().unwrap_or("").to_string(), String::new())
+    };
+    let selected = run.iter().position(|o| o.marked);
+    Some(Choices { title, body, options: run.into_iter().map(|o| o.label).collect(), selected })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_update_menu() {
+        // Codex 0.175's update screen, as the terminal shows it.
+        let screen = "\n  Update available · 0.175.0 → 0.177.4\n  Release notes: https://github.com/openai/codex/releases/latest\n\n› 1. Update now (runs `sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval\n     \"$s\"'`)\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip\n";
+        let c = screen_choices(screen).unwrap();
+        assert_eq!(c.title, "Update available · 0.175.0 → 0.177.4");
+        assert_eq!(c.body, "Release notes: https://github.com/openai/codex/releases/latest");
+        assert_eq!(c.options.len(), 3);
+        assert!(c.options[0].starts_with("Update now (runs"));
+        assert!(c.options[0].ends_with("eval \"$s\"'`)"), "{}", c.options[0]);
+        assert_eq!(&c.options[1..], ["Skip", "Skip until next version"]);
+        assert_eq!(c.selected, Some(0));
+    }
 
     #[test]
     fn codex_style_menu() {

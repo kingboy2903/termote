@@ -73,11 +73,13 @@ termote start --web=false
   button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
   button is released. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
-  as a card in the composer's place and is answered there; when the agent waits on a question the Chat has no card
-  for (one the server cannot answer or does not recognise, or one asked before the agent's conversation starts),
-  the pane's terminal takes the Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the
-  Chat instead. A numbered menu on that screen is read off it and offered as buttons over the terminal: a click sends
-  the keys that pick the option (Up or Down to it, then Enter).
+  as a card in the composer's place and is answered there. When the agent waits on a question the server has no
+  dialog for (one it cannot answer or does not recognise, or one asked before the agent's conversation starts, such
+  as Codex's "Update available"), the numbered menu on the pane's terminal screen is read off it and shown as the
+  same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
+  sends the keys that pick the option to the pane's terminal (Up or Down to it, then Enter), and the card says
+  "Answer sent…" until the menu goes. Only when the screen holds no menu to read does the pane's terminal take the
+  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own).

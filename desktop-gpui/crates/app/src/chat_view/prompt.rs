@@ -43,7 +43,7 @@ fn refusing(label: &str) -> bool {
 }
 
 /// Text that may run over several lines, each made visible.
-fn visible_lines(s: &str) -> String {
+pub(super) fn visible_lines(s: &str) -> String {
     s.replace("\r\n", "\n").split('\n').map(visible_unsafe).collect::<Vec<_>>().join("\n")
 }
 
@@ -264,7 +264,7 @@ impl ChatView {
 
     // --- drawing -------------------------------------------------------------
 
-    fn choice_row(&self, id: SharedString, n: Option<u32>, label: String, detail: String, on: bool, tick: Option<bool>, danger: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn choice_row(&self, id: SharedString, n: Option<u32>, label: String, detail: String, on: bool, tick: Option<bool>, danger: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
         let busy = self.ask.busy;
         div()
             .id(id)

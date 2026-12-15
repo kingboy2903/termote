@@ -8,6 +8,7 @@
 mod attach;
 mod orchestra;
 mod prompt;
+mod screen;
 mod scroll;
 
 use crate::markdown;
@@ -41,6 +42,10 @@ pub enum ChatEvent {
     ShowTerminal,
     /// Show another pane of this server (a job's, from the orchestrator list).
     OpenPane { pane: String },
+    /// Pick option `i` (0-based) of the menu on the pane's terminal screen.
+    ScreenChoose(usize),
+    /// Leave the menu on the pane's terminal screen (Esc).
+    ScreenCancel,
 }
 
 /// The agents the Chat reads, with their names (chat-agents.ts).
@@ -243,6 +248,9 @@ pub struct ChatView {
     copy_on_select: bool,
     /// The card of the dialog the agent has open.
     ask: prompt::Ask,
+    /// The numbered menu on the pane's terminal screen, while the agent
+    /// asks a question the server reads no dialog of (chat_view/screen.rs).
+    screen: screen::ScreenMenu,
     /// The jobs and subagents working for this pane's agent.
     orch: orchestra::Orchestra,
     /// The images pasted into the composer, for its next message.
@@ -310,6 +318,7 @@ impl ChatView {
             focus,
             mono,
             ask: prompt::Ask::default(),
+            screen: screen::ScreenMenu::default(),
             text_size: 16.,
             starting: None,
             width: "full".into(),
@@ -334,6 +343,8 @@ impl ChatView {
     pub fn set_pane(&mut self, pane: String, cx: &mut Context<Self>) {
         if pane != self.pane {
             self.pane = pane;
+            // The last pane's screen menu is not this one's.
+            self.screen = screen::ScreenMenu::default();
             self.start(cx);
         }
     }
@@ -1526,12 +1537,15 @@ impl Render for ChatView {
                     .children(self.scrollbar(&t, cx))
                     .children(self.jump_button(&t, cx)),
             )
-            .children(self.waiting_card(&t, cx).map(|c| self.column(c)))
-            .child(self.column(match self.open_prompt().cloned() {
-                // The agent asks: its card takes the composer's place.
-                Some(q) => self.prompt_card(&q, &t, cx),
-                None => self.composer(&t, window, cx).into_any_element(),
-            }))
+            .children(self.screen_card(&t, cx).map(|c| self.column(c)))
+            .children((!self.screen_shown()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
+            .when(!self.screen_shown(), |d| {
+                d.child(self.column(match self.open_prompt().cloned() {
+                    // The agent asks: its card takes the composer's place.
+                    Some(q) => self.prompt_card(&q, &t, cx),
+                    None => self.composer(&t, window, cx).into_any_element(),
+                }))
+            })
             .children(self.copied_toast(&t))
             .children(popover)
             .children(modal)

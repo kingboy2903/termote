@@ -6,9 +6,8 @@ use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, u};
-use crate::terminal_view::TerminalView;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
+    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
 };
 use termote_client::types::{Account, Group, Tab, UsageWindow};
 
@@ -943,82 +942,6 @@ impl Workspace {
 
 use gpui::SharedString;
 
-impl Workspace {
-    /// The menu on the terminal's screen, as buttons a click picks (the
-    /// keys it would take are sent), floating over the terminal's top right.
-    fn menu_panel(&self, term: &Entity<TerminalView>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = cx.global::<Theme>().clone();
-        let c = term.read(cx).choices()?;
-        let rows = c.options.iter().enumerate().map(|(i, label)| {
-            let on = c.selected == Some(i);
-            let term = term.clone();
-            div()
-                .id(("menu-opt", i))
-                .flex()
-                .items_start()
-                .gap(u(10.))
-                .px(u(10.))
-                .py(u(7.))
-                .rounded(u(7.))
-                .border_1()
-                .text_size(u(13.))
-                .map(|d| if on { d.border_color(t.accent.opacity(0.5)).bg(t.accent_soft) } else { d.border_color(t.border_strong).hover(|s| s.bg(t.surface)) })
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(u(22.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(u(6.))
-                        .border_1()
-                        .border_color(if on { t.accent } else { t.border_strong })
-                        .text_size(u(12.))
-                        .text_color(if on { t.accent_text_sel } else { t.muted })
-                        .child((i + 1).to_string()),
-                )
-                .child(div().flex_1().min_w_0().child(crate::chat_view::visible_unsafe(label)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    term.update(cx, |t, cx| t.choose(i, cx));
-                    this.focus_terminal(window, cx);
-                }))
-        });
-        let cancel_term = term.clone();
-        Some(
-            div()
-                .id("menu-panel")
-                .occlude()
-                .absolute()
-                .top(u(12.))
-                .right(u(16.))
-                .w(u(360.))
-                .max_h(relative(0.9))
-                .overflow_y_scroll()
-                .p(u(12.))
-                .flex()
-                .flex_col()
-                .gap(u(6.))
-                .rounded(u(10.))
-                .border_1()
-                .border_color(t.accent.opacity(0.6))
-                .bg(t.raised)
-                .shadow_lg()
-                .text_color(t.text)
-                .child(div().text_size(u(12.)).text_color(t.muted).child("Click an option (or use ↑/↓ and Enter in the terminal)"))
-                .when(!c.title.is_empty(), |d| d.child(div().text_size(u(14.)).font_weight(gpui::FontWeight::MEDIUM).child(crate::chat_view::visible_unsafe(&c.title))))
-                .children(rows)
-                .child(
-                    div().flex().child(div().flex_1()).child(button("menu-cancel", "Cancel (Esc)", Kind::Ghost, cx).on_click(cx.listener(move |this, _, window, cx| {
-                        cancel_term.update(cx, |t, cx| t.cancel_menu(cx));
-                        this.focus_terminal(window, cx);
-                    }))),
-                )
-                .into_any_element(),
-        )
-    }
-}
-
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The tab beside one Ctrl+W closed, if it is still there.
@@ -1036,24 +959,38 @@ impl Render for Workspace {
         }
         self.note_shown_tab();
         let t = cx.global::<Theme>().clone();
-        let terminal = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).cloned();
         let chat = (self.current_view() == View::Chat)
             .then(|| self.current_group.as_ref().and_then(|g| self.chats.get(g)).cloned())
             .flatten();
-        // A question the Chat cannot show: the pane's terminal takes the
-        // Chat's place until it is answered (the Chat keeps reading, and
+        // A question the Chat has no card for: the menu on the pane's
+        // terminal screen is read off it (the terminal is watched while the
+        // agent asks) and offered in the Chat, in the composer's place. Only
+        // a question with no menu to read shows the pane's terminal in the
+        // Chat's place, until it is answered (the Chat keeps reading, and
         // comes back by itself), unless the user keeps the Chat.
         let asking = chat.as_ref().filter(|c| c.read(cx).needs_terminal()).map(|c| (c.read(cx).pane().to_string(), c.read(cx).agent_name()));
+        if asking.is_some() {
+            // Its screen is read even while it is not shown.
+            self.ensure_terminal(cx);
+        }
+        let terminal = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).cloned();
+        let screen_term = asking.as_ref().and_then(|(p, _)| terminal.clone().filter(|t| t.read(cx).pane_id() == p));
+        let watching = screen_term.as_ref().map(|t| t.entity_id());
+        if watching != self.asking_watch {
+            self.asking_sub = screen_term.as_ref().map(|t| cx.observe(t, |_, _, cx| cx.notify()));
+            self.asking_watch = watching;
+        }
+        if let Some(c) = chat.as_ref() {
+            let menu = screen_term.as_ref().and_then(|t| t.read(cx).choices());
+            c.update(cx, |c, cx| c.set_screen_menu(menu, cx));
+        }
+        let asking = asking.filter(|_| !chat.as_ref().is_some_and(|c| c.read(cx).screen_shown()));
         self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));
-        let asking = asking.filter(|(p, _)| !self.stay_chat.contains(p) && self.current_group.as_ref().is_some_and(|g| self.terminals.contains_key(g)));
+        let asking = asking.filter(|(p, _)| !self.stay_chat.contains(p) && terminal.is_some());
         let now = asking.as_ref().map(|(p, _)| p.clone());
         if now != self.asking_in_terminal {
-            self.asking_sub = None;
             if now.is_some() {
                 self.focus_terminal(window, cx);
-                if let Some(term) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)).cloned() {
-                    self.asking_sub = Some(cx.observe(&term, |_, _, cx| cx.notify()));
-                }
             }
             self.asking_in_terminal = now;
         }
@@ -1153,7 +1090,7 @@ impl Render for Workspace {
                                         cx.notify();
                                     }))),
                             )
-                            .child(div().flex_1().min_h_0().relative().child(term.clone()).children(self.menu_panel(&term, cx))),
+                            .child(div().flex_1().min_h_0().child(term.clone())),
                             None => d.child(term),
                         },
                         (None, None) => d.flex().flex_col().gap(u(12.)).items_center().justify_center().text_color(t.muted).text_size(u(14.)).child(

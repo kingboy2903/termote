@@ -201,12 +201,14 @@ pub struct Workspace {
     /// orchestrator list): its session and the pane.
     pending_pane: Option<(String, String)>,
     /// A Chat pane shown as its terminal while its agent asks something
-    /// the Chat has no card for; `stay_chat` holds the panes the user kept
-    /// on Chat anyway (until the question is over).
+    /// the Chat has no card for and its screen holds no menu to read;
+    /// `stay_chat` holds the panes the user kept on Chat anyway (until the
+    /// question is over).
     asking_in_terminal: Option<String>,
-    /// Redraws the workspace as the terminal changes while it asks (its
-    /// menu's options are drawn as buttons).
+    /// Redraws the workspace as the terminal changes while its agent asks
+    /// (the menu on its screen goes to the Chat), and the terminal watched.
     asking_sub: Option<Subscription>,
+    asking_watch: Option<gpui::EntityId>,
     stay_chat: HashSet<String>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
@@ -268,6 +270,7 @@ impl Workspace {
             pending_pane: None,
             asking_in_terminal: None,
             asking_sub: None,
+            asking_watch: None,
             stay_chat: HashSet::new(),
             new_tab_kind: "terminal".into(),
             starting: HashMap::new(),
@@ -547,6 +550,19 @@ impl Workspace {
                 this.sync_chat(cx);
                 cx.notify();
             }
+            // The menu on the pane's terminal screen, answered from the
+            // Chat: the keys that pick it go to that pane's terminal.
+            ChatEvent::ScreenChoose(i) => {
+                let i = *i;
+                if let Some(term) = this.screen_terminal(&chat, cx) {
+                    term.update(cx, |t, cx| t.choose(i, cx));
+                }
+            }
+            ChatEvent::ScreenCancel => {
+                if let Some(term) = this.screen_terminal(&chat, cx) {
+                    term.update(cx, |t, cx| t.cancel_menu(cx));
+                }
+            }
             // Selecting needs the window: done at the next frame.
             ChatEvent::OpenPane { pane } => {
                 if let Some((gid, _)) = this.snapshot.as_ref().and_then(|s| pane_location(s, pane)) {
@@ -556,6 +572,18 @@ impl Workspace {
             }
         }));
         self.chats.insert(gid, chat);
+    }
+
+    /// The terminal of a Chat's pane (its session's, on the same pane): the
+    /// screen its menu was read from.
+    fn screen_terminal(&self, chat: &Entity<ChatView>, cx: &gpui::App) -> Option<Entity<TerminalView>> {
+        let pane = chat.read(cx).pane();
+        self.chats
+            .iter()
+            .find(|(_, c)| c.entity_id() == chat.entity_id())
+            .and_then(|(g, _)| self.terminals.get(g))
+            .filter(|t| t.read(cx).pane_id() == pane)
+            .cloned()
     }
 
     /// The terminal's font size: the setting at the window's zoom.
