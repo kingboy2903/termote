@@ -302,8 +302,10 @@ tiên mà server ghi được để trống: lúc đó không rõ agent làm gì
 phần này còn liệt kê các subagent của phiên: loại, mô tả, trạng thái, tool gọi gần nhất, đã chạy hoặc đang
 chạy bao lâu và số token của request gần nhất của từng subagent (OpenCode cũng vậy, vì subagent của nó là
 những phiên riêng). Subagent do một subagent khác tạo ra thì thụt vào dưới subagent đó. `(phỏng đoán)` đánh
-dấu subagent được coi là xong vì file của nó không đổi trong 10 phút, khi transcript không cho biết. Khi thu
-gọn, nút vẫn ghi `2 subagent, 1 đang chạy`.
+dấu subagent được coi là xong vì file của nó không đổi trong 10 phút, khi transcript không cho biết. Bên
+dưới, **Tác vụ chạy nền** liệt kê các lệnh chạy nền của phiên (lệnh chạy nền, monitor hoặc workflow): các
+lệnh đang chạy, rồi những lệnh vừa kết thúc, mỗi lệnh kèm loại, trạng thái và đã chạy hoặc đang chạy bao
+lâu. Khi thu gọn, nút vẫn ghi `2 subagent, 1 đang chạy · 1 tác vụ nền đang chạy`.
 
 **Hoạt động** trên header của màn hình tổng quan (trên điện thoại, nằm trong menu **Tùy chọn khác**) liệt kê
 mọi lần đổi trạng thái của mọi agent từ lúc server khởi động (500 lần gần nhất), mới nhất ở trên. Bạn có thể

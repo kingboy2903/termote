@@ -54,6 +54,29 @@ describe('ChatSubagents', () => {
   })
   afterEach(() => vi.useRealTimers())
 
+  it('lists the running background commands, even with no subagent', () => {
+    store.tree = {
+      nodes: [node({ id: 'done', status: 'done' })],
+      commands: [
+        {
+          id: 'b1',
+          title: 'Build the app',
+          kind: 'shell',
+          startTs: '2026-10-13T09:58:00Z',
+        },
+      ],
+      ended: [{ id: 'b0', title: 'Old build', kind: 'shell', status: 'done' }],
+    }
+    render(<ChatSubagents paneId="p1" />)
+    expect(
+      screen.getByRole('button', { name: '1 background task running' }),
+    ).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: 'Background tasks' })
+    expect(list).toHaveTextContent('Build the app')
+    expect(list).toHaveTextContent('shell · running · 2 min')
+    expect(list).not.toHaveTextContent('Old build')
+  })
+
   it('draws nothing while none runs', () => {
     const { container, rerender } = render(<ChatSubagents paneId="p1" />)
     expect(store).toMatchObject({ pane: 'p1', open: true })
