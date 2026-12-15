@@ -13,6 +13,10 @@ import {
 
 export const POLL_INTERVAL = 1500
 const MAX_BACKOFF = 12000
+// A pane followed for less than this keeps the base pace while it has no
+// conversation: an agent just started (Codex before its first message)
+// gets one any moment, and a backoff would show it up to MAX_BACKOFF late.
+export const EARLY_FOLLOW = 60_000
 
 export type TranscriptError =
   // No agent session in the pane, or its transcript is not on disk
@@ -113,6 +117,8 @@ function createStore(paneId: string): Store {
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight = false
   let failures = 0
+  // When the first reader came, for EARLY_FOLLOW
+  let followedSince = 0
 
   const set = (next: Partial<TranscriptState>) => {
     state = { ...state, ...next }
@@ -182,8 +188,10 @@ function createStore(paneId: string): Store {
       if (page.reset || gen === generation) apply(page)
       failures = 0
     } catch (err) {
-      failures++
       const noSession = err instanceof AgentRequestError && err.status === 404
+      // Early on, no conversation yet is the expected answer, not a failure.
+      if (!noSession || Date.now() - followedSince >= EARLY_FOLLOW) failures++
+      else failures = 0
       if (noSession) {
         // The pane's agent is gone (exited, or another agent started there
         // with no session yet): its conversation is no longer the pane's,
@@ -220,6 +228,7 @@ function createStore(paneId: string): Store {
     subscribe(fn) {
       listeners.add(fn)
       if (listeners.size === 1) {
+        followedSince = Date.now()
         document.addEventListener('visibilitychange', onVisibility)
         schedule(0)
       }

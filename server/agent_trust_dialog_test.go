@@ -177,10 +177,11 @@ func TestAnswerTrustDialogStarting(t *testing.T) {
 	if len(keys) != 2 || keys[0][0] != "Down" || keys[1][0] != "Enter" {
 		t.Errorf("keys = %v", keys)
 	}
-	// Any other screen of a starting agent is no dialog.
+	// Any other dialog of a starting agent is a read-only card: no options,
+	// no id, nothing to answer.
 	f.setScreen(fixtureScreen(t, "2.1.286-permission-bash"))
 	time.Sleep(agentCacheTTL)
-	if p := getPrompt(t, mux, "0"); p != nil {
+	if p := getPrompt(t, mux, "0"); p == nil || p["kind"] != "unsupported" || p["promptId"] != nil || p["options"] != nil {
 		t.Errorf("a starting agent's other dialog = %v", p)
 	}
 }
@@ -269,5 +270,33 @@ func TestCLICancelsTrustDialog(t *testing.T) {
 	req = req.WithContext(withAuth(req.Context(), authInfo{Kind: authBasic, Role: roleFull}))
 	if rec := serve(mux, req); rec.Code != http.StatusNoContent || len(f.keys) != 1 || f.keys[0][0] != "Escape" {
 		t.Errorf("cancel from the CLI = %d %s keys %v", rec.Code, rec.Body, f.keys)
+	}
+}
+
+// Another dialog a starting agent opens before it has a session (Codex's
+// update offer) is a read-only card: its title and body, no options and no
+// id, so nothing answers it from the client. Its composer is no card.
+func TestStartingPromptOtherDialogReadOnly(t *testing.T) {
+	f := newFakeWriter()
+	f.found = false
+	f.starting = &AgentSession{Agent: "codex", Status: "blocked", Starting: true, Target: "%3", PID: 42, ProcStart: "7", DialogsReadOnly: true}
+	f.screen = codexCapture(t, "0.175.0-update-available")
+	mux := agentMux(f)
+	p := getPrompt(t, mux, "0")
+	body, _ := p["body"].(string)
+	if p == nil || p["kind"] != "unsupported" || p["title"] != "Update available · 0.175.0 → 0.177.4" ||
+		!strings.Contains(body, "Release notes") || p["promptId"] != nil || p["options"] != nil {
+		t.Fatalf("update offer = %v", p)
+	}
+	if code, _ := postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": "x", "choice": 1}); code < 400 {
+		t.Errorf("answer = %d, want a refusal", code)
+	}
+	if len(f.keys) != 0 || len(f.pasted) != 0 {
+		t.Errorf("sent keys %v pasted %v", f.keys, f.pasted)
+	}
+	time.Sleep(agentCacheTTL)
+	f.setScreen(codexCapture(t, "0.175.0-input-empty"))
+	if p := getPrompt(t, mux, "0"); p != nil {
+		t.Errorf("composer = %v, want no card", p)
 	}
 }

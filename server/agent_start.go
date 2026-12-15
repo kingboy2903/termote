@@ -181,13 +181,16 @@ func (s *agentStarts) drop(pane string) {
 	delete(s.panes, pane)
 }
 
-// end records a final state, unless another start replaced name meanwhile.
-func (s *agentStarts) end(pane, name, state string, now time.Time) {
+// end records a final state, unless another start replaced name meanwhile
+// or it was recorded already; true when it recorded it.
+func (s *agentStarts) end(pane, name, state string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p := s.panes[pane]; p != nil && p.name == name && p.ended.IsZero() {
 		p.state, p.ended = state, now
+		return true
 	}
+	return false
 }
 
 // startFinal: the start is over, the PWA stops following it.
@@ -377,6 +380,9 @@ func (a *agentAPI) startAgent(w http.ResponseWriter, r *http.Request) {
 	case err == nil || errors.Is(err, errStartUnknown):
 		a.starts.put(paneID, pendingStart{kind: body.Kind, name: name, started: time.Now(), state: startStarting, shell: shell,
 			issueLine: line, issueDelivered: delivered})
+		// How long a start takes, from here to its final state (followStart):
+		// the pane and the kind only, never the prompt.
+		log.Printf("agent start %s: %s in pane %s, with a prompt %t", name, body.Kind, paneID, prompt != "")
 	case hadPrev:
 		a.starts.put(paneID, prev)
 	default:
@@ -477,8 +483,8 @@ func (a *agentAPI) followStart(ctx context.Context, paneID string, p pendingStar
 	if state == startStarting && now.Sub(p.started) > agentStartTimeout+agentStartGrace {
 		state = startTimeout
 	}
-	if startFinal(state) {
-		a.starts.end(paneID, p.name, state, now)
+	if startFinal(state) && a.starts.end(paneID, p.name, state, now) {
+		log.Printf("agent start %s: %s after %d ms", p.name, state, now.Sub(p.started).Milliseconds())
 	}
 	return state
 }

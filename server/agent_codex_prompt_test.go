@@ -77,6 +77,10 @@ func TestReadCodexScreenRecorded(t *testing.T) {
 		{screen: "0.167.0-herdr-dialog-new-model", kind: "unsupported", title: "Our latest Sol is more intelligent and more efficient so your usage limits go further. This"},
 		{screen: "0.167.0-herdr-model-picker", kind: "unsupported", title: "Select Model and Effort"},
 		{screen: "0.167.0-herdr-permissions-picker", kind: "unsupported", title: "Update Model Permissions"},
+		// The update offer Codex 0.175.0 opens at start, before it takes the
+		// first message (rebuilt from a screenshot): a dialog read only, its
+		// first option wrapped onto a second row.
+		{screen: "0.175.0-update-available", kind: "unsupported", title: "Update available · 0.175.0 → 0.177.4"},
 		{screen: "0.167.0-herdr-input-draft-numbered", input: inputDraft, draft: "1. foo 2. bar"},
 		{screen: "0.160.0-herdr-input-empty", input: inputEmpty},
 		// From 0.175.0 a rule runs above and under the composer.

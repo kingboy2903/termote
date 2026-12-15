@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { remapPanes } from '../utils/pane-remap'
 import {
+  EARLY_FOLLOW,
   foldToolResults,
   POLL_INTERVAL,
   resetAgentTranscriptStores,
@@ -394,6 +395,43 @@ describe('useAgentTranscript', () => {
     await tick(12000)
     expect(result.current.error).toBeUndefined()
     const before = calls()
+    await tick(POLL_INTERVAL)
+    expect(calls()).toBe(before + 1)
+  })
+
+  it('no conversation yet keeps the base pace for the first minute, then backs off', async () => {
+    mockFetchTranscript.mockRejectedValue(
+      new AgentRequestError(404, '', 'no agent session'),
+    )
+    renderHook(() => useAgentTranscript('p1'))
+    await tick()
+    const calls = () => mockFetchTranscript.mock.calls.length
+    // A just-started agent's first conversation is read within one interval
+    let waited = 0
+    while (waited + POLL_INTERVAL < EARLY_FOLLOW) {
+      const before = calls()
+      await tick(POLL_INTERVAL)
+      waited += POLL_INTERVAL
+      expect(calls()).toBe(before + 1)
+    }
+    // Past the first minute, no conversation counts as a failure again
+    await tick(EARLY_FOLLOW - waited + POLL_INTERVAL)
+    const before = calls()
+    await tick(POLL_INTERVAL)
+    expect(calls()).toBe(before)
+    await tick(POLL_INTERVAL)
+    expect(calls()).toBe(before + 1)
+  })
+
+  it('other errors back off even in the first minute', async () => {
+    mockFetchTranscript.mockRejectedValue(new Error('offline'))
+    renderHook(() => useAgentTranscript('p1'))
+    await tick()
+    const calls = () => mockFetchTranscript.mock.calls.length
+    await tick(POLL_INTERVAL)
+    const before = calls()
+    await tick(POLL_INTERVAL)
+    expect(calls()).toBe(before)
     await tick(POLL_INTERVAL)
     expect(calls()).toBe(before + 1)
   })

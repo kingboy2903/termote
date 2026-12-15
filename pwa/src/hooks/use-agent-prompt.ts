@@ -2,6 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { forgetDraft } from '../components/prompt-draft'
 import type { AgentStatus } from '../types/session'
 import { onPaneRemap } from '../utils/pane-remap'
+import { EARLY_FOLLOW } from './use-agent-transcript'
 import {
   type AgentActivity,
   type AgentPrompt,
@@ -13,12 +14,19 @@ import {
 // the view never poll it twice.
 
 // A dialog can open any moment while the agent works or waits; idle or done,
-// it rarely does.
+// it rarely does. In a pane's first minute (early), an agent just started
+// may open one at start (a trust dialog, Codex's update offer) before its
+// status says anything: the fast pace then too.
 export const FAST_POLL = 1000
 export const SLOW_POLL = 4000
 
-export function promptPollInterval(status: AgentStatus | undefined): number {
-  return status === 'blocked' || status === 'working' ? FAST_POLL : SLOW_POLL
+export function promptPollInterval(
+  status: AgentStatus | undefined,
+  early = false,
+): number {
+  return early || status === 'blocked' || status === 'working'
+    ? FAST_POLL
+    : SLOW_POLL
 }
 
 export interface PromptState {
@@ -74,6 +82,10 @@ function createStore(paneId: string): Store {
   let inFlight = false
   let again = false
   let status: AgentStatus | undefined
+  // When the first reader came, for EARLY_FOLLOW
+  let followedSince = 0
+  const interval = () =>
+    promptPollInterval(status, Date.now() - followedSince < EARLY_FOLLOW)
 
   const set = (next: PromptState) => {
     // Same dialog, same id: nothing to re-render.
@@ -132,7 +144,7 @@ function createStore(paneId: string): Store {
     } finally {
       inFlight = false
     }
-    const delay = again ? 0 : promptPollInterval(status)
+    const delay = again ? 0 : interval()
     again = false
     schedule(delay)
   }
@@ -143,6 +155,7 @@ function createStore(paneId: string): Store {
   const join = (set: Set<() => void>, fn: () => void) => {
     set.add(fn)
     if (readers() === 1) {
+      followedSince = Date.now()
       document.addEventListener('visibilitychange', onVisibility)
       // A poll still in flight from before runs the next one when done.
       if (inFlight) again = true
@@ -182,8 +195,8 @@ function createStore(paneId: string): Store {
     setStatus(next) {
       status = next
       // Working now: a poll due later than the new pace comes sooner.
-      const interval = promptPollInterval(next)
-      if (timer && dueAt > Date.now() + interval) schedule(interval)
+      const pace = interval()
+      if (timer && dueAt > Date.now() + pace) schedule(pace)
     },
   }
 }
