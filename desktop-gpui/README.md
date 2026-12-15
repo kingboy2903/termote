@@ -39,7 +39,11 @@ termote start --web=false
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
   tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
   Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
-  lines; Enter is OK, Shift+Enter a new line); OK makes the tab, starts the agent in
+  lines; Enter is OK, Shift+Enter a new line). The name is two fields with a `/` between them: an optional group
+  (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
+  agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
+  on to the name. The dialog says the tab starts in its session's folder (the server takes no other folder for a
+  new tab yet). OK makes the tab, starts the agent in
   its shell as `termote agents start` does, and shows it in Chat (a terminal tab in Terminal). The last pick is
   remembered.
 - Tab groups, as the PWA has them: a tab named `review/PR 1` shows under a coloured `review` chip (inline, or the

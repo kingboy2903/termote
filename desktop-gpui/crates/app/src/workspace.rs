@@ -199,6 +199,19 @@ pub struct Workspace {
     asking_wake: Option<(std::time::Instant, gpui::Task<()>)>,
     /// The new-tab dialog's pick: claude, codex, opencode or terminal.
     new_tab_kind: String,
+    /// The new-tab dialog's name row: its group (optional) and the tab's
+    /// name, joined as "group/name" (new_tab.rs compose_tab_name).
+    new_tab_group: Entity<TextInput>,
+    new_tab_name: Entity<TextInput>,
+    /// The group suggestion highlighted, and whether the list was closed
+    /// (a pick, Esc) until the group is typed again.
+    group_pick: usize,
+    group_pick_off: bool,
+    /// The field of the name row to focus at the next render (the events
+    /// that ask for it come without a window).
+    name_focus: Option<new_tab::NameField>,
+    /// Why OK did nothing (an empty name, a "/" in it).
+    new_tab_hint: Option<&'static str>,
     /// Panes whose agent this app is starting, with its kind.
     starting: HashMap<String, String>,
     /// Panes whose agent updates itself, to start it again after
@@ -226,6 +239,8 @@ impl Workspace {
     pub fn new(client: Client, settings: Settings, targets: Vec<Target>, cx: &mut Context<Self>) -> Workspace {
         let input = cx.new(|cx| TextInput::new(cx, "", false));
         let input2 = cx.new(|cx| TextInput::new(cx, "", false));
+        let new_tab_group = cx.new(|cx| TextInput::new(cx, "Group (optional)", false).with_tab_events());
+        let new_tab_name = cx.new(|cx| TextInput::new(cx, "Tab name", false).with_tab_events());
         let first_message = cx.new(|cx| {
             let mut a = TextArea::new(cx, "");
             // Enter starts the tab, Shift+Enter adds a line; text only (the
@@ -243,13 +258,15 @@ impl Workspace {
             cx.subscribe(&input, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
             }),
             cx.subscribe(&input2, |this, _, ev: &TextInputEvent, cx| match ev {
                 TextInputEvent::Submit => this.confirm_dialog(cx),
                 TextInputEvent::Cancel => this.close_dialog(cx),
-                TextInputEvent::Changed => {}
+                TextInputEvent::Changed | TextInputEvent::Tab(_) => {}
             }),
+            cx.subscribe(&new_tab_group, |this, _, ev: &TextInputEvent, cx| this.on_group_field(ev, cx)),
+            cx.subscribe(&new_tab_name, |this, _, ev: &TextInputEvent, cx| this.on_name_field(ev, cx)),
         ];
         let mut ws = Workspace {
             client,
@@ -286,6 +303,12 @@ impl Workspace {
             asking_since: None,
             asking_wake: None,
             new_tab_kind: "terminal".into(),
+            new_tab_group,
+            new_tab_name,
+            group_pick: 0,
+            group_pick_off: false,
+            name_focus: None,
+            new_tab_hint: None,
             starting: HashMap::new(),
             updating: HashMap::new(),
             git_panel: None,
@@ -785,8 +808,7 @@ impl Workspace {
             Dialog::RenameGroup(g) => (self.group(g).map(|g| g.name.clone()).unwrap_or_default(), String::new()),
             Dialog::NewGroup => (String::new(), "~".to_string()),
             Dialog::NewTab(_) => {
-                self.reset_new_tab_kind();
-                self.first_message.update(cx, |a, cx| a.set_text(String::new(), cx));
+                self.reset_new_tab(cx);
                 (String::new(), String::new())
             }
             Dialog::Settings => (self.settings.font_family.clone(), self.settings.ui_font.clone()),
@@ -800,7 +822,6 @@ impl Workspace {
                 | Dialog::RenamePane(_)
                 | Dialog::RenameGroup(_)
                 | Dialog::NewGroup
-                | Dialog::NewTab(_)
                 | Dialog::SendKeys(_)
                 | Dialog::TabGroupName(_)
         );
@@ -810,8 +831,11 @@ impl Workspace {
             self.load_devices(cx);
             self.font_names = cx.text_system().all_font_names();
         }
+        let new_tab = matches!(d, Dialog::NewTab(_));
         self.dialog = Some(d);
-        if focus_input {
+        if new_tab {
+            window.focus(&self.new_tab_name.focus_handle(cx), cx);
+        } else if focus_input {
             window.focus(&self.input.focus_handle(cx), cx);
         } else {
             window.focus(&self.focus, cx);
@@ -848,10 +872,18 @@ impl Workspace {
                 let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
                 self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
             }
-            Dialog::NewTab(g) => {
-                let message = self.first_message.read(cx).text().trim().to_string();
-                self.create_tab(g, text, message, cx)
-            }
+            Dialog::NewTab(g) => match self.new_tab_full_name(cx) {
+                Ok(name) => {
+                    let message = self.first_message.read(cx).text().trim().to_string();
+                    self.create_tab(g, name, message, cx)
+                }
+                // Kept open, saying why.
+                Err(hint) => {
+                    self.new_tab_hint = Some(hint);
+                    self.dialog = Some(Dialog::NewTab(g));
+                    cx.notify();
+                }
+            },
             Dialog::CloseTab(t) => {
                 // The tab on screen: show the one beside it at once
                 // (tab_after_close), not whichever the server picks.
@@ -1160,6 +1192,8 @@ impl Workspace {
             ),
             Dialog::Settings => unreachable!("drawn by settings_dialog"),
         };
+        // OK looks off while the new tab has no valid name.
+        let confirm_off = matches!(d, Dialog::NewTab(_)) && self.new_tab_full_name(cx).is_err();
         div()
             .absolute()
             .inset_0()
@@ -1208,12 +1242,15 @@ impl Workspace {
                                 }),
                             ))
                             .children(confirm.map(|label| {
-                                button("confirm", label, if danger { Kind::Danger } else { Kind::Primary }, cx).on_click(cx.listener(
-                                    |this, _, w, cx| {
+                                button("confirm", label, if danger { Kind::Danger } else { Kind::Primary }, cx)
+                                    .when(confirm_off, |b| b.opacity(0.5))
+                                    .on_click(cx.listener(|this, _, w, cx| {
                                         this.confirm_dialog(cx);
-                                        this.focus_terminal(w, cx);
-                                    },
-                                ))
+                                        // Still open (a name missing): its field keeps the focus.
+                                        if this.dialog.is_none() {
+                                            this.focus_terminal(w, cx);
+                                        }
+                                    }))
                             })),
                     ),
             )

@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::theme::RADIUS_CONTROL;
-use crate::ui::{agent_logo, icon, u};
-use gpui::{AnyElement, FontWeight, KeyDownEvent, div, prelude::*};
+use crate::ui::{agent_logo, icon, tip, u};
+use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, relative};
 use std::time::Instant;
 use termote_client::types::Caps;
 
@@ -45,21 +45,89 @@ pub(super) fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// The name asked for: what was typed, or, left empty for an agent, the
-/// agent's own name ("claude"); in a group ("review/"), the agent's name in
-/// that group. A terminal left unnamed keeps the server's automatic name.
-pub(super) fn tab_name_for(typed: &str, kind: &str) -> String {
+/// The tab name the dialog starts with for a kind, kept while the user has
+/// not typed their own: the agent's own name ("claude"), or "terminal".
+pub(super) fn default_tab_name(kind: &str) -> &'static str {
+    match kind {
+        "claude" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        _ => "terminal",
+    }
+}
+
+/// The tab name after the kind picked changes from `old` to `new`: the new
+/// kind's name while the field still holds the old kind's (or nothing);
+/// None keeps what the user typed.
+pub(super) fn name_after_kind_change(current: &str, old: &str, new: &str) -> Option<&'static str> {
+    let current = current.trim();
+    (current.is_empty() || current == default_tab_name(old)).then(|| default_tab_name(new))
+}
+
+/// The new tab's name from the dialog's two fields: "group/name", or just
+/// the name without a group. The name is required; neither part may hold
+/// the separator, and a group may not look like a path ("~", ".", "..").
+pub(super) fn compose_tab_name(group: &str, name: &str) -> Result<String, &'static str> {
+    let (group, name) = (group.trim(), name.trim());
+    if name.is_empty() {
+        return Err("Give the tab a name.");
+    }
+    if name.contains(tab_groups::SEPARATOR) {
+        return Err("A tab name cannot contain /.");
+    }
+    if group.is_empty() {
+        return Ok(name.to_string());
+    }
+    if !tab_groups::valid_group_name(group) {
+        return Err("A group name cannot contain / or be ~, . or ..");
+    }
+    Ok(tab_groups::join(Some(group), name))
+}
+
+/// What "a/b" typed (or pasted) into one of the fields means: the group
+/// before the first separator, the name after it.
+pub(super) fn split_typed(text: &str) -> Option<(String, String)> {
+    let at = text.find(tab_groups::SEPARATOR)?;
+    let rest = text[at + tab_groups::SEPARATOR.len_utf8()..].replace(tab_groups::SEPARATOR, "");
+    Some((text[..at].trim().to_string(), rest.trim().to_string()))
+}
+
+/// The groups offered while a group is typed: the workspace's groups whose
+/// name starts with what was typed (case ignored), the one typed exactly
+/// left out; none while nothing is typed. At most 6, in the order given.
+pub(super) fn group_suggestions(groups: &[String], typed: &str) -> Vec<String> {
     let typed = typed.trim();
-    if kind == "terminal" {
-        return typed.to_string();
-    }
     if typed.is_empty() {
-        kind.to_string()
-    } else if typed.ends_with('/') {
-        format!("{typed}{kind}")
-    } else {
-        typed.to_string()
+        return Vec::new();
     }
+    let low = typed.to_lowercase();
+    groups.iter().filter(|g| g.as_str() != typed && g.to_lowercase().starts_with(&low)).take(6).cloned().collect()
+}
+
+/// The two fields of the name row, between which Tab moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NameField {
+    Group,
+    Name,
+}
+
+/// Tab (or Shift+Tab, `back`) pressed in `from`: whether a highlighted
+/// group suggestion is taken first (Tab in the group field only), and the
+/// field that gets the focus. The two fields make a cycle of their own:
+/// either key moves to the other one.
+pub(super) fn tab_focus(from: NameField, back: bool, suggestion: bool) -> (bool, NameField) {
+    match from {
+        NameField::Group => (suggestion && !back, NameField::Name),
+        NameField::Name => (false, NameField::Group),
+    }
+}
+
+/// Where a new tab starts: the backends open it in its session's folder
+/// (tmux new-window without -c, Herdr tab.create), which the snapshot does
+/// not name; the folder of the session's first pane is the best guess.
+pub(super) fn session_folder(s: &Snapshot, gid: &str) -> Option<String> {
+    let g = s.groups.iter().find(|g| g.id == gid)?;
+    g.tabs.iter().flat_map(|t| t.panes.first()).filter_map(|p| p.process.as_ref()).map(|p| p.cwd.clone()).find(|c| !c.is_empty())
 }
 
 /// The pane of tab `tab` in group `gid`: a new tab has one, its shell.
@@ -94,28 +162,178 @@ const START_POLL: Duration = Duration::from_secs(2);
 const START_GIVE_UP: Duration = Duration::from_secs(60);
 
 impl Workspace {
-    /// The dialog opens on the last kind used, the name field focused.
-    pub(super) fn reset_new_tab_kind(&mut self) {
-        let kinds = self.snapshot.as_ref().map(|s| new_tab_kinds(&s.caps)).unwrap_or_else(|| vec!["terminal"]);
+    /// The dialog opens on the last kind used, no group, the kind's name in
+    /// the name field (focused) and no first message.
+    pub(super) fn reset_new_tab(&mut self, cx: &mut Context<Self>) {
+        let kinds = self.kinds_now();
         self.new_tab_kind = default_kind(&self.settings.new_tab_kind, &kinds).to_string();
+        let name = default_tab_name(&self.new_tab_kind);
+        self.new_tab_group.update(cx, |i, cx| i.set_text("", cx));
+        self.new_tab_name.update(cx, |i, cx| {
+            i.set_text(name, cx);
+            i.select_all_text(cx);
+        });
+        self.first_message.update(cx, |a, cx| a.set_text(String::new(), cx));
+        self.group_pick = 0;
+        self.group_pick_off = false;
+        self.new_tab_hint = None;
+    }
+
+    /// A kind picked: the name follows it unless the user typed their own.
+    fn pick_new_tab_kind(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let current = self.new_tab_name.read(cx).text();
+        if let Some(name) = name_after_kind_change(&current, &self.new_tab_kind, kind) {
+            self.new_tab_name.update(cx, |i, cx| {
+                i.set_text(name, cx);
+                i.select_all_text(cx);
+            });
+            self.new_tab_hint = None;
+        }
+        self.new_tab_kind = kind.to_string();
+        cx.notify();
+    }
+
+    /// The new tab's full name from the two fields (the group field counts
+    /// only with tab groups on).
+    pub(super) fn new_tab_full_name(&self, cx: &App) -> Result<String, &'static str> {
+        let group = if self.settings.tab_groups { self.new_tab_group.read(cx).text() } else { String::new() };
+        compose_tab_name(&group, &self.new_tab_name.read(cx).text())
+    }
+
+    /// The groups of the dialog's session, in the header's order.
+    fn session_groups(&self) -> Vec<String> {
+        let Some(Dialog::NewTab(gid)) = &self.dialog else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        for t in self.group(gid).map(|g| g.tabs.as_slice()).unwrap_or_default() {
+            if let (Some(g), _) = tab_groups::split(&t.name) {
+                if !out.iter().any(|o| o == g) {
+                    out.push(g.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// The group suggestions shown now (none once closed).
+    fn shown_group_suggestions(&self, cx: &App) -> Vec<String> {
+        if self.group_pick_off || !self.settings.tab_groups {
+            return Vec::new();
+        }
+        group_suggestions(&self.session_groups(), &self.new_tab_group.read(cx).text())
+    }
+
+    /// Takes the highlighted suggestion; false when none is shown.
+    fn take_group_suggestion(&mut self, cx: &mut Context<Self>) -> bool {
+        let list = self.shown_group_suggestions(cx);
+        let Some(pick) = list.get(self.group_pick.min(list.len().saturating_sub(1))).cloned() else { return false };
+        self.new_tab_group.update(cx, |i, cx| i.set_text(pick, cx));
+        self.group_pick_off = true;
+        true
+    }
+
+    /// The group field: a "/" typed (or "a/b" pasted) moves on to the name;
+    /// Enter, Tab or a click takes the highlighted suggestion.
+    pub(super) fn on_group_field(&mut self, ev: &TextInputEvent, cx: &mut Context<Self>) {
+        match ev {
+            TextInputEvent::Changed => {
+                let text = self.new_tab_group.read(cx).text();
+                if let Some((group, rest)) = split_typed(&text) {
+                    self.new_tab_group.update(cx, |i, cx| i.set_text(group, cx));
+                    if !rest.is_empty() {
+                        self.new_tab_name.update(cx, |i, cx| i.set_text(rest, cx));
+                    }
+                    self.name_focus = Some(NameField::Name);
+                }
+                self.group_pick = 0;
+                self.group_pick_off = false;
+                self.new_tab_hint = None;
+            }
+            TextInputEvent::Submit => {
+                if self.take_group_suggestion(cx) {
+                    self.name_focus = Some(NameField::Name);
+                } else {
+                    self.confirm_dialog(cx);
+                }
+            }
+            TextInputEvent::Cancel => {
+                if self.shown_group_suggestions(cx).is_empty() {
+                    self.close_dialog(cx);
+                } else {
+                    self.group_pick_off = true;
+                }
+            }
+            TextInputEvent::Tab(back) => {
+                let shown = !self.shown_group_suggestions(cx).is_empty();
+                let (take, to) = tab_focus(NameField::Group, *back, shown);
+                if take {
+                    self.take_group_suggestion(cx);
+                }
+                self.name_focus = Some(to);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The name field: "a/b" typed into it fills an empty group field.
+    pub(super) fn on_name_field(&mut self, ev: &TextInputEvent, cx: &mut Context<Self>) {
+        match ev {
+            TextInputEvent::Changed => {
+                let text = self.new_tab_name.read(cx).text();
+                if let Some((group, rest)) = split_typed(&text).filter(|_| self.settings.tab_groups) {
+                    let empty = self.new_tab_group.read(cx).text().trim().is_empty();
+                    if empty && !group.is_empty() {
+                        self.new_tab_group.update(cx, |i, cx| i.set_text(group, cx));
+                        self.group_pick_off = true;
+                    }
+                    self.new_tab_name.update(cx, |i, cx| i.set_text(rest, cx));
+                }
+                self.new_tab_hint = None;
+            }
+            TextInputEvent::Submit => self.confirm_dialog(cx),
+            TextInputEvent::Cancel => self.close_dialog(cx),
+            TextInputEvent::Tab(back) => {
+                if self.settings.tab_groups {
+                    self.name_focus = Some(tab_focus(NameField::Name, *back, false).1);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Focuses the name row's field the events asked for (at render).
+    pub(super) fn apply_name_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = self.name_focus.take() else { return };
+        if !matches!(self.dialog, Some(Dialog::NewTab(_))) {
+            return;
+        }
+        let input = if f == NameField::Group { &self.new_tab_group } else { &self.new_tab_name };
+        window.focus(&input.focus_handle(cx), cx);
     }
 
     fn kinds_now(&self) -> Vec<&'static str> {
         self.snapshot.as_ref().map(|s| new_tab_kinds(&s.caps)).unwrap_or_else(|| vec!["terminal"])
     }
 
-    /// Up and Down move in the list while the dialog is open.
+    /// Up and Down move in the group suggestions while they show, else in
+    /// the list of kinds.
     pub(super) fn new_tab_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let step: isize = match ev.keystroke.key.as_str() {
             "up" => -1,
             "down" => 1,
             _ => return false,
         };
+        let groups = self.shown_group_suggestions(cx);
+        if !groups.is_empty() {
+            let n = groups.len() as isize;
+            self.group_pick = ((self.group_pick as isize + step) % n + n) as usize % n as usize;
+            cx.notify();
+            return true;
+        }
         let kinds = self.kinds_now();
         let i = kinds.iter().position(|k| *k == self.new_tab_kind).unwrap_or(0) as isize;
         let n = kinds.len() as isize;
-        self.new_tab_kind = kinds[((i + step) % n + n) as usize % n as usize].to_string();
-        cx.notify();
+        let next = kinds[((i + step) % n + n) as usize % n as usize];
+        self.pick_new_tab_kind(next, cx);
         true
     }
 
@@ -153,10 +371,7 @@ impl Workspace {
                     })
                     .child(mark)
                     .child(kind_label(k))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.new_tab_kind = k.to_string();
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_new_tab_kind(k, cx)))
                     .into_any_element()
             })
             .collect();
@@ -172,10 +387,97 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(field(if agent { "Name (empty: the agent's name)" } else { "Name (optional)" }, self.input.clone(), cx))
+                    .child(field("Name", self.name_row(&t, cx), cx))
                     .when(agent, |d| d.child(field("First message (optional)", self.first_message_box(&t), cx)))
+                    .child(self.starts_in(&t))
                     .child(div().text_size(u(12.)).text_color(t.subtle).child(opens)),
             )
+            .into_any_element()
+    }
+
+    /// The name row: [group] / [tab name], the group's suggestions under its
+    /// field, and why OK did nothing. Without tab groups, only the name.
+    fn name_row(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let grouped = self.settings.tab_groups;
+        let suggestions = self.shown_group_suggestions(cx);
+        let pick = self.group_pick.min(suggestions.len().saturating_sub(1));
+        let list = (!suggestions.is_empty()).then(|| {
+            div()
+                .id("group-suggestions")
+                .occlude()
+                .absolute()
+                .top(u(34.))
+                .left_0()
+                .right_0()
+                .py(u(4.))
+                .flex()
+                .flex_col()
+                .rounded(u(6.))
+                .border_1()
+                .border_color(t.border_strong)
+                .bg(t.raised)
+                .shadow_lg()
+                .children(suggestions.into_iter().enumerate().map(|(i, g)| {
+                    div()
+                        .id(("group-suggestion", i))
+                        .px(u(10.))
+                        .py(u(5.))
+                        .text_size(u(13.))
+                        .cursor_pointer()
+                        .map(|d| if i == pick { d.bg(t.accent_soft).text_color(t.text) } else { d.text_color(t.muted).hover(|s| s.bg(t.surface)) })
+                        .child(g.clone())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.new_tab_group.update(cx, |i, cx| i.set_text(g.clone(), cx));
+                            this.group_pick_off = true;
+                            this.name_focus = Some(NameField::Name);
+                            cx.notify();
+                        }))
+                }))
+        });
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .when(grouped, |d| {
+                d.child(div().w(relative(0.4)).flex_none().relative().child(self.new_tab_group.clone()).children(list)).child(
+                    div().flex_none().text_size(u(16.)).text_color(t.muted).child(tab_groups::SEPARATOR.to_string()),
+                )
+            })
+            .child(div().flex_1().min_w_0().child(self.new_tab_name.clone()));
+        let note: AnyElement = match self.new_tab_hint {
+            Some(h) => div().text_size(u(12.)).text_color(t.danger).child(h).into_any_element(),
+            None if grouped => div()
+                .text_size(u(12.))
+                .text_color(t.subtle)
+                .child("Tabs with the same group are shown together. Tab moves between the two fields.")
+                .into_any_element(),
+            None => div().into_any_element(),
+        };
+        div().flex().flex_col().gap_1().child(row).child(note).into_any_element()
+    }
+
+    /// Where the tab starts: its session's folder. The server opens a new
+    /// tab there and takes no other folder (POST /api/mux/tabs has none).
+    fn starts_in(&self, t: &Theme) -> AnyElement {
+        let gid = match &self.dialog {
+            Some(Dialog::NewTab(g)) => g.as_str(),
+            _ => "",
+        };
+        let folder = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
+        div()
+            .id("starts-in")
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .min_w_0()
+            .text_size(u(12.))
+            .text_color(t.muted)
+            .child(icon("folder", 14., t.muted))
+            .child(div().flex_none().child("Starts in this session's folder"))
+            .children(folder.map(|f| {
+                div().min_w_0().truncate().font_family(self.settings.font_family.clone()).text_color(t.text).child(f)
+            }))
+            .tooltip(tip("The server opens a new tab in its session's folder (where its first tab started); it cannot start one elsewhere yet."))
             .into_any_element()
     }
 
@@ -206,14 +508,13 @@ impl Workspace {
 
     /// OK: the tab is made, then its agent started; the tab is shown in
     /// Chat (agent) or Terminal.
-    pub(super) fn create_tab(&mut self, gid: String, typed: String, prompt: String, cx: &mut Context<Self>) {
+    pub(super) fn create_tab(&mut self, gid: String, name: String, prompt: String, cx: &mut Context<Self>) {
         let kind = self.new_tab_kind.clone();
         if self.settings.new_tab_kind != kind {
             self.settings.new_tab_kind = kind.clone();
             cx.emit(WorkspaceEvent::SettingsChanged(self.settings.clone()));
         }
         let agent = kind != "terminal";
-        let name = self.new_tab_name_for(&gid, &tab_name_for(&typed, &kind));
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let made: Result<Option<String>, ApiError> = async {
@@ -334,12 +635,56 @@ mod tests {
     }
 
     #[test]
-    fn names() {
-        assert_eq!(tab_name_for("", "claude"), "claude");
-        assert_eq!(tab_name_for("  ", "terminal"), "");
-        assert_eq!(tab_name_for("review/", "codex"), "review/codex");
-        assert_eq!(tab_name_for("fix bug", "claude"), "fix bug");
-        assert_eq!(tab_name_for("review/", "terminal"), "review/");
+    fn names_from_the_two_fields() {
+        assert_eq!(compose_tab_name("", "claude").unwrap(), "claude");
+        assert_eq!(compose_tab_name(" review ", " codex ").unwrap(), "review/codex");
+        assert!(compose_tab_name("review", "  ").is_err());
+        assert!(compose_tab_name("", "a/b").is_err());
+        assert!(compose_tab_name("~", "x").is_err());
+        assert!(compose_tab_name("..", "x").is_err());
+        assert_eq!(split_typed("review/fix bug").unwrap(), ("review".to_string(), "fix bug".to_string()));
+        assert_eq!(split_typed("review/").unwrap(), ("review".to_string(), String::new()));
+        assert_eq!(split_typed("a/b/c").unwrap(), ("a".to_string(), "bc".to_string()));
+        assert!(split_typed("plain").is_none());
+    }
+
+    #[test]
+    fn the_name_follows_the_kind_until_typed() {
+        assert_eq!(name_after_kind_change("claude", "claude", "codex"), Some("codex"));
+        assert_eq!(name_after_kind_change("", "claude", "terminal"), Some("terminal"));
+        assert_eq!(name_after_kind_change("fix bug", "claude", "codex"), None);
+        assert_eq!(name_after_kind_change("terminal", "terminal", "opencode"), Some("opencode"));
+    }
+
+    #[test]
+    fn group_suggestions_by_prefix() {
+        let groups: Vec<String> = ["review", "Research", "fix", "re"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(group_suggestions(&groups, "re"), ["review", "Research"]);
+        assert_eq!(group_suggestions(&groups, "RE"), ["review", "Research", "re"]);
+        assert!(group_suggestions(&groups, "").is_empty());
+        assert!(group_suggestions(&groups, "zzz").is_empty());
+    }
+
+    #[test]
+    fn tab_cycles_between_the_two_fields() {
+        assert_eq!(tab_focus(NameField::Group, false, false), (false, NameField::Name));
+        assert_eq!(tab_focus(NameField::Group, false, true), (true, NameField::Name));
+        assert_eq!(tab_focus(NameField::Group, true, true), (false, NameField::Name));
+        assert_eq!(tab_focus(NameField::Name, false, false), (false, NameField::Group));
+        assert_eq!(tab_focus(NameField::Name, true, false), (false, NameField::Group));
+    }
+
+    #[test]
+    fn starts_in_the_sessions_folder() {
+        use termote_client::types::Process;
+        let mut s = Snapshot::default();
+        let mut g = Group { id: "g1".into(), ..Default::default() };
+        g.tabs.push(T { id: "t1".into(), panes: vec![Pane { id: "p1".into(), ..Default::default() }], ..Default::default() });
+        let p = Pane { id: "p2".into(), process: Some(Process { cwd: "/home/me/repo".into(), ..Default::default() }), ..Default::default() };
+        g.tabs.push(T { id: "t2".into(), panes: vec![p], ..Default::default() });
+        s.groups.push(g);
+        assert_eq!(session_folder(&s, "g1").as_deref(), Some("/home/me/repo"));
+        assert_eq!(session_folder(&s, "g2"), None);
     }
 
     #[test]

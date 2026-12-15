@@ -49,31 +49,6 @@ pub fn renamed(current: &str, name: &str) -> String {
     join(split(current).0, name)
 }
 
-/// The name a new tab is created with (newTabName): a name ending in the
-/// separator ("review/") puts it in that group, numbered after the group's
-/// numbered tabs; empty, it is numbered only when the backend needs a name.
-pub fn new_tab_name(asked: &str, names: &[String], needs_name: bool) -> String {
-    let name = asked.trim();
-    let group = if !name.is_empty() {
-        let Some(g) = name.strip_suffix(SEPARATOR) else { return name.to_string() };
-        let g = g.trim();
-        if g.is_empty() || PATH_STARTS.contains(&g) {
-            return name.to_string();
-        }
-        Some(g)
-    } else if !needs_name {
-        return String::new();
-    } else {
-        None
-    };
-    let taken: HashSet<&str> = names.iter().map(|n| split(n)).filter(|(g, _)| *g == group).map(|(_, l)| l).collect();
-    let mut n = 1;
-    while taken.contains(n.to_string().as_str()) {
-        n += 1;
-    }
-    join(group, &n.to_string())
-}
-
 /// A name a group may take (validGroupName).
 /// The new names of the tabs of group `from` renamed to `to` (the PWA's
 /// renameAll): "from/label" becomes "to/label", other tabs are left out. A
@@ -564,20 +539,13 @@ impl Workspace {
         items
     }
 
-    /// The new tab dialog, already naming the group ("review/") when the
-    /// tab goes into one: it is then numbered in it unless named.
+    /// The new tab dialog, its group field already naming the group the tab
+    /// goes into (a group's own +, Ctrl+T in a grouped tab).
     pub(super) fn open_new_tab(&mut self, gid: String, group: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(Dialog::NewTab(gid), window, cx);
         if let Some(g) = group.filter(|_| self.settings.tab_groups) {
-            self.input.update(cx, |i, cx| i.set_text(format!("{g}{SEPARATOR}"), cx));
+            self.new_tab_group.update(cx, |i, cx| i.set_text(g, cx));
         }
-    }
-
-    /// A new tab's name: grouped as typed, numbered in its group when the
-    /// name only gives the group.
-    pub(super) fn new_tab_name_for(&self, gid: &str, typed: &str) -> String {
-        let names: Vec<String> = self.group(gid).map(|g| g.tabs.iter().map(|t| t.name.clone()).collect()).unwrap_or_default();
-        if self.settings.tab_groups { new_tab_name(typed, &names, false) } else { typed.to_string() }
     }
 
     /// Renames tabs one after the other, then reads the snapshot again.
@@ -979,17 +947,6 @@ mod tests {
         assert_eq!(renamed("review/PR 1", "other/x"), "other/x");
         assert_eq!(renamed("plain", "x"), "x");
         assert!(valid_group_name("review") && !valid_group_name("a/b") && !valid_group_name("~") && !valid_group_name(""));
-    }
-
-    #[test]
-    fn new_tabs_are_numbered_in_their_group() {
-        let list = names(&["review/1", "review/2", "other/1", "3"]);
-        assert_eq!(new_tab_name("review/", &list, false), "review/3");
-        assert_eq!(new_tab_name("fresh/", &list, false), "fresh/1");
-        assert_eq!(new_tab_name("", &list, true), "1");
-        assert_eq!(new_tab_name("", &list, false), "");
-        assert_eq!(new_tab_name("named", &list, false), "named");
-        assert_eq!(new_tab_name("~/", &list, false), "~/");
     }
 
     fn tab(statuses: &[&str]) -> Tab {

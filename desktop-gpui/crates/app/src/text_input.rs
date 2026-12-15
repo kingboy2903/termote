@@ -31,6 +31,8 @@ actions!(
         Copy,
         Submit,
         Cancel,
+        TabNext,
+        TabBack,
     ]
 );
 
@@ -47,6 +49,9 @@ pub struct TextInput {
     /// How far the text is scrolled left, so the caret stays in view.
     scroll_x: Pixels,
     is_selecting: bool,
+    /// Tab and Shift+Tab are told to the owner (TextInputEvent::Tab), which
+    /// moves the focus, instead of going on to the window.
+    tab_events: bool,
 }
 
 /// Room kept between the caret and the field's edges while scrolling.
@@ -80,6 +85,9 @@ pub enum TextInputEvent {
     Cancel,
     /// The text changed.
     Changed,
+    /// Tab (false) or Shift+Tab (true), for a field that asked for them
+    /// (with_tab_events).
+    Tab(bool),
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -101,6 +109,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, Some("TextInput")),
         KeyBinding::new("enter", Submit, Some("TextInput")),
         KeyBinding::new("escape", Cancel, Some("TextInput")),
+        KeyBinding::new("tab", TabNext, Some("TextInput")),
+        KeyBinding::new("shift-tab", TabBack, Some("TextInput")),
     ]);
 }
 
@@ -118,7 +128,15 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            tab_events: false,
         }
+    }
+
+    /// Tab and Shift+Tab are told to the owner (TextInputEvent::Tab) and
+    /// never typed into the field.
+    pub fn with_tab_events(mut self) -> Self {
+        self.tab_events = true;
+        self
     }
 
     pub fn text(&self) -> String {
@@ -129,6 +147,13 @@ impl TextInput {
         self.content = text.into();
         self.selected_range = self.content.len()..self.content.len();
         self.marked_range = None;
+        cx.notify();
+    }
+
+    /// Selects the whole text, so typing replaces it (a name offered).
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
         cx.notify();
     }
 
@@ -157,6 +182,22 @@ impl TextInput {
             self.content.char_indices().nth(n).map(|(i, _)| i).unwrap_or(self.content.len())
         } else {
             index
+        }
+    }
+
+    fn tab_next(&mut self, _: &TabNext, _: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_events {
+            cx.emit(TextInputEvent::Tab(false));
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn tab_back(&mut self, _: &TabBack, _: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_events {
+            cx.emit(TextInputEvent::Tab(true));
+        } else {
+            cx.propagate();
         }
     }
 
@@ -786,6 +827,8 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::tab_next))
+            .on_action(cx.listener(Self::tab_back))
             .on_action(cx.listener(Self::cancel))
             .w_full()
             .child({

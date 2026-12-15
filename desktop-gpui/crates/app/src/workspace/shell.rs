@@ -1016,6 +1016,7 @@ use gpui::SharedString;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_name_focus(window, cx);
         // The tab beside one Ctrl+W closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
             if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.id == id)) {
