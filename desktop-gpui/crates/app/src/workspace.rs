@@ -671,8 +671,7 @@ impl Workspace {
         let Some(pane) = self.current_pane() else { return };
         let client = self.client.clone();
         let (family, size) = (SharedString::from(self.settings.font_family.clone()), self.term_font_size());
-        let gid2 = gid.clone();
-        let term = cx.new(|cx| TerminalView::new(client, gid2, pane, family, size, cx));
+        let term = cx.new(|cx| TerminalView::new(client, pane, family, size, cx));
         let gid3 = gid.clone();
         let sub = cx.subscribe(&term, move |this, _, ev: &TerminalEvent, cx| match ev {
             TerminalEvent::Title(title) => {

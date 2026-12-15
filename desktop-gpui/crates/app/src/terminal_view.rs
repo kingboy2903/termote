@@ -44,7 +44,6 @@ struct Metrics {
 
 pub struct TerminalView {
     client: Client,
-    pub group_id: String,
     pane_id: String,
     term: Terminal,
     input: Option<async_channel::Sender<StreamInput>>,
@@ -76,10 +75,9 @@ impl Focusable for TerminalView {
 const PAD: f32 = 6.0;
 
 impl TerminalView {
-    pub fn new(client: Client, group_id: String, pane_id: String, font_family: SharedString, font_size: f32, cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Client, pane_id: String, font_family: SharedString, font_size: f32, cx: &mut Context<Self>) -> Self {
         let mut view = TerminalView {
             client,
-            group_id,
             pane_id,
             term: Terminal::new(80, 24),
             input: None,
@@ -310,11 +308,6 @@ impl TerminalView {
         } else {
             false
         }
-    }
-
-    pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.term.select_all();
-        cx.notify();
     }
 
     pub fn screen_text(&self) -> String {

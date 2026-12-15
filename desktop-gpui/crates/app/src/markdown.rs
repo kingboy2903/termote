@@ -45,7 +45,7 @@ enum Container {
     Quote,
     List(Option<u64>),
     Item(String),
-    Table(Vec<Vec<AnyElement>>, bool),
+    Table(Vec<Vec<AnyElement>>),
     Row(Vec<AnyElement>),
     Cell,
 }
@@ -194,13 +194,13 @@ impl Builder<'_> {
             }
             Container::Row(cells) => {
                 let n = self.stack.len();
-                if let Some((Container::Table(rows, _), _)) = self.stack.get_mut(n - 1) {
+                if let Some((Container::Table(rows), _)) = self.stack.get_mut(n - 1) {
                     rows.push(cells);
                 }
                 let _ = children;
                 None
             }
-            Container::Table(rows, _) => Some(
+            Container::Table(rows) => Some(
                 div()
                     .flex()
                     .flex_col()
@@ -334,7 +334,7 @@ pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
                 }
                 Tag::Table(_) => {
                     b.flush_into_block();
-                    b.stack.push((Container::Table(Vec::new(), true), Vec::new()));
+                    b.stack.push((Container::Table(Vec::new()), Vec::new()));
                 }
                 Tag::TableHead | Tag::TableRow => b.stack.push((Container::Row(Vec::new()), Vec::new())),
                 Tag::TableCell => b.stack.push((Container::Cell, Vec::new())),

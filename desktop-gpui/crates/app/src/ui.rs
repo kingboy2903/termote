@@ -118,12 +118,6 @@ pub fn status_rank(status: &str) -> u8 {
     }
 }
 
-/// An agent's status badge; a working one turns, `spin` (0..8) being the
-/// step the workspace's timer is at.
-pub fn status_badge(status: &str, size: f32, _spin: u8, t: &Theme) -> AnyElement {
-    status_badge_id("status-spin", status, size, t)
-}
-
 /// An agent's status icon; "working" spins once a second, animated by GPUI
 /// each frame (only this icon repaints), in step with every other spinner.
 /// id names the animation: unique among its siblings.
@@ -169,11 +163,6 @@ pub fn avatar(name: &str, t: &Theme) -> Div {
         .text_size(u(11.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(letter)
-}
-
-/// A small dot.
-pub fn dot(color: Hsla) -> Div {
-    div().size(u(8.)).rounded_full().bg(color).flex_none()
 }
 
 /// A labelled field row.

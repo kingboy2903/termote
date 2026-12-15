@@ -7,7 +7,6 @@ use termote_term::Palette;
 
 #[derive(Clone)]
 pub struct Theme {
-    pub dark: bool,
     // --tm-bg, --tm-surface, --tm-surface-raised, --tm-term-bg
     pub bg: Hsla,
     pub surface: Hsla,
@@ -77,7 +76,6 @@ impl Theme {
             let surface = h(0x202024);
             let raised = h(0x29292e);
             Theme {
-                dark,
                 bg: h(0x1a1a1d),
                 surface,
                 raised,
@@ -119,7 +117,6 @@ impl Theme {
             let surface = h(0xf0f0f2);
             let raised = h(0xffffff);
             Theme {
-                dark,
                 bg: h(0xf7f7f8),
                 surface,
                 raised,
@@ -181,6 +178,5 @@ pub fn color(c: u32) -> Hsla {
     rgb(c).into()
 }
 
-/// The UI's radii (neutral style): controls, panels, sheets.
+/// The UI's control radius (neutral style).
 pub const RADIUS_CONTROL: f32 = 7.0;
-pub const RADIUS_PANEL: f32 = 10.0;
