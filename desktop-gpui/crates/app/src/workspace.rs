@@ -6,6 +6,7 @@ mod agent_update;
 mod files;
 mod folder_pick;
 mod git;
+mod menu;
 mod new_tab;
 mod settings_view;
 mod shell;
@@ -111,13 +112,25 @@ enum MenuItem {
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
+    /// A row that opens a menu beside it (menu.rs).
+    Submenu(Vec<(SharedString, MenuItem)>),
+    /// A line between rows.
+    Divider,
+    /// The tab's own group in Add to tab group: checked, does nothing.
+    Current,
 }
 
-/// An open context menu: where, and its items.
+/// An open context menu: where, its items, the row the keys or the
+/// pointer are on, and the submenu open beside one row (menu.rs).
 #[derive(Clone)]
 struct Menu {
     pos: gpui::Point<gpui::Pixels>,
     items: Vec<(SharedString, MenuItem)>,
+    active: Option<usize>,
+    sub: Option<usize>,
+    sub_active: Option<usize>,
+    /// The pointer is over the submenu: it stays open.
+    in_sub: bool,
 }
 
 pub struct Workspace {
@@ -145,6 +158,11 @@ pub struct Workspace {
     collapsed: HashSet<String>,
     agents_open: bool,
     menu: Option<Menu>,
+    /// The open menu takes the keys (menu.rs); the focus it took is given
+    /// back when it closes. The timer closes a submenu the pointer left.
+    menu_focus: FocusHandle,
+    menu_prev_focus: Option<FocusHandle>,
+    menu_sub_task: Option<Task<()>>,
     /// Each session's selected tab and pane, kept here when the server
     /// leaves selection to the client (caps.clientSideSelect: Herdr).
     local_sel: HashMap<String, (String, Option<String>)>,
@@ -293,6 +311,9 @@ impl Workspace {
             collapsed: HashSet::new(),
             agents_open: true,
             menu: None,
+            menu_focus: cx.focus_handle(),
+            menu_prev_focus: None,
+            menu_sub_task: None,
             resizing: false,
             panel_drag: None,
             terms_frozen: false,
@@ -658,7 +679,11 @@ impl Workspace {
     }
 
     fn run_menu(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(item, MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current) {
+            return;
+        }
         self.menu = None;
+        self.menu_sub_task = None;
         match item {
             MenuItem::NewTab(g) => self.open_dialog(Dialog::NewTab(g), window, cx),
             MenuItem::RenameGroup(g) => self.open_dialog(Dialog::RenameGroup(g), window, cx),
@@ -674,6 +699,7 @@ impl Workspace {
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
+            MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current => {}
         }
         cx.notify();
     }
