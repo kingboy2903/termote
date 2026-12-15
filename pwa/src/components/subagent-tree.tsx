@@ -4,6 +4,7 @@ import { useT } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages/en'
 import type { Translate } from '../i18n/translate'
 import { visibleUnsafe } from '../utils/unsafe-chars'
+import { BackgroundTaskList, backgroundTasks } from './background-tasks'
 import { FOCUS_RING } from './ui/button'
 import { IconMotion } from './ui/icon-motion'
 import { Skeleton } from './ui/skeleton'
@@ -79,17 +80,23 @@ export function flattenSubagents(nodes: readonly SubagentNode[]) {
   return out
 }
 
-// "3 subagents, 1 running", or undefined when there are none.
+// "3 subagents, 1 running · 1 background task running", or undefined when
+// there are none.
 export function subagentSummary(
   tree: Subagents | undefined,
   t: Translate<MessageKey>,
 ): string | undefined {
   const all = flattenSubagents(tree?.nodes ?? [])
-  if (!all.length) return undefined
+  const tasks = tree?.commands?.length ?? 0
   const running = all.filter((n) => n.status === 'running').length
-  return running
-    ? t('chat.subagent.countRunning', { count: all.length, running })
-    : t('chat.subagent.count', { count: all.length })
+  const parts = [
+    all.length > 0 &&
+      (running
+        ? t('chat.subagent.countRunning', { count: all.length, running })
+        : t('chat.subagent.count', { count: all.length })),
+    tasks > 0 && t('chat.tasks.runningCount', { count: tasks }),
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : undefined
 }
 
 // How long a subagent ran, or has been running: "42 s", "3 min", "2 h".
@@ -144,7 +151,8 @@ interface Props {
   onOpen?: (node: SubagentNode) => void
 }
 
-// The subagents of a Claude session, indented by depth.
+// The subagents of a Claude session, indented by depth, then its background
+// commands when the tree carries them (background-tasks.tsx).
 export function SubagentTree({ tree, error, now, onOpen }: Props) {
   const { t } = useT()
   if (!tree) {
@@ -157,8 +165,14 @@ export function SubagentTree({ tree, error, now, onOpen }: Props) {
     )
   }
   const all = flattenSubagents(tree.nodes)
+  const tasks = backgroundTasks(tree)
+  const taskList = (
+    <BackgroundTaskList running={tasks.running} ended={tasks.ended} now={now} />
+  )
   if (!all.length) {
-    return (
+    return tasks.running.length || tasks.ended.length ? (
+      taskList
+    ) : (
       <p className="text-[12px] text-fg-muted">{t('chat.subagent.none')}</p>
     )
   }
@@ -232,6 +246,7 @@ export function SubagentTree({ tree, error, now, onOpen }: Props) {
             : t('chat.subagent.truncated')}
         </p>
       )}
+      {taskList}
     </div>
   )
 }

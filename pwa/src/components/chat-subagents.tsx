@@ -7,9 +7,10 @@ import { useT } from '../i18n/i18n-context'
 import { flattenSubagents, SubagentTree } from './subagent-tree'
 import { IconMotion } from './ui/icon-motion'
 
-// The subagents still running, under the conversation of a Claude session:
-// they run in the background, so the conversation itself does not say when
-// one ends. Nothing is drawn while none runs.
+// The subagents and background commands still running, under the
+// conversation of a Claude session: they run in the background, so the
+// conversation itself does not say when one ends. Nothing is drawn while
+// none runs.
 
 // The running nodes of a tree, with the ones above a running one kept for
 // its place in it
@@ -51,12 +52,20 @@ export function ChatSubagents({
   const [open, setOpen] = useState(true)
   const { tree } = useSubagents(paneId, true)
   const running = useMemo(() => runningSubagents(tree?.nodes ?? []), [tree])
+  const commands = tree?.commands ?? []
   const count = flattenSubagents(running).filter(
     (n) => n.status === 'running',
   ).length
-  const now = useServerSeconds(count > 0 && open, clockOffset)
-  if (!count) return null
-  const label = t('chat.subagent.runningCount', { count })
+  const any = count + commands.length > 0
+  const now = useServerSeconds(any && open, clockOffset)
+  if (!any) return null
+  const label = [
+    count > 0 && t('chat.subagent.runningCount', { count }),
+    commands.length > 0 &&
+      t('chat.tasks.runningCount', { count: commands.length }),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <div className="shrink-0 border-t border-border px-3 py-1.5">
       <div className={column}>
@@ -89,7 +98,7 @@ export function ChatSubagents({
         {open && (
           <div id={listId} className="mt-1.5 max-h-[30vh] overflow-y-auto">
             <SubagentTree
-              tree={{ nodes: running }}
+              tree={{ nodes: running, commands }}
               error={false}
               now={now}
               onOpen={onOpen}

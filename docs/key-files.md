@@ -221,7 +221,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/status-timeline.tsx`          | A card's last hour by status, from the activity log                 |
 | `pwa/src/utils/timeline-segments.ts`              | Cuts a pane's events (by key) into the strip's segments             |
 | `pwa/src/components/subagent-tree.tsx`            | Claude subagents: status, type, last tool, time, tokens             |
-| `pwa/src/components/chat-subagents.tsx`           | Chat's strip of a Claude session's running subagents                |
+| `pwa/src/components/chat-subagents.tsx`           | Chat's strip of a Claude session's running subagents and commands   |
+| `pwa/src/components/background-tasks.tsx`         | A session's background commands in the subagent trackers            |
 | `pwa/src/hooks/use-subagents.ts`                  | Polls a pane's subagents while its card or Chat is open             |
 | `pwa/src/hooks/use-subagent-transcript.ts`        | A subagent's chat, drawn by `subagent-transcript-sheet.tsx`         |
 | `pwa/src/components/activity-log.tsx`             | Overview: every status change, newest first, opens its pane         |

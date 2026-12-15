@@ -303,8 +303,11 @@ change the server recorded stays blank: it is unknown, not idle. For Claude Code
 session's subagents: each one's type, description, state, the last tool it called, how long it ran
 or has been running and the tokens of its last request (for OpenCode too, its subagents being
 sessions of their own). One started by another is indented under it. "(guessed)" marks a subagent taken as
-done because its file has not changed for 10 minutes, when the transcript cannot tell. Closed, the
-button still says "2 subagents, 1 running".
+done because its file has not changed for 10 minutes, when the transcript cannot tell. Under them,
+**Background tasks** lists the session's background commands (a command run in the background, a
+monitor or a workflow): the running ones, then the last to end, each with its kind, its state and how
+long it ran or has been running. Closed, the button still says "2 subagents, 1 running · 1 background
+task running".
 
 **Activity** in the overview's header (on a phone, in its **More** menu) lists every change of state of every agent since the server
 started (the last 500), newest first. Filter it by the state changed to. A row opens that agent's pane,
