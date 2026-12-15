@@ -11,6 +11,7 @@ import {
   useAgentActivity,
   useAgentPrompt,
 } from './use-agent-prompt'
+import { EARLY_FOLLOW } from './use-agent-transcript'
 import type { AgentPrompt } from './use-mux-api'
 
 const mockFetchPrompt = vi.fn()
@@ -71,6 +72,11 @@ describe('promptPollInterval', () => {
     expect(promptPollInterval('done')).toBe(SLOW_POLL)
     expect(promptPollInterval(undefined)).toBe(SLOW_POLL)
   })
+
+  it("is fast in a pane's first minute whatever the status", () => {
+    expect(promptPollInterval('idle', true)).toBe(FAST_POLL)
+    expect(promptPollInterval(undefined, true)).toBe(FAST_POLL)
+  })
 })
 
 describe('useAgentPrompt', () => {
@@ -84,22 +90,29 @@ describe('useAgentPrompt', () => {
     await tick()
     expect(result.current).toMatchObject({ loaded: true, prompt: dialog })
     expect(mockFetchPrompt).toHaveBeenCalledWith('p1')
+    // The pane's first minute: the fast pace though idle (an agent just
+    // started may open a dialog before its status says so)
     await tick(FAST_POLL)
-    expect(mockFetchPrompt).toHaveBeenCalledTimes(1)
-    await tick(SLOW_POLL - FAST_POLL)
     expect(mockFetchPrompt).toHaveBeenCalledTimes(2)
+    await tick(EARLY_FOLLOW - FAST_POLL)
+    mockFetchPrompt.mockClear()
+    // Then the pace of the status
+    await tick(FAST_POLL)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(0)
+    await tick(SLOW_POLL - FAST_POLL)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(1)
     // Working: the pending slow poll is brought forward
     rerender({ status: 'working' })
     await tick(FAST_POLL)
-    expect(mockFetchPrompt).toHaveBeenCalledTimes(3)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(2)
     await tick(FAST_POLL)
-    expect(mockFetchPrompt).toHaveBeenCalledTimes(4)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(3)
     // Back to idle: no change until the next poll uses the slow pace
     rerender({ status: 'idle' })
     await tick(FAST_POLL)
-    expect(mockFetchPrompt).toHaveBeenCalledTimes(5)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(4)
     await tick(FAST_POLL)
-    expect(mockFetchPrompt).toHaveBeenCalledTimes(5)
+    expect(mockFetchPrompt).toHaveBeenCalledTimes(4)
   })
 
   it('the same dialog again does not re-render', async () => {
@@ -352,6 +365,8 @@ describe('useAgentPrompt suggestion', () => {
     const { result } = renderHook(() => useAgentPrompt('%1', 'idle'))
     await tick()
     expect(result.current.suggestion).toBe('Run it')
+    // Past the pane's first minute, at the slow pace
+    await tick(EARLY_FOLLOW)
     // A dialog shown by the client hides it; closing the dialog keeps none
     act(() => result.current.show(dialog))
     expect(result.current.suggestion).toBe('')
