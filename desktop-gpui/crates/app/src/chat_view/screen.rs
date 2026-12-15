@@ -6,7 +6,6 @@
 //! option (Up or Down to it, then Enter) to the pane's terminal.
 
 use super::*;
-use super::prompt::visible_lines;
 use termote_term::Choices;
 
 #[derive(Default)]
@@ -89,7 +88,7 @@ impl ChatView {
     }
 
     /// The card for the screen's menu, in the composer's place.
-    pub(super) fn screen_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn screen_card(&self, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.needs_terminal() {
             return None;
         }
@@ -129,40 +128,22 @@ impl ChatView {
             })
             .child(div().flex_1())
             .child(open_terminal);
-        Some(
-            div()
-                .id("screen-card")
-                .mx(u(16.))
-                .my(u(8.))
-                .p(u(12.))
-                .flex()
-                .flex_col()
-                .gap(u(10.))
-                .max_h(u(560.))
-                .overflow_y_scroll()
-                .rounded(u(10.))
-                .border_1()
-                .border_color(t.accent.opacity(0.6))
-                .bg(t.raised)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(8.))
-                        .text_size(u(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.accent_text_sel)
-                        .child(div().size(u(18.)).flex().items_center().justify_center().rounded_full().bg(t.accent).text_color(t.accent_fg).text_size(u(12.)).child("?"))
-                        .child(format!("{agent} is asking")),
-                )
-                .child(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }))
-                .when(!c.body.is_empty(), |d| {
-                    d.child(div().text_size(u(13.)).text_color(t.muted).child(self.text("screen-body", visible_lines(&c.body))))
-                })
-                .child(div().flex().flex_col().gap(u(6.)).children(rows))
-                .child(actions)
-                .into_any_element(),
-        )
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.accent_text_sel)
+            .child(div().size(u(18.)).flex().items_center().justify_center().rounded_full().bg(t.accent).text_color(t.accent_fg).text_size(u(12.)).child("?"))
+            .child(format!("{agent} is asking"))
+            .into_any_element();
+        let mut middle: Vec<AnyElement> = vec![div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element()];
+        if !c.body.is_empty() {
+            middle.push(self.body_box("screen-body".into(), &c.body, false, t, cx));
+        }
+        middle.push(div().flex().flex_col().gap(u(6.)).children(rows).into_any_element());
+        Some(self.card_frame("screen-card", max_h, vec![header], middle, actions.into_any_element(), t, cx))
     }
 }
 

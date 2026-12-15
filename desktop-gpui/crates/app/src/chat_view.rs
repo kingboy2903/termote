@@ -6,6 +6,7 @@
 //! ties it to the session the user saw.
 
 mod attach;
+mod card;
 mod orchestra;
 mod prompt;
 mod screen;
@@ -1336,6 +1337,8 @@ impl Render for ChatView {
         // The text blocks register again as this frame draws them.
         self.sel.update(cx, |s, _| s.begin_frame());
         let t = cx.global::<Theme>().clone();
+        // A question card is at most most of the window (the PWA's 70dvh).
+        let card_max = window.viewport_size().height * 0.7;
         // Follow the newest message unless the reader scrolled away.
         self.settle_scroll(window);
         let items = items(&self.entries);
@@ -1537,12 +1540,12 @@ impl Render for ChatView {
                     .children(self.scrollbar(&t, cx))
                     .children(self.jump_button(&t, cx)),
             )
-            .children(self.screen_card(&t, cx).map(|c| self.column(c)))
+            .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
             .children((!self.screen_shown()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
             .when(!self.screen_shown(), |d| {
                 d.child(self.column(match self.open_prompt().cloned() {
                     // The agent asks: its card takes the composer's place.
-                    Some(q) => self.prompt_card(&q, &t, cx),
+                    Some(q) => self.prompt_card(&q, card_max, &t, cx),
                     None => self.composer(&t, window, cx).into_any_element(),
                 }))
             })

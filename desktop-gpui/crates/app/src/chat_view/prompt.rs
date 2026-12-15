@@ -31,6 +31,9 @@ pub(super) struct Ask {
     /// A form's typed fields, and the option fields whose "Other…" is chosen.
     inputs: HashMap<String, Entity<TextArea>>,
     other: HashSet<String>,
+    /// The card's scrolling middle, and its body opened with "Show all".
+    pub(super) card_scroll: gpui::ScrollHandle,
+    pub(super) body_open: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -528,7 +531,7 @@ impl ChatView {
     }
 
     /// The card in the composer's place while the agent asks.
-    pub(super) fn prompt_card(&self, q: &Prompt, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn prompt_card(&self, q: &Prompt, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let agent = self.label();
         let answerable = q.kind != "unsupported" && !q.prompt_id.is_empty() && !self.ask.sent;
         let multi = q.kind == "multiselect";
@@ -682,62 +685,39 @@ impl ChatView {
                 .into_any_element()
         };
 
-        div()
-            .id("prompt-card")
-            .mx(u(16.))
-            .my(u(8.))
-            .p(u(12.))
+        let header = div()
             .flex()
-            .flex_col()
-            .gap(u(10.))
-            .max_h(u(560.))
-            .overflow_y_scroll()
-            .rounded(u(10.))
-            .border_1()
-            .border_color(t.accent.opacity(0.6))
-            .bg(t.raised)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(u(8.))
-                    .text_size(u(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.accent_text_sel)
-                    .child(div().size(u(18.)).flex().items_center().justify_center().rounded_full().bg(t.accent).text_color(t.accent_fg).text_size(u(12.)).child("?"))
-                    .child(format!("{agent} is asking")),
-            )
-            .when(!steps.is_empty(), |d| d.child(div().flex().flex_wrap().border_b_1().border_color(t.border).children(steps)))
-            .child(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }))
-            .when(!q.body.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("prompt-body")
-                        .max_h(u(240.))
-                        .overflow_y_scroll()
-                        .px(u(10.))
-                        .py(u(8.))
-                        .rounded(u(RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.bg)
-                        .font_family(self.mono.clone())
-                        .text_size(u(12.))
-                        .text_color(t.text)
-                        .child(self.text(format!("prompt-body-{}", q.prompt_id), visible_lines(&q.body))),
-                )
-            })
-            .when(q.auto_block, |d| d.child(div().text_size(u(12.)).text_color(t.warn).child("Claude Code blocks this request by itself if it is not answered soon.")))
-            .when_some(notice, |d, n| d.child(div().text_size(u(13.)).text_color(t.warn).child(n)))
-            .when(q.kind == "unsupported" || (!answerable && q.fields.is_some()), |d| {
-                // Shown only: what it asks, and its options, to read before
-                // answering in the terminal.
-                d.children(q.options.iter().map(|o| div().text_size(u(13.)).text_color(t.muted).child(format!("{}. {}", o.index, visible_unsafe(&o.label)))))
-                    .children(q.fields.iter().flatten().map(|f| div().text_size(u(13.)).text_color(t.muted).child(format!("• {}", visible_unsafe(if f.title.is_empty() { &f.key } else { &f.title })))))
-            })
-            .children(answers)
-            .child(actions)
-            .into_any_element()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.accent_text_sel)
+            .child(div().size(u(18.)).flex().items_center().justify_center().rounded_full().bg(t.accent).text_color(t.accent_fg).text_size(u(12.)).child("?"))
+            .child(format!("{agent} is asking"))
+            .into_any_element();
+        let mut head = vec![header];
+        if !steps.is_empty() {
+            head.push(div().flex().flex_wrap().border_b_1().border_color(t.border).children(steps).into_any_element());
+        }
+        let mut middle: Vec<AnyElement> = Vec::new();
+        middle.push(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element());
+        if !q.body.is_empty() {
+            middle.push(self.body_box(format!("prompt-body-{}", q.prompt_id), &q.body, true, t, cx));
+        }
+        if q.auto_block {
+            middle.push(div().text_size(u(12.)).text_color(t.warn).child("Claude Code blocks this request by itself if it is not answered soon.").into_any_element());
+        }
+        if let Some(n) = notice {
+            middle.push(div().text_size(u(13.)).text_color(t.warn).child(n).into_any_element());
+        }
+        if q.kind == "unsupported" || (!answerable && q.fields.is_some()) {
+            // Shown only: what it asks, and its options, to read before
+            // answering in the terminal.
+            middle.extend(q.options.iter().map(|o| div().text_size(u(13.)).text_color(t.muted).child(format!("{}. {}", o.index, visible_unsafe(&o.label))).into_any_element()));
+            middle.extend(q.fields.iter().flatten().map(|f| div().text_size(u(13.)).text_color(t.muted).child(format!("• {}", visible_unsafe(if f.title.is_empty() { &f.key } else { &f.title }))).into_any_element()));
+        }
+        middle.extend(answers);
+        self.card_frame("prompt-card", max_h, head, middle, actions, t, cx)
     }
 
     /// The agent waits for an answer the server reads no dialog of: say so,
