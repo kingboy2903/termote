@@ -11,7 +11,7 @@
 use super::*;
 use crate::theme::RADIUS_CONTROL;
 use crate::ui::{agent_logo, icon, u};
-use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, relative};
+use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, px, relative};
 use std::time::Instant;
 use termote_client::types::Caps;
 
@@ -358,8 +358,9 @@ impl Workspace {
     }
 
     /// The dialog's body: the name (and an agent's first message) on the
-    /// left, the list of kinds on the right (the row is reversed, so the
-    /// list, its first child, is drawn last).
+    /// left, the list of kinds and the start folder under it on the right
+    /// (the row is reversed, so that column, its first child, is drawn
+    /// last), and the folder picker across both while it is open.
     pub(super) fn new_tab_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
         let kinds = self.kinds_now();
@@ -403,11 +404,26 @@ impl Workspace {
         } else {
             "Opens in the terminal."
         };
-        div()
+        let gid = match &self.dialog {
+            Some(Dialog::NewTab(g)) => g.as_str(),
+            _ => "",
+        };
+        let guess = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
+        let right = div()
+            .w(u(220.))
+            .flex_none()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(u(4.))
+            .children(rows)
+            .child(div().h(px(1.)).my(u(8.)).bg(t.border))
+            .child(self.starts_in_view(guess, &t, cx));
+        let columns = div()
             .flex()
             .flex_row_reverse()
             .gap(u(16.))
-            .child(div().w(u(190.)).flex_none().flex().flex_col().gap(u(4.)).children(rows))
+            .child(right)
             .child(
                 div()
                     .flex_1()
@@ -417,16 +433,14 @@ impl Workspace {
                     .gap_3()
                     .child(field("Name", self.name_row(&t, cx), cx))
                     .when(agent, |d| d.child(field("First message (optional)", self.first_message_box(&t), cx)))
-                    .child({
-                        let gid = match &self.dialog {
-                            Some(Dialog::NewTab(g)) => g.as_str(),
-                            _ => "",
-                        };
-                        let guess = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
-                        self.starts_in_view(guess, &t, cx)
-                    })
                     .child(div().text_size(u(12.)).text_color(t.subtle).child(opens)),
-            )
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(columns)
+            .children(self.folder_picker_view(&t, cx))
             .into_any_element()
     }
 
