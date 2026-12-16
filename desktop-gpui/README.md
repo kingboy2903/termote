@@ -87,7 +87,10 @@ termote start --web=false
   (`caps.agentChat`). It opens on Chat, as the PWA does, and the rail switches between Terminal and Chat for each
   pane. It shows the conversation (answers as cards in Markdown, your messages as bubbles, tool steps folded into
   runs that open to each step's input and output), what the agent is doing now and its queued messages. It reads
-  the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
+  the transcript every 1.5 s and the agent's state every 1 or 4 s. While a turn works, a line under it says so with
+  its time: the agent's own working line when the server reads it, else "Codex is working… 12s" from when the
+  transcript turned to working (Codex writes each step only once it is done, and a reply with no step before it
+  arrives whole). The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
   a line), asks again before a message starting with `!`, and has Stop while the agent works. A Codex with no
   conversation yet (Codex makes one only once it takes a first message) gets the first message as a starting one,
   text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. A message that does not go says why over the

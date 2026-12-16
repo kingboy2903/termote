@@ -246,6 +246,29 @@ fn step_line(p: &Part) -> String {
 }
 
 /// "5s", "1m 14s", "1h 2m".
+/// The running line's label and its "·" parts: from the agent's activity
+/// (its elapsed time counted on from when it was read, `read_ago`), else
+/// "<agent> is working…" and how long the turn has worked (`working_for`).
+fn running_parts(agent: &str, a: Option<&termote_client::types::Activity>, read_ago: Duration, working_for: Option<Duration>) -> (String, Vec<String>) {
+    let mut parts: Vec<String> = Vec::new();
+    let Some(a) = a else {
+        if let Some(w) = working_for {
+            parts.push(duration(w.as_secs() as i64));
+        }
+        return (format!("{agent} is working…"), parts);
+    };
+    let phase = if a.phase == "thinking" { "Thinking".to_string() } else { visible_unsafe(&a.detail) };
+    if !phase.is_empty() {
+        parts.push(phase);
+    }
+    parts.push(duration(a.elapsed as i64 + read_ago.as_secs() as i64));
+    if !a.tokens.is_empty() {
+        parts.push(format!("↓ {} tokens", visible_unsafe(&a.tokens)));
+    }
+    let label = if a.label.is_empty() { format!("{agent} is working…") } else { format!("{}…", visible_unsafe(&a.label)) };
+    (label, parts)
+}
+
 fn duration(secs: i64) -> String {
     let s = secs.max(0);
     if s < 60 {
@@ -290,6 +313,9 @@ pub struct ChatView {
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
+    /// When the transcript last turned to working: the running line's clock
+    /// when the agent's own working line isn't read from its screen.
+    working_since: Option<Instant>,
     /// When the user last answered or cancelled a question here (a card or
     /// the screen's menu): the terminal does not take the Chat's place
     /// while the agent's status still says it asks (terminal_takeover).
@@ -440,6 +466,7 @@ impl ChatView {
             sends: 0,
             confirm_shell: false,
             stopping_until: None,
+            working_since: None,
             answered_at: None,
             open_runs: HashSet::new(),
             open_steps: HashSet::new(),
@@ -573,6 +600,7 @@ impl ChatView {
         self.cursor.clear();
         self.before.clear();
         self.status.clear();
+        self.working_since = None;
         self.agent.clear();
         self.no_session = false;
         self.error = None;
@@ -700,6 +728,7 @@ impl ChatView {
                 }
                 if self.status != t.status {
                     self.stopping_until = None;
+                    self.working_since = (t.status == "working").then(Instant::now);
                 }
                 self.status = t.status;
                 self.forget_answer();
@@ -1452,21 +1481,20 @@ impl ChatView {
         if self.status != "working" {
             return None;
         }
-        let p = self.prompt.as_ref()?;
-        if p.prompt.is_some() {
+        let p = self.prompt.as_ref();
+        if p.is_some_and(|p| p.prompt.is_some()) {
             return None;
         }
-        let a = p.activity.as_ref()?;
-        let mut parts: Vec<String> = Vec::new();
-        let phase = if a.phase == "thinking" { "Thinking".to_string() } else { visible_unsafe(&a.detail) };
-        if !phase.is_empty() {
-            parts.push(phase);
-        }
-        parts.push(duration(a.elapsed as i64 + self.prompt_at.elapsed().as_secs() as i64));
-        if !a.tokens.is_empty() {
-            parts.push(format!("↓ {} tokens", visible_unsafe(&a.tokens)));
-        }
-        let label = if a.label.is_empty() { format!("{} is working…", self.label()) } else { format!("{}…", visible_unsafe(&a.label)) };
+        // The agent's own working line when the server read it; else (a
+        // screen it couldn't read, or not polled yet) how long the
+        // transcript has said the turn works, so a turn with nothing to show
+        // until its answer still shows it runs.
+        let (label, parts) = running_parts(
+            &self.label(),
+            p.and_then(|p| p.activity.as_ref()),
+            self.prompt_at.elapsed(),
+            self.working_since.map(|w| w.elapsed()),
+        );
         Some(
             div()
                 .flex()
@@ -1476,7 +1504,7 @@ impl ChatView {
                 .text_color(t.muted)
                 .child(div().text_color(t.warn).child("✻"))
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child(label))
-                .child(div().truncate().child(format!("· {}", parts.join(" · "))))
+                .when(!parts.is_empty(), |d| d.child(div().truncate().child(format!("· {}", parts.join(" · ")))))
                 .into_any_element(),
         )
     }
@@ -2032,6 +2060,27 @@ mod tests {
         assert_eq!(send_as("", false, "codex"), SendAs::Not);
     }
     use super::*;
+
+    #[test]
+    fn running_line_without_the_agents_own_line() {
+        let s = Duration::from_secs;
+        // A Codex whose working line wasn't read: the turn's own clock
+        assert_eq!(running_parts("Codex", None, s(0), Some(s(12))), ("Codex is working…".to_string(), vec!["12s".to_string()]));
+        // Not timed yet: the label alone
+        assert_eq!(running_parts("Codex", None, s(0), None), ("Codex is working…".to_string(), Vec::<String>::new()));
+        // The agent's line wins, its time counted on from when it was read
+        let a = termote_client::types::Activity {
+            label: "Working".into(),
+            elapsed: 30,
+            phase: "thinking".into(),
+            tokens: "1.2k".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            running_parts("Codex", Some(&a), s(2), Some(s(99))),
+            ("Working…".to_string(), vec!["Thinking".to_string(), "32s".to_string(), "↓ 1.2k tokens".to_string()])
+        );
+    }
 
     #[test]
     fn chat_offered_for_agents_and_shells() {
