@@ -357,8 +357,9 @@ impl Workspace {
         self.settings.new_tab_view == "chat" && caps.is_some_and(|(text, write)| text && write)
     }
 
-    /// The dialog's body: the list on the left, the name (and an agent's
-    /// first message) on the right.
+    /// The dialog's body: the name (and an agent's first message) on the
+    /// left, the list of kinds on the right (the row is reversed, so the
+    /// list, its first child, is drawn last).
     pub(super) fn new_tab_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
         let kinds = self.kinds_now();
@@ -404,6 +405,7 @@ impl Workspace {
         };
         div()
             .flex()
+            .flex_row_reverse()
             .gap(u(16.))
             .child(div().w(u(190.)).flex_none().flex().flex_col().gap(u(4.)).children(rows))
             .child(

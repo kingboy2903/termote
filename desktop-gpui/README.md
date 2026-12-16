@@ -37,7 +37,7 @@ termote start --web=false
 - The wheel scrolls tmux's history (as the PWA does). Full-screen programs get arrow keys, and programs that ask for
   the mouse get wheel events.
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
-  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
+  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the right (Up and
   Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
   lines; Enter is OK, Shift+Enter a new line). The name is two fields with a `/` between them: an optional group
   (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
