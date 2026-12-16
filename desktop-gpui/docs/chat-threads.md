@@ -1,6 +1,6 @@
 # Threads in Chat
 
-Status: draft for review. Scope: the GPUI desktop app, plus one small server change.
+Status: phase 2 is built; phase 3 is not (see [Delivery](#delivery)). Scope: the GPUI desktop app, plus one small server change.
 
 ## Goal
 
@@ -43,7 +43,8 @@ User stories:
 **Starting**
 
 1. Each block of an agent's answer (heading, paragraph, list item, table row, code block, quote) shows a **Reply in
-   thread** button at its right edge on hover. It takes no room, so text never moves.
+   thread** button at its right edge on hover, with a faint background behind the block. Neither takes room, so text
+   never moves.
 2. With text selected inside one answer, a **Reply in thread** button shows by the selection and quotes that text.
 3. The button opens the panel with the quote and puts the cursor in its box. Nothing starts yet: closing the panel
    now leaves no trace.
@@ -148,6 +149,10 @@ The app therefore keeps the ids it holds **just before it asks for the fork**. T
 message after the last of those ids. That message's id is saved as `first_id`, and everything before it is dropped. A
 page with none of the old ids belongs to the thread, and "Show earlier" stops at `first_id`.
 
+The parent may write more between that read and the fork, so a message after the old ids that holds the question wins.
+Without one, the first message counts 10 s after the question went. Until the start is found the panel shows only the
+question and "Starting…".
+
 Whether OpenCode keeps ids in a fork isn't known. If no old id is found on the first read, the thread starts at the
 message the app sent, matched by its text. An option B thread has nothing to cut.
 
@@ -163,12 +168,17 @@ that entry; failing that, the chip goes at the end of the answer. A selection an
 
 ```text
 Thread {
-  id, agent, parent_session, anchor { entry, block, hash, quote }
+  id, agent, parent_session, parent_pane, anchor { entry, block, hash, quote }
   mode: fork | answer, read_only
-  session, pane, tab            // the thread's own; empty until started
-  first_id, replies, last_reply_at, seen_at, created_at
+  session, pane                 // the thread's own; pane is empty once ended
+  first_id, replies, last_reply_at, created_at
 }
 ```
+
+- No tab id is kept: in tmux it is a position that changes. The thread's tab is the one that holds only its pane,
+  while that pane runs its session.
+- `replies` counts the questions answered, not the agent's messages.
+- A thread is saved once its first message shows in its own session. `seen_at` comes with the new-reply dot (phase 3).
 
 - The quote is at most 300 characters. Questions and answers are never stored; they stay in the agent's transcript.
 - At most 300 threads per server. Past that, the oldest ended ones go first.
@@ -176,7 +186,7 @@ Thread {
 - It is local: another machine or the PWA sees the thread's tab as a normal tab, named "Thread: …".
 
 To reopen a thread, the app uses its saved pane if that pane still runs the thread's session. If not, **Continue** calls
-`agent/resume` without `fork`. A 409 `session_live` answer names the pane where it already runs.
+`agent/resume` without `fork`. A 409 `session_live` answer names the pane where it already runs. A continued thread says **Can edit files**: the server starts only a fork read-only.
 
 ### Modules
 
@@ -184,8 +194,9 @@ To reopen a thread, the app uses its saved pane if that pane still runs the thre
 | ----------------------------------------- | --------------------------------------------------------------------------- |
 | `client/src/api.rs`, `types.rs`           | `agent_fork` returning tab and pane; `caps.resume_read_only`                |
 | `app/src/threads.rs` (new)                | Data, file, anchor matching, the cut, the first message. No UI.             |
-| `app/src/markdown.rs`                     | An optional per-block wrapper, called with block number and plain text      |
+| `app/src/markdown.rs`                     | An optional per-block wrapper, called with the block's number               |
 | `app/src/chat_view/thread_marks.rs` (new) | Hover button, selection button, chip, highlight                             |
+| `app/src/chat_view/thread_chat.rs` (new)  | The Chat's thread mode: the cut, the first question, pausing its reads      |
 | `app/src/chat_view.rs`                    | Passes marks to answers; a thread mode (cut, no model chip, no agents list) |
 | `app/src/thread_view.rs` (new)            | The panel: header, new-thread box, then a `ChatView` on the thread's pane   |
 | `app/src/workspace/threads.rs` (new)      | Opens and closes the panel, starts and ends agents, hides tabs              |
@@ -194,7 +205,9 @@ To reopen a thread, the app uses its saved pane if that pane still runs the thre
   and the thread panel share one place: opening one closes the other, as Files and Git do now.
 - **Narrow window:** if the main Chat would get less than 360, the panel takes the Chat's place, with a Back button.
 - **Hiding tabs:** done once, in `Workspace::apply`, which takes thread tabs out of the snapshot before anything else
-  reads it. The rule in 14 is decided there too.
+  reads it. The rule in 14 is decided there too. A tab that is on screen, or whose pane or parent isn't known to run
+  the expected session, shows. A new thread's tab can therefore show for a moment before the server names its pane,
+  and at the app's start until its session is read.
 
 ## Edge cases
 
@@ -215,12 +228,14 @@ To reopen a thread, the app uses its saved pane if that pane still runs the thre
 
 The Chat draws every loaded answer on each redraw, so marks must cost almost nothing:
 
-- Hover uses GPUI's group hover style, not state. Moving the mouse never redraws the Chat.
+- A block's button and background are made only while the mouse is over the block. The Chat redraws when the mouse enters or leaves a
+  block (any hover change in GPUI needs a frame, as the copy button's does), never while it moves within one.
 - Block text is hashed only when a thread is made or an answer with threads changes, never while drawing.
 - Answers without threads pay one map lookup each.
 - An open thread polls as one Chat does. A closed one doesn't poll: its state comes from the snapshot the app already
   reads.
-- Reply counts change only while the panel is open, plus one read when a closed thread's agent finishes.
+- Reply counts change only while the panel is open, plus one read when a closed thread's agent finishes. The parent's
+  pane gets the same read when its Chat isn't on screen, to notice another session there.
 
 ## Security and privacy
 

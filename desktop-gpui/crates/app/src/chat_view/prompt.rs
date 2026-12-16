@@ -756,7 +756,7 @@ impl ChatView {
             .flex_col()
             .gap(u(6.))
             .text_color(t.text)
-            .children(crate::markdown::render(&md, &self.md_style(t), &format!("q-{prompt_id}")))
+            .children(crate::markdown::render(&md, &self.md_style(t), &format!("q-{prompt_id}"), None))
             .into_any_element()
     }
 

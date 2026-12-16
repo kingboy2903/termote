@@ -348,7 +348,7 @@ impl FilesView {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.md_mouse_up(cx)))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.md_mouse_up(cx)))
-                    .children(markdown::render(md, &style, "files-md"))
+                    .children(markdown::render(md, &style, "files-md", None))
                     .into_any_element()
             }
             Body::Text { doc, .. } => {

@@ -19,6 +19,8 @@ mod terminal_view;
 mod text_area;
 mod text_input;
 mod theme;
+mod thread_view;
+mod threads;
 mod ui;
 mod workspace;
 
@@ -56,9 +58,10 @@ fn main() {
             }
         })
         .detach();
-        // A settings save still waiting is written before the app ends.
+        // A save of settings or threads still waiting is written before the app ends.
         cx.on_app_quit(|_| {
             settings::writer::flush();
+            threads::store::flush();
             async {}
         })
         .detach();

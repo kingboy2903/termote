@@ -48,6 +48,9 @@ pub struct Caps {
     /// Any folder's sub-folders can be listed (GET /api/mux/folders), for
     /// the start-folder picker; never for a view-only device.
     pub folders: bool,
+    /// A fork of a session can start read-only (agent/resume readOnly, for
+    /// Claude Code and Codex); never for a view-only device.
+    pub resume_read_only: bool,
 }
 
 impl Caps {
@@ -534,6 +537,9 @@ mod tests {
         assert!(!s.caps.folders);
         let c: Caps = serde_json::from_str(r#"{"tabCwd":true,"folders":true}"#).unwrap();
         assert!(c.folders);
+        // A server that cannot start a fork read-only says nothing.
+        assert!(!s.caps.resume_read_only);
+        assert!(serde_json::from_str::<Caps>(r#"{"resumeReadOnly":true}"#).unwrap().resume_read_only);
     }
 
     #[test]

@@ -323,17 +323,27 @@ impl Workspace {
         let t = cx.global::<Theme>().clone();
         let now = now();
         let current_pane = self.current_pane();
-        // Every agent: (status, group id, group name, tab name, pane id, since)
-        let mut agents: Vec<(String, String, String, String, String, i64)> = Vec::new();
+        // Every agent: (status, group id, group name, tab name, pane id, since,
+        // the thread it answers)
+        type Row = (String, String, String, String, String, i64, Option<String>);
+        let mut agents: Vec<Row> = Vec::new();
+        let group_name = |g: &Group| if g.name.is_empty() { g.id.clone() } else { g.name.clone() };
         for g in self.snapshot.iter().flat_map(|s| &s.groups) {
             for tab in &g.tabs {
                 for p in &tab.panes {
                     if let Some(a) = &p.agent {
                         let since = parse_time(&a.since).unwrap_or(now);
-                        let gname = if g.name.is_empty() { g.id.clone() } else { g.name.clone() };
-                        agents.push((a.status.clone(), g.id.clone(), gname, tab_name(tab), p.id.clone(), since));
+                        agents.push((a.status.clone(), g.id.clone(), group_name(g), tab_name(tab), p.id.clone(), since, None));
                     }
                 }
+            }
+        }
+        for (thread, gid, tab) in self.hidden_threads() {
+            let gname = self.group(gid).map(group_name).unwrap_or_default();
+            for p in &tab.panes {
+                let Some(a) = &p.agent else { continue };
+                let since = parse_time(&a.since).unwrap_or(now);
+                agents.push((a.status.clone(), gid.to_string(), gname.clone(), tab_name(tab), p.id.clone(), since, Some(thread.to_string())));
             }
         }
         let count = agents.len();
@@ -364,8 +374,14 @@ impl Workspace {
                                 .text_color(t.subtle)
                                 .child(format!("{label} {}", rows.len())),
                         )
-                        .child(div().flex().flex_col().gap(px(1.)).children(rows.into_iter().map(|(st, gid, gname, tname, pid, since)| {
-                            let selected = current_pane.as_deref() == Some(pid.as_str());
+                        .child(div().flex().flex_col().gap(px(1.)).children(rows.into_iter().map(|(st, gid, gname, tname, pid, since, thread)| {
+                            let selected = match &thread {
+                                Some(id) => self.thread_open() == Some(id.as_str()),
+                                None => current_pane.as_deref() == Some(pid.as_str()),
+                            };
+                            // Its tab has its name: "Thread: …".
+                            let mark = thread.is_some() && !tname.starts_with(crate::threads::TAB_PREFIX);
+                            let tname = if mark { format!("{}{tname}", crate::threads::TAB_PREFIX) } else { tname };
                             div()
                                 .id(SharedString::from(format!("agent-{pid}")))
                                 .h(u(32.))
@@ -397,7 +413,10 @@ impl Workspace {
                                 .child(div().flex_none().text_size(u(11.)).text_color(t.subtle).child(ago(now - since)))
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     super::user_picked(&mut this.pending_pane);
-                                    this.select(gid.clone(), pid.clone(), w, cx)
+                                    match &thread {
+                                        Some(id) => this.show_thread(id, w, cx),
+                                        None => this.select(gid.clone(), pid.clone(), w, cx),
+                                    }
                                 }))
                         })))
                         .into_any_element(),
@@ -974,6 +993,7 @@ use gpui::SharedString;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_name_focus(window, cx);
+        self.apply_thread_focus(window, cx);
         self.menu_focus_step(window, cx);
         // The tab beside one Ctrl+W closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
@@ -1068,7 +1088,8 @@ impl Render for Workspace {
         };
         let now = asking.as_ref().map(|(p, _)| p.clone());
         if now != self.asking_in_terminal {
-            if now.is_some() {
+            // Not away from a thread being written to.
+            if now.is_some() && !self.thread_focused(window, cx) {
                 self.focus_terminal(window, cx);
             }
             self.asking_in_terminal = now;
@@ -1092,6 +1113,11 @@ impl Render for Workspace {
         window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
         let files_max = self.files_maximized();
+        let (thread_beside, thread_alone) = match self.thread_panel(window, cx) {
+            Some(super::threads::ThreadPlace::Beside(p)) => (Some(p), None),
+            Some(super::threads::ThreadPlace::Alone(p)) => (None, Some(p)),
+            None => (None, None),
+        };
         // A divider drag (the sidebar's, a side panel's) keeps every
         // terminal's grid until it ends, so the pane is resized once.
         let dragging = self.resizing || self.panel_drag.is_some();
@@ -1162,6 +1188,7 @@ impl Render for Workspace {
                     .child(self.header(cx))
                     .children(self.pane_strip(cx))
                     .child(div().flex_1().min_h_0().w_full().bg(t.term_bg).map(|d| match (chat, terminal) {
+                        _ if thread_alone.is_some() => d.bg(t.bg).children(thread_alone),
                         (Some(chat), _) => d.bg(t.bg).child(chat),
                         (None, Some(term)) => match asking.clone() {
                             Some((pane, agent)) => d.flex().flex_col().child(
@@ -1199,6 +1226,7 @@ impl Render for Workspace {
                         }),
                     })),
             )
+            .children(thread_beside)
             .children(self.git_panel_view(window, cx))
             .children(self.files_panel_view(window, cx))
             .child(self.rail(cx))

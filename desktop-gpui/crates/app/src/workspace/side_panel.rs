@@ -1,11 +1,11 @@
-//! The Files and Git panels' frame in the workspace: the width they show
+//! The side panels' (Files, Git, a thread) frame in the workspace: the width they show
 //! (panel_resize) and the handle on their left edge that drags it. A drag
 //! keeps the panel's right edge where it was and sets the width from the
 //! mouse; the workspace's own mouse handlers (shell.rs) follow it, and the
 //! width is saved once, on mouse up.
 
 use super::{Workspace, WorkspaceEvent};
-use crate::panel_resize::{self, PanelDrag};
+use crate::panel_resize::{self, PanelDrag, Slot};
 use crate::theme::Theme;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Window};
 
@@ -16,21 +16,32 @@ impl Workspace {
         (f32::from(window.viewport_size().width) / scale, scale)
     }
 
-    fn saved_panel_width(&self, wide: bool) -> f32 {
-        if wide { self.settings.side_panel_wide_width } else { self.settings.side_panel_width }
+    /// The zoomed width `slot`'s panel shares: the window's for Files and
+    /// Git, what the sidebar and the rail leave for a thread and its Chat.
+    pub(super) fn panel_room(&self, slot: Slot, window: &Window) -> f32 {
+        let (window_w, _) = self.zoomed_width(window);
+        let sidebar = if self.settings.sidebar { self.settings.sidebar_width } else { 0.0 };
+        if slot == Slot::Thread { window_w - sidebar - panel_resize::RAIL } else { window_w }
+    }
+
+    fn saved_panel_width(&self, slot: Slot) -> f32 {
+        match slot {
+            Slot::Narrow => self.settings.side_panel_width,
+            Slot::Wide => self.settings.side_panel_wide_width,
+            Slot::Thread => self.settings.thread_panel_width,
+        }
     }
 
     /// The panel's width now: the drag's while one goes on.
-    pub(super) fn side_panel_width(&self, wide: bool, window: &Window) -> f32 {
-        let (window_w, _) = self.zoomed_width(window);
-        panel_resize::shown_width(self.saved_panel_width(wide), wide, window_w)
+    fn side_panel_width(&self, slot: Slot, window: &Window) -> f32 {
+        panel_resize::shown_width(self.saved_panel_width(slot), slot, self.panel_room(slot, window))
     }
 
-    /// `panel` in its frame, `wide` while it shows a file or a diff.
-    pub(super) fn side_panel_frame(&self, id: &'static str, wide: bool, panel: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `panel` in its frame, as wide as its slot says.
+    pub(super) fn side_panel_frame(&self, id: &'static str, slot: Slot, panel: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
-        let width = self.side_panel_width(wide, window);
-        let active = self.panel_drag.is_some_and(|d| d.wide == wide);
+        let width = self.side_panel_width(slot, window);
+        let active = self.panel_drag.is_some_and(|d| d.slot == slot);
         panel_resize::frame(width)
             .child(panel)
             .child(panel_resize::handle(id, active, &t).on_mouse_down(
@@ -40,13 +51,13 @@ impl Workspace {
                     if ev.click_count >= 2 {
                         // Double-click: back to the default width.
                         this.panel_drag = None;
-                        this.set_panel_width(wide, 0.0);
+                        this.set_panel_width(slot, 0.0);
                         cx.emit(WorkspaceEvent::SettingsChanged(this.settings.clone()));
                     } else {
                         let (_, scale) = this.zoomed_width(window);
-                        let width = this.side_panel_width(wide, window);
-                        let mut drag = PanelDrag::start(f32::from(ev.position.x) / scale, width, wide);
-                        drag.saved = this.saved_panel_width(wide);
+                        let width = this.side_panel_width(slot, window);
+                        let mut drag = PanelDrag::start(f32::from(ev.position.x) / scale, width, slot);
+                        drag.saved = this.saved_panel_width(slot);
                         this.panel_drag = Some(drag);
                     }
                     cx.notify();
@@ -55,9 +66,14 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn set_panel_width(&mut self, wide: bool, w: f32) {
-        let w = if !wide && w == 0.0 { panel_resize::DEFAULT_NARROW } else { w };
-        if wide { self.settings.side_panel_wide_width = w } else { self.settings.side_panel_width = w }
+    /// 0: back to the default.
+    fn set_panel_width(&mut self, slot: Slot, w: f32) {
+        let or = |default: f32| if w == 0.0 { default } else { w };
+        match slot {
+            Slot::Narrow => self.settings.side_panel_width = or(panel_resize::DEFAULT_NARROW),
+            Slot::Wide => self.settings.side_panel_wide_width = w,
+            Slot::Thread => self.settings.thread_panel_width = or(panel_resize::DEFAULT_THREAD),
+        }
     }
 
     /// The mouse moved: the drag's width follows it (nothing to do without
@@ -68,10 +84,10 @@ impl Workspace {
             self.panel_drag_end(cx);
             return true;
         }
-        let (window_w, scale) = self.zoomed_width(window);
-        let w = drag.width_at(x / scale, window_w);
-        if w != self.saved_panel_width(drag.wide) {
-            self.set_panel_width(drag.wide, w);
+        let (_, scale) = self.zoomed_width(window);
+        let w = drag.width_at(x / scale, self.panel_room(drag.slot, window));
+        if w != self.saved_panel_width(drag.slot) {
+            self.set_panel_width(drag.slot, w);
             cx.notify();
         }
         true
@@ -80,7 +96,7 @@ impl Workspace {
     /// The drag ends: the width is saved, once.
     pub(super) fn panel_drag_end(&mut self, cx: &mut Context<Self>) {
         if let Some(drag) = self.panel_drag.take() {
-            if self.saved_panel_width(drag.wide) != drag.saved {
+            if self.saved_panel_width(drag.slot) != drag.saved {
                 cx.emit(WorkspaceEvent::SettingsChanged(self.settings.clone()));
             }
             cx.notify();

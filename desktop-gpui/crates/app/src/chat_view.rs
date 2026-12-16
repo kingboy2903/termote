@@ -17,7 +17,11 @@ mod scroll;
 mod send_notice;
 mod shell_chat;
 mod slash;
+mod thread_chat;
+mod thread_marks;
 mod update;
+pub use thread_chat::FirstFailed;
+pub use thread_marks::{Mark, Marks, ThreadState};
 pub use update::UpdateNote;
 use update::no_conversation_note;
 
@@ -61,6 +65,18 @@ pub enum ChatEvent {
     ScreenChooseSessionOnly(usize),
     /// Leave the menu on the pane's terminal screen (Esc).
     ScreenCancel,
+    /// Reply in thread on a block without one (chat_view/thread_marks.rs).
+    NewThread { agent: String, session: String, anchor: crate::threads::Anchor, answer: String },
+    /// A block's thread, or its chip.
+    OpenThread(String),
+    /// A thread's Chat (chat_view/thread_chat.rs): its first message shows,
+    /// in the thread's own session; or it did not go.
+    ThreadStarted { session: String, first_id: String },
+    FirstFailed(FirstFailed),
+    /// A thread's entries or state were read anew.
+    ThreadRead,
+    /// Esc in a thread's empty box.
+    CloseThread,
 }
 
 /// The agents the Chat reads, with their names (chat-agents.ts).
@@ -380,6 +396,10 @@ pub struct ChatView {
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
     copied: Option<(SharedString, Instant)>,
+    /// Threads on this Chat's answers (chat_view/thread_marks.rs).
+    threads: thread_marks::Threads,
+    /// The one thread this Chat shows (chat_view/thread_chat.rs).
+    thread: Option<thread_chat::ThreadChat>,
     _sub: gpui::Subscription,
     _model_sub: gpui::Subscription,
     _tasks: Vec<Task<()>>,
@@ -395,6 +415,13 @@ impl Focusable for ChatView {
 
 impl ChatView {
     pub fn new(client: Client, pane: String, mono: SharedString, cx: &mut Context<Self>) -> Self {
+        let mut v = Self::build(client, pane, mono, None, cx);
+        v.start(cx);
+        v
+    }
+
+    /// A Chat that reads nothing yet.
+    fn build(client: Client, pane: String, mono: SharedString, thread: Option<thread_chat::ThreadChat>, cx: &mut Context<Self>) -> Self {
         let model_custom = cx.new(|cx| crate::text_input::TextInput::new(cx, "Model ID or alias, e.g. claude-fable-5-2", false));
         let model_sub = cx.subscribe(&model_custom, |this: &mut Self, _, ev: &crate::text_input::TextInputEvent, cx| match ev {
             crate::text_input::TextInputEvent::Submit => this.submit_custom_model(cx),
@@ -428,7 +455,7 @@ impl ChatView {
                 } else if this.model_menu {
                     this.model_menu = false;
                     cx.notify();
-                } else {
+                } else if !this.leave_thread(cx) {
                     this.close_orchestra(cx);
                 }
             }
@@ -445,7 +472,7 @@ impl ChatView {
         });
         let focus = cx.focus_handle();
         let sel = cx.new(|_| ChatSelection::new(focus.clone()));
-        let mut v = ChatView {
+        ChatView {
             client,
             pane,
             entries: Vec::new(),
@@ -502,12 +529,12 @@ impl ChatView {
             model_switch: None,
             sel,
             copied: None,
+            threads: Default::default(),
+            thread,
             _sub: sub,
             _model_sub: model_sub,
             _tasks: Vec::new(),
-        };
-        v.start(cx);
-        v
+        }
     }
 
     pub fn pane(&self) -> &str {
@@ -533,8 +560,10 @@ impl ChatView {
     }
 
     pub fn set_mono(&mut self, mono: SharedString, cx: &mut Context<Self>) {
-        self.mono = mono;
-        cx.notify();
+        if self.mono != mono {
+            self.mono = mono;
+            cx.notify();
+        }
     }
 
     /// The agent this app is starting in the pane (its label), or None once
@@ -544,6 +573,7 @@ impl ChatView {
         if self.pane_agent != (name.clone(), status.clone()) {
             self.pane_agent = (name, status);
             self.forget_answer();
+            self.thread_step(cx);
             cx.notify();
         }
     }
@@ -616,16 +646,25 @@ impl ChatView {
         self.reset_scroll();
         self.orch = orchestra::Orchestra::default();
         self.attach.clear();
+        self.stop_reveal();
         self._tasks.clear();
+        self.fresh_until = Instant::now() + FRESH;
+        self.poll(cx);
+        cx.notify();
+    }
+
+    /// Reads the pane until `_tasks` are dropped.
+    fn poll(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation;
-        self.start_orchestra(generation, cx);
+        if self.thread.is_none() {
+            self.start_orchestra(generation, cx);
+        }
         // The transcript, every 1.5 s; after failures 1.5 s · 2^(n-1), at
         // most 12 s (use-agent-transcript.ts). A pane with no session yet
         // (404) is not backed off for FRESH after this start: an agent just
         // started (Codex has no session before its first message is taken)
         // gets one within seconds, and backing off would show it up to 12 s
         // late.
-        self.fresh_until = Instant::now() + FRESH;
         let (client, pane) = (self.client.clone(), self.pane.clone());
         self._tasks.push(cx.spawn(async move |this, cx| {
             let mut fails = 0u32;
@@ -662,6 +701,7 @@ impl ChatView {
                         this.prompt = Some(p);
                         this.prompt_at = Instant::now();
                         this.sync_prompt(cx);
+                        this.thread_step(cx);
                         cx.notify();
                     }
                     // Quick while the agent works or asks: a dialog shows
@@ -693,7 +733,6 @@ impl ChatView {
                 }
             }
         }));
-        cx.notify();
     }
 
     fn on_transcript(
@@ -711,6 +750,7 @@ impl ChatView {
                 self.no_session = false;
                 self.update.updated = false;
                 let before = self.entries.len();
+                let was = (self.update.session.clone(), self.status.clone());
                 if t.reset {
                     self.entries = t.entries;
                     self.before = t.before;
@@ -733,11 +773,20 @@ impl ChatView {
                 self.status = t.status;
                 self.forget_answer();
                 self.agent = t.agent;
-                self.update.session = t.session_id;
+                self.update.session = t.session_id.clone();
+                let grew = t.reset || self.entries.len() != before;
+                self.cut_thread(&t.session_id, cx);
+                let moved = was != (self.update.session.clone(), self.status.clone());
+                if grew || moved {
+                    self.place_threads();
+                    cx.emit(ChatEvent::ThreadRead);
+                }
+                self.reveal_step(cx);
+                self.thread_step(cx);
                 // A message sent shows once the transcript has a user
                 // message after the one that was last when it was sent,
                 // whatever its text (/new comes back as /clear).
-                if self.entries.len() != before || t.reset {
+                if grew {
                     let said = said_ids(&self.entries);
                     let gone = arrived(&self.pending, &said);
                     let mut i = 0;
@@ -762,9 +811,13 @@ impl ChatView {
             }
             Err(e) if e.status == 404 => {
                 self.no_session = true;
-                self.entries.clear();
+                // A thread keeps what was said when its agent leaves.
+                if self.thread.is_none() {
+                    self.entries.clear();
+                }
                 self.cursor.clear();
                 self.status.clear();
+                self.thread_step(cx);
                 cx.notify();
             }
             Err(e) if e.unauthorized() => cx.emit(ChatEvent::Unauthorized),
@@ -816,18 +869,23 @@ impl ChatView {
                 if this.generation != generation {
                     return;
                 }
+                let ok = r.is_ok();
                 if let Ok(t) = r {
                     let added = !t.entries.is_empty();
                     let mut older = t.entries;
                     older.append(&mut this.entries);
                     this.entries = older;
                     this.before = t.before;
+                    let session = this.update.session.clone();
+                    this.cut_thread(&session, cx);
+                    this.place_threads();
                     this.stick = false;
                     // Keep the reader on the message they were reading.
                     if added {
                         this.list_scroll.anchor = Some(this.scroll.max_offset().y);
                     }
                 }
+                if ok { this.reveal_step(cx) } else { this.reveal_failed() }
                 cx.notify();
             });
         })
@@ -845,6 +903,7 @@ impl ChatView {
         let placeholder = match (self.shell_placeholder(), suggestion_of(self.prompt.as_ref(), self.sending)) {
             (Some(p), _) => p.to_string(),
             (None, Some((text, _))) => visible_unsafe(&text),
+            (None, None) if self.thread.is_some() => "Reply in thread".to_string(),
             (None, None) => "Message".to_string(),
         };
         self.composer.update(cx, |c, cx| c.set_placeholder(placeholder, cx));
@@ -1240,6 +1299,12 @@ impl ChatView {
     fn agent_card(&self, i: usize, e: &Entry, title: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let style = self.md_style(t);
         let mut body: Vec<AnyElement> = Vec::new();
+        let tools = self.block_tools(e, t, cx);
+        let wrap = |n: usize, el: AnyElement| match &tools {
+            Some(tools) => tools.wrap(n, el),
+            None => el,
+        };
+        let mut blocks = tools.is_some().then_some(markdown::Blocks { next: 0, wrap: &wrap });
         let first_text = e.parts.iter().position(|p| p.kind == "text");
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
@@ -1248,9 +1313,9 @@ impl ChatView {
                     if let Some(c) = corrected.filter(|_| self.show_corrected) {
                         body.push(self.corrected_note(format!("e{i}p{pi}-c"), &c, t));
                     }
-                    body.extend(markdown::render(rest, &style, &format!("e{i}p{pi}")));
+                    body.extend(markdown::render(rest, &style, &format!("e{i}p{pi}"), blocks.as_mut()));
                 }
-                "text" => body.extend(markdown::render(&p.text, &style, &format!("e{i}p{pi}"))),
+                "text" => body.extend(markdown::render(&p.text, &style, &format!("e{i}p{pi}"), blocks.as_mut())),
                 "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
                 _ => {}
             }
@@ -1258,11 +1323,12 @@ impl ChatView {
         if body.is_empty() {
             return div().into_any_element();
         }
+        body.extend(tools.as_ref().and_then(|tools| tools.last_chips()));
         let key = SharedString::from(if e.id.is_empty() { format!("a{i}") } else { format!("a-{}", e.id) });
         let group = SharedString::from(format!("msg-{key}"));
         let raw = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let copy = self.copy_button(key, group.clone(), raw, t, cx);
-        div()
+        let card = div()
             .group(group)
             .flex()
             .child(
@@ -1301,7 +1367,11 @@ impl ChatView {
                     )
                     .children(body),
             )
-            .into_any_element()
+            .into_any_element();
+        match &tools {
+            Some(tools) => tools.card(card),
+            None => card,
+        }
     }
 
     fn run_row(&self, start: usize, end: usize, live: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1519,6 +1589,7 @@ impl ChatView {
             && (send_as(&self.cursor, self.no_session, &self.pane_agent.0) != SendAs::Not || self.shell_on())
             && !self.sending
             && text_len <= TEXT_LIMIT;
+        let thread = self.thread.is_some();
         let queued: Vec<String> = self.prompt.as_ref().map(|p| p.queued.clone()).unwrap_or_default();
         // Tab or the button takes the suggestion while the box is empty.
         let takeable = self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
@@ -1580,13 +1651,16 @@ impl ChatView {
                     .border_1()
                     .border_color(if focused { t.accent } else { t.border_strong })
                     .bg(t.raised)
-                    .children(self.attachment_chips(attach::Target::Composer, t, cx))
+                    // A thread's box is one row: the text, then its buttons.
+                    .when(thread, |d| d.flex_row().flex_wrap().items_end())
+                    .children(self.attachment_chips(attach::Target::Composer, t, cx).map(|c| div().w_full().child(c)))
                     .child(
                         div()
                             .id("composer-text")
+                            .when(thread, |d| d.flex_1().min_w(u(120.)).pb(u(8.)))
                             .px(u(12.))
                             .pt(u(12.))
-                            .pb(u(4.))
+                            .when(!thread, |d| d.pb(u(4.)))
                             .max_h(u(15. * 1.5 * 6. + 16.))
                             .overflow_y_scroll()
                             .text_size(u(15.))
@@ -1601,7 +1675,7 @@ impl ChatView {
                             .gap(u(4.))
                             .px(u(4.))
                             .pb(u(4.))
-                            .when(takeable, |d| {
+                            .when(takeable && !thread, |d| {
                                 d.child(
                                     div()
                                         .id("use-suggestion")
@@ -1620,13 +1694,16 @@ impl ChatView {
                                         .on_click(cx.listener(|this, _, window, cx| this.take_suggestion(Some(window), cx))),
                                 )
                             })
-                            .children(self.model_chip(t, cx))
-                            .child(div().flex_1())
-                            .child(div().text_size(u(12.)).text_color(t.subtle).mr(u(4.)).child(if takeable {
-                                "Tab or → to use the suggestion"
-                            } else {
-                                if self.enter_sends { "Enter to send, Shift+Enter for a new line" } else { "Ctrl+Enter to send" }
-                            }))
+                            .children(self.thread.is_none().then(|| self.model_chip(t, cx)).flatten())
+                            .when(!thread, |d| {
+                                d.child(div().flex_1()).child(div().text_size(u(12.)).text_color(t.subtle).mr(u(4.)).child(if takeable {
+                                    "Tab or → to use the suggestion"
+                                } else if self.enter_sends {
+                                    "Enter to send, Shift+Enter for a new line"
+                                } else {
+                                    "Ctrl+Enter to send"
+                                }))
+                            })
                             .when(working, |d| {
                                 d.child(
                                     div()
@@ -1681,9 +1758,11 @@ impl Render for ChatView {
         let card_max = window.viewport_size().height * 0.7;
         // Follow the newest message unless the reader scrolled away.
         self.settle_scroll(window);
-        let items = items(&self.entries);
-        let mut list: Vec<AnyElement> = Vec::new();
-        if !self.before.is_empty() {
+        // A thread's start not found yet: the entries are another's.
+        let unread = self.before_thread();
+        let items = if unread { Vec::new() } else { items(&self.entries) };
+        let mut list: Vec<AnyElement> = self.first_rows(&t, cx);
+        if !self.before.is_empty() && !unread && !self.thread_ended() {
             list.push(
                 div()
                     .id("older")
@@ -1727,6 +1806,7 @@ impl Render for ChatView {
                             let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.clone()).collect::<Vec<_>>().join("\n");
                             let images = e.parts.iter().filter(|p| p.kind == "image").count();
                             let text = if images > 0 { format!("{}{text}", "[image] ".repeat(images)) } else { text };
+                            let text = self.bubble_text(e, text);
                             if !text.trim().is_empty() {
                                 let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
                                 list.push(self.user_bubble(SharedString::from(id), text, false, &t, cx));
@@ -1735,7 +1815,10 @@ impl Render for ChatView {
                         Side::Agent => {
                             if e.parts.iter().any(|p| p.kind == "text" && !p.text.trim().is_empty()) {
                                 step += 1;
-                                let mut title = format!("✦ {} · Step {step}", self.label());
+                                let mut title = format!("✦ {}", self.label());
+                                if self.thread.is_none() {
+                                    title.push_str(&format!(" · Step {step}"));
+                                }
                                 if let Some(sum) = prev_run.take().filter(|s| !s.is_empty()) {
                                     title.push_str(&format!(" · {sum}"));
                                 }
@@ -1765,11 +1848,15 @@ impl Render for ChatView {
         for (pi, p) in self.pending.iter().enumerate() {
             list.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
         }
-        if let Some(line) = self.running_line(&t) {
+        if let Some(line) = self.running_line(&t).filter(|_| !unread) {
             list.push(line);
         }
         list.extend(self.shell_list(&t, cx));
-        let empty_note: Option<SharedString> = if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
+        let empty_note: Option<SharedString> = if self.thread.is_some() && !list.is_empty() {
+            None
+        } else if unread {
+            (!self.thread_ended()).then(|| "Loading…".into())
+        } else if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
             Some(n)
         } else if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
             Some(format!("Starting {k}…").into())
@@ -1842,7 +1929,7 @@ impl Render for ChatView {
                     cx.stop_propagation();
                 }
             }))
-            .child(self.header(&t, cx))
+            .when(self.thread.is_none(), |d| d.child(self.header(&t, cx)))
             .child(
                 div()
                     .relative()
@@ -1896,6 +1983,7 @@ impl Render for ChatView {
                 d.child(self.column(match self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q))).cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),
+                    None if unread || self.thread_ended() => div().into_any_element(),
                     None => self.composer(&t, window, cx).into_any_element(),
                 }))
             })

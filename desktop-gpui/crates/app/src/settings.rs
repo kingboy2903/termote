@@ -27,6 +27,8 @@ pub struct Settings {
     /// (0: none dragged yet, 62% of the window).
     pub side_panel_width: f32,
     pub side_panel_wide_width: f32,
+    /// The width of a Chat thread's panel, dragged the same way.
+    pub thread_panel_width: f32,
     /// Seconds between snapshots when the server's events do not come.
     pub poll_seconds: u64,
     /// The view a pane opens on the first time it shows: "chat" (when the
@@ -88,6 +90,7 @@ impl Default for Settings {
             sidebar_width: 256.0,
             side_panel_width: crate::panel_resize::DEFAULT_NARROW,
             side_panel_wide_width: 0.0,
+            thread_panel_width: crate::panel_resize::DEFAULT_THREAD,
             poll_seconds: 5,
             new_tab_view: "chat".into(),
             new_tab_kind: "claude".into(),
@@ -160,6 +163,7 @@ impl Settings {
         s.sidebar_width = if s.sidebar_width.is_finite() { s.sidebar_width.clamp(208.0, 560.0) } else { 256.0 };
         s.side_panel_width = crate::panel_resize::checked_saved(s.side_panel_width, crate::panel_resize::DEFAULT_NARROW);
         s.side_panel_wide_width = crate::panel_resize::checked_saved(s.side_panel_wide_width, 0.0);
+        s.thread_panel_width = crate::panel_resize::checked_saved(s.thread_panel_width, crate::panel_resize::DEFAULT_THREAD);
         let d = Settings::default();
         // The first builds' default, before the app followed the PWA's look.
         if s.font_family.trim().is_empty() || s.font_family == "Cascadia Mono" {
@@ -275,10 +279,11 @@ mod tests {
         let d = Settings::default();
         assert_eq!((d.side_panel_width, d.side_panel_wide_width), (crate::panel_resize::DEFAULT_NARROW, 0.0));
         let mut s = d.clone();
-        (s.side_panel_width, s.side_panel_wide_width) = (412.0, 900.0);
+        (s.side_panel_width, s.side_panel_wide_width, s.thread_panel_width) = (412.0, 900.0, 500.0);
         let back = Settings::from_json(&serde_json::to_vec(&s).unwrap());
-        assert_eq!((back.side_panel_width, back.side_panel_wide_width), (412.0, 900.0));
-        let bad = Settings::from_json(br#"{"side_panel_width":-3,"side_panel_wide_width":1e9}"#);
+        assert_eq!((back.side_panel_width, back.side_panel_wide_width, back.thread_panel_width), (412.0, 900.0, 500.0));
+        let bad = Settings::from_json(br#"{"side_panel_width":-3,"side_panel_wide_width":1e9,"thread_panel_width":7}"#);
+        assert_eq!(bad.thread_panel_width, crate::panel_resize::DEFAULT_THREAD);
         assert_eq!((bad.side_panel_width, bad.side_panel_wide_width), (crate::panel_resize::DEFAULT_NARROW, 0.0));
     }
 

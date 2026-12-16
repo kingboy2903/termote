@@ -155,7 +155,7 @@ pub(super) fn start_error_text(code: Option<&str>, kind: &str) -> String {
 
 /// A start the server may have typed even though the request failed: it is
 /// followed anyway (use-start-agent.ts followAfter).
-fn follow_after(e: &ApiError) -> bool {
+pub(super) fn follow_after(e: &ApiError) -> bool {
     e.status == 0 || matches!(e.code.as_deref(), Some("starting") | Some("start_unknown"))
 }
 
