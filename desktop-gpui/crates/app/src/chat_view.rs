@@ -17,6 +17,7 @@ mod shell_chat;
 mod slash;
 mod update;
 pub use update::UpdateNote;
+use update::no_conversation_note;
 
 use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
@@ -670,6 +671,7 @@ impl ChatView {
             Ok(t) => {
                 self.error = None;
                 self.no_session = false;
+                self.update.updated = false;
                 let before = self.entries.len();
                 if t.reset {
                     self.entries = t.entries;
@@ -1580,6 +1582,9 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.take_update_focus() {
+            window.focus(&self.composer.focus_handle(cx), cx);
+        }
         self.sync_suggestion(cx);
         // The command list for the word typed, once per frame; while it
         // shows, ↑/↓/Enter/Tab move in it.
@@ -1688,7 +1693,7 @@ impl Render for ChatView {
         } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
             // The agent runs but has no conversation yet: a first message
             // starts one, or it waits on a question in the terminal.
-            Some(format!("{} has no conversation yet.", self.label()).into())
+            Some(no_conversation_note(&self.label(), self.update.updated).into())
         } else if let Some(note) = self.shell_empty_note() {
             Some(note.into())
         } else if self.no_session && self.shell_on() {

@@ -32,6 +32,8 @@ pub(super) struct Updating {
     since: Instant,
     gone_since: Option<Instant>,
     phase: Phase,
+    /// The installer's last line on screen, as the Chat shows it.
+    line: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +79,21 @@ fn progress(screen: Option<&str>, gone_for: Option<Duration>) -> Progress {
     if gone_for.is_some_and(|d| d >= GONE_ENOUGH) { Progress::Done } else { Progress::Running }
 }
 
+/// The installer's last line worth showing: the last non-empty line after
+/// the last "Updating Codex" line (that line itself when nothing follows),
+/// control characters dropped, cut to a short line.
+fn update_line(screen: &str) -> Option<String> {
+    const MAX: usize = 100;
+    let tail = &screen[screen.rfind("Updating Codex")?..];
+    let last = tail.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let clean: String = last.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(if clean.chars().count() > MAX { format!("{}…", clean.chars().take(MAX).collect::<String>()) } else { clean.to_string() })
+}
+
 /// A start the server refused for now: the shell still runs the installer
 /// or Codex is still exiting.
 fn busy(e: &ApiError) -> bool {
@@ -104,7 +121,7 @@ impl Workspace {
         }
         self.updating.insert(
             pane.clone(),
-            Updating { agent: "codex".into(), session, since: Instant::now(), gone_since: None, phase: Phase::Updating },
+            Updating { agent: "codex".into(), session, since: Instant::now(), gone_since: None, phase: Phase::Updating, line: None },
         );
         self.push_update(&pane, cx);
         cx.spawn(async move |this, cx| {
@@ -122,7 +139,7 @@ impl Workspace {
     /// The note a Chat on `pane` shows.
     pub(super) fn update_note(&self, pane: &str) -> Option<UpdateNote> {
         self.updating.get(pane).map(|u| match u.phase {
-            Phase::Updating => UpdateNote::Updating,
+            Phase::Updating => UpdateNote::Updating { secs: u.since.elapsed().as_secs(), line: u.line.clone() },
             Phase::Asking | Phase::Started(_) => UpdateNote::Starting,
         })
     }
@@ -133,6 +150,13 @@ impl Workspace {
     }
 
     fn push_update(&mut self, pane: &str, cx: &mut Context<Self>) {
+        self.push_note(pane, cx);
+        cx.notify();
+    }
+
+    /// The pane's Chats get its note; only they repaint (once a second
+    /// while the installer runs, for its time and last line).
+    fn push_note(&mut self, pane: &str, cx: &mut Context<Self>) {
         let note = self.update_note(pane);
         for c in self.chats.values() {
             if c.read(cx).pane() == pane {
@@ -140,7 +164,6 @@ impl Workspace {
                 c.update(cx, |c, cx| c.set_update_note(note, cx));
             }
         }
-        cx.notify();
     }
 
     /// The agent named runs in the pane, as the snapshot has it.
@@ -169,6 +192,11 @@ impl Workspace {
             Phase::Asking => true,
             Phase::Started(at) => {
                 if runs {
+                    for c in self.chats.values() {
+                        if c.read(cx).pane() == pane {
+                            c.update(cx, |c, cx| c.note_updated(cx));
+                        }
+                    }
                     self.end_update(pane, None, cx);
                     false
                 } else if at.elapsed() > START_GIVE_UP {
@@ -184,6 +212,10 @@ impl Workspace {
                     u.gone_since = gone_since;
                 }
                 let screen = self.pane_screen(pane, cx);
+                let line = screen.as_deref().and_then(update_line);
+                if let Some(u) = self.updating.get_mut(pane) {
+                    u.line = line;
+                }
                 match progress(screen.as_deref(), gone_since.map(|g| g.elapsed())) {
                     Progress::Failed => {
                         self.end_update(pane, Some(format!("{}'s update failed: see the terminal.", label(&agent))), cx);
@@ -197,7 +229,10 @@ impl Workspace {
                         self.restart_agent(pane.to_string(), cx);
                         true
                     }
-                    Progress::Running => true,
+                    Progress::Running => {
+                        self.push_note(pane, cx);
+                        true
+                    }
                 }
             }
         }
@@ -275,6 +310,17 @@ mod tests {
         assert!(!is_update_choice("codex", "Update available · 0.175.0 → 0.177.4", "Skip"));
         assert!(!is_update_choice("codex", "Do you trust this folder?", "Update now"));
         assert!(!is_update_choice("claude", "Update available", "Update now"));
+    }
+
+    #[test]
+    fn installer_line() {
+        let run = "› 1. Update now\n\nUpdating Codex via `npm install -g @openai/codex`...\n";
+        assert_eq!(update_line(run).as_deref(), Some("Updating Codex via `npm install -g @openai/codex`..."));
+        let more = format!("{run}npm warn deprecated x\n\u{1b}added 1 package in 40s\n\n  \n");
+        assert_eq!(update_line(&more).as_deref(), Some("added 1 package in 40s"));
+        assert_eq!(update_line("no installer here\n"), None);
+        let long = format!("Updating Codex\n{}", "x".repeat(150));
+        assert_eq!(update_line(&long).map(|l| l.chars().count()), Some(101));
     }
 
     #[test]
