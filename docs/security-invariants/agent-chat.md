@@ -28,7 +28,22 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`autoBlock`); the same words inside a command are kept and shown. A Claude Code dialog taller than the pane, its top
   edge off the screen, is answerable only as a `permission` dialog (`findCutDialog`: no rule at
   column 0 above the footer), its body opening with a `…` row so the card never passes a command's
-  visible tail for the whole of it. A box that already holds this very message as text (an earlier send
+  visible tail for the whole of it. A dialog is read only with its footer as the last row with text. One row
+  alone may follow it: the session's title, which Claude Code 2.1.348 draws there once it has one
+  (`──── a-title ─`, `titleRowRe`), set aside only at column 0, right under a whole footer, the last row, and
+  exactly as wide as the dialog's top edge (with the edge off the screen, as wide as any row:
+  `titleRowFits`). Anything else under a footer, a title row included when the footer is not right above it, is no
+  dialog, so output that reads like one is not answerable (`TestSessionTitleRowLookalikes`). The title is in neither
+  the card nor the signature. The approval of a plan (`Ready to code?`, the one way out of plan mode) has a footer
+  of its own (the editor and the plan's file: `planFooterRe`) and is read apart (`findPlanDialog`): its options
+  only from the rows under its last edge, so nothing the plan says is one. It is a `permission` card, every row
+  above the options in its body (behind a `…` row when its start is off the screen), only when the footer offers
+  Esc (2.1.348, not 2.1.278), the plan's own edge and title are found, the options number 1, 2, ... and each is
+  `Yes, …` or `No, keep planning`, the last is `Tell Claude what to change` with nothing typed, and one pointer is
+  seen, not on that last one (`planOptions`): a digit would be typed into it, so it is never offered
+  either. Anything else is the same card as `unsupported`, with no options and no `promptId`. No option is
+  marked as the one to pick. No label is a plain `Yes`, so the CLI may only refuse or cancel (`cliMayChoose`),
+  and no grant covers the title (`TestPlanApprovalAnswers`, `TestDelegatedAnswerNeverApprovesAPlan`). A box that already holds this very message as text (an earlier send
   refused `paste_not_confirmed` whose paste showed later) gets no second paste: it is submitted
   as it is. Any other draft, a long-paste token (it carries a count, not the text) or a message
   with images is refused 409 `input_has_draft` with no key sent, its `draft` the box's text as the
@@ -40,7 +55,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   empty (else 409 `input_has_draft`). A message also goes while the agent works (status `working`): the
   agent takes it into its own queue (Claude Code: Enter; Codex: Tab, since its Enter steers the
   running turn), and the route answers 202 instead of 204; an agent waiting on a dialog
-  (`blocked`) or of unknown status still gets nothing, and so does a `/` command to a working
+  (`blocked`) or of unknown status still gets nothing (a Codex fork not asked yet counts as idle only once its
+  whole rollout is read: see Codex chat), and so does a `/` command to a working
   Codex (Tab would take the popup's pick). Claude Code's `/` popup under its box runs the command under
   its pointer on Enter, not the box's text: the box takes the message only while that pointer is on the
   very command typed (`findCommandPopup`, `TestReadClaudeScreenCommandPopup`); a popup that marks its
@@ -309,7 +325,13 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`pickCodexRollout`: the one file on a new fd or handle, then the latest write since the last
   lookup of that process, then the previous pick; no previous lookup, several new opens or a pick
   no longer held are refused until Codex writes again, never guessed, since a message sent from
-  the view goes to the file picked). Herdr's session id is trusted only when such a process holds that rollout, and
+  the view goes to the file picked). On tmux the status comes from the rollout's latest turn marker; with none
+  it stays unknown, which takes no message, except for a user's fork (`forked_from_id`) whose rollout, read
+  whole, ends on a complete row and holds no turn's row (`codexUnaskedFork`, at most 1 MB): Codex 0.178.0
+  writes it before the first message, so it is idle. Any other thread's rollout comes with its first
+  message, so one without a marker is about to start a turn. Only the fork's own rows count, never the
+  parent's (`TestCodexStatusUnaskedFork`, `TestCodexStatusForkIsNotItsParents`), and idle alone pastes nothing:
+  the screen must show the empty composer as for any message. Herdr's session id is trusted only when such a process holds that rollout, and
   the rollout shown is then that same process's pick (the reported id when it refuses). A pane
   Herdr says runs Codex with no such id (none before the first message after `codex resume`) is
   looked up only through the process tree under that pane's own `shell_pid`, with the same checks,

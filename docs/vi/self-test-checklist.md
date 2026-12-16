@@ -698,6 +698,9 @@ Chạy trên tmux (Linux/macOS), psmux (Windows) và Herdr (đã chạy `herdr i
 ### Hộp thoại
 
 - [ ] Hộp thoại xin quyền hiện thành một thẻ; mỗi nút chọn đúng lựa chọn đó, Hủy gửi Escape
+- [ ] Trong phiên đã có tiêu đề (sau khi duyệt một kế hoạch, hoặc `/rename`), hộp thoại xin quyền vẫn hiện thành thẻ
+- [ ] Trong plan mode, hộp thoại duyệt kế hoạch ("Ready to code?") hiện thành thẻ có kế hoạch và một nút cho mỗi cách
+      đồng ý; bấm một nút thì Claude Code bắt đầu làm, Hủy thì vẫn ở plan mode; `termote agents answer` từ chối duyệt
 - [ ] `AskUserQuestion` một lựa chọn (≤ 9 lựa chọn) hiện các nút chọn đúng lựa chọn;
       "Type something" thành nút "Khác…"
 - [ ] "Chat about this" có nút riêng và đưa Claude Code về ô nhập
@@ -757,6 +760,8 @@ Trên psmux, tin nhắn Chat chạy được; tin nhắn dài có thể mất v�
       (bản thân Herdr chỉ báo id của nó ở tin nhắn đầu tiên)
 - [ ] Khởi động lại server khi Codex đang giữ hai cuộc trò chuyện: không có chế độ xem Chat cho tới tin nhắn
       tiếp theo, rồi hiện cuộc trò chuyện đang trên màn hình
+- [ ] tmux: phiên được rẽ nhánh sang tab mới hiện trạng thái rảnh sau vài giây, và nhận tin nhắn đầu tiên gửi từ
+      chế độ xem Chat
 - [ ] tmux: hộp thoại phê duyệt (chạy lệnh, sửa file) hiện thành thẻ chỉ đọc với "Hãy
       trả lời hộp thoại này trong terminal."
 - [ ] Herdr: các nút trên thẻ phê duyệt chọn đúng lựa chọn, "Hủy (Esc)" gửi Escape

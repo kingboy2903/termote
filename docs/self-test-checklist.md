@@ -699,6 +699,9 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
 ### Dialogs
 
 - [ ] A permission dialog shows a card; each button picks that option, Cancel sends Escape
+- [ ] In a session with a title (after a plan is approved, or `/rename`) a permission dialog still shows a card
+- [ ] In plan mode, the approval of a plan ("Ready to code?") shows a card with the plan and a button per way
+      to approve; one starts the work, Cancel stays in plan mode; `termote agents answer` refuses to approve it
 - [ ] A single-choice `AskUserQuestion` (≤ 9 options) shows buttons that pick the right option;
       "Type something" is an "Other…" button instead
 - [ ] "Chat about this" has a button and returns Claude Code to the input box
@@ -758,6 +761,8 @@ On psmux, Chat messages work; a long one may take seconds to show (the paste is 
       (Herdr itself reports its id only at the first message)
 - [ ] Restart the server while Codex holds two conversations: no Chat view until the next
       message, then the conversation on screen
+- [ ] tmux: a session forked in a new tab shows as idle within a few seconds, and its first message
+      is taken from the Chat view
 - [ ] tmux: an approval dialog (run a command, make edits) shows a read-only card with "Answer
       this dialog in the terminal."
 - [ ] Herdr: the approval card's buttons pick the option, "Cancel (Esc)" sends Escape

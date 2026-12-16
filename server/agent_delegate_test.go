@@ -795,3 +795,23 @@ func TestDelegatedEditConfigHookCommand(t *testing.T) {
 		t.Errorf("no config hook = %q", got)
 	}
 }
+
+// No grant approves a plan, whatever it covers: not the plan's edits either.
+func TestDelegatedAnswerNeverApprovesAPlan(t *testing.T) {
+	call := toolUseLine("toolu_p", "ExitPlanMode", map[string]any{"plan": "Edit note.txt"}, false)
+	for _, kind := range []string{"bash", "edit"} {
+		dt := newDelegateTest(t, fixtureText(t, "2.1.348-plan-approval"), call)
+		prefix := ""
+		if kind == "bash" {
+			prefix = "pnpm test --run"
+		}
+		dt.grant(kind, prefix, 0)
+		code, out := dt.answer()
+		if code == http.StatusNoContent || out["code"] != "delegation_out_of_scope" {
+			t.Errorf("%s grant = %d %v", kind, code, out)
+		}
+		if keys := dt.keys(); len(keys) != 0 {
+			t.Errorf("%s grant sent %v", kind, keys)
+		}
+	}
+}

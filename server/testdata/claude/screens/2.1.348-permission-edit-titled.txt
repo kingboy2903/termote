@@ -1,0 +1,45 @@
+
+[38;5;231m●[39m On it.
+
+  Plan mode is active — I can only read files and edit the plan file. I cannot edit note.txt directly.
+
+  Would you like me to:
+  1. Add this change to the plan file, or
+  2. Exit plan mode so I can make the edit now?
+
+[38;5;248m✻[39m [38;5;248mSautéed for 5s · done 4:36 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231m2. Use the ExitPlanMode tool now with a one-line plan.[39m
+
+[38;5;114m[49m●[39m [1mUpdated plan[0m
+[38;5;248m  ⎿  /plan to preview[39m
+
+[38;5;73m●[39m Approved Claude's plan
+[38;5;248m  ⎿  Plan saved to: ~/.claude/plans/pasted-content-id-6c01-2-purring-spark.md · /plan to edit[39m
+     [1mPlan:[0m Edit note.txt to replace all instances of "red" with "blue".
+
+[38;5;231m●[39m On it.
+
+  Plan approved. Now reading note.txt to make the change.
+
+  [38;5;248mRead [1m2[0m[38;5;248m files · [38;5;211m1 failed[38;5;248m (ctrl+o to expand)[39m
+
+[38;5;248m●[39m [1mUpdate[0m(]8;id=di0j2w;file:///home/user/demo/note.txt\note.txt]8;;\)
+
+[38;5;153m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mEdit file[0m
+ [38;5;248mnote.txt[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[38;5;167m[48;5;52m 1 -[38;5;231mcolour: red
+[38;5;77m[48;5;22m 1 +[38;5;231mcolour: [48;5;28mblue[48;5;22m
+[38;5;239m[49m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m
+ Do you want to make this edit to [1mnote.txt[0m?
+ [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mYes[39m
+   [38;5;248m2.[39m Yes, and switch to [1maccept edits (auto-approve file edits and common file commands)[0m for this session [1m(shift+tab)[0m
+   [38;5;248m3. [39mNo
+
+ [38;5;248mtab to amend · esc to cancel[39m
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m [38;5;244mreplace-red-with-blue[39m [38;5;244m─
+

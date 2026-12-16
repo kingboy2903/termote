@@ -385,3 +385,92 @@ func TestFindCodexRolloutSkipsOddEntries(t *testing.T) {
 		t.Errorf("parent = %q %v", p, ok)
 	}
 }
+
+// Codex 0.178.0 writes a fork's rollout before its first message, with no turn
+// marker in it: the fork waits for that message.
+func TestCodexStatusUnaskedFork(t *testing.T) {
+	ts := "2026-10-02T08:30:00.000Z"
+	meta := codexMetaRow(ts, testCodexID, "user", testForkParentID)
+	ev := func(typ string) string { return codexEvent(map[string]any{"type": typ, "turn_id": "t"}) }
+	// Rows that start no turn, one longer than a marker can be.
+	start := `{"timestamp":"` + ts + `","type":"response_item","payload":{"type":"message","role":"developer","content":[]}}` + "\n" +
+		ev("thread_settings_applied") + ev("token_count")
+	for name, c := range map[string]struct{ content, want string }{
+		"fork":                     {meta, "idle"},
+		"fork, its first rows":     {meta + start, "idle"},
+		"fork asked":               {meta + start + ev("task_started"), "working"},
+		"fork asked, turn running": {meta + start + ev("task_started") + codexSaid(ts, "hi"), "working"},
+		"fork, turn done":          {meta + ev("task_started") + ev("task_complete"), "idle"},
+		// The row being written may be the marker.
+		"fork, a row half written": {meta + start + `{"type":"event_msg","payload":{"type":"task_sta`, "unknown"},
+		"fork, a row not ended":    {meta + strings.TrimSuffix(ev("task_started"), "\n"), "unknown"},
+		"fork, meta half written":  {meta[:len(meta)/2], "unknown"},
+		// A turn's rows with no marker: not known to wait.
+		"fork, a turn unmarked": {meta + codexSaid(ts, "hi"), "unknown"},
+		"fork, too large":       {meta + strings.Repeat(start, codexMetaMax/len(start)+1), "unknown"},
+		// Any other thread gets its rollout with its first message.
+		"not a fork":        {codexMetaRow(ts, testCodexID, "user", "") + start, "unknown"},
+		"a subagent's fork": {codexMetaRow(ts, testCodexID, "subagent", testForkParentID), "unknown"},
+		"a fork of no id":   {codexMetaRow(ts, testCodexID, "user", "x"), "unknown"},
+	} {
+		p := writeRollout(t, t.TempDir(), testCodexID, c.content)
+		for range 2 { // the second read is from the remembered scan
+			if got := codexStatus(p); got != c.want {
+				t.Errorf("%s: codexStatus = %q, want %q", name, got, c.want)
+			}
+		}
+	}
+	// Truncated since it was measured.
+	if codexUnaskedFork(strings.NewReader(meta), int64(len(meta))+1) {
+		t.Error("a short read counts as an unasked fork")
+	}
+}
+
+// The status follows the fork's first turn, from its own rows only: a turn the
+// parent runs, before the fork or after it, is the parent's.
+func TestCodexStatusForkIsNotItsParents(t *testing.T) {
+	home := t.TempDir()
+	ev := func(typ string) string { return codexEvent(map[string]any{"type": typ, "turn_id": "t"}) }
+	parent := writeRolloutOn(t, home, "2026/10/02", testForkParentID,
+		codexMetaRow("2026-10-02T08:00:00.000Z", testForkParentID, "user", "")+codexSaid("2026-10-02T08:01:00.000Z", "a")+ev("task_started"))
+	fork := writeRolloutOn(t, home, "2026/10/02", testCodexID, codexMetaRow("2026-10-02T08:40:00.000Z", testCodexID, "user", testForkParentID))
+	fid := rolloutIdentity(fork, nil, mustStat(t, fork))
+	// Not idle before the first scan is done.
+	if got := codexStatusNow(fork, fid); got != "unknown" {
+		t.Errorf("before the scan = %q", got)
+	}
+	waitFor(t, func() bool { return codexStatusNow(fork, fid) == "idle" })
+	if got := codexStatus(parent); got != "working" {
+		t.Errorf("parent = %q", got)
+	}
+	s := codexSessionAt(claudeProc{pid: 1, codexHome: home}, fork, testCodexID, fid, true)
+	if s.Status != "idle" || agentReady(s, false) != nil {
+		t.Errorf("session = %+v", s)
+	}
+	for _, step := range []struct{ row, want string }{
+		{ev("task_started")[:20], "unknown"}, {ev("task_started")[20:], "working"},
+		{codexSaid("2026-10-02T08:41:00.000Z", "b"), "working"}, {ev("task_complete"), "idle"},
+	} {
+		appendFile(t, fork, step.row)
+		if got := codexStatusNow(fork, fid); got != step.want {
+			t.Errorf("after %q = %q, want %q", step.row, got, step.want)
+		}
+	}
+}
+
+// Idle only lets a message through to the composer: a dialog or a draft on the
+// screen still gets no paste.
+func TestMessageToUnaskedForkNeedsTheComposer(t *testing.T) {
+	shortConfirm(t)
+	for screen, want := range map[string]string{
+		"0.172.0-hooks-review": "input_not_ready", "0.159.3-approval-exec": "input_not_ready", "0.159.3-input-draft": "input_has_draft",
+	} {
+		f := newFakeWriter()
+		f.session = AgentSession{Agent: "codex", ID: testSessionID, Status: "idle", Target: "%3", PID: 42, ProcStart: "7", DialogsReadOnly: true}
+		f.screen = codexCapture(t, screen)
+		code, out := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]any{"text": "2", "cursor": cursorFor(testSessionID)})
+		if code != http.StatusConflict || out["code"] != want || len(f.pasted) != 0 || len(f.keys) != 0 {
+			t.Errorf("%s = %d %v, pasted %q, keys %v", screen, code, out, f.pasted, f.keys)
+		}
+	}
+}

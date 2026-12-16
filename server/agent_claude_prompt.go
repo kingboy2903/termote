@@ -606,11 +606,20 @@ var (
 // without "Esc to cancel" (in lower case from 2.1.341) is not a dialog this
 // code knows, except the one vim mode draws on the free-text option
 // (vimFooterRe) and the Submit tab of AskUserQuestion, which Claude Code
-// (before 2.1.339) draws without a footer.
+// (before 2.1.339) draws without a footer. The one row that may follow the
+// footer is the session's title (titleRowWidth). A plan's approval, whose
+// footer names the plan's file, is read apart (findPlanDialog).
 func findDialog(lines []screenLine) agentScreen {
+	titleWidth := titleRowWidth(lines)
+	if titleWidth > 0 {
+		lines = lines[:len(lines)-1]
+	}
 	n := len(lines)
 	if n == 0 {
 		return agentScreen{}
+	}
+	if sc, ok := findPlanDialog(lines, titleWidth); ok {
+		return sc
 	}
 	// A narrow pane wraps the footer onto two rows ("… · Esc to" / "cancel").
 	// Only the end of the hint may move to the last row: a row of its own
@@ -618,6 +627,9 @@ func findDialog(lines []screenLine) agentScreen {
 	footer := n - 1
 	if !isDialogFooter(lines[footer].text) {
 		if n < 2 || !wrappedFooter(lines[n-2].text, lines[n-1].text) {
+			if titleWidth > 0 {
+				return agentScreen{} // the title row goes under a footer only
+			}
 			return findSubmitTab(lines)
 		}
 		footer = n - 2
@@ -639,6 +651,9 @@ func findDialog(lines []screenLine) agentScreen {
 			break
 		}
 	}
+	if !titleRowFits(titleWidth, lines, top) {
+		return agentScreen{}
+	}
 	if top < 0 {
 		return findCutDialog(lines, footer)
 	}
@@ -659,6 +674,181 @@ func findDialog(lines []screenLine) agentScreen {
 		p.textTitle = true
 	}
 	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}
+}
+
+// titleRowRe: the row Claude Code (2.1.348) draws under an open dialog's
+// footer once the session has a title, the input box's top border without the
+// box: a rule at column 0, the title one space apart, one more "─"
+// ("──── replace-red-with-blue ─").
+var titleRowRe = regexp.MustCompile(`^─{3,} [^\s─](?:[^─]*[^\s─])? ─$`)
+
+// titleRowWidth is the width of the session's title row when it is the last
+// row, right under another one (the footer, which the caller checks), else 0.
+// Over an input box the same row has the box under it, so it is not the last.
+func titleRowWidth(lines []screenLine) int {
+	n := len(lines)
+	if n < 2 || !titleRowRe.MatchString(lines[n-1].text) || strings.TrimSpace(lines[n-2].text) == "" {
+		return 0
+	}
+	return cellWidth(lines[n-1].text)
+}
+
+// titleRowFits: a title row of this width (0: none) spans the pane as Claude
+// Code draws it: as wide as the dialog's top edge, row top, or with the edge
+// off the screen (top < 0) at least as wide as every row.
+func titleRowFits(titleWidth int, lines []screenLine, top int) bool {
+	if titleWidth == 0 {
+		return true
+	}
+	if top >= 0 {
+		return cellWidth(lines[top].text) == titleWidth
+	}
+	return !slices.ContainsFunc(lines, func(l screenLine) bool { return cellWidth(l.text) > titleWidth })
+}
+
+const (
+	// claudePlanTitle heads the dialog Claude Code asks to leave plan mode
+	// with; the card always has it, whatever of the dialog is on screen.
+	claudePlanTitle = "Ready to code?"
+	// claudePlanQuestion ends the rows above its options: alone (2.1.348), or
+	// after "Claude has written up a plan and is ready to execute." (2.1.278).
+	claudePlanQuestion = "Would you like to proceed?"
+	// claudePlanFree is its last option, which takes typed text.
+	claudePlanFree = "Tell Claude what to change"
+	// claudePlanFooterRows bounds the rows a narrow pane wraps the footer onto.
+	claudePlanFooterRows = 5
+)
+
+// planFooterRe: the footer of a plan's approval, its rows joined: the editor
+// and the plan's file, then, from a version between 2.1.278 and 2.1.348, "esc
+// to cancel".
+var planFooterRe = regexp.MustCompile(`^ctrl\+g to edit in \S.* · \S.*\.md( · esc to cancel)?$`)
+
+// findPlanDialog reads the approval of a plan ("Ready to code?"), the one way
+// out of plan mode. From its top edge down it shows the plan between two
+// dashed rules, a second edge, the question, the options and the footer. Its
+// options are under the last edge, so nothing the plan says is taken for one.
+//
+// The card is a permission, answered as one with the option's digit (checked
+// on 2.1.348), only when every row is as known (planOptions) and the footer
+// offers Esc: each option that approves starts with "Yes, " and more, which
+// cliMayChoose and a delegated answer refuse, so only a person approves a
+// plan. Anything else is the same card, unsupported: what is asked, answered
+// in the terminal. ok is false when it is no such dialog.
+func findPlanDialog(lines []screenLine, titleWidth int) (agentScreen, bool) {
+	n := len(lines)
+	foot, footer := n, ""
+	for foot > 0 && n-foot < claudePlanFooterRows {
+		t := strings.TrimSpace(lines[foot-1].text)
+		if t == "" {
+			break
+		}
+		foot--
+		footer = strings.TrimSpace(t + " " + footer)
+	}
+	m := planFooterRe.FindStringSubmatch(footer)
+	if m == nil || foot == 0 || strings.TrimSpace(lines[foot-1].text) != "" {
+		return agentScreen{}, false
+	}
+	edge := -1
+	for i := foot - 1; i >= 0; i-- {
+		if isEdgeRule(lines[i]) {
+			edge = i
+			break
+		}
+	}
+	if edge < 0 || !titleRowFits(titleWidth, lines, edge) {
+		return agentScreen{}, false
+	}
+	first := edge + 1
+	for first < foot && !optionRowRe.MatchString(strings.TrimSpace(lines[first].text)) {
+		first++
+	}
+	question := planText(lines[edge+1 : first])
+	if first == foot || !strings.HasSuffix(strings.Join(strings.Fields(question), " "), claudePlanQuestion) {
+		return agentScreen{}, false
+	}
+	// The plan's own edge: the next one up, with the title under it. With no
+	// edge at all above, the dialog is taller than the pane and its start off
+	// the screen, which the card says ("…", as findCutDialog). Another edge
+	// there is something this code does not know: the plan is left out.
+	top, plan, known := edge, "", false
+	for i := edge - 1; i >= 0; i-- {
+		if !isEdgeRule(lines[i]) {
+			continue
+		}
+		if strings.TrimSpace(lines[i+1].text) == claudePlanTitle {
+			top, plan, known = i, planText(lines[i+2:edge]), true
+		}
+		break
+	}
+	if !slices.ContainsFunc(lines[:edge], isEdgeRule) && slices.ContainsFunc(lines[:edge], func(l screenLine) bool { return isDashedRule(l.text) }) {
+		top, plan, known = 0, "…\n"+planText(lines[:edge]), true
+	}
+	p := &AgentPrompt{Kind: "unsupported", Title: claudePlanTitle, Body: strings.TrimSpace(plan + "\n\n" + question)}
+	if opts, pointer, ok := planOptions(lines[first:foot]); ok && known && m[1] != "" {
+		p.Kind, p.Options, p.pointer = "permission", opts, pointer
+	}
+	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}, true
+}
+
+// planText is a part of the plan's dialog as the card shows it: without the
+// one column the dialog is indented by, its dashed rules and repeated blank
+// rows.
+func planText(rows []screenLine) string {
+	var out []string
+	for _, l := range rows {
+		t := strings.TrimPrefix(l.text, " ")
+		if isDashedRule(t) || (strings.TrimSpace(t) == "" && (len(out) == 0 || out[len(out)-1] == "")) {
+			continue
+		}
+		out = append(out, strings.TrimRight(t, " "))
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// planOptions reads the options of a plan's approval: numbered 1, 2, ... in one
+// column, each "Yes, …" or "No, keep planning", then the one that takes typed
+// text, still empty. That one is left out: a digit there only moves the
+// pointer into it. With the pointer on it a digit would be typed into it, so
+// ok is false then, as for any option not known.
+func planOptions(rows []screenLine) (opts []PromptOption, pointer int, ok bool) {
+	for _, l := range rows {
+		t := strings.TrimSpace(l.text)
+		if t == "" {
+			continue
+		}
+		m := optionRowRe.FindStringSubmatch(t)
+		if m == nil || optionColumn(l.text) != optionColumn(rows[0].text) {
+			o := &opts[len(opts)-1]
+			o.Detail = strings.TrimSpace(o.Detail + " " + t)
+			continue
+		}
+		if m[1] != strconv.Itoa(len(opts)+1) {
+			return nil, 0, false
+		}
+		opts = append(opts, PromptOption{Index: len(opts) + 1, Label: strings.TrimSpace(m[2])})
+		if strings.HasPrefix(t, "❯") {
+			if pointer != 0 {
+				return nil, 0, false
+			}
+			pointer = len(opts)
+		}
+	}
+	last := len(opts) - 1
+	if last < 1 || last > 9 || pointer == 0 || pointer > last {
+		return nil, 0, false
+	}
+	whole := func(o PromptOption) string { return strings.TrimSpace(o.Label + " " + o.Detail) }
+	if free := whole(opts[last]); free != claudePlanFree && free != claudePlanFree+" shift+tab to approve with this feedback" {
+		return nil, 0, false
+	}
+	for _, o := range opts[:last] {
+		if all := whole(o); !strings.HasPrefix(all, "Yes, ") && all != "No, keep planning" {
+			return nil, 0, false
+		}
+	}
+	return opts[:last], pointer, true
 }
 
 // claudeTrustOptions are the options of the dialog Claude Code (2.1.286 to

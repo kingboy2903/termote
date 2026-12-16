@@ -766,7 +766,9 @@ Codex source at the installed version and with the local rollouts. The tmux stat
 `task_complete` or `turn_aborted` (idle); it is never `blocked`, since the rollout does not record
 an approval request (so a dialog is never answerable on tmux, see Writes). `thread_settings_applied` is skipped: Codex writes it for a model change in
 the middle of a turn as well as for a resume, so a turn killed and then resumed reads as working
-until the next turn ends. Herdr reports its own status.
+until the next turn ends. With no marker the status is `unknown`, but `idle` for a fork not asked
+anything yet (`codexUnaskedFork`): Codex 0.178.0 writes a fork's rollout about 3 s after it starts, before any
+message, and the fork takes its first one like any idle agent. Herdr reports its own status.
 
 **Transcript.** `<claudeDir>/projects/*/<sessionId>.jsonl`, with `sessionId` a UUID and the
 resolved path inside that config dir. The path a search found is kept per config dir and session and checked again on
@@ -1012,7 +1014,20 @@ the title and every row the screen shows above it as the body, after a `…` row
 like the terminal, does not show the dialog's start. In a narrow pane Claude Code can draw `3. No`
 over the last row of a wrapped path above it without clearing that row's end (`3. Nooject`):
 the last option of a `permission` dialog, under one that wraps, reading `No` followed by anything
-but `,` is read as `No`, and the option above gets `…` for the row it lost. In the PWA the card
+but `,` is read as `No`, and the option above gets `…` for the row it lost. Once the session has a
+title, Claude Code 2.1.348 draws it under an open dialog's footer (`──── a-title ─`, the input box's
+top border without the box): that row alone, as wide as the dialog's edge, is set aside
+(`titleRowWidth`).
+
+The approval of a plan (`Ready to code?`) shows the plan between dashed rules, a second edge, "Would you like
+to proceed?", the options and a footer naming the editor and the plan's file. `findPlanDialog` reads it as a
+`permission` card titled `Ready to code?`, with the plan and the question as the body and the options that approve
+(`Yes, auto-accept edits`, `Yes, manually approve edits`, or what that session offers). "Tell Claude what to
+change" takes typed text and is left out: `cancel` keeps plan mode, and a message then says what to change.
+A screen that differs (2.1.278, whose footer has no "esc to cancel"; an option not known; the pointer on the typed
+one) is an `unsupported` card with that title and body, answered in the terminal.
+
+In the PWA the card
 takes at most 70% of the screen, its content scrolls and the Cancel row stays at its foot. A body
 taller than its box shows a fade and **Show all**; on a `permission` card only the refusing
 options can be tapped until the body is opened or scrolled to its end, so a long command is not approved unread.
