@@ -141,7 +141,7 @@ func TestFindClaudeSessionReadsForkFromArgv(t *testing.T) {
 	}
 	const parent = "00000000-2222-4333-8444-555555555555"
 	dir := t.TempDir()
-	root, leaf := startFakeClaudeScript(t, `sh -c 'sleep 30; :' claude --resume `+parent+` --fork-session & wait`, "CLAUDE_CONFIG_DIR="+dir)
+	root, leaf := startFakeClaudeScript(t, `sh -c 'sleep 30; :' claude --resume `+parent+` --fork-session --permission-mode plan & wait`, "CLAUDE_CONFIG_DIR="+dir)
 	// The child shows the outer shell's argv until it execs.
 	for deadline := time.Now().Add(2 * time.Second); !slices.Contains(procArgs(leaf), "--fork-session"); {
 		if time.Now().After(deadline) {
