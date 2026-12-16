@@ -34,6 +34,9 @@ pub(super) struct Ask {
     /// The card's scrolling middle, and its body opened with "Show all".
     pub(super) card_scroll: gpui::ScrollHandle,
     pub(super) body_open: bool,
+    /// A Claude Code question's words and their markdown
+    /// (question::question_markdown), laid out once per text.
+    question_md: std::cell::RefCell<Option<(String, String)>>,
     _subs: Vec<Subscription>,
 }
 
@@ -702,8 +705,23 @@ impl ChatView {
             head.push(div().flex().flex_wrap().border_b_1().border_color(t.border).children(steps).into_any_element());
         }
         let mut middle: Vec<AnyElement> = Vec::new();
-        middle.push(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element());
-        if !q.body.is_empty() {
+        // A question held for Claude Code's hook carries its own words, not
+        // screen rows: shown as prose. With no header, the question is the
+        // title; a long one is shown the same way instead.
+        let question = q.hook.then(|| {
+            if !q.body.is_empty() {
+                Some(q.body.as_str())
+            } else {
+                (q.title.contains('\n') || q.title.chars().count() > 80).then_some(q.title.as_str())
+            }
+        });
+        let question = question.flatten();
+        if !(question.is_some() && q.body.is_empty()) {
+            middle.push(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element());
+        }
+        if let Some(text) = question {
+            middle.push(self.question_prose(text, &q.prompt_id, t));
+        } else if !q.body.is_empty() {
             middle.push(self.body_box(format!("prompt-body-{}", q.prompt_id), &q.body, true, t, cx));
         }
         if q.auto_block {
@@ -720,6 +738,26 @@ impl ChatView {
         }
         middle.extend(answers);
         self.card_frame("prompt-card", max_h, head, middle, actions, t, cx)
+    }
+
+    /// A Claude Code question's words as markdown in the Chat's own font:
+    /// the author's line breaks kept, a dense "intro: a; b; c" line as a
+    /// list. Laid out once per text, not at every frame.
+    fn question_prose(&self, text: &str, prompt_id: &str, t: &Theme) -> AnyElement {
+        let md = {
+            let mut cache = self.ask.question_md.borrow_mut();
+            if cache.as_ref().is_none_or(|(src, _)| src != text) {
+                *cache = Some((text.to_string(), super::question::question_markdown(text)));
+            }
+            cache.as_ref().map(|(_, md)| md.clone()).unwrap_or_default()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(u(6.))
+            .text_color(t.text)
+            .children(crate::markdown::render(&md, &self.md_style(t), &format!("q-{prompt_id}")))
+            .into_any_element()
     }
 
     /// The agent waits for an answer the server reads no dialog of: say so,

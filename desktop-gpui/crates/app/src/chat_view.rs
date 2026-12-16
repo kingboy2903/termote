@@ -11,6 +11,7 @@ mod corrected;
 mod model;
 mod orchestra;
 mod prompt;
+mod question;
 mod screen;
 mod scroll;
 mod shell_chat;
