@@ -129,7 +129,8 @@ termote start --web=false
   now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has
   left the pane), the server starts Codex again in that pane's shell, resuming the session the Chat read
   (`agent/resume`, where "here") or else a new one (`agent/start`); a failed update starts nothing and shows the
-  terminal.
+  terminal. While the installer runs, the card's spinner turns and it shows the time so far and the installer's last
+  line; once Codex runs again with no conversation, the Chat says it was updated and the composer takes the keys.
 - Commands from Chat in a pane with no agent, as the PWA's: what you send is typed into the pane's shell (its
   terminal), and its output is read back from the pane's text once a second (`caps.paneText`, a device that may
   type) until the prompt returns. Each command shows with its output (the last 500 lines; the terminal has the rest);

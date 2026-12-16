@@ -5,12 +5,14 @@
 //! of handing the pane to its terminal.
 
 use super::*;
+use gpui::AnimationExt;
 
 /// Where the pane's agent update is, as the Chat shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateNote {
-    /// The installer runs.
-    Updating,
+    /// The installer runs: for `secs` seconds so far, its last line on
+    /// screen (one line, already cleaned) when there is one.
+    Updating { secs: u64, line: Option<String> },
     /// The update is over: the agent is started again.
     Starting,
 }
@@ -21,6 +23,26 @@ pub(super) struct Update {
     /// update.
     pub(super) session: String,
     note: Option<UpdateNote>,
+    /// The agent was just updated and started again: its empty Chat says
+    /// so until a conversation shows.
+    pub(super) updated: bool,
+    /// Focus the composer at the next frame (set without a window).
+    focus: bool,
+}
+
+/// The line over an empty Chat whose agent runs with no conversation yet;
+/// `updated`: it was just updated and started again.
+pub(crate) fn no_conversation_note(label: &str, updated: bool) -> String {
+    if updated {
+        format!("{label} updated and started again: send your first message.")
+    } else {
+        format!("{label} has no conversation yet.")
+    }
+}
+
+/// The time an update has run, as the card shows it.
+pub(crate) fn elapsed_label(secs: u64) -> String {
+    if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) }
 }
 
 impl ChatView {
@@ -42,6 +64,19 @@ impl ChatView {
         }
     }
 
+    /// The update is over and the agent runs again: the empty Chat says
+    /// so and the composer takes the keys.
+    pub fn note_updated(&mut self, cx: &mut Context<Self>) {
+        self.update.updated = true;
+        self.update.focus = true;
+        cx.notify();
+    }
+
+    /// Takes the composer focus asked for by note_updated; once.
+    pub(super) fn take_update_focus(&mut self) -> bool {
+        std::mem::take(&mut self.update.focus)
+    }
+
     /// The pane's agent is being updated (or started again after it).
     pub(super) fn updating(&self) -> bool {
         self.update.note.is_some()
@@ -51,7 +86,7 @@ impl ChatView {
     pub(super) fn update_empty_note(&self) -> Option<SharedString> {
         let label = self.label();
         self.update.note.as_ref().map(|n| match n {
-            UpdateNote::Updating => format!("{label} is updating.").into(),
+            UpdateNote::Updating { .. } => format!("{label} is updating.").into(),
             UpdateNote::Starting => format!("Starting {label}…").into(),
         })
     }
@@ -60,10 +95,18 @@ impl ChatView {
     pub(super) fn update_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let note = self.update.note.as_ref()?;
         let label = self.label();
-        let text = match note {
-            UpdateNote::Updating => format!("Updating {label}… it starts again when the update is done."),
-            UpdateNote::Starting => format!("{label} is updated: starting it again…"),
+        let (text, line) = match note {
+            UpdateNote::Updating { secs, line } => {
+                (format!("Updating {label}… {}: it starts again when the update is done.", elapsed_label(*secs)), line.clone())
+            }
+            UpdateNote::Starting => (format!("{label} is updated: starting it again…"), None),
         };
+        // Turned by GPUI each frame while shown (only this icon repaints).
+        let spin = icon("loader-circle", 16., t.accent).with_animation(
+            "update-spin",
+            gpui::Animation::new(Duration::from_secs(1)).repeat(),
+            |s, delta| s.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta))),
+        );
         Some(
             div()
                 .mx(u(16.))
@@ -79,13 +122,40 @@ impl ChatView {
                 .border_color(t.accent.opacity(0.5))
                 .bg(t.raised)
                 .text_size(u(13.))
-                .child(icon("loader-circle", 16., t.accent))
-                .child(div().flex_1().child(text))
+                .child(spin)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(u(2.))
+                        .child(text)
+                        .children(line.map(|l| div().text_size(u(12.)).text_color(t.muted).truncate().child(l))),
+                )
                 .child(
                     button("update-open", "Open terminal", Kind::Plain, cx)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowTerminal))),
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed() {
+        assert_eq!(elapsed_label(0), "0 s");
+        assert_eq!(elapsed_label(35), "35 s");
+        assert_eq!(elapsed_label(65), "1 min 5 s");
+    }
+
+    #[test]
+    fn empty_note() {
+        assert_eq!(no_conversation_note("Codex", true), "Codex updated and started again: send your first message.");
+        assert_eq!(no_conversation_note("Codex", false), "Codex has no conversation yet.");
     }
 }
