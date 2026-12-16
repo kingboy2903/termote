@@ -1063,8 +1063,16 @@ impl ChatView {
     /// yet, a dialog the server cannot answer or does not recognise): only
     /// the terminal shows it.
     pub fn needs_terminal(&self) -> bool {
-        // An agent away updating asks nothing the Chat should hand over.
-        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt())
+        // An agent away updating asks nothing the Chat should hand over;
+        // nor does one whose model picker the chip is driving, or that just
+        // closed (its status lags the screen).
+        !self.updating() && !self.picker_quiet() && asks_in_terminal(self.agent_status(), self.open_prompt())
+    }
+
+    /// The chip drives Claude Code's model picker, or it closed moments
+    /// ago: the Chat shows no card and no terminal for it meanwhile.
+    pub(super) fn picker_quiet(&self) -> bool {
+        self.auto_picking() || self.picker_just_closed()
     }
 
     /// When the user last answered a question here, while the agent may
@@ -1082,6 +1090,7 @@ impl ChatView {
     fn forget_answer(&mut self) {
         if self.agent_status() != "blocked" {
             self.answered_at = None;
+            self.forget_picker_closed();
         }
     }
 
@@ -1802,8 +1811,10 @@ impl Render for ChatView {
             .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
             .children(self.update_card(&t, cx).map(|c| self.column(c)))
             .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
-            .when(!self.screen_shown() && !self.updating(), |d| {
-                d.child(self.column(match self.open_prompt().cloned() {
+            .when((!self.screen_shown() || self.auto_picking()) && !self.updating(), |d| {
+                // While the model picker is driven or just closed, a lagging
+                // read-only card of it is no question: the composer stays.
+                d.child(self.column(match self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q))).cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),
                     None => self.composer(&t, window, cx).into_any_element(),

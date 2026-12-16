@@ -725,7 +725,7 @@ impl ChatView {
     /// The agent waits for an answer the server reads no dialog of: say so,
     /// with the terminal one click away.
     pub(super) fn waiting_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.agent_status() != "blocked" || self.open_prompt().is_some() {
+        if self.agent_status() != "blocked" || self.open_prompt().is_some() || self.picker_quiet() {
             return None;
         }
         if self.answer_pending() {
