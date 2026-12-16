@@ -117,7 +117,9 @@ termote start --web=false
   default) hides it. The copy button still copies the whole answer. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
   as a card in the composer's place and is answered there; the card is at most 70% of the window's height, its
-  middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. When the agent waits on a question the server has no
+  middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. A question held for
+  Claude Code's hook reads as prose in the Chat's font, with its line breaks and markdown; one dense line of the shape
+  "intro: a; b; c. Question?" shows as the intro, a list of its items and the question on its own line. When the agent waits on a question the server has no
   dialog for (one it cannot answer or does not recognise, or one asked before the agent's conversation starts, such
   as Codex's "Update available"), the numbered menu on the pane's terminal screen is read off it and shown as the
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
