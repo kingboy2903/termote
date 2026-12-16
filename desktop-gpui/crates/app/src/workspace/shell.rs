@@ -4,6 +4,7 @@
 
 use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
+use crate::app_name::APP_NAME;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, tip, u};
 use gpui::{
@@ -147,7 +148,7 @@ impl Workspace {
                             .items_center()
                             .gap(u(8.))
                             .child(svg().path("icons/termote.svg").size(u(24.)).text_color(t.text))
-                            .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Termote")),
+                            .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(APP_NAME)),
                     )
                     .child(
                         icon_btn("collapse", "panel-left-close", 40., 18., cx)
@@ -1086,8 +1087,8 @@ impl Render for Workspace {
             .or(pane_title)
             .filter(|t| !t.trim().is_empty())
         {
-            Some(t) => format!("{t} — Termote ({})", self.client.target.label()),
-            None => format!("Termote ({})", self.client.target.label()),
+            Some(t) => format!("{t} — {APP_NAME} ({})", self.client.target.label()),
+            None => format!("{APP_NAME} ({})", self.client.target.label()),
         };
         window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;

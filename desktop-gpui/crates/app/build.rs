@@ -7,9 +7,12 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+include!("src/app_name.rs");
+
 fn main() {
     println!("cargo:rerun-if-changed=assets/app-icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/app_name.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -35,8 +38,8 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Termote (GPUI)"
-      VALUE "ProductName", "Termote"
+      VALUE "FileDescription", "{APP_NAME}"
+      VALUE "ProductName", "{APP_NAME}"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
       VALUE "OriginalFilename", "termote-gpui.exe"

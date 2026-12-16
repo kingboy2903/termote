@@ -5,6 +5,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod actions;
+mod app_name;
 mod assets;
 mod chat_view;
 mod files;
@@ -30,7 +31,7 @@ fn main() {
         let settings = settings::Settings::load();
         let fonts = assets::FONTS.iter().map(|b| std::borrow::Cow::Borrowed(*b)).collect();
         if let Err(e) = cx.text_system().add_fonts(fonts) {
-            eprintln!("Termote could not load its fonts: {e}");
+            eprintln!("{} could not load its fonts: {e}", app_name::APP_NAME);
         }
         theme::Theme::set(settings.dark, &settings.accent, cx);
         actions::bind_keys(cx);
@@ -43,7 +44,7 @@ fn main() {
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some("Termote".into()), ..Default::default() }),
+                titlebar: Some(TitlebarOptions { title: Some(app_name::APP_NAME.into()), ..Default::default() }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 ..Default::default()
             },
@@ -51,7 +52,7 @@ fn main() {
         );
         cx.spawn(async move |cx| {
             if let Err(e) = opened.await {
-                eprintln!("Termote could not open its window: {e}");
+                eprintln!("{} could not open its window: {e}", app_name::APP_NAME);
                 cx.update(|cx| cx.quit());
             }
         })

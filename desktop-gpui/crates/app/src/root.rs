@@ -321,7 +321,7 @@ impl Root {
                             .flex_col()
                             .items_center()
                             .gap_1()
-                            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child("Termote"))
+                            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::app_name::APP_NAME))
                             .child(div().text_xs().text_color(t.muted).child("Desktop (GPUI)")),
                     )
                     .child(self.target_picker(cx))
