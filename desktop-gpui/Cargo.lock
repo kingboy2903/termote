@@ -4581,7 +4581,6 @@ dependencies = [
 name = "termote_client"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-channel",
  "async-io",
  "async-lock",
