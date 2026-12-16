@@ -73,6 +73,8 @@ pub enum ChatEvent {
     /// in the thread's own session; or it did not go.
     ThreadStarted { session: String, first_id: String },
     FirstFailed(FirstFailed),
+    /// A card answered in a thread may let its agent edit.
+    ThreadMayEdit,
     /// A thread's entries or state were read anew.
     ThreadRead,
     /// Esc in a thread's empty box.
@@ -812,7 +814,7 @@ impl ChatView {
             Err(e) if e.status == 404 => {
                 self.no_session = true;
                 // A thread keeps what was said when its agent leaves.
-                if self.thread.is_none() {
+                if self.thread.is_none() || self.before_thread() {
                     self.entries.clear();
                 }
                 self.cursor.clear();
@@ -1856,6 +1858,8 @@ impl Render for ChatView {
             None
         } else if unread {
             (!self.thread_ended()).then(|| "Loading…".into())
+        } else if self.continued_anew() && self.entries.is_empty() {
+            Some(format!("{} shows this thread again after your next message.", self.label()).into())
         } else if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
             Some(n)
         } else if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
@@ -1983,6 +1987,9 @@ impl Render for ChatView {
                 d.child(self.column(match self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q))).cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),
+                    // A thread stays here: that only its terminal shows the
+                    // question is said in the composer's place.
+                    None if self.asks_elsewhere() => self.terminal_line(&t, cx),
                     None if unread || self.thread_ended() => div().into_any_element(),
                     None => self.composer(&t, window, cx).into_any_element(),
                 }))

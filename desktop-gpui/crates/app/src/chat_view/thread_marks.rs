@@ -31,6 +31,8 @@ pub enum ThreadState {
     Ended,
     /// Its first question did not go.
     Failed,
+    /// It may have gone: the terminal shows.
+    Unsure,
 }
 
 /// A thread as its answer shows it.
@@ -58,6 +60,7 @@ fn chip_text(m: &Mark, now: i64) -> String {
         ThreadState::Working => "Working…".into(),
         ThreadState::Asking => "Needs your answer".into(),
         ThreadState::Failed => "Not sent".into(),
+        ThreadState::Unsure => "Check the terminal".into(),
         ThreadState::Ended => format!("{replies} · ended"),
         ThreadState::Idle if m.last_reply_at > 0 && m.replies > 0 => format!("{replies} · {}", ago(now - m.last_reply_at)),
         ThreadState::Idle => replies,
@@ -170,7 +173,7 @@ impl BlockTools<'_> {
             .filter(|(b, _)| *b == at)
             .map(|(_, m)| {
                 let color = match m.state {
-                    ThreadState::Asking | ThreadState::Failed => t.danger,
+                    ThreadState::Asking | ThreadState::Failed | ThreadState::Unsure => t.danger,
                     ThreadState::Starting | ThreadState::Working => t.warn,
                     ThreadState::Idle => t.accent_text_sel,
                     ThreadState::Ended => t.muted,

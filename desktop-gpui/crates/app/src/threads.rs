@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use termote_client::types::{Entry, Group};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The server's limit on a message: 16 KB of UTF-8.
 pub const TEXT_LIMIT: usize = 16 * 1024;
@@ -19,6 +20,10 @@ const NOTE: &str =
     "(Side question about the quoted part of your answer. Answer it here. Don't change files or continue earlier work.)";
 /// What a thread's tab is called.
 pub const TAB_PREFIX: &str = "Thread: ";
+/// And how long: in characters of the quote, and in bytes of the whole (the
+/// server's limit on a name).
+const TAB_QUOTE: usize = 28;
+const TAB_BYTES: usize = 64;
 /// A pane opened for a thread shows its agent within this, or its tab shows
 /// as any other.
 pub const FRESH: Duration = Duration::from_secs(60);
@@ -69,7 +74,10 @@ pub struct Thread {
     pub parent_pane: String,
     pub anchor: Anchor,
     pub mode: Mode,
-    /// The server was asked for a read-only fork and took it.
+    /// Its agent is the read-only fork this app started, and nothing here
+    /// let it edit since. Not saved: after a restart the app can't tell that
+    /// it is still that process.
+    #[serde(skip)]
     pub read_only: bool,
     /// The thread's own session and pane; empty until started, the pane once
     /// ended too.
@@ -155,11 +163,20 @@ pub fn shown_question(text: &str, quote: &str) -> String {
 }
 
 /// The name of a thread's tab: one line, no tab group ("/"), no unsafe or
-/// leading characters the server refuses.
+/// leading characters the server refuses, cut between characters as the
+/// reader sees them.
 pub fn tab_name(quote: &str) -> String {
     let clean: String = quote.chars().map(|c| if c.is_control() || matches!(c, '/' | ';') { ' ' } else { c }).collect();
     let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut name = format!("{TAB_PREFIX}{}", line.chars().take(28).collect::<String>());
+    let mut name = TAB_PREFIX.to_string();
+    let mut chars = 0;
+    for g in line.graphemes(true) {
+        chars += g.chars().count();
+        if chars > TAB_QUOTE || name.len() + g.len() > TAB_BYTES {
+            break;
+        }
+        name.push_str(g);
+    }
     name.truncate(name.trim_end().len());
     name
 }
@@ -171,11 +188,11 @@ fn said(e: &Entry) -> bool {
     e.role == "user" && e.parts.iter().any(|p| p.kind != "tool")
 }
 
-fn text_of(e: &Entry) -> String {
+pub fn text_of(e: &Entry) -> String {
     e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n")
 }
 
-fn even(s: &str) -> String {
+pub fn even(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -188,10 +205,11 @@ pub struct Cut {
     pub old: HashSet<String>,
     /// A new agent's conversation: nothing comes before the thread.
     pub whole: bool,
-    /// The question asked.
+    /// The question asked, and what it is about.
     pub question: String,
-    /// The message was taken a while ago: the user's first message after the
-    /// parent's is the thread's, however the agent wrote it down.
+    pub quote: String,
+    /// The message was taken a while ago: in a new agent's conversation the
+    /// first message is the thread's, however the agent wrote it down.
     pub settled: bool,
 }
 
@@ -205,24 +223,36 @@ pub enum Start {
     NotYet,
 }
 
+/// The start of the question is enough to know it by.
+const ASKED_MAX: usize = 200;
+
 impl Cut {
     pub fn find(&self, entries: &[Entry]) -> Start {
         if !self.first_id.is_empty() {
             return entries.iter().position(|e| e.id == self.first_id).map_or(Start::All, Start::At);
         }
-        let last = entries.iter().rposition(|e| self.old.contains(&e.id));
-        let from = last.map_or(0, |i| i + 1);
         let question = even(&self.question);
-        let own = |i: &usize| even(&text_of(&entries[*i])).contains(&question);
-        let mut after = (from..entries.len()).filter(|i| said(&entries[*i]));
-        let known = last.is_some() || self.whole;
-        // With none of the parent's ids here the parent's own messages may
-        // be: the newest that asks this is the thread's.
-        let found = if known { after.clone().find(own) } else { after.clone().filter(own).last() };
-        match found.or_else(|| (self.settled && known).then(|| after.next()).flatten()) {
-            Some(i) => Start::At(i),
-            None => Start::NotYet,
-        }
+        let mut said = (0..entries.len()).filter(|i| said(&entries[*i]));
+        let found = if self.whole {
+            let own = |i: &usize| even(&text_of(&entries[*i])).contains(&question);
+            said.clone().find(own).or_else(|| self.settled.then(|| said.next()).flatten())
+        } else {
+            // The fork may hold what the parent was told after the ids were
+            // read: only a message this app wrote is the thread's.
+            let last = entries.iter().rposition(|e| self.old.contains(&e.id));
+            let asked = format!("{} {}", even(&quoted(&self.quote)), question.chars().take(ASKED_MAX).collect::<String>());
+            let asks = |text: &str| !self.quote.is_empty() && text.contains(asked.trim_end());
+            match last {
+                Some(last) => said.find(|i| {
+                    let text = even(&text_of(&entries[*i]));
+                    *i > last && (text.contains(NOTE) || asks(&text))
+                }),
+                // None of the parent's ids here: its own messages may be,
+                // and it may have been a thread. The newest that asks this.
+                None => said.filter(|i| asks(&even(&text_of(&entries[*i])))).last(),
+            }
+        };
+        found.map_or(Start::NotYet, Start::At)
     }
 }
 
@@ -328,6 +358,8 @@ pub fn bound(list: &mut Vec<Thread>) {
 
 /// threads.json, beside settings.json: every server's threads, read once and
 /// then written from memory, off the UI thread, through a temporary file.
+/// Another copy of the app may write it too: what it added or changed since
+/// is kept, by thread id.
 pub mod store {
     use super::{QUOTE_MAX, Thread, bound};
     use serde_json::{Value, json};
@@ -342,6 +374,8 @@ pub mod store {
     struct State {
         read: bool,
         servers: BTreeMap<String, Vec<Thread>>,
+        /// `servers` as this app last read or wrote them.
+        base: BTreeMap<String, Vec<Thread>>,
         /// A file that could not be read nor copied is left alone.
         keep_file: bool,
         dirty: bool,
@@ -383,6 +417,29 @@ pub mod store {
         (servers, whole)
     }
 
+    /// What to write: this app's threads (`ours`) and those only the file has
+    /// (a started thread is never deleted). Of one in both, the file's when
+    /// this app has not changed it since `base`.
+    fn merge(
+        mut ours: BTreeMap<String, Vec<Thread>>,
+        base: &BTreeMap<String, Vec<Thread>>,
+        file: BTreeMap<String, Vec<Thread>>,
+    ) -> BTreeMap<String, Vec<Thread>> {
+        for (server, list) in file {
+            let was = base.get(&server).map(Vec::as_slice).unwrap_or_default();
+            let mine = ours.entry(server).or_default();
+            for t in list {
+                match mine.iter_mut().find(|m| m.id == t.id) {
+                    None => mine.push(t),
+                    Some(m) if was.iter().any(|b| b == m) => *m = t,
+                    Some(_) => {}
+                }
+            }
+            bound(mine);
+        }
+        ours
+    }
+
     /// Writes for this user alone (Windows: %APPDATA% is already theirs).
     fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut options = std::fs::OpenOptions::new();
@@ -401,22 +458,28 @@ pub mod store {
             self.dir.join("threads.json")
         }
 
+        /// The file's threads. A broken file, or one of a version this build
+        /// does not know, is copied aside, for what of it was understood.
+        /// None: it could not be read nor copied, and must be left alone.
+        fn read_file(&self) -> Option<BTreeMap<String, Vec<Thread>>> {
+            let bytes = match std::fs::read(self.path()) {
+                Ok(bytes) => bytes,
+                Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then(BTreeMap::new),
+            };
+            let (servers, whole) = parse(&bytes);
+            let aside = || self.dir.join(format!("threads.broken-{}.json", super::now()));
+            (whole || write_private(&aside(), &bytes).is_ok()).then_some(servers)
+        }
+
         /// A server's threads; reads the file the first time (not on the UI
-        /// thread). A broken file, or one of a version this build does not
-        /// know, is copied aside and starts empty.
+        /// thread).
         pub fn load(&self, server: &str) -> Vec<Thread> {
             let mut s = lock(&self.state);
             if !s.read {
                 s.read = true;
-                match std::fs::read(self.path()) {
-                    Ok(bytes) => {
-                        let (servers, whole) = parse(&bytes);
-                        s.servers = servers;
-                        if !whole {
-                            s.keep_file = write_private(&self.dir.join(format!("threads.broken-{}.json", super::now())), &bytes).is_err();
-                        }
-                    }
-                    Err(e) => s.keep_file = e.kind() != std::io::ErrorKind::NotFound,
+                match self.read_file() {
+                    Some(servers) => (s.base, s.servers) = (servers.clone(), servers),
+                    None => s.keep_file = true,
                 }
             }
             s.servers.get(server).cloned().unwrap_or_default()
@@ -447,7 +510,7 @@ pub mod store {
         fn write_pending(&self) -> bool {
             // The file first: whoever holds it writes the newest state.
             let _file = lock(&self.file);
-            let servers = {
+            let (ours, base) = {
                 let mut s = lock(&self.state);
                 if !std::mem::take(&mut s.dirty) {
                     s.writing = false;
@@ -456,13 +519,17 @@ pub mod store {
                 if s.keep_file {
                     return true;
                 }
-                s.servers.clone()
+                (s.servers.clone(), s.base.clone())
             };
+            let Some(file) = self.read_file() else { return true };
+            let servers = merge(ours.clone(), &base, file);
             let _ = std::fs::create_dir_all(&self.dir);
             let tmp = self.dir.join(format!("threads.json.{}.tmp", std::process::id()));
             let bytes = serde_json::to_vec_pretty(&json!({"version": VERSION, "servers": servers})).unwrap_or_default();
             if write_private(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, self.path())).is_err() {
                 let _ = std::fs::remove_file(&tmp);
+            } else {
+                lock(&self.state).base = ours;
             }
             true
         }
@@ -502,12 +569,12 @@ pub mod store {
             let s = Store::new(d.clone());
             assert!(s.load("local").is_empty());
             for i in 0..50 {
-                s.save("local", vec![thread(&i.to_string())]);
+                s.save("local", vec![Thread { replies: i, ..thread("1") }]);
             }
             s.save("wsl:Ubuntu", vec![thread("w")]);
             while s.write_pending() {}
             let again = Store::new(d.clone());
-            assert_eq!(again.load("local")[0].id, "49");
+            assert_eq!(again.load("local"), [Thread { replies: 49, ..thread("1") }]);
             assert_eq!(again.load("wsl:Ubuntu")[0].id, "w");
             let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
             assert_eq!(names, ["threads.json"]);
@@ -516,6 +583,40 @@ pub mod store {
                 use std::os::unix::fs::PermissionsExt;
                 assert_eq!(std::fs::metadata(again.path()).unwrap().permissions().mode() & 0o777, 0o600);
             }
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn two_copies_of_the_app_keep_each_others_threads() {
+            let d = dir("two");
+            let write = |s: &Arc<Store>, list: Vec<Thread>| {
+                s.save("local", list);
+                while s.write_pending() {}
+            };
+            let a = Store::new(d.clone());
+            a.load("local");
+            write(&a, vec![thread("1")]);
+            let b = Store::new(d.clone());
+            b.load("local");
+            // Each adds one, and b's knows more of the first.
+            let one = Thread { replies: 3, ..thread("1") };
+            write(&b, vec![one.clone(), thread("b")]);
+            write(&a, vec![thread("1"), thread("a")]);
+            assert_eq!(Store::new(d.clone()).load("local"), [one, thread("a"), thread("b")]);
+            // Changed here since: this app's counts.
+            let one = Thread { replies: 4, ..thread("1") };
+            write(&a, vec![one.clone(), thread("a")]);
+            assert_eq!(Store::new(d.clone()).load("local")[0], one);
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn read_only_is_not_saved() {
+            let d = dir("read-only");
+            let s = Store::new(d.clone());
+            s.save("local", vec![Thread { read_only: true, ..thread("1") }]);
+            while s.write_pending() {}
+            assert_eq!(Store::new(d.clone()).load("local"), [thread("1")]);
             std::fs::remove_dir_all(&d).unwrap();
         }
 
@@ -586,22 +687,35 @@ mod tests {
         assert_eq!(tab_name("2. a/b;\nc"), "Thread: 2. a b c");
         assert_eq!(tab_name(&"x".repeat(99)).len(), TAB_PREFIX.len() + 28);
         assert_eq!(tab_name(""), "Thread:");
+        // At most 64 bytes, between characters: 18 of three bytes each.
+        assert_eq!(tab_name(&"日本語の質問".repeat(5)), format!("Thread: {}", "日本語の質問".repeat(3)));
+        // A decomposed Vietnamese letter keeps its marks.
+        let name = tab_name(&"e\u{302}\u{301} ".repeat(20));
+        assert_eq!(name, format!("Thread: {}", vec!["e\u{302}\u{301}"; 7].join(" ")));
+        // A cut after a space leaves none.
+        assert_eq!(tab_name(&format!("{} b", "x".repeat(27))), format!("Thread: {}", "x".repeat(27)));
+        // Nothing fits: one letter with more marks than the room.
+        assert_eq!(tab_name(&format!("e{}", "\u{301}".repeat(40))), "Thread:");
     }
 
     #[test]
     fn the_cut_after_the_parents_ids() {
-        let cut = Cut { old: ids(&["1", "2"]), question: "why  so?".into(), ..Default::default() };
+        let cut = Cut { old: ids(&["1", "2"]), quote: "yes".into(), question: "why  so?".into(), settled: true, ..Default::default() };
         let mut e = vec![entry("1", "user", "hi"), entry("2", "assistant", "yes")];
         assert_eq!(cut.find(&e), Start::NotYet);
-        // The parent went on between the ids read and the fork.
-        e.push(entry("3", "user", "go on"));
+        // The parent went on between the ids read and the fork, with the
+        // same words even: never the thread's, however long it takes.
+        e.push(entry("3", "user", "go on, and why so?"));
         assert_eq!(cut.find(&e), Start::NotYet);
-        e.push(entry("4", "user", "> yes\n\nwhy so?"));
+        e.push(entry("4", "user", &first_message(None, "yes", "why  so?").unwrap()));
+        e.push(entry("5", "user", &first_message(None, "yes", "why  so?").unwrap()));
         assert_eq!(cut.find(&e), Start::At(3));
-        // Written down another way: once settled, the first message after.
-        let other = Cut { question: "something else".into(), settled: true, ..cut.clone() };
-        assert_eq!(other.find(&e), Start::At(2));
-        assert_eq!(Cut { settled: false, ..other }.find(&e), Start::NotYet);
+        // Edited in the terminal before it went: the app's note says whose.
+        let edited = Cut { question: "something else".into(), ..cut.clone() };
+        assert_eq!(edited.find(&e), Start::At(3));
+        // Without the note (cut by the agent), by what it asks.
+        e[3] = entry("4", "user", "> yes\n\nwhy so?");
+        assert_eq!(cut.find(&e), Start::At(3));
     }
 
     #[test]
@@ -618,8 +732,9 @@ mod tests {
 
     #[test]
     fn the_cut_without_shared_ids() {
-        let e = [entry("a", "user", "why?"), entry("b", "assistant", "so"), entry("c", "user", "> so\n\nwhy?")];
-        let fork = Cut { old: ids(&["1"]), question: "why?".into(), settled: true, ..Default::default() };
+        let other = first_message(None, "old", "how?").unwrap();
+        let e = [entry("a", "user", &other), entry("b", "assistant", "so"), entry("c", "user", "> so\n\nwhy?")];
+        let fork = Cut { old: ids(&["1"]), quote: "so".into(), question: "why?".into(), settled: true, ..Default::default() };
         assert_eq!(fork.find(&e), Start::At(2));
         // Never a guess among what may be the parent's messages.
         assert_eq!(Cut { question: "other".into(), ..fork.clone() }.find(&e), Start::NotYet);

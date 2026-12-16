@@ -19,7 +19,7 @@ User stories:
 ```text
 ┌ Chat: main ──────────────────────────┬ Thread ───────────────────── ⋯  ✕ ┐
 │ ✦ CLAUDE CODE · STEP 2               │ ▌ 2. pressed_at có thể NULL không? │
-│ 1. Công thức S3 key                  │   Show in chat · Read-only         │
+│ 1. Công thức S3 key                  │   Show in chat · Started read-only │
 │ ...                                  │ ────────────────────────────────── │
 │ 2. pressed_at có thể NULL không?  [💬]│ You: khi nào writer bị trễ?        │
 │    └ 💬 2 replies · 3 min ago        │ ✦ CLAUDE CODE: Writer trễ khi ...  │
@@ -47,16 +47,19 @@ User stories:
    never moves.
 2. With text selected inside one answer, a **Reply in thread** button shows by the selection and quotes that text.
 3. The button opens the panel with the quote and puts the cursor in its box. Nothing starts yet: closing the panel
-   now leaves no trace.
+   now makes no server request and saves no thread. A question already typed stays in memory until the app closes, and
+   the same block's button brings it back.
 4. The first Send starts the agent and delivers the question. If either fails, the text returns to the box with the
-   reason.
+   reason, and the chip says **Not sent**, with the panel closed too. If the question may have gone all the same, the
+   panel says so and offers **Open terminal**; Enter doesn't send it again, only **Send again** does. The thread
+   starts by itself if the question shows.
 5. An item that has a thread opens that thread. Its chip does the same.
 
 **In the thread**
 
 6. The panel shows only what was said in the thread, never the copied history.
-7. Questions and permission cards work as in the main Chat. One that only the terminal can show offers **Open
-   terminal**.
+7. Questions and permission cards work as in the main Chat. For one that only the terminal can show, a line with
+   **Open terminal** takes the message box's place.
 8. **Show in chat** scrolls the main Chat to the item and highlights it briefly.
 9. **Copy to main chat** (in the ⋯ menu) appends the last reply, as a quote, to the main message box. It never sends.
 10. Esc in an empty thread box, or ✕, closes the panel and returns the cursor to the main box. The agent keeps running.
@@ -131,9 +134,14 @@ auto-accept mode. The instruction above is not a guarantee, so the server gets o
   fixed argument from the table. Anything else is 400 `invalid_request`.
 - `caps.resumeReadOnly` tells the app the server knows it. Never true for a view-only device.
 
-The panel header says **Read-only**. Where that isn't available (older server, OpenCode, option B) it says **Can edit
-files**, and the agent's own permission prompts apply. Claude Code can leave plan mode only through its own approval
-card, so going further is the user's decision.
+The panel header says **Started read-only**, not "Read-only": the app can't see a mode changed in the terminal. It says
+so only while the agent is the fork this app started. It says **Can edit files**, and the agent's own permission prompts
+apply, in every other case:
+
+- read-only isn't available (older server, OpenCode, option B);
+- the user approved a permission or plan card in the thread;
+- the agent left its pane, or the thread was ended and continued;
+- the app restarted, as it can't tell then that the same process still runs.
 
 ### Showing only the thread's messages
 
@@ -149,12 +157,13 @@ The app therefore keeps the ids it holds **just before it asks for the fork**. T
 message after the last of those ids. That message's id is saved as `first_id`, and everything before it is dropped. A
 page with none of the old ids belongs to the thread, and "Show earlier" stops at `first_id`.
 
-The parent may write more between that read and the fork, so a message after the old ids that holds the question wins.
-Without one, the first message counts 10 s after the question went. Until the start is found the panel shows only the
-question and "Starting…".
+The parent may write more between that read and the fork, so "first" means the first message **this app wrote**: it has
+the app's note, or the quote followed by the question. Any other message is the parent's, however long the wait. Until
+the start is found the panel shows only the question and "Starting…".
 
 Whether OpenCode keeps ids in a fork isn't known. If no old id is found on the first read, the thread starts at the
-message the app sent, matched by its text. An option B thread has nothing to cut.
+newest message with the quote and the question. An option B thread has nothing to cut: it starts at the message with the
+question, or at the first message 10 s after the question went.
 
 ### Anchors
 
@@ -169,7 +178,7 @@ that entry; failing that, the chip goes at the end of the answer. A selection an
 ```text
 Thread {
   id, agent, parent_session, parent_pane, anchor { entry, block, hash, quote }
-  mode: fork | answer, read_only
+  mode: fork | answer
   session, pane                 // the thread's own; pane is empty once ended
   first_id, replies, last_reply_at, created_at
 }
@@ -182,11 +191,15 @@ Thread {
 
 - The quote is at most 300 characters. Questions and answers are never stored; they stay in the agent's transcript.
 - At most 300 threads per server. Past that, the oldest ended ones go first.
-- It is written off the UI thread, after a change, through a temporary file and a rename, as settings are.
+- It is written off the UI thread, after a change, through a temporary file and a rename, as settings are. The file is
+  read again first: threads another copy of the app added or changed are kept, by thread id.
 - It is local: another machine or the PWA sees the thread's tab as a normal tab, named "Thread: …".
 
 To reopen a thread, the app uses its saved pane if that pane still runs the thread's session. If not, **Continue** calls
 `agent/resume` without `fork`. A 409 `session_live` answer names the pane where it already runs. A continued thread says **Can edit files**: the server starts only a fork read-only.
+
+A continued Codex has no session the server can read until it takes a message. The panel keeps showing what was said, and
+the next message goes as a starting Codex's first one (`starting`).
 
 ### Modules
 
@@ -211,18 +224,21 @@ To reopen a thread, the app uses its saved pane if that pane still runs the thre
 
 ## Edge cases
 
-| Case                                                                | What happens                                                            |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| The main agent is mid-turn                                          | The fork has what is written so far. The quoted answer is always in it. |
-| Claude Code asks something on resume (trust, resume from a summary) | Shown as a card, or **Open terminal**. The question waits, then goes.   |
-| The agent isn't ready within 60 s                                   | "The agent didn't start", with **Try again** and **Open terminal**      |
-| The app closes between fork and question                            | The tab shows as a normal tab; the thread wasn't saved as started       |
-| Parent used `/clear` or another session                             | Chips show only for the conversation on screen; the list still has them |
-| Parent compacted                                                    | Old answers stay in the transcript, so chips stay                       |
-| The pane moved to another folder                                    | `session_not_found`: falls back to option B                             |
-| Tab limit reached                                                   | The server's `too_many_tabs`, shown in the panel; nothing is lost       |
-| Server without `caps.resumeReadOnly`                                | Works, marked **Can edit files**                                        |
-| Thread on an item inside a thread                                   | Not offered                                                             |
+| Case                                                                | What happens                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The main agent is mid-turn                                          | The fork has what is written so far. The quoted answer is always in it.                                                                                                                        |
+| Claude Code asks something on resume (trust, resume from a summary) | Shown as a card, or **Open terminal**. The question waits, then goes.                                                                                                                          |
+| The agent isn't ready within 60 s                                   | "The agent didn't start", with **Try again** and **Open terminal**                                                                                                                             |
+| The question may have gone (no answer, or pasted but not submitted) | "Check the terminal" on the chip, **Open terminal** and **Send again** in the panel. The pane is read up to 10 min more with the panel closed, and the thread starts where the question shows. |
+| The agent asks something only its terminal shows                    | A line with **Open terminal**. Before the first question it counts toward the 60 s.                                                                                                            |
+| Two copies of the app run                                           | Each keeps the other's threads in the file, and shows them after a restart. Two writes at the same instant can still lose one change.                                                          |
+| The app closes between fork and question                            | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                              |
+| Parent used `/clear` or another session                             | Chips show only for the conversation on screen; the list still has them                                                                                                                        |
+| Parent compacted                                                    | Old answers stay in the transcript, so chips stay                                                                                                                                              |
+| The pane moved to another folder                                    | `session_not_found`: falls back to option B                                                                                                                                                    |
+| Tab limit reached                                                   | The server's `too_many_tabs`, shown in the panel; nothing is lost                                                                                                                              |
+| Server without `caps.resumeReadOnly`                                | Works, marked **Can edit files**                                                                                                                                                               |
+| Thread on an item inside a thread                                   | Not offered                                                                                                                                                                                    |
 
 ## Performance
 
@@ -233,8 +249,9 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 - Block text is hashed only when a thread is made or an answer with threads changes, never while drawing.
 - Answers without threads pay one map lookup each.
 - An open thread polls as one Chat does. A closed one doesn't poll: its state comes from the snapshot the app already
-  reads.
-- Reply counts change only while the panel is open, plus one read when a closed thread's agent finishes. The parent's
+  reads. The exception is a first question on its way, or that may have gone (10 min at most).
+- Reply counts change only while the panel is open, plus one read when it closes and one when a closed thread's agent
+  finishes. The parent's
   pane gets the same read when its Chat isn't on screen, to notice another session there.
 
 ## Security and privacy

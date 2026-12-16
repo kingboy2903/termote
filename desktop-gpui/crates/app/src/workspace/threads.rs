@@ -52,7 +52,7 @@ pub(super) struct ThreadsPanel {
     /// The whole answer of a thread not started yet, for "Only this answer".
     answers: HashMap<String, String>,
     /// The panels alive: the one open, and those still starting or holding
-    /// a draft.
+    /// a question or a reply not sent.
     views: HashMap<String, Open>,
     open: Option<String>,
     /// The session read in each pane ("": none), and the panes being read.
@@ -91,6 +91,11 @@ fn no_fork(e: &ApiError) -> bool {
     matches!(e.code.as_deref(), Some("session_not_found" | "unsupported"))
 }
 
+/// A thread on this block whose question was never sent.
+fn is_draft(t: &Thread, session: &str, anchor: &Anchor) -> bool {
+    !t.started() && t.pane.is_empty() && t.parent_session == session && (&t.anchor.entry, t.anchor.block) == (&anchor.entry, anchor.block)
+}
+
 fn pane_in<'a>(s: &'a Snapshot, pane: &str) -> Option<&'a Pane> {
     s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).find(|p| p.id == pane)
 }
@@ -116,6 +121,10 @@ impl Workspace {
     }
 
     fn save_threads(&self) {
+        // Before they are read the list is empty, not the user's.
+        if !self.threads.loaded {
+            return;
+        }
         let mut list: Vec<Thread> = self.threads.list.iter().filter(|t| t.started()).cloned().collect();
         threads::bound(&mut list);
         if let Some(s) = store::app() {
@@ -199,12 +208,14 @@ impl Workspace {
     /// is read.
     fn note_agents(&mut self, s: &Snapshot, now: Instant, cx: &mut Context<Self>) {
         let mut ended = Vec::new();
-        for t in self.threads.list.iter().filter(|t| !t.pane.is_empty()) {
+        for t in self.threads.list.iter_mut().filter(|t| !t.pane.is_empty()) {
             let pane = pane_in(s, &t.pane);
             let fresh = self.threads.fresh.get(&t.id).is_some_and(|at| now.saturating_duration_since(*at) < FRESH);
             if fresh || pane.and_then(|p| p.agent.as_ref()).is_some() {
                 self.threads.missing.remove(&t.id);
             } else {
+                // The next agent there may be one the user started.
+                t.read_only &= pane.is_none();
                 // Not at once: a snapshot asked for before the pane was made
                 // does not list it, and an agent's detection may blink.
                 let since = now.saturating_duration_since(*self.threads.missing.entry(t.id.clone()).or_insert(now));
@@ -326,10 +337,12 @@ impl Workspace {
     // --- the panel -----------------------------------------------------------------
 
     /// Brings the open panels and the Chats' chips up to date; a panel not
-    /// on screen reads nothing, unless its first question is on its way.
+    /// on screen reads nothing, unless its first question is on its way or
+    /// may have gone.
     pub(super) fn sync_threads(&mut self, cx: &mut Context<Self>) {
         let current = self.current_pane();
         let mono = SharedString::from(self.settings.font_family.clone());
+        let mut left = Vec::new();
         for (id, open) in &self.threads.views {
             let Some(t) = self.threads.list.iter().find(|t| &t.id == id) else { continue };
             let on_screen = self.threads.open.as_ref() == Some(id) && current.as_ref() == Some(&t.parent_pane);
@@ -338,13 +351,20 @@ impl Workspace {
                 v.set_thread(t, cx);
                 v.chat().clone()
             });
-            let on = !t.pane.is_empty() && (on_screen || open.view.read(cx).stage() == Stage::Starting);
+            let on = !t.pane.is_empty() && (on_screen || open.view.read(cx).stage() == Stage::Starting || chat.read(cx).seeks_first());
+            if !on && t.started() && !t.pane.is_empty() && chat.read(cx).polling() {
+                left.push(t.pane.clone());
+            }
             self.push_chat_style(&chat, cx);
             chat.update(cx, |c, cx| {
                 c.set_mono(mono.clone(), cx);
                 c.set_pane_agent(name, status, cx);
                 c.set_polling(on, cx);
             });
+        }
+        // Its last answer may have come after the last read.
+        for pane in left {
+            self.read_session(pane, true, cx);
         }
         let marks = self.thread_marks(cx);
         if *self.threads.marks != marks {
@@ -363,11 +383,14 @@ impl Workspace {
             return marks;
         }
         for t in &self.threads.list {
-            let stage = self.threads.views.get(&t.id).map(|o| o.view.read(cx).stage());
+            let view = self.threads.views.get(&t.id).map(|o| o.view.read(cx));
+            let stage = view.map(ThreadView::stage);
+            let failure = view.and_then(ThreadView::failure);
             let status = self.threads.agents.get(&t.pane).map_or("", |a| a.1.as_str());
             let state = match stage {
-                // Not sent yet: only its panel shows it.
-                Some(Stage::Asking) if t.pane.is_empty() => continue,
+                // Not tried yet: only its panel shows it.
+                Some(Stage::Asking) if t.pane.is_empty() && failure.is_none() => continue,
+                Some(Stage::Asking) if failure == Some(true) => ThreadState::Unsure,
                 Some(Stage::Asking) => ThreadState::Failed,
                 Some(Stage::Starting) if status == "blocked" => ThreadState::Asking,
                 Some(Stage::Starting | Stage::Continuing) => ThreadState::Starting,
@@ -387,10 +410,18 @@ impl Workspace {
         marks
     }
 
-    /// "Reply in thread" on a block: the panel with an empty box. Nothing is
-    /// asked of the server yet.
+    /// "Reply in thread" on a block: the panel with an empty box, or with the
+    /// question typed there before. Nothing is asked of the server yet.
     pub(super) fn new_thread(&mut self, pane: String, agent: String, session: String, anchor: Anchor, answer: String, cx: &mut Context<Self>) {
         if !self.can_write() || !self.threads.loaded {
+            return;
+        }
+        let draft = self.threads.list.iter_mut().find(|t| is_draft(t, &session, &anchor)).map(|t| {
+            t.parent_pane = pane.clone();
+            t.id.clone()
+        });
+        if let Some(id) = draft {
+            self.open_thread(&id, cx);
             return;
         }
         self.threads.made += 1;
@@ -437,19 +468,24 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Takes the panel away; its agent keeps running. A thread that was
-    /// never asked anything leaves no trace.
+    /// Takes the panel away; its agent keeps running. A thread never started
+    /// is forgotten, unless its question is typed: that stays in memory, for
+    /// its block's button.
     pub(super) fn close_thread(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.threads.open.take() else { return };
         let unasked = self.thread(&id).is_some_and(|t| t.pane.is_empty() && !t.started());
         let Some(view) = self.thread_view(&id) else { return };
         let keep = match view.read(cx).stage() {
-            Stage::Asking => !unasked,
+            Stage::Asking => !unasked || view.read(cx).has_question(cx),
             Stage::Starting | Stage::Continuing => true,
             Stage::Running | Stage::Ended => view.read(cx).chat().read(cx).has_draft(cx),
         };
         if !keep {
             self.threads.views.remove(&id);
+            // Its last answer may have come after the last read.
+            if let Some(pane) = self.thread(&id).map(|t| t.pane.clone()).filter(|p| !p.is_empty()) {
+                self.read_session(pane, true, cx);
+            }
         }
         if !keep && unasked {
             self.forget_thread(&id);
@@ -561,7 +597,19 @@ impl Workspace {
             ChatEvent::Unauthorized => cx.emit(WorkspaceEvent::Unauthorized),
             ChatEvent::ShowTerminal => self.show_thread_terminal(id, cx),
             ChatEvent::CloseThread => self.leave_thread(cx),
-            ChatEvent::FirstFailed(FirstFailed { why, terminal }) => self.thread_failed(id, why, *terminal, cx),
+            ChatEvent::FirstFailed(FirstFailed { why, terminal, unsure }) => {
+                self.thread_failed(id, why, *terminal, cx);
+                if let Some(v) = self.thread_view(id).filter(|_| *unsure) {
+                    v.update(cx, |v, _| v.set_unsure());
+                    self.sync_threads(cx);
+                }
+            }
+            ChatEvent::ThreadMayEdit => {
+                if let Some(t) = self.thread_mut(id).filter(|t| t.read_only) {
+                    t.read_only = false;
+                    self.sync_threads(cx);
+                }
+            }
             ChatEvent::ThreadStarted { session, first_id } => {
                 let Some(t) = self.thread_mut(id) else { return };
                 (t.session, t.first_id) = (session.clone(), first_id.clone());
@@ -779,6 +827,7 @@ impl Workspace {
     fn thread_ended(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(t) = self.thread_mut(id) else { return };
         t.pane.clear();
+        t.read_only = false;
         let started = t.started();
         self.threads.fresh.remove(id);
         self.threads.missing.remove(id);
@@ -841,9 +890,15 @@ impl Workspace {
                 match r {
                     Ok(()) if this.thread(&id).is_some_and(|now| now.pane == t.pane) => {
                         this.thread_ended(&id, cx);
-                        // Never asked anything: nothing is left of it.
-                        if !t.started() {
-                            this.close_thread(cx);
+                        // Never started: nothing is left of it. Another
+                        // thread's panel may be open by now.
+                        if this.thread(&id).is_some_and(|t| !t.started()) {
+                            if this.threads.open.as_ref() == Some(&id) {
+                                this.threads.open = None;
+                                this.threads.focus = Some(Focus::Main);
+                            }
+                            this.threads.views.remove(&id);
+                            this.forget_thread(&id);
                         }
                         this.threads_changed(cx);
                     }
@@ -866,8 +921,9 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 match r {
                     Ok((pane, live)) => {
-                        // A session opened again is not started read-only.
-                        this.thread_opened(&t.id, pane.clone(), live && t.read_only, cx);
+                        // A session opened again is not started read-only,
+                        // nor known to be where it runs already.
+                        this.thread_opened(&t.id, pane.clone(), false, cx);
                         if live {
                             this.threads.sessions.insert(pane.clone(), t.session.clone());
                         }
@@ -875,7 +931,8 @@ impl Workspace {
                             v.update(cx, |v, cx| v.set_stage(Stage::Running, cx));
                             let chat = v.read(cx).chat().clone();
                             chat.update(cx, |c, cx| c.attach(pane, cx));
-                            if this.threads.open.as_ref() == Some(&t.id) {
+                            // Not from the tab the user went to meanwhile.
+                            if this.threads.open.as_ref() == Some(&t.id) && this.current_pane().as_ref() == Some(&t.parent_pane) {
                                 this.threads.focus = Some(Focus::Thread);
                             }
                         }
@@ -919,5 +976,21 @@ impl Workspace {
         if let Some((gid, _)) = self.snapshot.as_ref().and_then(|s| pane_location(s, &pane)) {
             self.show_when_listed(gid, pane);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blocks_button_finds_only_its_unsent_question() {
+        let anchor = Anchor::new("e", 2, "two");
+        let t = Thread { parent_session: "s".into(), anchor: anchor.clone(), ..Default::default() };
+        assert!(is_draft(&t, "s", &anchor));
+        assert!(!is_draft(&t, "other", &anchor) && !is_draft(&t, "s", &Anchor::new("e", 1, "two")) && !is_draft(&t, "s", &Anchor::new("f", 2, "two")));
+        // A pane of its own, or started and ended: its chip opens it.
+        assert!(!is_draft(&Thread { pane: "p".into(), ..t.clone() }, "s", &anchor));
+        assert!(!is_draft(&Thread { session: "x".into(), first_id: "m".into(), ..t }, "s", &anchor));
     }
 }

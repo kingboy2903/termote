@@ -5,12 +5,14 @@
 //! while the panel shows it or its first question is on its way.
 
 use super::*;
-use crate::threads::{Cut, Mode, Start, Thread, shown_question};
+use crate::threads::{Cut, Mode, Start, Thread, even, shown_question, text_of};
 use termote_client::types::Transcript;
 
-/// How long after the first question went the thread starts at the user's
-/// first new message even if it reads otherwise.
+/// How long after the first question went a new agent's thread starts at its
+/// first message even if it reads otherwise.
 const SETTLE: Duration = Duration::from_secs(10);
+/// How long a question that may have gone is looked for with the panel closed.
+const WATCH: Duration = Duration::from_secs(600);
 
 /// The thread a Chat shows.
 pub(super) struct ThreadChat {
@@ -24,7 +26,8 @@ pub(super) struct ThreadChat {
     cut_done: bool,
     /// The first question, until the conversation has it.
     first: Option<First>,
-    /// When the first question may have gone, if it did.
+    /// When the first question may last have gone, if it did: the thread
+    /// starts where it shows.
     asked: Option<Instant>,
     polling: bool,
     ended: bool,
@@ -37,6 +40,8 @@ struct First {
     /// Given up at.
     until: Instant,
     sending: bool,
+    /// Taken by the agent, or it may have been: never sent again.
+    sent: bool,
 }
 
 /// Why a thread's first question did not go.
@@ -45,6 +50,8 @@ pub struct FirstFailed {
     pub why: String,
     /// The terminal may show why.
     pub terminal: bool,
+    /// It may have gone all the same, or wait in the agent's input box.
+    pub unsure: bool,
 }
 
 /// What to do with the first question now.
@@ -56,9 +63,9 @@ enum Step {
     GiveUp,
 }
 
-/// `ready`: the agent takes a message; `asks`: it has a question open, which
+/// `ready`: the agent takes a message; `asks`: it has a card open here, which
 /// the user answers first.
-fn step(f: &First, asked: bool, ready: bool, asks: bool, now: Instant) -> Step {
+fn step(f: &First, ready: bool, asks: bool, now: Instant) -> Step {
     if f.sending {
         // A link that stalls never answers.
         if now >= f.until + FRESH { Step::GiveUp } else { Step::Wait }
@@ -66,7 +73,7 @@ fn step(f: &First, asked: bool, ready: bool, asks: bool, now: Instant) -> Step {
         Step::Wait
     } else if now >= f.until {
         Step::GiveUp
-    } else if ready && !asked && f.message.is_some() {
+    } else if ready && !f.sent && f.message.is_some() {
         Step::Send
     } else {
         Step::Wait
@@ -78,24 +85,40 @@ fn passing(code: Option<&str>) -> bool {
     matches!(code, Some("input_not_ready" | "input_busy" | "session_changed"))
 }
 
+/// A refused send after which the text may be in the agent's input box, or
+/// sent.
+fn unsure(status: u16, code: Option<&str>) -> bool {
+    status >= 500 || matches!(code, Some("delivered_not_submitted" | "paste_not_confirmed"))
+}
+
 impl ChatView {
     /// The Chat of a thread; it reads nothing until attached.
     pub fn for_thread(client: Client, mono: SharedString, thread: &Thread, cx: &mut Context<Self>) -> Self {
-        let cut = Cut { first_id: thread.first_id.clone(), whole: thread.mode == Mode::Answer, ..Cut::default() };
+        let cut = Cut {
+            first_id: thread.first_id.clone(),
+            whole: thread.mode == Mode::Answer,
+            quote: thread.anchor.quote.clone(),
+            ..Cut::default()
+        };
         let (quote, parent_session, session) = (thread.anchor.quote.clone(), thread.parent_session.clone(), thread.session.clone());
         let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, ended: false };
         Self::build(client, String::new(), mono, Some(thread), cx)
     }
 
-    /// The thread's pane: its conversation is read from there.
+    /// The thread's pane: its conversation is read from there. What is shown
+    /// of it stays until then: a Codex continued has no conversation to read
+    /// before its next message.
     pub fn attach(&mut self, pane: String, cx: &mut Context<Self>) {
         self.pane = pane;
-        if let Some(th) = self.thread.as_mut() {
-            th.polling = true;
-            th.ended = false;
-            th.cut_done = false;
-        }
+        let Some(th) = self.thread.as_mut() else { return };
+        th.polling = true;
+        th.ended = false;
+        // What went to another pane's agent is not looked for here.
+        th.asked = None;
+        let shown = if th.cut_done { std::mem::take(&mut self.entries) } else { Vec::new() };
+        th.cut_done = !shown.is_empty();
         self.start(cx);
+        self.entries = shown;
     }
 
     /// Whether the pane is read; what is shown and typed stays.
@@ -136,7 +159,7 @@ impl ChatView {
     pub fn expect_first(&mut self, question: &str, cx: &mut Context<Self>) {
         let Some(th) = self.thread.as_mut() else { return };
         th.cut.question = question.trim().to_string();
-        th.first = Some(First { message: None, until: Instant::now() + FRESH, sending: false });
+        th.first = Some(First { message: None, until: Instant::now() + FRESH, sending: false, sent: false });
         cx.notify();
     }
 
@@ -145,8 +168,12 @@ impl ChatView {
     /// is the thread's; `whole`: nothing before it is in the conversation.
     pub fn deliver_first(&mut self, message: Option<String>, old: Option<HashSet<String>>, whole: bool, cx: &mut Context<Self>) {
         let Some(th) = self.thread.as_mut() else { return };
-        th.asked = message.is_none().then(Instant::now);
-        th.first = Some(First { message, until: Instant::now() + FRESH, sending: false });
+        // An earlier try that may have gone still starts the thread.
+        let sent = message.is_none();
+        if sent {
+            th.asked = Some(Instant::now());
+        }
+        th.first = Some(First { message, until: Instant::now() + FRESH, sending: false, sent });
         th.cut.whole = whole;
         if let Some(old) = old {
             th.cut.old = old;
@@ -162,6 +189,25 @@ impl ChatView {
         if let Some(th) = self.thread.as_mut() {
             th.first = None;
             cx.notify();
+        }
+    }
+
+    /// The first question may have gone and does not show yet: the pane is
+    /// read even with the panel closed, for a while.
+    pub fn seeks_first(&self) -> bool {
+        self.thread.as_ref().is_some_and(|th| th.cut.first_id.is_empty() && th.asked.is_some_and(|at| at.elapsed() < WATCH))
+    }
+
+    /// `text` is not the question the thread starts with.
+    pub fn asks_otherwise(&self, text: &str) -> bool {
+        let Some((first, th)) = self.entries.first().zip(self.thread.as_ref()) else { return false };
+        even(&shown_question(&text_of(first), &th.quote)) != even(text)
+    }
+
+    /// Puts a text typed elsewhere in the box, unless it holds one.
+    pub fn keep_draft(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.composer.read(cx).text().is_empty() {
+            self.composer.update(cx, |c, cx| c.set_text(text, cx));
         }
     }
 
@@ -184,9 +230,10 @@ impl ChatView {
         self.thread.as_ref().is_some_and(|th| th.polling)
     }
 
-    /// Something is typed and not sent.
+    /// Something is typed and not sent, or not surely: a message that fails
+    /// comes back to the box.
     pub fn has_draft(&self, cx: &gpui::App) -> bool {
-        !self.composer.read(cx).text().is_empty()
+        self.sending || !self.composer.read(cx).text().is_empty()
     }
 
     /// Esc in the thread's empty box.
@@ -200,7 +247,34 @@ impl ChatView {
 
     /// The entries are not known to be the thread's yet: none is drawn.
     pub(super) fn before_thread(&self) -> bool {
-        self.thread.as_ref().is_some_and(|th| !th.cut_done)
+        self.thread.as_ref().is_some_and(|th| !th.cut_done) && !self.continued_anew()
+    }
+
+    /// A Codex continued and not read: the server has no session of it until
+    /// it takes a message, which goes as a starting one's (startingSend).
+    pub(super) fn continued_anew(&self) -> bool {
+        self.thread.as_ref().is_some_and(|th| !th.ended && !th.cut.first_id.is_empty())
+            && send_as(&self.cursor, self.no_session, &self.pane_agent.0) == SendAs::Starting
+    }
+
+    /// The thread's agent asks something this Chat has no card for.
+    pub(super) fn asks_elsewhere(&self) -> bool {
+        self.thread.is_some() && self.needs_terminal() && !self.answer_pending()
+    }
+
+    pub(super) fn terminal_line(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .px(u(16.))
+            .py(u(10.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .text_color(t.warn)
+            .child(div().flex_1().min_w(u(160.)).child(format!("{} asks something only its terminal shows.", self.label())))
+            .child(button("thread-asks-terminal", "Open terminal", Kind::Plain, cx).h(u(28.)).on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowTerminal))))
+            .into_any_element()
     }
 
     pub(super) fn thread_ended(&self) -> bool {
@@ -262,33 +336,37 @@ impl ChatView {
 
     /// Moves the first question on, after each read.
     pub(super) fn thread_step(&mut self, cx: &mut Context<Self>) {
-        let asks = self.open_prompt().is_some() || self.agent_status() == "blocked";
+        // A card here waits for the user, however long; a question that only
+        // the terminal shows counts toward the time.
+        let asks = self.open_prompt().is_some_and(|q| !read_only(q));
+        let blocked = !asks && (self.open_prompt().is_some() || self.agent_status() == "blocked");
         // The screen was read too: a dialog of the agent's start comes first.
-        let ready = self.prompt.is_some() && self.takes_messages();
+        let ready = self.prompt.is_some() && self.takes_messages() && !blocked;
         let starting = send_as(&self.cursor, self.no_session, &self.pane_agent.0) == SendAs::Starting;
         let (cursor, generation) = (self.cursor.clone(), self.generation);
         let polling = self.thread.as_ref().is_some_and(|th| th.polling);
         let Some(th) = self.thread.as_mut().filter(|_| polling) else { return };
-        let asked = th.asked.is_some();
         let Some(f) = th.first.as_mut() else { return };
         if asks {
             f.until = Instant::now() + FRESH;
         }
-        match step(f, asked, ready, asks, Instant::now()) {
+        match step(f, ready, asks, Instant::now()) {
             Step::Wait => {}
             Step::GiveUp => {
                 // No answer to the send: it may have gone.
-                let asked = asked || f.sending;
-                let why = if asked {
-                    "The question doesn't show in the conversation. Check the terminal before you send it again."
+                let unsure = f.sent || f.sending;
+                let why = if unsure {
+                    "The question doesn't show in the conversation."
+                } else if blocked {
+                    "Not sent: the agent asks something only its terminal shows. Answer it there first."
                 } else {
                     "The agent didn't start."
                 };
                 th.first = None;
-                if asked {
+                if unsure {
                     th.asked.get_or_insert_with(Instant::now);
                 }
-                cx.emit(ChatEvent::FirstFailed(FirstFailed { why: why.into(), terminal: true }));
+                cx.emit(ChatEvent::FirstFailed(FirstFailed { why: why.into(), terminal: true, unsure }));
                 cx.notify();
             }
             Step::Send => {
@@ -312,14 +390,23 @@ impl ChatView {
                                 if e.unauthorized() {
                                     cx.emit(ChatEvent::Unauthorized);
                                 }
-                                if !passing(e.code.as_deref()) {
-                                    let n = send_notice::notice_for(e.code.as_deref(), &e.message, e.draft.as_deref(), &agent, starting);
+                                let code = e.code.as_deref();
+                                if !passing(code) {
+                                    let n = send_notice::notice_for(code, &e.message, e.draft.as_deref(), &agent, starting);
+                                    let unsure = unsure(e.status, code);
+                                    if unsure {
+                                        th.asked = Some(Instant::now());
+                                    }
+                                    // Any other error of the server's says
+                                    // "Not sent", which is not known.
+                                    let why = if unsure && !n.terminal { "The server could not say whether the question went.".into() } else { n.text };
                                     th.first = None;
-                                    cx.emit(ChatEvent::FirstFailed(FirstFailed { why: n.text, terminal: n.terminal }));
+                                    cx.emit(ChatEvent::FirstFailed(FirstFailed { why, terminal: n.terminal || unsure, unsure }));
                                 }
                             }
                             _ => {
                                 th.asked = Some(Instant::now());
+                                f.sent = true;
                                 f.until = Instant::now() + FRESH;
                                 this.fresh_until = Instant::now() + FRESH;
                             }
@@ -340,22 +427,27 @@ mod tests {
     #[test]
     fn the_first_question_waits_for_the_agent_then_goes_once() {
         let now = Instant::now();
-        let mut f = First { message: Some("q".into()), until: now + FRESH, sending: false };
-        assert_eq!(step(&f, false, false, false, now), Step::Wait);
-        // A dialog of the agent's comes first, however long it takes.
-        assert_eq!(step(&f, false, true, true, now + FRESH), Step::Wait);
-        assert_eq!(step(&f, false, true, false, now), Step::Send);
+        let mut f = First { message: Some("q".into()), until: now + FRESH, sending: false, sent: false };
+        assert_eq!(step(&f, false, false, now), Step::Wait);
+        // A card of the agent's comes first, however long it takes.
+        assert_eq!(step(&f, true, true, now + FRESH), Step::Wait);
+        // Without one (a question only the terminal shows) the time runs.
+        assert_eq!(step(&f, false, false, now + FRESH), Step::GiveUp);
+        assert_eq!(step(&f, true, false, now), Step::Send);
         f.sending = true;
-        assert_eq!(step(&f, false, true, false, now), Step::Wait);
-        assert_eq!(step(&f, false, true, false, now + FRESH), Step::Wait);
-        assert_eq!(step(&f, false, true, false, now + FRESH * 2), Step::GiveUp);
+        assert_eq!(step(&f, true, false, now), Step::Wait);
+        assert_eq!(step(&f, true, false, now + FRESH), Step::Wait);
+        assert_eq!(step(&f, true, false, now + FRESH * 2), Step::GiveUp);
         // Gone: never again, and given up when it never shows.
-        f.sending = false;
-        assert_eq!(step(&f, true, true, false, now), Step::Wait);
-        assert_eq!(step(&f, true, true, false, now + FRESH), Step::GiveUp);
-        // The agent was started with it: nothing to send.
-        f.message = None;
-        assert_eq!(step(&f, true, true, false, now), Step::Wait);
+        (f.sending, f.sent) = (false, true);
+        assert_eq!(step(&f, true, false, now), Step::Wait);
+        assert_eq!(step(&f, true, false, now + FRESH), Step::GiveUp);
         assert!(passing(Some("input_not_ready")) && !passing(Some("input_has_draft")) && !passing(None));
+    }
+
+    #[test]
+    fn a_question_that_may_have_gone_is_not_called_unsent() {
+        assert!(unsure(502, Some("delivered_not_submitted")) && unsure(409, Some("paste_not_confirmed")) && unsure(500, None));
+        assert!(!unsure(409, Some("input_has_draft")) && !unsure(403, Some("view_only")));
     }
 }

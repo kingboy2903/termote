@@ -42,6 +42,10 @@ pub struct ThreadView {
     /// Why the last thing asked for failed, and whether the terminal may say
     /// more.
     note: Option<(SharedString, bool)>,
+    /// The first question may have gone: sent again only by its button.
+    unsure: bool,
+    /// Once unsure: the thread may start with an earlier try than the box's.
+    tried: bool,
     menu: bool,
     /// In the Chat's place rather than beside it.
     alone: bool,
@@ -70,7 +74,7 @@ impl ThreadView {
             TextAreaEvent::Changed => cx.notify(),
             _ => {}
         });
-        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
+        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, unsure: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
     }
 
     pub fn chat(&self) -> &Entity<ChatView> {
@@ -89,12 +93,29 @@ impl ThreadView {
         self.stage
     }
 
+    /// The first question is typed and not known to be sent.
+    pub fn has_question(&self, cx: &App) -> bool {
+        self.stage == Stage::Asking && !self.input.read(cx).text().trim().is_empty()
+    }
+
+    /// Why the first question did not go, as its chip says it: None when it
+    /// was not tried.
+    pub fn failure(&self) -> Option<bool> {
+        self.note.as_ref().map(|_| self.unsure)
+    }
+
     pub fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
         if self.stage != stage {
             self.stage = stage;
             self.note = None;
+            self.unsure = false;
             self.menu = false;
             if stage == Stage::Running {
+                // An earlier try went after all: what was typed since stays.
+                let text = self.input.read(cx).text();
+                if std::mem::take(&mut self.tried) && !text.trim().is_empty() && self.chat.read(cx).asks_otherwise(&text) {
+                    self.chat.update(cx, |c, cx| c.keep_draft(text, cx));
+                }
                 self.input.update(cx, |i, cx| i.set_text("", cx));
             }
             cx.notify();
@@ -126,12 +147,19 @@ impl ThreadView {
             self.stage = Stage::Ended;
         }
         self.note = Some((why.into(), terminal));
+        self.unsure = false;
         cx.notify();
+    }
+
+    /// After `failed`: the question may have gone all the same.
+    pub fn set_unsure(&mut self) {
+        (self.unsure, self.tried) = (true, true);
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
         // One start at a time: a second Enter or click finds it Starting.
-        if self.stage != Stage::Asking {
+        // One that may have gone goes again only by its button.
+        if self.stage != Stage::Asking || self.unsure {
             return;
         }
         let question = self.input.read(cx).text().trim().to_string();
@@ -216,7 +244,7 @@ impl ThreadView {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowInChat))),
                     )
                     .when(running || self.thread.started(), |d| {
-                        d.child(dot()).child(if self.thread.read_only { "Read-only" } else { "Can edit files" })
+                        d.child(dot()).child(if self.thread.read_only { "Started read-only" } else { "Can edit files" })
                     })
                     .when(self.mode == Mode::Answer && (running || self.thread.started()), |d| d.child(dot()).child("This thread knows only this answer")),
             )
@@ -310,6 +338,11 @@ impl ThreadView {
                 }))
         };
         let empty = self.input.read(cx).text().trim().is_empty();
+        let label = match (&self.note, self.unsure) {
+            (_, true) => "Send again",
+            (Some(_), _) => "Try again",
+            _ => "Send",
+        };
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         div()
             .id("thread-ask")
@@ -347,14 +380,20 @@ impl ThreadView {
                     )
                     .child(
                         div().flex().justify_end().p(u(6.)).child(
-                            button("thread-send", if self.note.is_some() { "Try again" } else { "Send" }, Kind::Primary, cx)
+                            button("thread-send", label, if self.unsure { Kind::Plain } else { Kind::Primary }, cx)
                                 .h(u(32.))
                                 .when(empty, |d| d.opacity(0.5))
-                                .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.unsure = false;
+                                    this.send(cx);
+                                })),
                         ),
                     ),
             )
             .children(self.note_view(t, cx))
+            .when(self.unsure, |d| {
+                d.child(div().text_size(u(12.)).text_color(t.muted).child("If it went, it shows here by itself. Send it again only if the terminal doesn't have it."))
+            })
             .into_any_element()
     }
 }

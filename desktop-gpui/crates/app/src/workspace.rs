@@ -740,7 +740,7 @@ impl Workspace {
             ChatEvent::OpenThread(id) => this.open_thread(id, cx),
             ChatEvent::ThreadRead => this.chat_read(&chat, cx),
             // Only a thread's Chat says these.
-            ChatEvent::ThreadStarted { .. } | ChatEvent::FirstFailed(_) | ChatEvent::CloseThread => {}
+            ChatEvent::ThreadStarted { .. } | ChatEvent::FirstFailed(_) | ChatEvent::ThreadMayEdit | ChatEvent::CloseThread => {}
             // Selecting needs the window: done at the next frame.
             ChatEvent::OpenPane { pane } => {
                 if let Some((gid, _)) = this.snapshot.as_ref().and_then(|s| pane_location(s, pane)) {

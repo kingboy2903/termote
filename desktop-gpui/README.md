@@ -154,7 +154,9 @@ termote start --web=false
 - Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer
   under the mouse, opens a panel beside the Chat where a second agent, which knows the conversation (or only that
   answer), takes your question; the main agent never sees it. A chip under the block shows the thread's state, and
-  its tab stays out of the tab bar while the conversation is open. End thread and Continue are in the panel.
+  its tab stays out of the tab bar while the conversation is open. End thread and Continue are in the panel. A question
+  typed and not sent is kept until the app closes; "Started read-only" in the panel means that the agent was started so
+  and that nothing approved there lets it edit.
 - Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository
   (its branch; Conflicts, Staged, Changes, Untracked; a filter past 15 files), read every 5 s while it shows. A
   file opens its diff beside the list, drawn line by line only where on screen, with both line numbers and long

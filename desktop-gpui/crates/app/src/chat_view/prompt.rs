@@ -82,6 +82,12 @@ fn shown(ask: &Ask, fields: &[PromptField], f: &PromptField, cx: &gpui::App) -> 
     })
 }
 
+/// The answer lets a read-only agent do more than read, or may (a command
+/// allowed, a plan approved): any option of a permission card but a refusal.
+fn lets_edit(q: &Prompt, choice: &Value) -> bool {
+    q.kind == "permission" && choice.as_u64().is_some_and(|i| !q.options.iter().any(|o| u64::from(o.index) == i && refusing(&o.label)))
+}
+
 impl ChatView {
     pub(super) fn open_prompt(&self) -> Option<&Prompt> {
         self.prompt.as_ref().and_then(|p| p.prompt.as_ref())
@@ -150,6 +156,9 @@ impl ChatView {
         let Some(id) = self.open_prompt().map(|q| q.prompt_id.clone()).filter(|id| !id.is_empty()) else { return };
         if self.ask.busy {
             return;
+        }
+        if self.thread.is_some() && self.open_prompt().is_some_and(|q| lets_edit(q, &choice)) {
+            cx.emit(ChatEvent::ThreadMayEdit);
         }
         self.note_answer();
         self.ask.busy = true;
@@ -813,5 +822,17 @@ mod tests {
         assert!(refusing("Cancel"));
         assert!(!refusing("Nothing else"));
         assert!(!refusing("Yes"));
+    }
+
+    #[test]
+    fn only_an_approval_lets_a_thread_edit() {
+        let option = |index, label: &str| PromptOption { index, label: label.into(), ..Default::default() };
+        let options = vec![option(1, "Yes"), option(2, "Yes, and don't ask again"), option(3, "No, keep planning")];
+        let mut q = Prompt { kind: "permission".into(), options, ..Default::default() };
+        assert!(lets_edit(&q, &json!(1)) && lets_edit(&q, &json!(2)));
+        assert!(!lets_edit(&q, &json!(3)) && !lets_edit(&q, &json!("cancel")));
+        // A question of the agent's allows nothing.
+        q.kind = "select".into();
+        assert!(!lets_edit(&q, &json!(1)));
     }
 }
