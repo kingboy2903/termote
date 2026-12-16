@@ -303,7 +303,10 @@ impl Workspace {
                 )
                 .on_click(cx.listener({
                     let gid = gid.clone();
-                    move |this, _, w, cx| this.select_group(gid.clone(), w, cx)
+                    move |this, _, w, cx| {
+                        super::user_picked(&mut this.pending_pane);
+                        this.select_group(gid.clone(), w, cx)
+                    }
                 }))
                 .when(!menu.is_empty(), |d| {
                     d.on_mouse_down(
@@ -392,7 +395,10 @@ impl Workspace {
                                         ),
                                 )
                                 .child(div().flex_none().text_size(u(11.)).text_color(t.subtle).child(ago(now - since)))
-                                .on_click(cx.listener(move |this, _, w, cx| this.select(gid.clone(), pid.clone(), w, cx)))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    super::user_picked(&mut this.pending_pane);
+                                    this.select(gid.clone(), pid.clone(), w, cx)
+                                }))
                         })))
                         .into_any_element(),
                 );
@@ -595,6 +601,7 @@ impl Workspace {
                     if ev.click_count() >= 2 && this.can_write() && caps.rename_tab {
                         this.open_dialog(Dialog::RenameTab(tab2.clone()), w, cx);
                     } else {
+                        super::user_picked(&mut this.pending_pane);
                         this.select(gid.clone(), tab_id.clone(), w, cx);
                     }
                 }))
@@ -857,7 +864,10 @@ impl Workspace {
                                     })),
                             )
                         })
-                        .on_click(cx.listener(move |this, _, w, cx| this.select(gid.clone(), pid.clone(), w, cx)))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                                    super::user_picked(&mut this.pending_pane);
+                                    this.select(gid.clone(), pid.clone(), w, cx)
+                                }))
                 })),
         )
     }
@@ -971,11 +981,18 @@ impl Render for Workspace {
                 self.select(gid, id, window, cx);
             }
         }
-        // A job's pane, picked in the Chat's orchestrator list: its session,
-        // tab and pane (select takes a pane id), shown in its last view.
-        if let Some((gid, pane)) = self.pending_pane.take() {
-            if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.panes.iter().any(|p| p.id == pane))) {
-                self.select(gid, pane, window, cx);
+        // A job's pane, picked in the Chat's orchestrator list, or a tab
+        // just made: its session, tab and pane (select takes a tab or pane
+        // id), shown in its last view once this snapshot lists it (a new
+        // tab is listed only after the refresh that follows it).
+        if let Some((gid, id, deadline)) = self.pending_pane.take() {
+            let whole = id == gid;
+            let listed = self.group(&gid).is_some_and(|g| whole || g.tabs.iter().any(|t| t.id == id || t.panes.iter().any(|p| p.id == id)));
+            match super::pending_show(listed, std::time::Instant::now(), deadline) {
+                super::PendingShow::Show if whole => self.select_group(gid, window, cx),
+                super::PendingShow::Show => self.select(gid, id, window, cx),
+                super::PendingShow::Wait => self.pending_pane = Some((gid, id, deadline)),
+                super::PendingShow::Drop => {}
             }
         }
         self.note_shown_tab();

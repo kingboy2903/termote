@@ -774,6 +774,7 @@ impl Workspace {
                         let last = this.row_last_shown.get(&(gid.clone(), key.clone())).cloned();
                         let to = last.filter(|l| first.contains(l)).or_else(|| first.first().cloned());
                         if let Some(to) = to {
+                            super::user_picked(&mut this.pending_pane);
                             this.select(gid.clone(), to, w, cx);
                         }
                     }))
