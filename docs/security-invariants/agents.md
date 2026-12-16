@@ -439,7 +439,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   shell's, so a `claude` alias or function in the user's shell runs instead of the program
 - **Agent session history and resume** (`GET /api/mux/panes/{id}/agent/history`,
   `GET /api/mux/panes/{id}/agent/history/{session}/transcript?agent=`, `POST
-  /api/mux/panes/{id}/agent/resume` `{agent, session, where, fork}`; `server/agent_history*.go`,
+  /api/mux/panes/{id}/agent/resume` `{agent, session, where, fork, readOnly}`; `server/agent_history*.go`,
   `server/agent_resume.go`): the client names only a pane, an agent (`claude`|`codex`|`opencode`)
   and a session id (`historySessionID`: a lowercase UUID, `isOpencodeSessionID` for OpenCode);
   never a path. The server reads its own user's dirs
@@ -490,11 +490,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `^[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,127}$`. A read that fails leaves `model` out, is not kept and
   is logged without its body; the page is sent all the same. Its transcript is read as the Chat view reads a running one, only for a
   session the listing finds in that root. Resume: `writeGuard`, `requireWriteRole` (view-only 403 for both
-  `where`), 8 KB body, only the four fields; a backend that cannot run tasks (`runsTasks`: not psmux) → 501
+  `where`), 8 KB body, only the five fields; a backend that cannot run tasks (`runsTasks`: not psmux) → 501
   `unsupported`; a session running in a pane and no `fork` → 409 `session_live` with that tab and
   pane (two processes appending to one transcript break it). The command line is the server's:
   `claude --resume <id>` (`--fork-session` with `fork`), `codex resume --no-daemon <id>`
-  (`codex fork --no-daemon <id>` with `fork`) or `opencode --session <id>` (its id holds only
+  (`codex fork --no-daemon <id>` with `fork`), a fork with one more fixed flag with `readOnly` (below),
+  or `opencode --session <id>` (its id holds only
   `[A-Za-z0-9_]`), typed as
   keys (`TypeLine`, never a paste) only into a shell `resumeShellKind` knows (else 409
   `unsupported_shell`): `taskShellKind`'s, plus Windows PowerShell 5.1 (`powershell.exe`) for resume
@@ -520,12 +521,24 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (a new tab is closed again when it fails); the reply is decoded up to 1 MB for its `id` only,
   which must pass `isOpencodeSessionID`, and that new session is the one the line opens. The
   service's 404 → 404 `session_not_found`, any other failure or no service → 502
-  `agent_unavailable`, logged without its body; nothing is typed. The TUI that line opens starts
+  `agent_unavailable`, logged without its body; nothing is typed. `readOnly` (a boolean) only picks a
+  fixed flag that narrows what the fork may do, and only for a `fork` with `where: "tab"` of Claude
+  Code (`--fork-session --permission-mode plan`, left only through its own approval dialog) or Codex
+  (`codex fork --no-daemon --sandbox read-only <id>`); any other combination (no `fork`, `here`,
+  OpenCode) is 400 `invalid_request` before anything is read or opened, never a fork that may edit
+  (`readOnlyFork`, `TestResumeReadOnlyRefused`). Codex gets no approval flag: its default
+  (`on-request`) asks the user before leaving the sandbox, a configured `never` fails the edit, and a
+  flag could loosen what the user set. `caps.resumeReadOnly` (as `caps.tasks`, never for a view-only
+  client, `TestCapsResumeReadOnly`) says the server knows the field: one that does not ignores it and
+  starts a fork that may edit, so a client sends it only where the cap is true. A machine's requests
+  and snapshot are forwarded as they are, so the cap a client reads there is the machine's own, absent
+  from an older one. The TUI that line opens starts
   the service itself when none runs (OpenCode's own behaviour, documented; Termote never does). The
   typing runs without the request's cancellation once begun. Each resume logs `audit:
   agent-resume` with the agent, the id's first 8 characters (`shortSessionID`: a shorter
-  OpenCode id whole; for a fork, the session forked), `where`, `fork` and who; never a title
-  or a path. Accepted gaps, as Tasks: stream input from another client can land between `C-c` and
+  OpenCode id whole; for a fork, the session forked), `where`, `fork`, `readOnly` and who; never a title
+  or a path. Accepted gaps: the line runs in the user's shell, so their own alias or function named
+  `claude` or `codex` can add flags that undo `readOnly`; as Tasks, stream input from another client can land between `C-c` and
   the line; a session the 10 s cache does not hold yet is 404 until the next scan; an OpenCode
   fork whose line then fails to type stays in OpenCode's list
 - **Agent usage and cost** (`GET /api/mux/panes/{id}/agent/usage[?agent=&session=]`,

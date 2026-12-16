@@ -222,6 +222,13 @@ type Caps struct {
 	// tasks can be listed and run (/api/mux/panes/{id}/tasks*): the files
 	// routes work. Set by the snapshot route.
 	Tasks bool `json:"tasks"`
+	// ResumeReadOnly: a fork of an old session can start read only (POST
+	// /api/mux/panes/{id}/agent/resume readOnly, for Claude Code and Codex):
+	// Tasks, whose way of opening a tab resume uses. Never to a view-only
+	// client. A server without it ignores readOnly and starts a fork that
+	// may edit, so a client sends readOnly only where this says so. Set by
+	// the snapshot route.
+	ResumeReadOnly bool `json:"resumeReadOnly"`
 	// UserTasks: the user's tasks can be read and changed by a full client
 	// (/api/mux/tasks*). Set by the snapshot route.
 	UserTasks bool `json:"userTasks"`
@@ -581,6 +588,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		snap.Caps.Templates = agent.templates
 		snap.Caps.RecentGroups = agent.recentGroups && snap.Caps.Groups && !isViewOnly(r)
 		snap.Caps.Tasks = agent.tasks && snap.Caps.Files
+		snap.Caps.ResumeReadOnly = snap.Caps.Tasks && !isViewOnly(r)
 		snap.Caps.UserTasks = agent.userTasks
 		snap.Caps.MuxUpdate = agent.muxUpdate && !isViewOnly(r)
 		snap.InstanceID = agent.instanceID

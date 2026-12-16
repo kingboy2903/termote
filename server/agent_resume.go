@@ -33,6 +33,16 @@ type resumeRequest struct {
 	Session string `json:"session"`
 	Where   string `json:"where"` // tab | here
 	Fork    bool   `json:"fork"`
+	// ReadOnly starts a fork that may not edit before the user approves it
+	// (caps.resumeReadOnly): refused where readOnlyFork says no, never ignored.
+	ReadOnly bool `json:"readOnly"`
+}
+
+// readOnlyFork reports whether body, which asks for readOnly, can have it:
+// only a fork in a new tab, of an agent whose CLI has a flag for it
+// (resumeCommand). OpenCode's has none.
+func readOnlyFork(body resumeRequest) bool {
+	return body.Fork && body.Where == "tab" && (body.Agent == "claude" || body.Agent == "codex")
 }
 
 // registerResumeRoutes adds the routes of an old session.
@@ -159,16 +169,25 @@ func (a *agentAPI) markLive(ctx context.Context, sessions []historySession) {
 
 // resumeCommand is the line that resumes s in kind's shell, after a cd to
 // dir when it is not "". An OpenCode fork is made by its service before
-// (resumeSession), so its line opens the fork as any session.
-func resumeCommand(kind, agent, id string, fork bool, dir string) string {
+// (resumeSession), so its line opens the fork as any session. readOnly, for a
+// fork only (readOnlyFork), adds a fixed flag: Claude Code's plan mode, left
+// only through its own approval dialog, or Codex's read-only sandbox. Codex's
+// approval policy stays the user's: on-request, its default, asks before it
+// leaves the sandbox, and "never" fails the edit instead (0.178.0).
+func resumeCommand(kind, agent, id string, fork, readOnly bool, dir string) string {
 	cmd := "claude --resume " + id
 	switch {
 	case agent == "opencode":
 		cmd = "opencode --session " + id
+	case agent == "codex" && fork && readOnly:
+		cmd = "codex fork --no-daemon --sandbox read-only " + id
 	case agent == "codex" && fork:
 		cmd = "codex fork --no-daemon " + id
 	case agent == "codex":
 		cmd = "codex resume --no-daemon " + id
+	case fork && readOnly:
+		// After the id: --resume takes the word that follows it.
+		cmd += " --fork-session --permission-mode plan"
 	case fork:
 		cmd += " --fork-session"
 	}
@@ -218,6 +237,10 @@ func (a *agentAPI) handleResume(w http.ResponseWriter, r *http.Request) {
 		jsonErrorCode(w, "invalid_request", "invalid agent, session or where", http.StatusBadRequest)
 		return
 	}
+	if body.ReadOnly && !readOnlyFork(body) {
+		jsonErrorCode(w, "invalid_request", "readOnly needs a fork of a Claude Code or Codex session in a new tab", http.StatusBadRequest)
+		return
+	}
 	tm, ok := a.m.(taskMux)
 	if !ok || !runsTasks(a.m) {
 		jsonErrorCode(w, "unsupported", "this backend cannot resume sessions", http.StatusNotImplemented)
@@ -262,7 +285,7 @@ func (a *agentAPI) handleResume(w http.ResponseWriter, r *http.Request) {
 	defer cancelRun()
 	var tab taskTab
 	if body.Where == "tab" {
-		tab, err = a.resumeInTab(ctx, tm, g.ID, s, body.Fork, dir)
+		tab, err = a.resumeInTab(ctx, tm, g.ID, s, body.Fork, body.ReadOnly, dir)
 	} else {
 		holdForLock(w)
 		tab = taskTab{TabID: t.ID, PaneID: pane.ID, Target: pane.ID}
@@ -286,7 +309,7 @@ func (a *agentAPI) handleResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by, via := auditWho(r)
-	auditf("agent-resume", "agent", s.Agent, "session", shortSessionID(s.ID), "where", body.Where, "fork", body.Fork, "by", by, "via", via)
+	auditf("agent-resume", "agent", s.Agent, "session", shortSessionID(s.ID), "where", body.Where, "fork", body.Fork, "readOnly", body.ReadOnly, "by", by, "via", via)
 	jsonOK(w, map[string]any{"ok": true, "tabId": tab.TabID, "paneId": tab.PaneID})
 }
 
@@ -322,7 +345,7 @@ func resumeSession(ctx context.Context, s historySession, fork bool) (historySes
 
 // resumeInTab opens a tab in groupID at dir, waits for its shell and types
 // the resume line there. A tab whose shell is not supported is closed again.
-func (a *agentAPI) resumeInTab(ctx context.Context, tm taskMux, groupID string, s historySession, fork bool, dir string) (taskTab, error) {
+func (a *agentAPI) resumeInTab(ctx context.Context, tm taskMux, groupID string, s historySession, fork, readOnly bool, dir string) (taskTab, error) {
 	var tab taskTab
 	err := tabLimit.make(ctx, a.m, 1, func() (err error) {
 		tab, err = tm.NewTaskTab(ctx, groupID, resumeTabName(s), dir)
@@ -351,7 +374,7 @@ func (a *agentAPI) resumeInTab(ctx context.Context, tm taskMux, groupID string, 
 		}
 		return taskTab{}, err
 	}
-	return tab, tm.TypeLine(ctx, tab.Target, resumeCommand(resumeShellKind(shell), s.Agent, s.ID, fork, ""))
+	return tab, tm.TypeLine(ctx, tab.Target, resumeCommand(resumeShellKind(shell), s.Agent, s.ID, fork, readOnly, ""))
 }
 
 // resumeInAgent opens s in the agent the pane runs, by that agent's own
@@ -457,5 +480,5 @@ func (a *agentAPI) resumeHere(ctx context.Context, tm taskMux, target, paneDir s
 	if err != nil {
 		return err
 	}
-	return tm.TypeLine(ctx, target, resumeCommand(kind, s.Agent, s.ID, fork, cd))
+	return tm.TypeLine(ctx, target, resumeCommand(kind, s.Agent, s.ID, fork, false, cd))
 }

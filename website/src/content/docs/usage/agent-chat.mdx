@@ -627,7 +627,9 @@ files the session changed, each opening its diff or the file (see
   (`claude --resume <id> --fork-session`, or `codex fork --no-daemon <id>`), leaving the old one as
   it is. The fork's Chat view shows the conversation it was forked from, then what is said in the
   fork. OpenCode's service makes the fork (a copy of the conversation, titled "… (fork #1)"),
-  which then opens as `opencode --session <fork id>`.
+  which then opens as `opencode --session <fork id>`. Through the API (`readOnly`, where the server
+  reports `caps.resumeReadOnly`), a fork of a Claude Code or Codex session can start read only: in
+  plan mode (`--permission-mode plan`) or in a read-only sandbox (`--sandbox read-only`).
 
 Limits:
 

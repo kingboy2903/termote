@@ -105,8 +105,98 @@ func TestResumeCommand(t *testing.T) {
 		{shellPwsh, "claude", `C:\r\it's`, `Set-Location -LiteralPath 'C:\r\it''s'; claude --resume ` + id, false},
 		{shellPwsh, "codex", "", "codex fork --no-daemon " + id, true},
 	} {
-		if got := resumeCommand(tc.kind, tc.agent, id, tc.fork, tc.dir); got != tc.want {
+		if got := resumeCommand(tc.kind, tc.agent, id, tc.fork, false, tc.dir); got != tc.want {
 			t.Errorf("resumeCommand(%s, %s, %q) = %q, want %q", tc.kind, tc.agent, tc.dir, got, tc.want)
+		}
+	}
+}
+
+func TestResumeCommandReadOnly(t *testing.T) {
+	for agent, want := range map[string]string{
+		"claude": "claude --resume " + histID1 + " --fork-session --permission-mode plan",
+		"codex":  "codex fork --no-daemon --sandbox read-only " + histID1,
+	} {
+		for _, kind := range []string{shellPOSIX, shellFish, shellPwsh} {
+			if got := resumeCommand(kind, agent, histID1, true, true, ""); got != want {
+				t.Errorf("resumeCommand(%s, %s) = %q, want %q", kind, agent, got, want)
+			}
+		}
+	}
+}
+
+func TestResumeReadOnly(t *testing.T) {
+	fx := newResumeFixture(t)
+	for _, s := range [][2]string{{"claude", histID1}, {"codex", histID2}} {
+		// Of a running session too, as any fork.
+		fx.setLive(s[0], s[1])
+		code, body := fx.resume(t, map[string]any{"agent": s[0], "session": s[1], "where": "tab", "fork": true, "readOnly": true})
+		if code != 200 {
+			t.Fatalf("%s = %d %v", s[0], code, body)
+		}
+	}
+	want := []string{"%1 claude --resume " + histID1 + " --fork-session --permission-mode plan",
+		"%2 codex fork --no-daemon --sandbox read-only " + histID2}
+	if got := fx.m.typedLines(); !slices.Equal(got, want) {
+		t.Errorf("typed %q, want %q", got, want)
+	}
+}
+
+// readOnly where no flag can keep it is refused, never ignored: nothing is
+// opened and nothing typed.
+func TestResumeReadOnlyRefused(t *testing.T) {
+	fx := newResumeFixture(t)
+	const opencode = "ses_0123456789abcdefghijABCDEF"
+	if !historySessionID("opencode", opencode) {
+		t.Fatal("not an OpenCode id")
+	}
+	for _, tc := range []struct {
+		agent, id, where string
+		fork             bool
+	}{
+		{"claude", histID1, "tab", false},
+		{"codex", histID2, "tab", false},
+		{"claude", histID1, "here", false},
+		{"codex", histID2, "here", false},
+		{"claude", histID1, "here", true},
+		{"codex", histID2, "here", true},
+		{"opencode", opencode, "tab", true},
+		{"opencode", opencode, "tab", false},
+		{"opencode", opencode, "here", true},
+	} {
+		code, body := fx.resume(t, map[string]any{"agent": tc.agent, "session": tc.id, "where": tc.where, "fork": tc.fork, "readOnly": true})
+		if code != 400 || body["code"] != "invalid_request" || !strings.Contains(body["error"].(string), "readOnly") {
+			t.Errorf("%+v = %d %v", tc, code, body)
+		}
+	}
+	// Only true or false: never text for the command line.
+	if code, body := fx.resume(t, map[string]any{"agent": "claude", "session": histID1, "where": "tab", "fork": true, "readOnly": "plan"}); code != 400 {
+		t.Errorf("text = %d %v", code, body)
+	}
+	assertViewOnly(t, "read only", serve(fx.h, viewRequest("POST", "/api/mux/panes/0/agent/resume",
+		templateJSON(t, map[string]any{"agent": "claude", "session": histID1, "where": "tab", "fork": true, "readOnly": true}))))
+	if len(fx.m.typedLines()) != 0 || len(fx.m.dirs) != 0 || len(fx.m.interrupts) != 0 {
+		t.Errorf("typed %q, tabs at %v, interrupts %v", fx.m.typedLines(), fx.m.dirs, fx.m.interrupts)
+	}
+}
+
+func TestCapsResumeReadOnly(t *testing.T) {
+	fx := newResumeFixture(t)
+	noTasks := historyServer(t, fx.historyFixture, &commandsFakeMux{filesFakeMux: filesFakeMux{dir: fx.root, files: true}})
+	for _, tc := range []struct {
+		name string
+		h    http.Handler
+		req  *http.Request
+		want bool
+	}{
+		{"full", fx.h, apiRequest("GET", "/api/mux/snapshot", ""), true},
+		{"view-only", fx.h, viewRequest("GET", "/api/mux/snapshot", ""), false},
+		{"no tasks", noTasks, apiRequest("GET", "/api/mux/snapshot", ""), false},
+	} {
+		rec := serve(tc.h, tc.req)
+		var snap Snapshot
+		json.Unmarshal(rec.Body.Bytes(), &snap)
+		if rec.Code != 200 || snap.Caps.ResumeReadOnly != tc.want {
+			t.Errorf("%s: %d, resumeReadOnly = %v, want %v", tc.name, rec.Code, snap.Caps.ResumeReadOnly, tc.want)
 		}
 	}
 }

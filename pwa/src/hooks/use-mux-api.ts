@@ -198,6 +198,10 @@ export interface MuxSnapshot {
     // A pane's package.json scripts, Makefile targets and the user's tasks
     // can be listed and run in a tab (/panes/{id}/tasks*): a full client.
     tasks?: boolean
+    // A fork of an old session can start read only (/agent/resume readOnly,
+    // for Claude Code and Codex); never to a view-only client. A server
+    // without it ignores readOnly. The PWA does not offer it yet.
+    resumeReadOnly?: boolean
     // The user's tasks can be listed and changed (/api/mux/tasks*).
     userTasks?: boolean
     // How the terminal backend is updated can be read
