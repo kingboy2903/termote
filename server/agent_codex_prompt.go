@@ -133,11 +133,8 @@ func findCodexComposer(lines []screenLine) (agentScreen, bool) {
 		if codexDialogAt(lines, p) {
 			return agentScreen{}, false
 		}
-		end := p + 1
-		for end < n && end-p <= codexMaxBoxRows && strings.HasPrefix(lines[end].text, "  ") {
-			end++
-		}
-		if n-end > codexMaxFooterRows {
+		end := codexComposerEnd(lines, p)
+		if end < 0 {
 			return agentScreen{}, false
 		}
 		sc := readCodexComposer(lines[p:end])
@@ -149,6 +146,46 @@ func findCodexComposer(lines []screenLine) (agentScreen, bool) {
 		return sc, true
 	}
 	return agentScreen{}, false
+}
+
+// codexComposerEnd is the row after the composer whose "›" row is p, or -1
+// when more rows are left under it than its footer: its wrapped rows are
+// indented two columns, and a draft of several paragraphs has blank rows
+// between them. From 0.175.0 the rule under the composer ends it, the blank
+// rows above the rule included. Without that rule the footer is a blank row
+// and one to three indented rows, so the composer runs on to the last blank
+// row that leaves no more than codexMaxFooterRows rows under it. Never more
+// than codexMaxBoxRows rows are read.
+func codexComposerEnd(lines []screenLine, p int) int {
+	n := len(lines)
+	limit := min(n, p+1+codexMaxBoxRows)
+	scan := p + 1
+	for scan < limit && (lines[scan].text == "" || strings.HasPrefix(lines[scan].text, "  ")) {
+		scan++
+	}
+	if scan < n && atColumnZero(lines[scan]) && codexRule(lines[scan]) {
+		if n-scan > codexMaxFooterRows {
+			return -1
+		}
+		end := scan
+		for end > p+1 && lines[end-1].text == "" {
+			end--
+		}
+		return end
+	}
+	end := p + 1
+	for end < scan && lines[end].text != "" {
+		end++
+	}
+	for e := end; e < scan; e++ {
+		if lines[e].text == "" && lines[e-1].text != "" && n-e <= codexMaxFooterRows {
+			end = e
+		}
+	}
+	if n-end > codexMaxFooterRows {
+		return -1
+	}
+	return end
 }
 
 // codexDialogAt: row p is a numbered option under the pointer ("› 2. …"), a
@@ -185,7 +222,8 @@ func codexDialogAt(lines []screenLine, p int) bool {
 }
 
 // readCodexComposer reads the composer's rows. Codex paints its placeholder
-// faint, so a row with nothing solid holds no text.
+// faint, so a row with nothing solid holds no text. Wrapped rows are joined
+// with a space; a blank row between paragraphs stays a blank line.
 func readCodexComposer(rows []screenLine) agentScreen {
 	var text, solid []string
 	for i, r := range rows {
@@ -197,11 +235,37 @@ func readCodexComposer(rows []screenLine) agentScreen {
 		text = append(text, strings.TrimSpace(t))
 		solid = append(solid, strings.TrimSpace(s))
 	}
-	draft := strings.TrimSpace(strings.Join(nonEmpty(text), " "))
+	draft := strings.TrimSpace(joinParagraphs(text))
 	if draft == "" || strings.Join(solid, "") == "" {
 		return agentScreen{input: inputEmpty}
 	}
 	return agentScreen{input: inputDraft, draft: draft}
+}
+
+// joinParagraphs joins a composer's rows: the rows of a paragraph with a
+// space, paragraphs with a line break and one more per blank row between
+// them. Blank rows before the first paragraph are dropped.
+func joinParagraphs(rows []string) string {
+	var b strings.Builder
+	blank := 0
+	for _, r := range rows {
+		if r == "" {
+			if b.Len() > 0 {
+				blank++
+			}
+			continue
+		}
+		if b.Len() > 0 {
+			if blank > 0 {
+				b.WriteString(strings.Repeat("\n", blank+1))
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		blank = 0
+		b.WriteString(r)
+	}
+	return b.String()
 }
 
 // codexQueueTop is the header row of the "Queued follow-up inputs" block
