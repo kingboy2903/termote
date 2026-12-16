@@ -13,6 +13,7 @@ mod orchestra;
 mod prompt;
 mod screen;
 mod scroll;
+mod send_notice;
 mod shell_chat;
 mod slash;
 mod update;
@@ -279,6 +280,11 @@ pub struct ChatView {
     sending: bool,
     /// Messages sent but not in the transcript yet.
     pending: Vec<Pending>,
+    /// Why the last message did not go, until the next send or a click.
+    notice: Option<send_notice::SendNotice>,
+    /// Counts the messages sent: a late answer or the wait's end knows
+    /// whether a newer message went since.
+    sends: u64,
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
@@ -428,6 +434,8 @@ impl ChatView {
             composer,
             sending: false,
             pending: Vec::new(),
+            notice: None,
+            sends: 0,
             confirm_shell: false,
             stopping_until: None,
             answered_at: None,
@@ -570,6 +578,7 @@ impl ChatView {
         self.ask = prompt::Ask::default();
         self.sel.update(cx, |s, _| s.clear());
         self.pending.clear();
+        self.notice = None;
         self.open_runs.clear();
         self.open_steps.clear();
         // Another conversation: its list starts at its newest message, not
@@ -823,6 +832,11 @@ impl ChatView {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
+        self.send_with(false, cx);
+    }
+
+    /// replace_draft: clear the terminal's draft first ("Clear it and send").
+    fn send_with(&mut self, replace_draft: bool, cx: &mut Context<Self>) {
         if self.shell_on() {
             self.shell_send(cx);
             return;
@@ -851,8 +865,9 @@ impl ChatView {
         }
         self.confirm_shell = false;
         self.composer.update(cx, |c, cx| c.set_text("", cx));
+        self.notice = None;
         let images = self.attach.ready();
-        self.deliver(text, images, Restore::Composer, cx);
+        self.deliver_with(text, images, Restore::Composer, replace_draft, cx);
     }
 
     /// Sends text to the agent with the latest cursor, shown as a pending
@@ -861,7 +876,13 @@ impl ChatView {
     /// images: the uploaded images (their token numbers and upload ids), each
     /// pasted where its "[Image #n]" token is.
     fn deliver(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, cx: &mut Context<Self>) {
+        self.deliver_with(text, images, restore, false, cx);
+    }
+
+    fn deliver_with(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, replace_draft: bool, cx: &mut Context<Self>) {
         self.sending = true;
+        self.sends += 1;
+        let send = self.sends;
         let after = said_ids(&self.entries).pop();
         self.pending.push(Pending { text: text.clone(), after });
         self.stick = true;
@@ -873,15 +894,42 @@ impl ChatView {
             // the reads stay quick until it shows.
             self.fresh_until = Instant::now() + FRESH;
         }
+        // The server may never answer (a link that stalls): past the wait the
+        // message stops showing as being sent, and the composer is free.
+        let deadline = send_notice::send_deadline(&text);
+        let watched = text.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(deadline).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation || this.sends != send || !this.sending {
+                    return;
+                }
+                this.sending = false;
+                this.pending.retain(|p| p.text != watched);
+                this.notice = Some(send_notice::SendNotice {
+                    text: "No answer from the server: the message may or may not have gone. If the transcript does not show it, check the terminal.".into(),
+                    warn: true,
+                    terminal: true,
+                    draft: None,
+                    replace: false,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        let agent = self.label().to_string();
         cx.spawn(async move |this, cx| {
             let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
             let r = if starting {
                 client.agent_first_message(&pane, &message).await
             } else {
-                client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await
+                client.agent_message_with_images(&pane, &message, &cursor, &ids, &at, replace_draft).await
             };
             let _ = this.update(cx, |this, cx| {
-                this.sending = false;
+                // A newer message is being sent: it owns the flag.
+                if this.sends == send {
+                    this.sending = false;
+                }
                 if this.generation != generation {
                     return;
                 }
@@ -892,20 +940,16 @@ impl ChatView {
                 }
                 if let Err(e) = r {
                     this.pending.retain(|p| p.text != text);
-                    let why = match e.code.as_deref() {
-                        Some("session_changed") if starting => "The conversation started meanwhile: send again.".into(),
-                        Some("session_changed") => "The conversation changed meanwhile: check it, then send again.".into(),
-                        Some("input_has_draft") => "The agent's input holds a draft: send or clear it in the terminal first.".into(),
-                        Some("input_not_ready") => "The agent cannot take a message now; try again in a moment.".into(),
-                        Some("target_changed") => "The pane runs another program now.".into(),
-                        Some("view_only") => "This device may only view.".into(),
-                        Some("text_too_long") => "The message is too long (16 KB at most).".into(),
-                        _ => format!("Not sent: {}", e.message),
-                    };
+                    let notice = send_notice::notice_for(e.code.as_deref(), &e.message, e.draft.as_deref(), &agent, starting);
+                    let why = notice.text.clone();
                     match restore {
                         Restore::Composer => {
-                            this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
-                            this.error = Some(why);
+                            // Not over what the user typed since (an answer
+                            // that came after the wait ended).
+                            if this.composer.read(cx).text().trim().is_empty() {
+                                this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
+                            }
+                            this.notice = Some(notice);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
                         Restore::Nothing => {
@@ -1480,6 +1524,7 @@ impl ChatView {
             .when(text_len > TEXT_LIMIT, |d| {
                 d.child(div().mx(u(16.)).text_size(u(12.)).text_color(t.danger).child(format!("{} KB of 16 KB: too long to send.", text_len / 1024)))
             })
+            .children(self.send_notice_view(t, cx))
             .children(self.error.as_ref().filter(|e| e.as_str() != "Reconnecting…").map(|e| {
                 div()
                     .id("chat-error")

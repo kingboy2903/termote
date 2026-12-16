@@ -383,7 +383,12 @@ impl TextArea {
     }
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let item = cx.read_from_clipboard();
-        if self.accepts_images {
+        // Text wins over an image copied with it (upload-image.ts
+        // imageFromClipboard): Office, Teams and some browsers put a picture
+        // of the copied text beside it, which would otherwise paste as an
+        // image instead of the text.
+        let has_text = item.as_ref().and_then(|i| i.text()).is_some_and(|t| !t.trim().is_empty());
+        if self.accepts_images && !has_text {
             let image = item.as_ref().and_then(|i| {
                 i.entries().iter().find_map(|e| match e {
                     gpui::ClipboardEntry::Image(img) => Some(img.clone()),
