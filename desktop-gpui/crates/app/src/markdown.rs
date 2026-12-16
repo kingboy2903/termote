@@ -44,20 +44,145 @@ enum Container {
     Root,
     Quote,
     List(Option<u64>),
-    Item(String),
-    Table(Vec<Vec<AnyElement>>),
+    /// An item's marker, and how many of its children come before its first
+    /// nested block with a number of its own (a list, code, a table).
+    Item(String, Option<usize>),
+    Table(Vec<(Option<usize>, Vec<AnyElement>)>),
     Row(Vec<AnyElement>),
     Cell,
 }
+
+/// Draws something around each numbered block.
+pub struct Blocks<'a> {
+    /// The number of the next block: blocks are numbered over the whole
+    /// answer, which may hold several texts.
+    pub next: usize,
+    pub wrap: &'a dyn Fn(usize, AnyElement) -> AnyElement,
+}
+
+/// Which parts of a text are its blocks, numbered from `next` in the order
+/// they are drawn: a heading, a paragraph, a list item (its own text; a
+/// nested item is another block), a table row, code and a quote (whole).
+/// render and block_texts both number with it, so a number names the same
+/// block in both.
+#[derive(Default)]
+struct Numbers {
+    next: usize,
+    quotes: usize,
+    items: usize,
+}
+
+impl Numbers {
+    fn start(&mut self, tag: &Tag) -> Option<usize> {
+        let quoted = self.quotes > 0;
+        let block = match tag {
+            Tag::BlockQuote(_) => {
+                self.quotes += 1;
+                self.items == 0
+            }
+            Tag::Item => {
+                self.items += 1;
+                true
+            }
+            Tag::Heading { .. } | Tag::Paragraph => self.items == 0,
+            Tag::CodeBlock(_) | Tag::TableHead | Tag::TableRow => true,
+            _ => false,
+        };
+        if quoted || !block {
+            return None;
+        }
+        self.next += 1;
+        Some(self.next - 1)
+    }
+
+    fn end(&mut self, tag: &TagEnd) {
+        match tag {
+            TagEnd::BlockQuote(_) => self.quotes = self.quotes.saturating_sub(1),
+            TagEnd::Item => self.items = self.items.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
+/// The plain text of each of the text's blocks, by number: what a thread
+/// quotes, and what its anchor is checked against.
+pub fn block_texts(text: &str) -> Vec<String> {
+    let mut numbers = Numbers::default();
+    let mut out: Vec<String> = Vec::new();
+    // For each open tag, the block its text goes to.
+    let mut open: Vec<Option<usize>> = Vec::new();
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    for ev in Parser::new_ext(text, options()) {
+        let at = open.last().copied().flatten();
+        // How the block ends so far: None while empty.
+        let end = at.and_then(|i| out.get(i)).and_then(|b| b.chars().last());
+        let mut add = |s: &str| {
+            if let Some(b) = at.and_then(|i| out.get_mut(i)) {
+                b.push_str(s);
+            }
+        };
+        match ev {
+            Event::Start(tag) => {
+                let n = numbers.start(&tag);
+                match &tag {
+                    Tag::List(start) => lists.push(*start),
+                    Tag::TableCell if end.is_some() => add(" | "),
+                    // A second paragraph (or an item of a quoted list) of
+                    // the same block.
+                    Tag::Paragraph | Tag::Item | Tag::Heading { .. } | Tag::CodeBlock(_)
+                        if n.is_none() && end.is_some_and(|c| c != ' ') =>
+                    {
+                        add("\n")
+                    }
+                    _ => {}
+                }
+                if n.is_some() {
+                    out.push(match (&tag, lists.last_mut()) {
+                        (Tag::Item, Some(Some(i))) => {
+                            *i += 1;
+                            format!("{}. ", *i - 1)
+                        }
+                        (Tag::Item, _) => "- ".into(),
+                        _ => String::new(),
+                    });
+                }
+                open.push(n.or(at));
+            }
+            Event::End(tag) => {
+                numbers.end(&tag);
+                open.pop();
+                if matches!(tag, TagEnd::List(_)) {
+                    lists.pop();
+                }
+            }
+            Event::Text(s) | Event::Code(s) | Event::Html(s) | Event::InlineHtml(s) => add(&s),
+            Event::SoftBreak => add(" "),
+            Event::HardBreak => add("\n"),
+            _ => {}
+        }
+    }
+    out.iter_mut().for_each(|b| *b = b.trim().to_string());
+    out
+}
+
+/// A container being built, its children so far and its block number.
+type Open = (Container, Vec<AnyElement>, Option<usize>);
 
 struct Builder<'a> {
     style: &'a Style,
     id: String,
     n: usize,
     inline: Inline,
-    stack: Vec<(Container, Vec<AnyElement>)>,
+    stack: Vec<Open>,
     heading: Option<HeadingLevel>,
     code: Option<(String, String)>,
+    /// The number of the paragraph, heading or code being read.
+    block: Option<usize>,
+    wrap: Option<&'a dyn Fn(usize, AnyElement) -> AnyElement>,
 }
 
 /// Whether a link may open: http(s) only.
@@ -146,25 +271,43 @@ impl Builder<'_> {
     }
 
     fn add(&mut self, el: AnyElement) {
-        if let Some((_, children)) = self.stack.last_mut() {
+        if let Some((_, children, _)) = self.stack.last_mut() {
             children.push(el);
         }
     }
 
+    /// `el` as block `n` of the answer, when the caller draws around blocks.
+    fn wrapped(&self, n: Option<usize>, el: AnyElement) -> AnyElement {
+        match (n, self.wrap) {
+            (Some(n), Some(wrap)) => wrap(n, el),
+            _ => el,
+        }
+    }
+
     fn flush_into_block(&mut self) {
+        let n = self.block.take();
         if let Some(el) = self.flush() {
+            let el = self.wrapped(n, el);
             self.add(el);
+        }
+    }
+
+    /// A block with a number of its own starts: what the item holding it
+    /// has so far is the item's own part.
+    fn nested_block(&mut self) {
+        if let Some((Container::Item(_, own), children, _)) = self.stack.last_mut() {
+            own.get_or_insert(children.len());
         }
     }
 
     fn end_container(&mut self) {
         self.flush_into_block();
         let t = self.style.theme.clone();
-        let Some((kind, children)) = self.stack.pop() else { return };
+        let Some((kind, mut children, n)) = self.stack.pop() else { return };
         let el: Option<AnyElement> = match kind {
             Container::Root => None,
-            Container::Quote => Some(
-                div()
+            Container::Quote => {
+                let quote = div()
                     .flex()
                     .flex_col()
                     .gap(u(8.))
@@ -173,31 +316,40 @@ impl Builder<'_> {
                     .border_color(t.border_strong)
                     .text_color(t.muted)
                     .children(children)
-                    .into_any_element(),
-            ),
+                    .into_any_element();
+                Some(self.wrapped(n, quote))
+            }
             Container::List(_) => Some(div().flex().flex_col().gap(u(4.)).children(children).into_any_element()),
-            Container::Item(marker) => Some(
-                div()
-                    .flex()
-                    .gap(u(6.))
-                    .child(div().flex_none().min_w(u(14.)).text_color(t.muted).child(marker))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(u(4.)).children(children))
-                    .into_any_element(),
-            ),
+            Container::Item(marker, own) => {
+                // The item is its own text; what is nested in it follows.
+                let own = own.unwrap_or(children.len());
+                if n.is_some() && self.wrap.is_some() && own > 0 {
+                    let rest = children.split_off(own);
+                    let lead = div().flex().flex_col().gap(u(4.)).children(children).into_any_element();
+                    children = vec![self.wrapped(n, lead)];
+                    children.extend(rest);
+                }
+                Some(
+                    div()
+                        .flex()
+                        .gap(u(6.))
+                        .child(div().flex_none().min_w(u(14.)).text_color(t.muted).child(marker))
+                        .child(div().flex_1().min_w_0().flex().flex_col().gap(u(4.)).children(children))
+                        .into_any_element(),
+                )
+            }
             Container::Cell => {
                 // A cell is put in its row by the row.
                 let cell = div().flex_1().min_w_0().px(u(10.)).py(u(6.)).children(children).into_any_element();
-                if let Some((Container::Row(cells), _)) = self.stack.last_mut() {
+                if let Some((Container::Row(cells), ..)) = self.stack.last_mut() {
                     cells.push(cell);
                 }
                 None
             }
             Container::Row(cells) => {
-                let n = self.stack.len();
-                if let Some((Container::Table(rows), _)) = self.stack.get_mut(n - 1) {
-                    rows.push(cells);
+                if let Some((Container::Table(rows), ..)) = self.stack.last_mut() {
+                    rows.push((n, cells));
                 }
-                let _ = children;
                 None
             }
             Container::Table(rows) => Some(
@@ -210,12 +362,12 @@ impl Builder<'_> {
                     .bg(t.bg)
                     .overflow_hidden()
                     .text_size(u(self.style.size - 2.))
-                    .children(rows.into_iter().enumerate().map(|(i, cells)| {
+                    .children(rows.into_iter().enumerate().map(|(i, (n, cells))| {
+                        let row = div().flex().children(cells).into_any_element();
                         div()
-                            .flex()
                             .when(i > 0, |d| d.border_t_1().border_color(t.border))
                             .when(i == 0, |d| d.bg(t.text.opacity(0.05)).font_weight(FontWeight::SEMIBOLD))
-                            .children(cells)
+                            .child(self.wrapped(n, row))
                     }))
                     .into_any_element(),
             ),
@@ -258,7 +410,9 @@ impl Builder<'_> {
                     .text_color(t.text)
                     .child(SelectableText::new(self.next_key(), code, &self.style.sel)),
             );
-        self.add(el.into_any_element());
+        let n = self.block.take();
+        let el = self.wrapped(n, el.into_any_element());
+        self.add(el);
     }
 }
 
@@ -267,22 +421,31 @@ fn relative_lh(x: f32) -> gpui::DefiniteLength {
 }
 
 /// The markdown `text` as block elements; `id` keeps link ids apart.
-pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
-    let mut opts = Options::empty();
-    opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
-    opts.insert(Options::ENABLE_TASKLISTS);
+/// `blocks`: what to draw around each block, numbered on from its `next`.
+pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Blocks>) -> Vec<AnyElement> {
+    let mut numbers = Numbers { next: blocks.as_ref().map_or(0, |b| b.next), ..Default::default() };
     let mut b = Builder {
         style,
         id: id.to_string(),
         n: 0,
         inline: Inline::default(),
-        stack: vec![(Container::Root, Vec::new())],
+        stack: vec![(Container::Root, Vec::new(), None)],
         heading: None,
         code: None,
+        block: None,
+        wrap: blocks.as_ref().map(|b| b.wrap),
     };
     let t = style.theme.clone();
-    for ev in Parser::new_ext(text, opts) {
+    for ev in Parser::new_ext(text, options()) {
+        // The block this tag starts, if any.
+        let n = match &ev {
+            Event::Start(tag) => numbers.start(tag),
+            Event::End(tag) => {
+                numbers.end(tag);
+                None
+            }
+            _ => None,
+        };
         if let Some((_, code)) = b.code.as_mut() {
             match ev {
                 Event::Text(s) => {
@@ -299,17 +462,23 @@ pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
         }
         match ev {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => b.flush_into_block(),
+                Tag::Paragraph => {
+                    b.flush_into_block();
+                    b.block = n;
+                }
                 Tag::Heading { level, .. } => {
                     b.flush_into_block();
+                    b.block = n;
                     b.heading = Some(level);
                 }
                 Tag::BlockQuote(_) => {
                     b.flush_into_block();
-                    b.stack.push((Container::Quote, Vec::new()));
+                    b.stack.push((Container::Quote, Vec::new(), n));
                 }
                 Tag::CodeBlock(kind) => {
                     b.flush_into_block();
+                    b.nested_block();
+                    b.block = n;
                     let lang = match kind {
                         CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
                         CodeBlockKind::Indented => String::new(),
@@ -318,26 +487,28 @@ pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
                 }
                 Tag::List(start) => {
                     b.flush_into_block();
-                    b.stack.push((Container::List(start), Vec::new()));
+                    b.nested_block();
+                    b.stack.push((Container::List(start), Vec::new(), None));
                 }
                 Tag::Item => {
                     b.flush_into_block();
                     let marker = match b.stack.last_mut() {
-                        Some((Container::List(Some(n)), _)) => {
-                            let m = format!("{n}.");
-                            *n += 1;
+                        Some((Container::List(Some(i)), ..)) => {
+                            let m = format!("{i}.");
+                            *i += 1;
                             m
                         }
                         _ => "•".to_string(),
                     };
-                    b.stack.push((Container::Item(marker), Vec::new()));
+                    b.stack.push((Container::Item(marker, None), Vec::new(), n));
                 }
                 Tag::Table(_) => {
                     b.flush_into_block();
-                    b.stack.push((Container::Table(Vec::new()), Vec::new()));
+                    b.nested_block();
+                    b.stack.push((Container::Table(Vec::new()), Vec::new(), None));
                 }
-                Tag::TableHead | Tag::TableRow => b.stack.push((Container::Row(Vec::new()), Vec::new())),
-                Tag::TableCell => b.stack.push((Container::Cell, Vec::new())),
+                Tag::TableHead | Tag::TableRow => b.stack.push((Container::Row(Vec::new()), Vec::new(), n)),
+                Tag::TableCell => b.stack.push((Container::Cell, Vec::new(), None)),
                 Tag::Emphasis => b.inline.italic += 1,
                 Tag::Strong => b.inline.bold += 1,
                 Tag::Strikethrough => b.inline.strike += 1,
@@ -359,20 +530,21 @@ pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
                 TagEnd::Paragraph => b.flush_into_block(),
                 TagEnd::Heading(_) => {
                     let level = b.heading.take();
+                    let n = b.block.take();
                     if let Some(el) = b.flush() {
                         let em = match level {
                             Some(HeadingLevel::H1) => 1.3,
                             Some(HeadingLevel::H2) => 1.18,
                             _ => 1.06,
                         };
-                        b.add(
-                            div()
-                                .text_size(u(style.size * em))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.text)
-                                .child(el)
-                                .into_any_element(),
-                        );
+                        let el = div()
+                            .text_size(u(style.size * em))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child(el)
+                            .into_any_element();
+                        let el = b.wrapped(n, el);
+                        b.add(el);
                     }
                 }
                 TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item | TagEnd::Table | TagEnd::TableHead | TagEnd::TableRow
@@ -412,5 +584,25 @@ pub fn render(text: &str, style: &Style, id: &str) -> Vec<AnyElement> {
         b.end_container();
     }
     b.flush_into_block();
-    b.stack.pop().map(|(_, c)| c).unwrap_or_default()
+    if let Some(blocks) = blocks.as_mut() {
+        blocks.next = numbers.next;
+    }
+    b.stack.pop().map(|(_, c, _)| c).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_are_numbered_in_drawing_order() {
+        let md = "# Title\n\nFirst *para*\nwraps.\n\n2. pressed_at `NULL`?\n   - nested\n\n     more\n3. next\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rs\nlet x;\n```\n\n> quoted\n>\n> - twice\n\nend";
+        assert_eq!(
+            block_texts(md),
+            ["Title", "First para wraps.", "2. pressed_at NULL?", "- nested\nmore", "3. next", "a | b", "1 | 2", "let x;", "quoted\ntwice", "end"]
+        );
+        // A quote inside an item belongs to the item; code there is its own.
+        assert_eq!(block_texts("- one\n\n  > q\n\n  ```\n  c\n  ```\n"), ["- one\nq", "c"]);
+        assert!(block_texts("").is_empty());
+    }
 }

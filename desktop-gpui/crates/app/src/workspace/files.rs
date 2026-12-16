@@ -39,6 +39,7 @@ impl Workspace {
         if self.files.open {
             // One side panel at a time.
             self.git_panel = None;
+            self.close_thread(cx);
             if let Some(v) = self.files_view(cx) {
                 let f = v.read(cx).tree_focus();
                 window.focus(&f, cx);
@@ -47,6 +48,12 @@ impl Workspace {
             self.files.maximized = false;
         }
         cx.notify();
+    }
+
+    /// Another side panel takes its place.
+    pub(super) fn close_files(&mut self) {
+        self.files.open = false;
+        self.files.maximized = false;
     }
 
     /// The current pane's Files, made the first time it is shown.
@@ -103,6 +110,6 @@ impl Workspace {
             return Some(div().h_full().min_w_0().flex_1().border_l_1().border_color(t.border).child(view).into_any_element());
         }
         let panel = div().size_full().min_w_0().border_l_1().border_color(t.border).child(view);
-        Some(self.side_panel_frame("files-resize", has_file, panel, window, cx))
+        Some(self.side_panel_frame("files-resize", crate::panel_resize::Slot::of_side_panel(has_file), panel, window, cx))
     }
 }

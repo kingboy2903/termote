@@ -12,6 +12,7 @@ mod settings_view;
 mod shell;
 mod side_panel;
 mod tab_groups;
+mod threads;
 mod worktree;
 
 use tab_groups::{GroupAction, GroupAsk};
@@ -309,6 +310,8 @@ pub struct Workspace {
     /// The Files panel (workspace/files.rs): docked beside the rail, one
     /// Files per pane.
     files: files::FilesPanel,
+    /// The Chat's threads and their panel (workspace/threads.rs).
+    threads: threads::ThreadsPanel,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -403,6 +406,7 @@ impl Workspace {
             updating: HashMap::new(),
             git_panel: None,
             files: Default::default(),
+            threads: Default::default(),
             views: HashMap::new(),
             chats: HashMap::new(),
             titles: HashMap::new(),
@@ -416,6 +420,7 @@ impl Workspace {
             _subs: subs,
             _tasks: Vec::new(),
         };
+        ws.load_threads(cx);
         ws.refresh(cx);
         ws.follow_events(cx);
         ws.poll(cx);
@@ -479,7 +484,12 @@ impl Workspace {
         .detach();
     }
 
-    fn apply(&mut self, s: Snapshot, cx: &mut Context<Self>) {
+    fn apply(&mut self, mut s: Snapshot, cx: &mut Context<Self>) {
+        if s.caps.client_side_select {
+            Self::overlay_selection(&mut s, &self.local_sel);
+        }
+        // Before anything else reads the tabs: the threads' are not shown.
+        self.hide_threads(&mut s, cx);
         // The tab on screen is gone (closed elsewhere, or its program
         // ended): the one beside it, from the order it was shown in.
         if self.pending_select.is_none() {
@@ -497,10 +507,6 @@ impl Workspace {
         }
         // Drop the terminals of sessions that are gone.
         self.terminals.retain(|id, _| groups.iter().any(|g| &g.id == id));
-        let mut s = s;
-        if s.caps.client_side_select {
-            Self::overlay_selection(&mut s, &self.local_sel);
-        }
         let changed = self.snapshot.as_ref() != Some(&s);
         self.snapshot = Some(s);
         self.keep_tab_order();
@@ -678,7 +684,14 @@ impl Workspace {
             _ => None,
         };
         self.chats.retain(|g, _| want.as_ref().is_some_and(|(w, _)| w == g));
-        let Some((gid, pane)) = want else { return };
+        if let Some((gid, pane)) = want {
+            self.show_chat(gid, pane, cx);
+        }
+        self.sync_threads(cx);
+    }
+
+    /// The session's Chat, on this pane.
+    fn show_chat(&mut self, gid: String, pane: String, cx: &mut Context<Self>) {
         let mono = SharedString::from(self.settings.font_family.clone());
         if let Some(c) = self.chats.get(&gid).cloned() {
             if c.read(cx).pane() != pane {
@@ -720,6 +733,14 @@ impl Workspace {
                     term.update(cx, |t, cx| t.cancel_menu(cx));
                 }
             }
+            ChatEvent::NewThread { agent, session, anchor, answer } => {
+                let pane = chat.read(cx).pane().to_string();
+                this.new_thread(pane, agent.clone(), session.clone(), anchor.clone(), answer.clone(), cx);
+            }
+            ChatEvent::OpenThread(id) => this.open_thread(id, cx),
+            ChatEvent::ThreadRead => this.chat_read(&chat, cx),
+            // Only a thread's Chat says these.
+            ChatEvent::ThreadStarted { .. } | ChatEvent::FirstFailed(_) | ChatEvent::ThreadMayEdit | ChatEvent::CloseThread => {}
             // Selecting needs the window: done at the next frame.
             ChatEvent::OpenPane { pane } => {
                 if let Some((gid, _)) = this.snapshot.as_ref().and_then(|s| pane_location(s, pane)) {
@@ -852,6 +873,7 @@ impl Workspace {
     /// server leaves it to the client, else on the server. The session's
     /// terminal follows.
     fn select(&mut self, gid: String, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.threads_selected();
         self.select_group(gid.clone(), window, cx);
         let client_side = self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select);
         // Show it at once; the snapshot confirms.
@@ -1094,8 +1116,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Hands the Chat settings to a Chat view (it skips an unchanged set).
-    fn push_chat_options(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
+    /// How every Chat looks and sends, from the settings.
+    fn push_chat_style(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
         let (size, width, enter) = (self.settings.chat_text_size, self.settings.chat_width.clone(), self.settings.chat_send_key == "enter");
         let (copy, corrected) = (self.settings.chat_copy_on_select, self.settings.chat_show_corrected);
         chat.update(cx, |c, cx| {
@@ -1103,6 +1125,11 @@ impl Workspace {
             c.set_copy_on_select(copy);
             c.set_show_corrected(corrected, cx);
         });
+    }
+
+    /// Hands the Chat settings to a Chat view (it skips an unchanged set).
+    fn push_chat_options(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
+        self.push_chat_style(chat, cx);
         let panes: HashSet<String> =
             self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();
         chat.update(cx, |c, cx| c.set_known_panes(panes, cx));

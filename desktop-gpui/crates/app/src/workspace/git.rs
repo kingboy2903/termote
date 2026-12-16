@@ -19,6 +19,7 @@ impl Workspace {
     pub(super) fn toggle_git(&mut self, cx: &mut Context<Self>) {
         if self.git_panel.take().is_none() {
             let Some((pane, read_only, can_discard)) = self.git_context() else { return };
+            self.close_thread(cx);
             let client = self.client.clone();
             let mono = SharedString::from(self.settings.font_family.clone());
             let panel = cx.new(|cx| GitPanel::new(client, pane, read_only, can_discard, mono, cx));
@@ -47,6 +48,6 @@ impl Workspace {
             p.set_context(&pane, read_only, can_discard, mono, cx);
             p.has_diff()
         });
-        Some(self.side_panel_frame("git-resize", wide, panel, window, cx))
+        Some(self.side_panel_frame("git-resize", crate::panel_resize::Slot::of_side_panel(wide), panel, window, cx))
     }
 }

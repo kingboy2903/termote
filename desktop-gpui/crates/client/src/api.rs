@@ -378,6 +378,41 @@ impl Client {
         self.send::<Value>("POST", &format!("/api/mux/panes/{}/agent/resume", segment(pane)), Some(body)).await.map(|_| ())
     }
 
+    /// Forks session `session` of agent into a new tab of the pane's group
+    /// (the parent may still be running): the pane of the fork, which the
+    /// server opens without focusing it. read_only is sent only when asked
+    /// for: an older server does not know it (caps.resumeReadOnly).
+    pub async fn agent_fork(&self, pane: &str, agent: &str, session: &str, read_only: bool) -> ApiResult<String> {
+        let v: Value = self
+            .send("POST", &format!("/api/mux/panes/{}/agent/resume", segment(pane)), Some(fork_body(agent, session, read_only)))
+            .await?;
+        pane_of(&v).ok_or_else(|| ApiError { status: 200, code: None, message: "the server named no pane for the new tab".into() })
+    }
+
+    /// Opens an ended session again in a new tab of the pane's group: its
+    /// pane, and whether it was running there already (409 session_live
+    /// names the pane).
+    pub async fn agent_continue(&self, pane: &str, agent: &str, session: &str) -> ApiResult<(String, bool)> {
+        let body = json!({"agent": agent, "session": session, "where": "tab"});
+        let bytes = serde_json::to_vec(&body).unwrap_or_default();
+        let res = self
+            .request("POST", &format!("/api/mux/panes/{}/agent/resume", segment(pane)), Some(("application/json", bytes)))
+            .await?;
+        let live = res.head.status == 409;
+        let named = serde_json::from_slice::<Value>(&res.body).ok().and_then(|v| pane_of(&v));
+        match named {
+            Some(p) if live || (200..300).contains(&res.head.status) => Ok((p, live)),
+            _ => Err(Self::error_of(&res)),
+        }
+    }
+
+    /// The newest part of the conversation of a session of the pane's
+    /// folder, running or not.
+    pub async fn history_transcript(&self, pane: &str, agent: &str, session: &str) -> ApiResult<Transcript> {
+        let query = http::query(&[("agent", agent)]);
+        self.get(&format!("/api/mux/panes/{}/agent/history/{}/transcript?{query}", segment(pane), segment(session))).await
+    }
+
     /// The pane's latest start, as the server follows it (404 no_start: none).
     pub async fn agent_start_state(&self, pane: &str) -> ApiResult<StartState> {
         self.get(&format!("/api/mux/panes/{}/agent/start", segment(pane))).await
@@ -572,9 +607,31 @@ fn new_tab_body(group: &str, name: &str, cwd: Option<&str>) -> Value {
     }
 }
 
+/// agent/resume's body for a fork: readOnly only when true.
+fn fork_body(agent: &str, session: &str, read_only: bool) -> Value {
+    let mut body = json!({"agent": agent, "session": session, "where": "tab", "fork": true});
+    if read_only {
+        body["readOnly"] = json!(true);
+    }
+    body
+}
+
+/// The pane an agent/resume answer names.
+fn pane_of(v: &Value) -> Option<String> {
+    v.get("paneId").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_names_read_only_only_when_asked() {
+        assert_eq!(fork_body("claude", "s1", false), json!({"agent": "claude", "session": "s1", "where": "tab", "fork": true}));
+        assert_eq!(fork_body("codex", "s1", true)["readOnly"], json!(true));
+        assert_eq!(pane_of(&json!({"tabId": "@3", "paneId": "%7"})).as_deref(), Some("%7"));
+        assert_eq!(pane_of(&json!({"paneId": ""})), None);
+    }
 
     #[test]
     fn new_tab_sends_cwd_only_when_named() {

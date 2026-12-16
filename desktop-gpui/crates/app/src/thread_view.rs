@@ -1,0 +1,453 @@
+//! A thread's panel beside the Chat (docs/chat-threads.md): what it is
+//! about, the box for its first question, then its conversation (a ChatView
+//! in thread mode). It asks nothing of the server itself: the workspace
+//! starts, ends and continues the thread (workspace/threads.rs).
+
+use crate::chat_view::ChatView;
+use crate::text_area::{TextArea, TextAreaEvent};
+use crate::theme::{RADIUS_CONTROL, Theme};
+use crate::threads::{Mode, Thread, first_message};
+use crate::ui::{Kind, button, icon, icon_btn, tip, u};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, prelude::*, relative};
+
+pub enum ThreadViewEvent {
+    Close,
+    /// The first question, to send in the mode picked.
+    Send { question: String, mode: Mode },
+    ShowInChat,
+    Terminal,
+    End,
+    Continue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    /// The first question is being written (again, after a failure).
+    Asking,
+    /// On its way: the conversation shows it as pending.
+    Starting,
+    Running,
+    Ended,
+    /// Ended, and being opened again.
+    Continuing,
+}
+
+pub struct ThreadView {
+    thread: Thread,
+    chat: Entity<ChatView>,
+    /// The first question, kept until the conversation has it.
+    input: Entity<TextArea>,
+    mode: Mode,
+    stage: Stage,
+    /// Why the last thing asked for failed, and whether the terminal may say
+    /// more.
+    note: Option<(SharedString, bool)>,
+    /// The first question may have gone: sent again only by its button.
+    unsure: bool,
+    /// Once unsure: the thread may start with an earlier try than the box's.
+    tried: bool,
+    menu: bool,
+    /// In the Chat's place rather than beside it.
+    alone: bool,
+    focus: FocusHandle,
+    _sub: gpui::Subscription,
+}
+
+impl EventEmitter<ThreadViewEvent> for ThreadView {}
+
+impl Focusable for ThreadView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.stage {
+            Stage::Asking => self.input.focus_handle(cx),
+            Stage::Running => self.chat.focus_handle(cx),
+            _ => self.focus.clone(),
+        }
+    }
+}
+
+impl ThreadView {
+    pub fn new(thread: Thread, chat: Entity<ChatView>, stage: Stage, cx: &mut Context<Self>) -> ThreadView {
+        let input = cx.new(|cx| TextArea::new(cx, "Ask about this"));
+        let sub = cx.subscribe(&input, |this: &mut Self, input, ev: &TextAreaEvent, cx| match ev {
+            TextAreaEvent::Submit => this.send(cx),
+            TextAreaEvent::Cancel if input.read(cx).text().is_empty() => cx.emit(ThreadViewEvent::Close),
+            TextAreaEvent::Changed => cx.notify(),
+            _ => {}
+        });
+        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, unsure: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
+    }
+
+    pub fn chat(&self) -> &Entity<ChatView> {
+        &self.chat
+    }
+
+    pub fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub fn alone(&self) -> bool {
+        self.alone
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    /// The first question is typed and not known to be sent.
+    pub fn has_question(&self, cx: &App) -> bool {
+        self.stage == Stage::Asking && !self.input.read(cx).text().trim().is_empty()
+    }
+
+    /// Why the first question did not go, as its chip says it: None when it
+    /// was not tried.
+    pub fn failure(&self) -> Option<bool> {
+        self.note.as_ref().map(|_| self.unsure)
+    }
+
+    pub fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        if self.stage != stage {
+            self.stage = stage;
+            self.note = None;
+            self.unsure = false;
+            self.menu = false;
+            if stage == Stage::Running {
+                // An earlier try went after all: what was typed since stays.
+                let text = self.input.read(cx).text();
+                if std::mem::take(&mut self.tried) && !text.trim().is_empty() && self.chat.read(cx).asks_otherwise(&text) {
+                    self.chat.update(cx, |c, cx| c.keep_draft(text, cx));
+                }
+                self.input.update(cx, |i, cx| i.set_text("", cx));
+            }
+            cx.notify();
+        }
+    }
+
+    /// The thread as the workspace has it now.
+    pub fn set_thread(&mut self, t: &Thread, cx: &mut Context<Self>) {
+        if self.thread != *t {
+            self.thread = t.clone();
+            self.mode = t.mode;
+            cx.notify();
+        }
+    }
+
+    pub fn set_options(&mut self, alone: bool, enter_sends: bool, cx: &mut Context<Self>) {
+        self.alone = alone;
+        self.input.update(cx, |i, _| i.set_enter_sends(enter_sends));
+    }
+
+    /// What was asked for failed. A first question that did not go is in
+    /// its box again.
+    pub fn failed(&mut self, why: impl Into<SharedString>, terminal: bool, cx: &mut Context<Self>) {
+        if self.stage == Stage::Starting {
+            self.stage = Stage::Asking;
+            self.chat.update(cx, |c, cx| c.drop_first(cx));
+        }
+        if self.stage == Stage::Continuing {
+            self.stage = Stage::Ended;
+        }
+        self.note = Some((why.into(), terminal));
+        self.unsure = false;
+        cx.notify();
+    }
+
+    /// After `failed`: the question may have gone all the same.
+    pub fn set_unsure(&mut self) {
+        (self.unsure, self.tried) = (true, true);
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        // One start at a time: a second Enter or click finds it Starting.
+        // One that may have gone goes again only by its button.
+        if self.stage != Stage::Asking || self.unsure {
+            return;
+        }
+        let question = self.input.read(cx).text().trim().to_string();
+        if question.is_empty() {
+            return;
+        }
+        if first_message(None, &self.thread.anchor.quote, &question).is_none() {
+            self.note = Some(("The question is too long (16 KB at most).".into(), false));
+            cx.notify();
+            return;
+        }
+        self.stage = Stage::Starting;
+        self.note = None;
+        self.chat.update(cx, |c, cx| c.expect_first(&question, cx));
+        cx.emit(ThreadViewEvent::Send { question, mode: self.mode });
+        cx.notify();
+    }
+
+    fn pick(&mut self, ev: ThreadViewEvent, cx: &mut Context<Self>) {
+        self.menu = false;
+        cx.emit(ev);
+        cx.notify();
+    }
+
+    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let running = !self.thread.pane.is_empty();
+        let dot = || div().text_color(t.subtle).child("·");
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(u(6.))
+            .px(u(12.))
+            .py(u(8.))
+            .border_b_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(4.))
+                    .when(self.alone, |d| {
+                        d.child(button("thread-back", "Back", Kind::Ghost, cx).h(u(28.)).px(u(8.)).on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::Close))))
+                    })
+                    .child(div().flex_1().text_size(u(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child("Thread"))
+                    .when(running, |d| {
+                        d.child(icon_btn("thread-menu", "ellipsis", 28., 16., cx).tooltip(tip("More")).on_click(cx.listener(|this, _, _, cx| {
+                            this.menu = !this.menu;
+                            cx.notify();
+                        })))
+                    })
+                    .when(!self.alone, |d| {
+                        d.child(icon_btn("thread-close", "x", 28., 14., cx).tooltip(tip("Close")).on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::Close))))
+                    }),
+            )
+            .child(
+                div()
+                    .pl(u(8.))
+                    .border_l_2()
+                    .border_color(t.accent)
+                    .text_size(u(14.))
+                    .line_clamp(3)
+                    .child(crate::chat_view::visible_unsafe(&self.thread.anchor.quote).replace('↵', " ")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(u(6.))
+                    .text_size(u(12.))
+                    .text_color(t.muted)
+                    .child(
+                        div()
+                            .id("thread-show")
+                            .cursor_pointer()
+                            .text_color(t.accent_text_sel)
+                            .hover(|s| s.underline())
+                            .child("Show in chat")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowInChat))),
+                    )
+                    .when(running || self.thread.started(), |d| {
+                        d.child(dot()).child(if self.thread.read_only { "Started read-only" } else { "Can edit files" })
+                    })
+                    .when(self.mode == Mode::Answer && (running || self.thread.started()), |d| d.child(dot()).child("This thread knows only this answer")),
+            )
+            .when(self.menu, |d| {
+                let row = |id: &'static str, name: &str, label: &'static str, color: gpui::Hsla| {
+                    let hover = t.surface;
+                    div()
+                        .id(id)
+                        .h(u(32.))
+                        .px(u(10.))
+                        .flex()
+                        .items_center()
+                        .gap(u(8.))
+                        .rounded(u(RADIUS_CONTROL))
+                        .text_size(u(13.))
+                        .text_color(color)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(name, 14., color))
+                        .child(label)
+                };
+                d.child(gpui::deferred(
+                    div()
+                        .id("thread-menu-list")
+                        .absolute()
+                        .top(u(38.))
+                        .right(u(12.))
+                        .w(u(180.))
+                        .p(u(4.))
+                        .occlude()
+                        .rounded(u(10.))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.raised)
+                        .shadow_lg()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = false;
+                            cx.notify();
+                        }))
+                        .child(row("thread-terminal", "square-terminal", "Open terminal", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::Terminal, cx))))
+                        .child(row("thread-end", "x", "End thread", t.danger).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::End, cx)))),
+                ))
+            })
+            .into_any_element()
+    }
+
+    fn note_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (why, terminal) = self.note.clone()?;
+        let terminal = terminal && !self.thread.pane.is_empty();
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .gap(u(8.))
+                .text_size(u(12.))
+                .text_color(t.danger)
+                .child(div().flex_1().min_w(u(160.)).child(why))
+                .when(terminal, |d| {
+                    d.child(button("thread-note-terminal", "Open terminal", Kind::Plain, cx).h(u(28.)).on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::Terminal))))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The first question: what the agent will know, and the box.
+    fn ask_box(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // A fork already made is asked again: its context is settled.
+        let retry = !self.thread.pane.is_empty();
+        let choice = |id: &'static str, mode: Mode, label: &'static str, detail: &'static str, cx: &mut Context<Self>| {
+            let on = self.mode == mode;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .px(u(10.))
+                .py(u(6.))
+                .rounded(u(RADIUS_CONTROL))
+                .border_1()
+                .border_color(if on { t.accent } else { t.border })
+                .when(on, |d| d.bg(t.accent_soft))
+                .cursor_pointer()
+                .child(div().size(u(10.)).flex_none().rounded_full().border_1().border_color(if on { t.accent } else { t.border_strong }).when(on, |d| d.bg(t.accent)))
+                .child(div().flex_1().min_w_0().child(div().text_size(u(13.)).child(label)).child(div().text_size(u(12.)).text_color(t.muted).child(detail)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.mode = mode;
+                    window.focus(&this.input.focus_handle(cx), cx);
+                    cx.notify();
+                }))
+        };
+        let empty = self.input.read(cx).text().trim().is_empty();
+        let label = match (&self.note, self.unsure) {
+            (_, true) => "Send again",
+            (Some(_), _) => "Try again",
+            _ => "Send",
+        };
+        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        div()
+            .id("thread-ask")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(u(12.))
+            .flex()
+            .flex_col()
+            .gap(u(10.))
+            .when(!retry, |d| {
+                d.child(div().text_size(u(12.)).text_color(t.muted).child("The new agent knows"))
+                    .child(choice("thread-fork", Mode::Fork, "Whole conversation", "Everything said so far", cx))
+                    .child(choice("thread-answer", Mode::Answer, "Only this answer", "Faster to start on a long conversation", cx))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(u(10.))
+                    .border_1()
+                    .border_color(if focused { t.accent } else { t.border_strong })
+                    .bg(t.raised)
+                    .child(
+                        div()
+                            .id("thread-question")
+                            .px(u(12.))
+                            .pt(u(10.))
+                            .pb(u(4.))
+                            .max_h(u(200.))
+                            .overflow_y_scroll()
+                            .text_size(u(15.))
+                            .line_height(relative(1.5))
+                            .child(self.input.clone()),
+                    )
+                    .child(
+                        div().flex().justify_end().p(u(6.)).child(
+                            button("thread-send", label, if self.unsure { Kind::Plain } else { Kind::Primary }, cx)
+                                .h(u(32.))
+                                .when(empty, |d| d.opacity(0.5))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.unsure = false;
+                                    this.send(cx);
+                                })),
+                        ),
+                    ),
+            )
+            .children(self.note_view(t, cx))
+            .when(self.unsure, |d| {
+                d.child(div().text_size(u(12.)).text_color(t.muted).child("If it went, it shows here by itself. Send it again only if the terminal doesn't have it."))
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<Theme>().clone();
+        // The first question went: its reply box takes the keys.
+        if self.stage == Stage::Running && self.input.focus_handle(cx).is_focused(window) {
+            window.focus(&self.chat.focus_handle(cx), cx);
+        }
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .when(!self.alone, |d| d.border_l_1().border_color(t.border))
+            .child(self.header(&t, cx))
+            .map(|d| match self.stage {
+                Stage::Asking => d.child(self.ask_box(&t, window, cx)),
+                _ => d
+                    .child(div().flex_1().min_h_0().child(self.chat.clone()))
+                    .children(self.note_view(&t, cx).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
+                    .when(matches!(self.stage, Stage::Ended | Stage::Continuing), |d| {
+                        let busy = self.stage == Stage::Continuing;
+                        d.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(u(8.))
+                                .px(u(12.))
+                                .py(u(8.))
+                                .border_t_1()
+                                .border_color(t.border)
+                                .text_size(u(13.))
+                                .text_color(t.muted)
+                                .child(div().flex_1().child("This thread's agent has ended."))
+                                .child(
+                                    button("thread-continue", if busy { "Continuing…" } else { "Continue" }, Kind::Primary, cx)
+                                        .h(u(32.))
+                                        .when(busy, |d| d.opacity(0.5))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if this.stage == Stage::Ended {
+                                                this.set_stage(Stage::Continuing, cx);
+                                                cx.emit(ThreadViewEvent::Continue);
+                                            }
+                                        })),
+                                ),
+                        )
+                    }),
+            })
+    }
+}
