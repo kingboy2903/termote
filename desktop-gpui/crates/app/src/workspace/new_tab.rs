@@ -527,7 +527,7 @@ impl Workspace {
         let agent = kind != "terminal";
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let made: Result<Option<String>, ApiError> = async {
+            let made: Result<(String, Option<String>), ApiError> = async {
                 let tab = client.new_tab(&gid, &name, cwd.as_deref()).await?;
                 // Made in the user's folder: the dialog that waited goes.
                 if let Some(dir) = &cwd {
@@ -545,11 +545,11 @@ impl Workspace {
                 for _ in 0..6 {
                     let s = client.snapshot().await?;
                     if let Some(p) = pane_of_tab(&s, &gid, &tab) {
-                        return Ok(Some(p));
+                        return Ok((tab, Some(p)));
                     }
                     cx.background_executor().timer(Duration::from_millis(300)).await;
                 }
-                Ok(None)
+                Ok((tab, None))
             }
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -565,12 +565,15 @@ impl Workspace {
                         }
                         this.api_failed(e, cx)
                     }
-                    Ok(None) => {}
-                    Ok(Some(pane)) => {
+                    // Its pane was not listed yet: the tab is shown once
+                    // it is (its view follows the usual rule).
+                    Ok((tab, None)) if !tab.is_empty() => this.show_when_listed(gid.clone(), tab),
+                    Ok((_, None)) => {}
+                    Ok((_, Some(pane))) => {
                         this.error = None;
                         let chat = agent || this.terminal_opens_on_chat();
                         this.views.insert(pane.clone(), if chat { View::Chat } else { View::Terminal });
-                        this.pending_pane = Some((gid.clone(), pane.clone()));
+                        this.show_when_listed(gid.clone(), pane.clone());
                         if agent {
                             this.start_agent(pane, kind.clone(), prompt.clone(), cx);
                         }
