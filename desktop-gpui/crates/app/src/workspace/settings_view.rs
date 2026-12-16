@@ -6,6 +6,7 @@
 //! here; the PWA's others need features it does not have yet.
 
 use super::{Workspace, WorkspaceEvent};
+use crate::app_name::APP_NAME;
 use crate::settings::{AFTER_CLOSE_TAB, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
 use crate::theme::{ACCENTS, RADIUS_CONTROL, Theme, color};
 use crate::ui::{Kind, ago, button, icon, icon_btn, parse_time, u};
@@ -94,7 +95,7 @@ fn chat_width_label(w: &str) -> &'static str {
 /// What a font list shows: a heading, a font, or Other….
 #[derive(Clone)]
 enum FontOpt {
-    Heading(&'static str),
+    Heading(String),
     Font(String, String),
     Other,
 }
@@ -154,7 +155,7 @@ pub(super) const TERMINAL_DEFAULT: &str = "Consolas";
 /// list installed here (not the default again), Other….
 fn font_options(installed: &[String], list: &[&str], default: &str) -> Vec<FontOpt> {
     let mut out = vec![FontOpt::Font(default.to_string(), "Default".into())];
-    out.push(FontOpt::Heading("Built into Termote"));
+    out.push(FontOpt::Heading(format!("Built into {APP_NAME}")));
     out.extend(BUNDLED.iter().map(|f| FontOpt::Font(f.to_string(), f.to_string())));
     let here: Vec<&str> = list
         .iter()
@@ -162,7 +163,7 @@ fn font_options(installed: &[String], list: &[&str], default: &str) -> Vec<FontO
         .filter(|f| *f != default && !BUNDLED.contains(f) && installed.iter().any(|i| i.eq_ignore_ascii_case(f)))
         .collect();
     if !here.is_empty() {
-        out.push(FontOpt::Heading("On this device"));
+        out.push(FontOpt::Heading("On this device".into()));
         out.extend(here.into_iter().map(|f| FontOpt::Font(f.to_string(), f.to_string())));
     }
     out.push(FontOpt::Other);
@@ -565,7 +566,7 @@ impl Workspace {
             Self::row(
                 t,
                 "Interface font",
-                Some("A font for menus, lists and Chat: the one built into Termote, or one installed on this device; Default keeps the system's, Other… takes any name. The terminal keeps its monospace font (Terminal font)".into()),
+                Some(format!("A font for menus, lists and Chat: the one built into {APP_NAME}, or one installed on this device; Default keeps the system's, Other… takes any name. The terminal keeps its monospace font (Terminal font)")),
                 false,
                 self.font_control(true, cx),
             )
@@ -787,7 +788,7 @@ impl Workspace {
             Self::row(
                 t,
                 "Terminal font",
-                Some("A monospace font: the one built into Termote, one installed on this device such as a Nerd Font, or any name under Other…".into()),
+                Some(format!("A monospace font: the one built into {APP_NAME}, one installed on this device such as a Nerd Font, or any name under Other…")),
                 false,
                 self.font_control(false, cx),
             )
@@ -1067,7 +1068,7 @@ impl Workspace {
 
     fn page_about(&self, t: &Theme) -> Vec<AnyElement> {
         vec![
-            Self::row(t, "Termote desktop (GPUI)", Some("This app".into()), false, div().text_size(u(13.)).text_color(t.muted).child(env!("CARGO_PKG_VERSION")))
+            Self::row(t, APP_NAME, Some("This app".into()), false, div().text_size(u(13.)).text_color(t.muted).child(env!("CARGO_PKG_VERSION")))
                 .into_any_element(),
             Self::row(t, "Termote", Some("The server this app reaches".into()), false, div().text_size(u(13.)).text_color(t.muted).child(self.client.server_version().to_string()))
                 .into_any_element(),
@@ -1258,7 +1259,7 @@ mod tests {
             .collect();
         // Consolas is the default and Fira Code is built in: neither again
         // under this device; a font not in the PWA's list is not offered.
-        assert_eq!(labels, ["Default", "#Built into Termote", "Fira Code", "#On this device", "Cascadia Code", "Other…"]);
+        assert_eq!(labels, ["Default", "#Built into T", "Fira Code", "#On this device", "Cascadia Code", "Other…"]);
         assert_eq!(font_label(&opts, "Consolas").as_deref(), Some("Default"));
         assert_eq!(font_label(&opts, "Hack"), None);
     }
