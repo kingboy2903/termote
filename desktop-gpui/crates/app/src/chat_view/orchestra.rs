@@ -11,9 +11,12 @@
 //! show it.
 
 use super::*;
-use crate::ui::{agent_logo, ago, status_badge_id};
+use crate::ui::{agent_logo, ago, status_badge_id, tip_text};
 use gpui::{MouseButton, Subscription};
+use task_title::{TaskTitle, task_title};
 use termote_client::jobs::{BgCommand, Job, SubagentNode, background_tasks, jobs_of, running_subagents};
+
+mod task_title;
 
 const POLL: Duration = Duration::from_secs(4);
 
@@ -27,6 +30,8 @@ pub(super) struct Orchestra {
     /// The session's background commands: the running ones, then the last
     /// to end.
     commands: Vec<BgCommand>,
+    /// Each command's row title (task_title), made when the list changes.
+    task_titles: Vec<TaskTitle>,
     pub(super) open: bool,
     pub(super) modal: Option<NewAgent>,
     /// The panes of this server's snapshot: a job's row opens its pane only
@@ -178,6 +183,9 @@ impl ChatView {
                         let ticking = this.orch.open && commands.iter().any(task_running);
                         if running != this.orch.subagents || commands != this.orch.commands || ticking {
                             this.orch.subagents = running;
+                            if commands != this.orch.commands {
+                                this.orch.task_titles = commands.iter().map(|c| task_title(&c.title)).collect();
+                            }
                             this.orch.commands = commands;
                             cx.notify();
                         }
@@ -378,9 +386,17 @@ impl ChatView {
             rows.push(section("Background tasks").into_any_element());
             let now = now_secs();
             for (i, c) in self.orch.commands.iter().enumerate() {
-                let title = if c.title.is_empty() { "Untitled command".to_string() } else { visible_unsafe(&c.title) };
+                let named = self.orch.task_titles.get(i);
+                let title = match named {
+                    Some(n) if !n.title.is_empty() => visible_unsafe(&n.title),
+                    _ if c.title.is_empty() => "Untitled command".to_string(),
+                    _ => visible_unsafe(&c.title),
+                };
                 let badge = if task_running(c) { "working" } else { subagent_badge(&c.status) };
-                rows.push(self.orchestra_row(SharedString::from(format!("task-{i}")), None, false, title, task_facts(c, now), badge, None, t).into_any_element());
+                let row = self.orchestra_row(SharedString::from(format!("task-{i}")), None, false, title, task_facts(c, now), badge, None, t);
+                // A summed-up command: the command itself on hover.
+                let command = named.and_then(|n| n.command.as_deref()).map(|c| SharedString::from(visible_unsafe(c)));
+                rows.push(row.when_some(command, |d, c| d.tooltip(tip_text(c))).into_any_element());
             }
         }
         Some(
