@@ -58,6 +58,8 @@ pub struct Blocks<'a> {
     /// answer, which may hold several texts.
     pub next: usize,
     pub wrap: &'a dyn Fn(usize, AnyElement) -> AnyElement,
+    /// The answer, when a selection in it is to name its blocks.
+    pub entry: Option<SharedString>,
 }
 
 /// Which parts of a text are its blocks, numbered from `next` in the order
@@ -183,6 +185,7 @@ struct Builder<'a> {
     /// The number of the paragraph, heading or code being read.
     block: Option<usize>,
     wrap: Option<&'a dyn Fn(usize, AnyElement) -> AnyElement>,
+    entry: Option<SharedString>,
 }
 
 /// Whether a link may open: http(s) only.
@@ -256,12 +259,20 @@ impl Builder<'_> {
         let pads: Vec<_> = inline.pads.into_iter().filter(|p| *p < len).collect();
         Some(
             SelectableText::new(self.next_key(), text, &self.style.sel)
+                .part_of(self.part())
                 .highlights(highlights)
                 .fonts(code)
                 .links(links)
                 .skip(pads)
                 .into_any_element(),
         )
+    }
+
+    /// The answer and the block that the text being read belongs to: its own,
+    /// else the one around it, as block_texts adds it.
+    fn part(&self) -> Option<(SharedString, usize)> {
+        let block = self.block.or_else(|| self.stack.iter().rev().find_map(|(.., n)| *n))?;
+        Some((self.entry.clone()?, block))
     }
 
     /// A key for the next block: the same for the same text from frame to frame.
@@ -285,8 +296,9 @@ impl Builder<'_> {
     }
 
     fn flush_into_block(&mut self) {
+        let el = self.flush();
         let n = self.block.take();
-        if let Some(el) = self.flush() {
+        if let Some(el) = el {
             let el = self.wrapped(n, el);
             self.add(el);
         }
@@ -408,7 +420,7 @@ impl Builder<'_> {
                     .text_size(u(12.))
                     .line_height(relative_lh(1.6))
                     .text_color(t.text)
-                    .child(SelectableText::new(self.next_key(), code, &self.style.sel)),
+                    .child(SelectableText::new(self.next_key(), code, &self.style.sel).part_of(self.part())),
             );
         let n = self.block.take();
         let el = self.wrapped(n, el.into_any_element());
@@ -434,6 +446,7 @@ pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Block
         code: None,
         block: None,
         wrap: blocks.as_ref().map(|b| b.wrap),
+        entry: blocks.as_ref().and_then(|b| b.entry.clone()),
     };
     let t = style.theme.clone();
     for ev in Parser::new_ext(text, options()) {
@@ -530,8 +543,9 @@ pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Block
                 TagEnd::Paragraph => b.flush_into_block(),
                 TagEnd::Heading(_) => {
                     let level = b.heading.take();
+                    let el = b.flush();
                     let n = b.block.take();
-                    if let Some(el) = b.flush() {
+                    if let Some(el) = el {
                         let em = match level {
                             Some(HeadingLevel::H1) => 1.3,
                             Some(HeadingLevel::H2) => 1.18,

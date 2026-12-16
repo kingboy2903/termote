@@ -18,6 +18,7 @@ mod send_notice;
 mod shell_chat;
 mod slash;
 mod thread_chat;
+mod thread_list;
 mod thread_marks;
 mod update;
 pub use thread_chat::FirstFailed;
@@ -67,8 +68,10 @@ pub enum ChatEvent {
     ScreenCancel,
     /// Reply in thread on a block without one (chat_view/thread_marks.rs).
     NewThread { agent: String, session: String, anchor: crate::threads::Anchor, answer: String },
-    /// A block's thread, or its chip.
+    /// A block's thread, its chip, or its row in the header's list.
     OpenThread(String),
+    /// End, on a row of that list.
+    EndThread(String),
     /// A thread's Chat (chat_view/thread_chat.rs): its first message shows,
     /// in the thread's own session; or it did not go.
     ThreadStarted { session: String, first_id: String },
@@ -402,6 +405,8 @@ pub struct ChatView {
     threads: thread_marks::Threads,
     /// The one thread this Chat shows (chat_view/thread_chat.rs).
     thread: Option<thread_chat::ThreadChat>,
+    /// The composer's text box, when it holds more than it shows.
+    composer_scroll: ScrollHandle,
     _sub: gpui::Subscription,
     _model_sub: gpui::Subscription,
     _tasks: Vec<Task<()>>,
@@ -457,6 +462,7 @@ impl ChatView {
                 } else if this.model_menu {
                     this.model_menu = false;
                     cx.notify();
+                } else if this.close_thread_list(cx) {
                 } else if !this.leave_thread(cx) {
                     this.close_orchestra(cx);
                 }
@@ -533,6 +539,7 @@ impl ChatView {
             copied: None,
             threads: Default::default(),
             thread,
+            composer_scroll: ScrollHandle::new(),
             _sub: sub,
             _model_sub: model_sub,
             _tasks: Vec::new(),
@@ -649,6 +656,7 @@ impl ChatView {
         self.orch = orchestra::Orchestra::default();
         self.attach.clear();
         self.stop_reveal();
+        self.forget_thread_list();
         self._tasks.clear();
         self.fresh_until = Instant::now() + FRESH;
         self.poll(cx);
@@ -703,6 +711,7 @@ impl ChatView {
                         this.prompt = Some(p);
                         this.prompt_at = Instant::now();
                         this.sync_prompt(cx);
+                        this.note_asks(cx);
                         this.thread_step(cx);
                         cx.notify();
                     }
@@ -1263,6 +1272,8 @@ impl ChatView {
             .child(div().font_weight(FontWeight::MEDIUM).truncate().child(if self.agent.is_empty() { "Chat".to_string() } else { self.label() }))
             .child(self.orchestra_buttons(t, cx))
             .children(self.error.as_ref().filter(|e| e.as_str() == "Reconnecting…").map(|e| div().text_color(t.warn).child(e.clone())))
+            .child(div().flex_1())
+            .children(self.thread_list_button(t, cx))
     }
 
     fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1306,18 +1317,21 @@ impl ChatView {
             Some(tools) => tools.wrap(n, el),
             None => el,
         };
-        let mut blocks = tools.is_some().then_some(markdown::Blocks { next: 0, wrap: &wrap });
+        let mut blocks = tools.as_ref().map(|tools| markdown::Blocks { next: 0, wrap: &wrap, entry: tools.selectable() });
+        // By the answer's id: earlier messages loaded above it move its
+        // place in the list, not what is selected in it.
+        let at = if e.id.is_empty() { format!("e{i}") } else { format!("e-{}-", e.id) };
         let first_text = e.parts.iter().position(|p| p.kind == "text");
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
                 "text" if first_text == Some(pi) => {
                     let (corrected, rest) = corrected::split_corrected(&p.text);
                     if let Some(c) = corrected.filter(|_| self.show_corrected) {
-                        body.push(self.corrected_note(format!("e{i}p{pi}-c"), &c, t));
+                        body.push(self.corrected_note(format!("{at}p{pi}-c"), &c, t));
                     }
-                    body.extend(markdown::render(rest, &style, &format!("e{i}p{pi}"), blocks.as_mut()));
+                    body.extend(markdown::render(rest, &style, &format!("{at}p{pi}"), blocks.as_mut()));
                 }
-                "text" => body.extend(markdown::render(&p.text, &style, &format!("e{i}p{pi}"), blocks.as_mut())),
+                "text" => body.extend(markdown::render(&p.text, &style, &format!("{at}p{pi}"), blocks.as_mut())),
                 "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
                 _ => {}
             }
@@ -1665,6 +1679,7 @@ impl ChatView {
                             .when(!thread, |d| d.pb(u(4.)))
                             .max_h(u(15. * 1.5 * 6. + 16.))
                             .overflow_y_scroll()
+                            .track_scroll(&self.composer_scroll)
                             .text_size(u(15.))
                             .line_height(relative(1.5))
                             .text_color(t.text)
@@ -1882,6 +1897,7 @@ impl Render for ChatView {
             None
         };
         let popover = self.orchestra_popover(&t, cx);
+        let threads = self.thread_list_popover(&t, cx);
         let modal = self.new_agent_modal(&t, cx);
         div()
             .track_focus(&self.focus)
@@ -1924,8 +1940,9 @@ impl Render for ChatView {
             .text_color(t.text)
             .text_size(u(self.text_size))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && this.orch.open {
+                if ev.keystroke.key == "escape" {
                     this.close_orchestra(cx);
+                    this.close_thread_list(cx);
                 }
                 // Ctrl+End: back to the newest message, wherever the focus is.
                 if ev.keystroke.key == "end" && ev.keystroke.modifiers.control {
@@ -1975,6 +1992,7 @@ impl Render for ChatView {
                         ),
                     ),
                     )
+                    .children(self.selection_button(cx))
                     .children(self.scrollbar(&t, cx))
                     .children(self.jump_button(&t, cx)),
             )
@@ -1996,6 +2014,7 @@ impl Render for ChatView {
             })
             .children(self.copied_toast(&t))
             .children(popover)
+            .children(threads)
             .children(modal)
     }
 }

@@ -54,6 +54,12 @@ impl Anchor {
         Anchor { entry: entry.into(), block, hash: hash(text), quote: quote(text) }
     }
 
+    /// The same block, for only the part of its answer selected there (it may
+    /// run on into later blocks).
+    pub fn selecting(self, selected: &str) -> Anchor {
+        Anchor { quote: quote(selected), ..self }
+    }
+
     /// The block it names among the answer's: the one it was made on, else
     /// the same text elsewhere; None: no longer there.
     pub fn place(&self, blocks: &[String]) -> Option<usize> {
@@ -88,10 +94,36 @@ pub struct Thread {
     /// Questions answered, and when last (Unix seconds).
     pub replies: usize,
     pub last_reply_at: i64,
+    /// The last reply the panel showed (SEEN_NONE: it showed, with none yet);
+    /// 0: not known, as no reply counts as new.
+    pub seen_at: i64,
     pub created_at: i64,
 }
 
+/// `seen_at` before any reply.
+const SEEN_NONE: i64 = 1;
+
 impl Thread {
+    /// The panel shows it as it is now. Returns whether that is news.
+    pub fn see(&mut self) -> bool {
+        let at = self.last_reply_at.max(SEEN_NONE);
+        std::mem::replace(&mut self.seen_at, at) != at
+    }
+
+    /// A reply came that the panel has not shown.
+    pub fn unseen(&self) -> bool {
+        self.seen_at > 0 && self.last_reply_at > self.seen_at
+    }
+
+    /// Closing these panes takes its parent conversation away and leaves its
+    /// own agent running. `sessions`: the one read in each pane.
+    pub fn outlives(&self, closing: &HashSet<String>, sessions: &HashMap<String, String>) -> bool {
+        !self.pane.is_empty()
+            && !closing.contains(&self.pane)
+            && closing.contains(&self.parent_pane)
+            && sessions.get(&self.parent_pane).is_none_or(|s| *s == self.parent_session)
+    }
+
     /// Its first message was seen in a session of its own: worth keeping.
     pub fn started(&self) -> bool {
         !self.session.is_empty() && !self.first_id.is_empty()
@@ -128,6 +160,14 @@ fn quote(text: &str) -> String {
 /// The quote as a markdown quote.
 fn quoted(quote: &str) -> String {
     quote.lines().map(|l| if l.is_empty() { ">".into() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
+}
+
+/// A message box's text with a reply added as a quote, the caret's place on
+/// the line after it.
+pub fn with_quote(text: &str, reply: &str) -> String {
+    let text = text.trim_end();
+    let gap = if text.is_empty() { "" } else { "\n\n" };
+    format!("{text}{gap}{}\n", quoted(reply.trim()))
 }
 
 /// The thread's first message. `answer`: the whole answer, for an agent that
@@ -666,6 +706,47 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_quotes_its_text_at_its_first_block() {
+        let a = Anchor::new("e", 1, "1. one two").selecting("one\ntwo");
+        assert_eq!((a.quote.as_str(), a.place(&["Intro".into(), "1. one two".into()])), ("one\ntwo", Some(1)));
+        assert_eq!(a.selecting(&"x".repeat(400)).quote.chars().count(), 300);
+    }
+
+    #[test]
+    fn a_copied_reply_goes_after_what_is_typed() {
+        assert_eq!(with_quote("", " Yes.\n\nWait 5 s.\n"), "> Yes.\n>\n> Wait 5 s.\n");
+        assert_eq!(with_quote("So:\n", "Yes."), "So:\n\n> Yes.\n");
+        assert_eq!(with_quote(&with_quote("", "a"), "b"), "> a\n\n> b\n");
+    }
+
+    #[test]
+    fn only_a_reply_after_the_last_one_shown_is_new() {
+        let mut t = Thread { last_reply_at: 100, ..Default::default() };
+        // Saved before replies were noted as seen.
+        assert!(!t.unseen());
+        assert!(t.see() && !t.see() && !t.unseen());
+        t.last_reply_at = 101;
+        assert!(t.unseen() && t.see() && !t.unseen());
+        // Shown before its first reply.
+        let mut t = Thread::default();
+        assert!(t.see() && !t.unseen());
+        t.last_reply_at = 100;
+        assert!(t.unseen());
+    }
+
+    #[test]
+    fn closing_asks_only_about_threads_it_leaves_running() {
+        let t = Thread { parent_pane: "p1".into(), parent_session: "main".into(), pane: "p2".into(), ..Default::default() };
+        let main = HashMap::from([("p1".to_string(), "main".to_string())]);
+        assert!(t.outlives(&ids(&["p1"]), &main) && t.outlives(&ids(&["p1"]), &HashMap::new()));
+        // Another tab; its own closes too; its parent left that pane; ended.
+        assert!(!t.outlives(&ids(&["p3"]), &main));
+        assert!(!t.outlives(&ids(&["p1", "p2"]), &main));
+        assert!(!t.outlives(&ids(&["p1"]), &HashMap::from([("p1".to_string(), "other".to_string())])));
+        assert!(!Thread { pane: String::new(), ..t.clone() }.outlives(&ids(&["p1"]), &main));
+    }
+
+    #[test]
     fn the_first_message_and_the_question_it_shows() {
         let quote = "2. NULL?\n\n```sql\nselect 1";
         let m = first_message(None, quote, " when?\n\n> not a quote\n").unwrap();
@@ -720,8 +801,7 @@ mod tests {
 
     #[test]
     fn the_cut_with_a_first_id() {
-        // Codex reuses positions: an id the parent's later rows also have
-        // is the thread's here, whatever was held before.
+        // The first message's own id decides, whatever was held before.
         let cut = Cut { first_id: "7".into(), old: ids(&["1", "7", "8"]), ..Default::default() };
         let e = [entry("1", "user", "hi"), entry("7", "user", "q"), entry("8", "assistant", "a")];
         assert_eq!(cut.find(&e), Start::At(1));

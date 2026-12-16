@@ -173,7 +173,7 @@ impl Workspace {
     /// Close worktree's question: title, body, confirm label.
     pub(super) fn close_worktree_dialog(&self, id: &str, name: &str, cx: &Context<Self>) -> (String, gpui::AnyElement, Option<&'static str>, bool) {
         let t = cx.global::<Theme>();
-        let tabs = self.group_tabs(id);
+        let tabs = format!("{}{}", self.group_tabs(id), self.threads_in(id));
         (
             "Close worktree?".into(),
             div()

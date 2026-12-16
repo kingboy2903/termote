@@ -82,10 +82,14 @@ fn shown(ask: &Ask, fields: &[PromptField], f: &PromptField, cx: &gpui::App) -> 
     })
 }
 
+/// The title of Claude Code's plan approval, whose card may not say that it
+/// asks for a permission.
+const PLAN_READY: &str = "Ready to code?";
+
 /// The answer lets a read-only agent do more than read, or may (a command
-/// allowed, a plan approved): any option of a permission card but a refusal.
+/// allowed, a plan approved): any option of such a card but a refusal.
 fn lets_edit(q: &Prompt, choice: &Value) -> bool {
-    q.kind == "permission" && choice.as_u64().is_some_and(|i| !q.options.iter().any(|o| u64::from(o.index) == i && refusing(&o.label)))
+    (q.kind == "permission" || q.title.trim() == PLAN_READY) && choice.as_u64().is_some_and(|i| !q.options.iter().any(|o| u64::from(o.index) == i && refusing(&o.label)))
 }
 
 impl ChatView {
@@ -145,6 +149,7 @@ impl ChatView {
                     this.prompt = Some(p);
                     this.prompt_at = Instant::now();
                     this.sync_prompt(cx);
+                    this.note_asks(cx);
                     cx.notify();
                 }
             });
@@ -772,7 +777,8 @@ impl ChatView {
     /// The agent waits for an answer the server reads no dialog of: say so,
     /// with the terminal one click away.
     pub(super) fn waiting_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.agent_status() != "blocked" || self.open_prompt().is_some() || self.picker_quiet() {
+        // A thread says it where its box was (terminal_line).
+        if self.agent_status() != "blocked" || self.open_prompt().is_some() || self.picker_quiet() || self.asks_elsewhere() {
             return None;
         }
         if self.answer_pending() {
@@ -834,5 +840,8 @@ mod tests {
         // A question of the agent's allows nothing.
         q.kind = "select".into();
         assert!(!lets_edit(&q, &json!(1)));
+        // A plan's approval, whatever kind of card it comes as.
+        q.title = "Ready to code?".into();
+        assert!(lets_edit(&q, &json!(1)) && !lets_edit(&q, &json!(3)) && !lets_edit(&q, &json!({"text": "Add tests"})));
     }
 }

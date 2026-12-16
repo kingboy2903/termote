@@ -13,6 +13,7 @@ use crate::chat_view::{FirstFailed, Mark, Marks, ThreadState};
 use crate::panel_resize::{Slot, thread_fits};
 use crate::thread_view::{Stage, ThreadView, ThreadViewEvent};
 use crate::threads::{self, Anchor, FRESH, Known, Mode, Thread, first_message, hidden_tabs, store, tab_name};
+use crate::ui::{icon, u};
 use std::rc::Rc;
 use std::time::Instant;
 use termote_client::types::Pane;
@@ -23,6 +24,9 @@ const GONE: Duration = Duration::from_secs(10);
 const CLOSED: Duration = Duration::from_secs(3);
 /// A tab asked for is shown within this, or hides again.
 const REVEAL: Duration = Duration::from_secs(10);
+/// How often a closed thread's Codex is asked whether it waits for the user,
+/// while it works.
+const ASKS_EVERY: Duration = Duration::from_secs(15);
 /// After an agent stops, its last answer is in the transcript by then.
 const SETTLED: Duration = Duration::from_millis(1500);
 
@@ -60,6 +64,12 @@ pub(super) struct ThreadsPanel {
     checking: HashSet<String>,
     /// The agent and status of threads' and their parents' panes.
     agents: HashMap<String, (String, String)>,
+    /// Whether a thread's agent has a question open while its status says that
+    /// it works (Codex's approvals), by pane, and when that was asked last.
+    asks: HashMap<String, (Instant, bool)>,
+    /// The threads that the tab (or pane, or session) about to be closed
+    /// leaves running, and whether to end each.
+    closing: Vec<(String, bool)>,
     /// Threads whose pane was just opened for them.
     fresh: HashMap<String, Instant>,
     /// Threads whose agent is missing from its pane.
@@ -91,9 +101,31 @@ fn no_fork(e: &ApiError) -> bool {
     matches!(e.code.as_deref(), Some("session_not_found" | "unsupported"))
 }
 
-/// A thread on this block whose question was never sent.
+/// Whether it is time to ask a working Codex again; `last`: when it was asked,
+/// or first seen working.
+fn asks_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|at| now.saturating_duration_since(at) >= ASKS_EVERY)
+}
+
+/// Closes a pane, and its tab when it is the only one there. The tab is read
+/// anew: where its id is a position, closing another tab may have moved it.
+async fn close_thread_pane(client: &Client, pane: &str) -> Result<(), ApiError> {
+    let s = client.snapshot().await?;
+    let tab = s.groups.iter().flat_map(|g| &g.tabs).find(|t| t.panes.iter().any(|p| p.id == pane));
+    match tab {
+        Some(tab) if tab.panes.len() == 1 => client.close_tab(tab).await,
+        Some(_) => client.close_pane(pane).await,
+        None => Ok(()),
+    }
+}
+
+/// A thread on this block, or on this text selected there, whose question was
+/// never sent.
 fn is_draft(t: &Thread, session: &str, anchor: &Anchor) -> bool {
-    !t.started() && t.pane.is_empty() && t.parent_session == session && (&t.anchor.entry, t.anchor.block) == (&anchor.entry, anchor.block)
+    !t.started()
+        && t.pane.is_empty()
+        && t.parent_session == session
+        && (&t.anchor.entry, t.anchor.block, &t.anchor.quote) == (&anchor.entry, anchor.block, &anchor.quote)
 }
 
 fn pane_in<'a>(s: &'a Snapshot, pane: &str) -> Option<&'a Pane> {
@@ -243,11 +275,41 @@ impl Workspace {
                     let c = o.view.read(cx).chat().read(cx);
                     c.pane() == pane && c.polling()
                 });
-            let stopped = was.is_some_and(|w| w != agent) && agent.1 != "working";
+            let stopped = was.as_ref().is_some_and(|w| *w != agent) && agent.1 != "working";
+            if agent.1 != "working" {
+                self.threads.asks.remove(&pane);
+            } else if agent.0 == "codex" && !read && self.threads.list.iter().any(|t| t.pane == pane) {
+                // Its approvals do not change its status.
+                let last = self.threads.asks.get(&pane).map(|a| a.0);
+                if asks_due(last, now) {
+                    self.read_asks(pane.clone(), now, cx);
+                } else if last.is_none() {
+                    self.threads.asks.insert(pane.clone(), (now, false));
+                }
+            }
             if !read && (stopped || !self.threads.sessions.contains_key(&pane)) {
                 self.read_session(pane, stopped, cx);
             }
         }
+    }
+
+    /// Asks once whether a closed thread's agent waits for the user.
+    fn read_asks(&mut self, pane: String, now: Instant, cx: &mut Context<Self>) {
+        let was = self.threads.asks.get(&pane).is_some_and(|a| a.1);
+        self.threads.asks.insert(pane.clone(), (now, was));
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(p) = client.agent_prompt(&pane).await else { return };
+            let _ = this.update(cx, |this, cx| {
+                // Not once it stopped, or its panel reads it.
+                if let Some(a) = this.threads.asks.get_mut(&pane).filter(|a| a.0 == now && a.1 != p.prompt.is_some()) {
+                    a.1 = p.prompt.is_some();
+                    this.sync_threads(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Reads a pane's transcript once: its session and, for a thread not on
@@ -366,6 +428,12 @@ impl Workspace {
         for pane in left {
             self.read_session(pane, true, cx);
         }
+        // The panel on screen shows its last reply.
+        let shown = self.threads.open.clone();
+        let shown = self.threads.list.iter_mut().find(|t| Some(&t.id) == shown.as_ref() && t.started() && current.as_ref() == Some(&t.parent_pane));
+        if shown.is_some_and(Thread::see) {
+            self.save_threads();
+        }
         let marks = self.thread_marks(cx);
         if *self.threads.marks != marks {
             self.threads.marks = Rc::new(marks);
@@ -387,15 +455,16 @@ impl Workspace {
             let stage = view.map(ThreadView::stage);
             let failure = view.and_then(ThreadView::failure);
             let status = self.threads.agents.get(&t.pane).map_or("", |a| a.1.as_str());
+            let asks = status == "blocked" || (status == "working" && self.threads.asks.get(&t.pane).is_some_and(|a| a.1));
             let state = match stage {
                 // Not tried yet: only its panel shows it.
                 Some(Stage::Asking) if t.pane.is_empty() && failure.is_none() => continue,
                 Some(Stage::Asking) if failure == Some(true) => ThreadState::Unsure,
                 Some(Stage::Asking) => ThreadState::Failed,
-                Some(Stage::Starting) if status == "blocked" => ThreadState::Asking,
+                Some(Stage::Starting) if asks => ThreadState::Asking,
                 Some(Stage::Starting | Stage::Continuing) => ThreadState::Starting,
                 _ if t.pane.is_empty() => ThreadState::Ended,
-                _ if status == "blocked" => ThreadState::Asking,
+                _ if asks => ThreadState::Asking,
                 _ if status == "working" => ThreadState::Working,
                 _ => ThreadState::Idle,
             };
@@ -405,6 +474,10 @@ impl Workspace {
                 state,
                 replies: t.replies,
                 last_reply_at: t.last_reply_at,
+                created_at: t.created_at,
+                unseen: t.unseen(),
+                parent_pane: t.parent_pane.clone(),
+                running: !t.pane.is_empty(),
             });
         }
         marks
@@ -585,7 +658,9 @@ impl Workspace {
         match ev {
             ThreadViewEvent::Close => self.leave_thread(cx),
             ThreadViewEvent::Send { question, mode } => self.ask_thread(id, question, *mode, cx),
+            ThreadViewEvent::StartAgain { question, mode } => self.start_again(id, question.clone(), *mode, cx),
             ThreadViewEvent::ShowInChat => self.show_in_chat(id, cx),
+            ThreadViewEvent::CopyToChat => self.copy_to_chat(id, cx),
             ThreadViewEvent::Terminal => self.show_thread_terminal(id, cx),
             ThreadViewEvent::End => self.end_thread(id, cx),
             ThreadViewEvent::Continue => self.continue_thread(id, cx),
@@ -597,10 +672,10 @@ impl Workspace {
             ChatEvent::Unauthorized => cx.emit(WorkspaceEvent::Unauthorized),
             ChatEvent::ShowTerminal => self.show_thread_terminal(id, cx),
             ChatEvent::CloseThread => self.leave_thread(cx),
-            ChatEvent::FirstFailed(FirstFailed { why, terminal, unsure }) => {
+            ChatEvent::FirstFailed(FirstFailed { why, terminal, unsure, stuck }) => {
                 self.thread_failed(id, why, *terminal, cx);
-                if let Some(v) = self.thread_view(id).filter(|_| *unsure) {
-                    v.update(cx, |v, _| v.set_unsure());
+                if let Some(v) = self.thread_view(id).filter(|_| *unsure || *stuck) {
+                    v.update(cx, |v, _| if *unsure { v.set_unsure() } else { v.set_stuck() });
                     self.sync_threads(cx);
                 }
             }
@@ -613,6 +688,8 @@ impl Workspace {
             ChatEvent::ThreadStarted { session, first_id } => {
                 let Some(t) = self.thread_mut(id) else { return };
                 (t.session, t.first_id) = (session.clone(), first_id.clone());
+                // Its first reply is new, unless the panel shows it.
+                t.see();
                 let pane = t.pane.clone();
                 self.threads.sessions.insert(pane, session.clone());
                 self.threads.fresh.remove(id);
@@ -624,6 +701,9 @@ impl Workspace {
             }
             ChatEvent::ThreadRead => {
                 let (pane, session) = (chat.read(cx).pane().to_string(), chat.read(cx).read_session().map(str::to_string));
+                if let Some(asks) = chat.read(cx).asks() {
+                    self.threads.asks.insert(pane.clone(), (Instant::now(), asks));
+                }
                 if let Some(session) = session.filter(|_| self.thread(id).is_some_and(|t| t.pane == pane)) {
                     self.note_session(&pane, &session, cx);
                 }
@@ -669,6 +749,30 @@ impl Workspace {
             chat.update(cx, |c, cx| c.deliver_first(Some(message), None, mode == Mode::Answer, cx));
         }
         self.sync_threads(cx);
+    }
+
+    /// Start again: the agent that took nothing is ended, then a new one is
+    /// asked. Where its tab can't be told from others, or does not close, it
+    /// is left, and shows as a tab of its own.
+    fn start_again(&mut self, id: &str, question: String, mode: Mode, cx: &mut Context<Self>) {
+        let sure = self.threads.tabs.contains_key(id);
+        let Some(t) = self.thread_mut(id) else { return };
+        let pane = std::mem::take(&mut t.pane);
+        t.read_only = false;
+        self.threads.fresh.remove(id);
+        self.threads.missing.remove(id);
+        self.threads_changed(cx);
+        let (client, id) = (self.client.clone(), id.to_string());
+        cx.spawn(async move |this, cx| {
+            if sure {
+                let _ = close_thread_pane(&client, &pane).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.ask_thread(&id, &question, mode, cx);
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     /// Whole conversation: the session is forked into a new tab.
@@ -875,40 +979,153 @@ impl Workspace {
         .detach();
     }
 
+    /// A thread did not end: said in its panel, or at the foot of the window
+    /// when that is not on screen.
+    fn end_failed(&mut self, id: &str, why: String, cx: &mut Context<Self>) {
+        if self.threads.open.as_deref() == Some(id) {
+            self.thread_failed(id, &format!("Not ended: {why}"), false, cx);
+        } else {
+            self.error = Some(format!("A thread was not ended: {why}"));
+            cx.notify();
+        }
+    }
+
     /// End thread: closes its tab, only where the thread surely runs.
-    fn end_thread(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(t) = self.thread(id).cloned() else { return };
-        let Some((_, tab)) = self.threads.tabs.get(id).cloned() else {
-            self.thread_failed(id, "Its tab can't be told apart from others now. Try again in a moment.", false, cx);
-            return;
-        };
+    pub(super) fn end_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.end_threads(vec![id.to_string()], cx);
+    }
+
+    /// Ends threads one after the other: closing one may move the next one's
+    /// tab.
+    pub(super) fn end_threads(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let mut ending = Vec::new();
+        for id in ids {
+            let Some(t) = self.thread(&id).filter(|t| !t.pane.is_empty()).cloned() else { continue };
+            if self.threads.tabs.contains_key(&id) {
+                ending.push(t);
+            } else {
+                self.end_failed(&id, "its tab can't be told apart from others now. Try again in a moment.".into(), cx);
+            }
+        }
         let client = self.client.clone();
-        let id = id.to_string();
         cx.spawn(async move |this, cx| {
-            let r = if tab.panes.len() == 1 { client.close_tab(&tab).await } else { client.close_pane(&t.pane).await };
-            let _ = this.update(cx, |this, cx| {
-                match r {
-                    Ok(()) if this.thread(&id).is_some_and(|now| now.pane == t.pane) => {
-                        this.thread_ended(&id, cx);
-                        // Never started: nothing is left of it. Another
-                        // thread's panel may be open by now.
-                        if this.thread(&id).is_some_and(|t| !t.started()) {
-                            if this.threads.open.as_ref() == Some(&id) {
-                                this.threads.open = None;
-                                this.threads.focus = Some(Focus::Main);
-                            }
-                            this.threads.views.remove(&id);
-                            this.forget_thread(&id);
-                        }
-                        this.threads_changed(cx);
-                    }
-                    Ok(()) => {}
-                    Err(e) => this.thread_failed(&id, &format!("Not ended: {}", e.message), false, cx),
-                }
-                this.refresh(cx);
-            });
+            for t in ending {
+                let r = close_thread_pane(&client, &t.pane).await;
+                let _ = this.update(cx, |this, cx| this.thread_closed(&t, r, cx));
+            }
+            let _ = this.update(cx, |this, cx| this.refresh(cx));
         })
         .detach();
+    }
+
+    /// A thread's pane was closed, or was not.
+    fn thread_closed(&mut self, t: &Thread, r: Result<(), ApiError>, cx: &mut Context<Self>) {
+        let id = &t.id;
+        match r {
+            Ok(()) if self.thread(id).is_some_and(|now| now.pane == t.pane) => {
+                self.thread_ended(id, cx);
+                // Never started: nothing is left of it. Another thread's
+                // panel may be open by now.
+                if self.thread(id).is_some_and(|t| !t.started()) {
+                    if self.threads.open.as_ref() == Some(id) {
+                        self.threads.open = None;
+                        self.threads.focus = Some(Focus::Main);
+                    }
+                    self.threads.views.remove(id);
+                    self.forget_thread(id);
+                }
+                self.threads_changed(cx);
+            }
+            Ok(()) => {}
+            Err(e) if e.unauthorized() => cx.emit(WorkspaceEvent::Unauthorized),
+            Err(e) => self.end_failed(id, e.message, cx),
+        }
+    }
+
+    // --- closing what a thread is about ------------------------------------------------------
+
+    /// What the dialog about to be shown closes, and the threads that would
+    /// go on without it: each is asked about, to end unless unticked.
+    pub(super) fn ask_about_threads(&mut self, d: &Dialog) {
+        let Some(s) = self.snapshot.as_ref() else { return };
+        let closing: HashSet<String> = match d {
+            Dialog::CloseTab(tab) => tab.panes.iter().map(|p| p.id.clone()).collect(),
+            Dialog::ClosePane(p) => HashSet::from([p.clone()]),
+            // Its threads' own tabs close with it.
+            Dialog::CloseGroup(g, _) => {
+                let shown = s.groups.iter().filter(|x| x.id == *g).flat_map(|x| &x.tabs);
+                let hidden = self.threads.hidden.iter().filter(|h| h.gid == *g).map(|h| &h.tab);
+                shown.chain(hidden).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect()
+            }
+            _ => HashSet::new(),
+        };
+        let (tabs, sessions) = (&self.threads.tabs, &self.threads.sessions);
+        let left = self.threads.list.iter().filter(|t| tabs.contains_key(&t.id) && t.outlives(&closing, sessions));
+        self.threads.closing = left.map(|t| (t.id.clone(), true)).collect();
+    }
+
+    /// The threads left ticked, when the dialog is confirmed.
+    pub(super) fn take_ticked_threads(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.threads.closing).into_iter().filter(|(_, on)| *on).map(|(id, _)| id).collect()
+    }
+
+    /// " (its 2 threads too)" for a session that closes with its threads' tabs.
+    pub(super) fn threads_in(&self, gid: &str) -> String {
+        match self.threads.hidden.iter().filter(|h| h.gid == gid).count() {
+            0 => String::new(),
+            1 => " (its thread too)".into(),
+            n => format!(" (its {n} threads too)"),
+        }
+    }
+
+    /// The question in that dialog.
+    pub(super) fn closing_threads_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let closing = &self.threads.closing;
+        if closing.is_empty() {
+            return None;
+        }
+        let rows = closing.iter().enumerate().filter_map(|(i, (id, on))| {
+            let quote = crate::chat_view::visible_unsafe(&self.thread(id)?.anchor.quote).replace('↵', " ");
+            let on = *on;
+            let row = div()
+                .id(("end-thread", i))
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(u(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(if on { t.accent } else { t.border_strong })
+                        .when(on, |d| d.bg(t.accent).child(icon("check", 12., t.accent_fg))),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(quote))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(c) = this.threads.closing.get_mut(i) {
+                        c.1 = !c.1;
+                        cx.notify();
+                    }
+                }));
+            Some(row.into_any_element())
+        });
+        let rows: Vec<_> = rows.collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_sm()
+                .child(if closing.len() == 1 { "End its thread too:" } else { "End its threads too:" })
+                .children(rows)
+                .when(closing.iter().any(|c| !c.1), |d| d.child(div().text_color(t.muted).child("A thread left running shows as a tab of its own.")))
+                .into_any_element(),
+        )
     }
 
     /// Continue: the thread's own session again, in a new tab or where it
@@ -949,16 +1166,38 @@ impl Workspace {
 
     // --- around the panel -------------------------------------------------------------------
 
+    /// The main Chat of a thread's panel, shown: the panel makes room where
+    /// it took its place.
+    fn main_chat(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Entity<ChatView>> {
+        let parent = self.thread(id)?.parent_pane.clone();
+        if self.thread_view(id)?.read(cx).alone() {
+            self.leave_thread(cx);
+        }
+        self.views.insert(parent.clone(), View::Chat);
+        self.sync_chat(cx);
+        self.chats.values().find(|c| c.read(cx).pane() == parent).cloned()
+    }
+
+    /// Copy to main chat: the last reply, quoted in the main message box,
+    /// which takes the keys. The user sends it.
+    fn copy_to_chat(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(reply) = self.thread_view(id).and_then(|v| v.read(cx).chat().read(cx).last_reply()) else {
+            self.thread_failed(id, "This thread's last reply is not read yet.", false, cx);
+            return;
+        };
+        let Some(chat) = self.main_chat(id, cx) else {
+            self.thread_failed(id, "Not copied: this tab shows no Chat now.", false, cx);
+            return;
+        };
+        chat.update(cx, |c, cx| c.add_quote(&reply, cx));
+        self.threads.focus = Some(Focus::Main);
+        cx.notify();
+    }
+
     /// Scrolls the main Chat to what the thread is about.
     fn show_in_chat(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(t) = self.thread(id).cloned() else { return };
-        let Some(view) = self.thread_view(id) else { return };
-        if view.read(cx).alone() {
-            self.leave_thread(cx);
-        }
-        self.views.insert(t.parent_pane.clone(), View::Chat);
-        self.sync_chat(cx);
-        let Some(chat) = self.chats.values().find(|c| c.read(cx).pane() == t.parent_pane).cloned() else { return };
+        let Some(chat) = self.main_chat(id, cx) else { return };
         if chat.read(cx).read_session().is_some_and(|s| s != t.parent_session) {
             self.thread_failed(id, "The Chat shows another conversation now.", false, cx);
             return;
@@ -984,11 +1223,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_working_codex_is_asked_at_a_slow_pace() {
+        let now = Instant::now();
+        assert!(!asks_due(None, now) && !asks_due(Some(now), now + ASKS_EVERY / 2));
+        assert!(asks_due(Some(now), now + ASKS_EVERY));
+    }
+
+    #[test]
     fn a_blocks_button_finds_only_its_unsent_question() {
         let anchor = Anchor::new("e", 2, "two");
         let t = Thread { parent_session: "s".into(), anchor: anchor.clone(), ..Default::default() };
         assert!(is_draft(&t, "s", &anchor));
         assert!(!is_draft(&t, "other", &anchor) && !is_draft(&t, "s", &Anchor::new("e", 1, "two")) && !is_draft(&t, "s", &Anchor::new("f", 2, "two")));
+        // Text selected there is asked about apart.
+        assert!(!is_draft(&t, "s", &anchor.clone().selecting("tw")));
         // A pane of its own, or started and ended: its chip opens it.
         assert!(!is_draft(&Thread { pane: "p".into(), ..t.clone() }, "s", &anchor));
         assert!(!is_draft(&Thread { session: "x".into(), first_id: "m".into(), ..t }, "s", &anchor));

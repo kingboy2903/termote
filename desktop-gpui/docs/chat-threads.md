@@ -1,6 +1,6 @@
 # Threads in Chat
 
-Status: phase 2 is built; phase 3 is not (see [Delivery](#delivery)). Scope: the GPUI desktop app, plus one small server change.
+Status: all three phases are built (see [Delivery](#delivery)). Scope: the GPUI desktop app, plus one small server change.
 
 ## Goal
 
@@ -45,7 +45,9 @@ User stories:
 1. Each block of an agent's answer (heading, paragraph, list item, table row, code block, quote) shows a **Reply in
    thread** button at its right edge on hover, with a faint background behind the block. Neither takes room, so text
    never moves.
-2. With text selected inside one answer, a **Reply in thread** button shows by the selection and quotes that text.
+2. With text selected inside one answer, a **Reply in thread** button shows by the selection's end
+   and quotes that text. It never shows for a selection over two messages, and the hover button stays away while text
+   is being selected.
 3. The button opens the panel with the quote and puts the cursor in its box. Nothing starts yet: closing the panel
    now makes no server request and saves no thread. A question already typed stays in memory until the app closes, and
    the same block's button brings it back.
@@ -53,27 +55,32 @@ User stories:
    reason, and the chip says **Not sent**, with the panel closed too. If the question may have gone all the same, the
    panel says so and offers **Open terminal**; Enter doesn't send it again, only **Send again** does. The thread
    starts by itself if the question shows.
-5. An item that has a thread opens that thread. Its chip does the same.
+5. An item that has a thread opens that thread. Its chip does the same. Selected text opens a thread only when one
+   quotes the same text.
 
 **In the thread**
 
 6. The panel shows only what was said in the thread, never the copied history.
 7. Questions and permission cards work as in the main Chat. For one that only the terminal can show, a line with
-   **Open terminal** takes the message box's place.
+   **Open terminal** takes the message box's place. So Claude Code's plan approval can be answered whether the server
+   sends a card for it, one that can only be read, or none.
 8. **Show in chat** scrolls the main Chat to the item and highlights it briefly.
-9. **Copy to main chat** (in the ⋯ menu) appends the last reply, as a quote, to the main message box. It never sends.
+9. **Copy to main chat** (in the ⋯ menu) appends the last reply, as a quote in its own markdown, to the
+   main message box, and puts the cursor on the line under it. It never sends.
 10. Esc in an empty thread box, or ✕, closes the panel and returns the cursor to the main box. The agent keeps running.
 11. **End thread** (in the ⋯ menu) closes the agent's tab. The thread and its chip stay, and **Continue** resumes it.
 
 **Around it**
 
 12. A thread button in the Chat header, with a count, lists this conversation's threads: quote, state, last reply time
-    and **End** for the running ones.
+    and **End** for the running ones. After `/clear` it still has the earlier conversation's running threads.
 13. A thread's tab is left out of the tab bar, the tab counts and Ctrl+Tab. The Agents list shows it, marked
     "Thread", and a click there opens the panel.
 14. If the parent conversation is no longer open in that workspace, the thread's tab shows as a normal tab. No agent
     ever runs where the user can't see it.
-15. Closing the parent tab asks whether to end its running threads too (on by default).
+15. Closing the parent tab, or its pane, asks whether to end its running threads too: each is named, and ticked by
+    default. They end only once the parent has closed. One left unticked keeps running and shows as a normal tab. A
+    workspace closes with the threads' tabs in it, and its question says so.
 16. A view-only device sees no thread buttons.
 
 Acceptance:
@@ -148,10 +155,13 @@ apply, in every other case:
 A fork's transcript starts with the parent's messages, so the app has to find where the thread begins.
 
 - **Claude Code** copies the messages into the fork with the **same ids** (checked on 2.1.348: all 17 parent rows were
-  in the fork, unchanged). Until the first question is written, the server returns the parent's conversation.
+  in the fork, unchanged). Forked in the middle of a turn, it may add a message of its own before the question.
 - **Codex** stores only what follows the fork, and the server puts the parent's part in front
-  (`server/agent_codex_fork.go`). Its ids are positions in that stream, so a row the parent writes after the fork can
-  have the same id as one of the thread's.
+  (`server/agent_codex_fork.go`), with the parent's ids. They are the agent's own (UUIDs, `msg_…`), not positions.
+
+Before its first question a fork already has a session of its own, with the parent's messages in it (checked with
+Claude Code 2.1.348 and Codex 0.178.0): Claude Code from its start, about 3 s in, and Codex once it writes its own file,
+also about 3 s in (404 until then). The session alone therefore doesn't say that the thread has begun.
 
 The app therefore keeps the ids it holds **just before it asks for the fork**. The thread starts at the first user
 message after the last of those ids. That message's id is saved as `first_id`, and everything before it is dropped. A
@@ -169,7 +179,8 @@ question, or at the first message 10 s after the question went.
 
 An anchor is `(entry id, block number, hash of the block's plain text, quote)`. Entry ids are stable for a session.
 Blocks are numbered in drawing order within an entry. If the hash doesn't match, the app looks for the same hash in
-that entry; failing that, the chip goes at the end of the answer. A selection anchors to its first block.
+that entry; failing that, the chip goes at the end of the answer. A selection anchors to its first block, and
+its quote is the text selected.
 
 ### Data
 
@@ -180,14 +191,16 @@ Thread {
   id, agent, parent_session, parent_pane, anchor { entry, block, hash, quote }
   mode: fork | answer
   session, pane                 // the thread's own; pane is empty once ended
-  first_id, replies, last_reply_at, created_at
+  first_id, replies, last_reply_at, seen_at, created_at
 }
 ```
 
 - No tab id is kept: in tmux it is a position that changes. The thread's tab is the one that holds only its pane,
   while that pane runs its session.
 - `replies` counts the questions answered, not the agent's messages.
-- A thread is saved once its first message shows in its own session. `seen_at` comes with the new-reply dot (phase 3).
+- A thread is saved once its first message shows in its own session.
+- `seen_at` is the last reply the panel showed. A later one gives the chip, its row in the list and the header's button
+  a dot, once the agent has stopped. A thread saved before `seen_at` existed gets no dot until it was opened once.
 
 - The quote is at most 300 characters. Questions and answers are never stored; they stay in the agent's transcript.
 - At most 300 threads per server. Past that, the oldest ended ones go first.
@@ -198,8 +211,9 @@ Thread {
 To reopen a thread, the app uses its saved pane if that pane still runs the thread's session. If not, **Continue** calls
 `agent/resume` without `fork`. A 409 `session_live` answer names the pane where it already runs. A continued thread says **Can edit files**: the server starts only a fork read-only.
 
-A continued Codex has no session the server can read until it takes a message. The panel keeps showing what was said, and
-the next message goes as a starting Codex's first one (`starting`).
+A continued agent has the same session. It is readable after about 3 s. Until then Codex has no session the server can
+read: the panel keeps showing what was said, and a message sent meanwhile goes as a starting Codex's first one
+(`starting`).
 
 ### Modules
 
@@ -208,7 +222,9 @@ the next message goes as a starting Codex's first one (`starting`).
 | `client/src/api.rs`, `types.rs`           | `agent_fork` returning tab and pane; `caps.resume_read_only`                |
 | `app/src/threads.rs` (new)                | Data, file, anchor matching, the cut, the first message. No UI.             |
 | `app/src/markdown.rs`                     | An optional per-block wrapper, called with the block's number               |
-| `app/src/chat_view/thread_marks.rs` (new) | Hover button, selection button, chip, highlight                             |
+| `app/src/chat_view/thread_marks.rs` (new) | Hover button, selection button, chip, dot, highlight                        |
+| `app/src/chat_view/thread_list.rs` (new)  | The header's button and list                                                |
+| `app/src/selectable_text.rs`              | Which answer and block a selection is in                                    |
 | `app/src/chat_view/thread_chat.rs` (new)  | The Chat's thread mode: the cut, the first question, pausing its reads      |
 | `app/src/chat_view.rs`                    | Passes marks to answers; a thread mode (cut, no model chip, no agents list) |
 | `app/src/thread_view.rs` (new)            | The panel: header, new-thread box, then a `ChatView` on the thread's pane   |
@@ -224,21 +240,23 @@ the next message goes as a starting Codex's first one (`starting`).
 
 ## Edge cases
 
-| Case                                                                | What happens                                                                                                                                                                                   |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The main agent is mid-turn                                          | The fork has what is written so far. The quoted answer is always in it.                                                                                                                        |
-| Claude Code asks something on resume (trust, resume from a summary) | Shown as a card, or **Open terminal**. The question waits, then goes.                                                                                                                          |
-| The agent isn't ready within 60 s                                   | "The agent didn't start", with **Try again** and **Open terminal**                                                                                                                             |
-| The question may have gone (no answer, or pasted but not submitted) | "Check the terminal" on the chip, **Open terminal** and **Send again** in the panel. The pane is read up to 10 min more with the panel closed, and the thread starts where the question shows. |
-| The agent asks something only its terminal shows                    | A line with **Open terminal**. Before the first question it counts toward the 60 s.                                                                                                            |
-| Two copies of the app run                                           | Each keeps the other's threads in the file, and shows them after a restart. Two writes at the same instant can still lose one change.                                                          |
-| The app closes between fork and question                            | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                              |
-| Parent used `/clear` or another session                             | Chips show only for the conversation on screen; the list still has them                                                                                                                        |
-| Parent compacted                                                    | Old answers stay in the transcript, so chips stay                                                                                                                                              |
-| The pane moved to another folder                                    | `session_not_found`: falls back to option B                                                                                                                                                    |
-| Tab limit reached                                                   | The server's `too_many_tabs`, shown in the panel; nothing is lost                                                                                                                              |
-| Server without `caps.resumeReadOnly`                                | Works, marked **Can edit files**                                                                                                                                                               |
-| Thread on an item inside a thread                                   | Not offered                                                                                                                                                                                    |
+| Case                                                                                                                   | What happens                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The main agent is mid-turn                                                                                             | The fork has what is written so far. The quoted answer is always in it.                                                                                                                              |
+| Claude Code asks something on resume (trust, resume from a summary)                                                    | Shown as a card, or **Open terminal**. The question waits, then goes.                                                                                                                                |
+| The agent isn't ready within 60 s                                                                                      | "The agent didn't start", with **Try again** and **Open terminal**                                                                                                                                   |
+| A forked Codex takes no message for 60 s (the server can't tell that it is ready; its fork missed the starting window) | Another try would fail the same way, so the panel offers **Start again** (ends it, then asks a new agent, with either context) and **Open terminal**. Enter does neither.                            |
+| The question may have gone (no answer, or pasted but not submitted)                                                    | "Check the terminal" on the chip, **Open terminal** and **Send again** in the panel. The pane is read up to 10 min more with the panel closed, and the thread starts where the question shows.       |
+| Codex asks for an approval                                                                                             | Its status stays "working". The panel shows the card, to answer in the terminal. With the panel closed the chip still says "Needs your answer", within about 15 s (see [Performance](#performance)). |
+| The agent asks something only its terminal shows                                                                       | A line with **Open terminal**. Before the first question it counts toward the 60 s.                                                                                                                  |
+| Two copies of the app run                                                                                              | Each keeps the other's threads in the file, and shows them after a restart. Two writes at the same instant can still lose one change.                                                                |
+| The app closes between fork and question                                                                               | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                                    |
+| Parent used `/clear` or another session                                                                                | Chips show only for the conversation on screen; the list still has the running ones                                                                                                                  |
+| Parent compacted                                                                                                       | Old answers stay in the transcript, so chips stay                                                                                                                                                    |
+| The pane moved to another folder                                                                                       | `session_not_found`: falls back to option B                                                                                                                                                          |
+| Tab limit reached                                                                                                      | The server's `too_many_tabs`, shown in the panel; nothing is lost                                                                                                                                    |
+| Server without `caps.resumeReadOnly`                                                                                   | Works, marked **Can edit files**                                                                                                                                                                     |
+| Thread on an item inside a thread                                                                                      | Not offered                                                                                                                                                                                          |
 
 ## Performance
 
@@ -248,11 +266,14 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
   block (any hover change in GPUI needs a frame, as the copy button's does), never while it moves within one.
 - Block text is hashed only when a thread is made or an answer with threads changes, never while drawing.
 - Answers without threads pay one map lookup each.
+- The selection's button is placed only while text is selected, from the blocks the frame has just laid out.
+- The header's list is worked out when the threads or the entries change, with the chips.
 - An open thread polls as one Chat does. A closed one doesn't poll: its state comes from the snapshot the app already
   reads. The exception is a first question on its way, or that may have gone (10 min at most).
+- A closed thread's Codex that works is also asked every 15 s whether it waits for an approval, since its status doesn't
+  say so. The snapshots the app already reads set the pace: there is no timer, and it ends when the agent stops.
 - Reply counts change only while the panel is open, plus one read when it closes and one when a closed thread's agent
-  finishes. The parent's
-  pane gets the same read when its Chat isn't on screen, to notice another session there.
+  finishes. The parent's pane gets the same read when its Chat isn't on screen, to notice another session there.
 
 ## Security and privacy
 
@@ -272,7 +293,7 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 
 ## Tests
 
-- **Unit:** anchor match and fallback; the cut (shared ids, reused Codex ids, no shared id, long thread, option B); the first message with
+- **Unit:** anchor match and fallback; the cut (shared ids, no shared id, long thread, option B); what is seen; which threads a close asks about; the first message with
   quotes, code and 16 KB limits; the file's bounds and a broken file; which tabs are hidden.
 - **Server:** `readOnly` argv for Claude Code and Codex; refused without `fork`, with `here`, and for OpenCode;
   view-only; `claudeForkOfArgs` still reads the fork with the extra argument.
@@ -283,11 +304,11 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 
 Each phase is one PR that can ship alone.
 
-| Phase | PR                     | Contents                                                                                   | Files                                                       |
-| ----- | ---------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| 1     | Server: read-only fork | `readOnly`, `caps.resumeReadOnly`, docs                                                    | `server/agent_resume.go`, `mux.go`, tests, docs             |
-| 2     | App: ask in a thread   | Hover button, panel, fork and fallback, chip, saved threads, hidden tabs, End and Continue | All modules above                                           |
-| 3     | App: around threads    | Selection button, thread list, Copy to main chat, close-parent question, new-reply dot     | `thread_marks.rs`, `thread_view.rs`, `workspace/threads.rs` |
+| Phase | PR                     | Contents                                                                                            | Files                                                                                               |
+| ----- | ---------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1     | Server: read-only fork | `readOnly`, `caps.resumeReadOnly`, docs                                                             | `server/agent_resume.go`, `mux.go`, tests, docs                                                     |
+| 2     | App: ask in a thread   | Hover button, panel, fork and fallback, chip, saved threads, hidden tabs, End and Continue          | All modules above                                                                                   |
+| 3     | App: around threads    | Selection button, thread list, Copy to main chat, close-parent question, new-reply dot, Start again | `thread_marks.rs`, `thread_list.rs`, `thread_view.rs`, `selectable_text.rs`, `workspace/threads.rs` |
 
 Phases 1 and 2 can be built at the same time. Phase 2 works without 1, marked **Can edit files**.
 

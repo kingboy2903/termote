@@ -1,18 +1,22 @@
 //! Threads on the answers of a main Chat (docs/chat-threads.md): the Reply in
-//! thread button of the block under the mouse, the chips of the blocks that
-//! have threads, and the highlight of "Show in chat".
+//! thread button of the block under the mouse, the one by the text selected
+//! in an answer, the chips of the blocks that have threads, and the highlight
+//! of "Show in chat".
 //!
 //! Cost: a block is wrapped in an element that adds nothing to the layout and
 //! builds its button and background only while the mouse is over it, so a mouse move costs
 //! one comparison per block and a redraw only when it enters or leaves one.
 //! Which block a thread hangs at is worked out when the threads or the
 //! entries change (`placed`), never while drawing; an answer with no thread
-//! costs one lookup in it.
+//! costs one lookup in it. The selection's button is placed only while some
+//! text is selected, from the blocks the frame has just laid out: it can't
+//! show for a selection that is gone.
 
 use super::*;
 use crate::threads::Anchor;
 use crate::ui::{ago, tip};
-use gpui::{App, AvailableSpace, Bounds, DispatchPhase, ElementId, GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Window, fill, point, size};
+use crate::selectable_text::ChatSelection;
+use gpui::{App, AvailableSpace, Bounds, DispatchPhase, ElementId, GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, Size, Window, fill, point, size};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,13 +47,42 @@ pub struct Mark {
     pub state: ThreadState,
     pub replies: usize,
     pub last_reply_at: i64,
+    pub created_at: i64,
+    /// It has a reply its panel has not shown.
+    pub unseen: bool,
+    /// The pane its conversation was last in, and whether the thread has one
+    /// of its own to end.
+    pub parent_pane: String,
+    pub running: bool,
+}
+
+impl Mark {
+    pub(super) fn color(&self, t: &Theme) -> gpui::Hsla {
+        match self.state {
+            ThreadState::Asking | ThreadState::Failed | ThreadState::Unsure => t.danger,
+            ThreadState::Starting | ThreadState::Working => t.warn,
+            ThreadState::Idle => t.accent_text_sel,
+            ThreadState::Ended => t.muted,
+        }
+    }
+
+    /// A new reply is said once it is whole: not while the agent works on,
+    /// nor over what it asks.
+    pub(super) fn dot(&self) -> bool {
+        self.unseen && matches!(self.state, ThreadState::Idle | ThreadState::Ended)
+    }
+}
+
+/// The dot of a new reply.
+pub(super) fn new_dot(t: &Theme) -> gpui::Div {
+    div().size(u(6.)).flex_none().rounded_full().bg(t.accent)
 }
 
 /// The marks of each conversation (session id).
 pub type Marks = HashMap<String, Vec<Mark>>;
 
 /// The chip's text.
-fn chip_text(m: &Mark, now: i64) -> String {
+pub(super) fn chip_text(m: &Mark, now: i64) -> String {
     let replies = match m.replies {
         0 => "No reply yet".to_string(),
         1 => "1 reply".into(),
@@ -81,11 +114,13 @@ struct Reveal {
 pub(super) struct Threads {
     /// Threads can be started here.
     offered: bool,
-    marks: Rc<Marks>,
+    pub(super) marks: Rc<Marks>,
     /// The marks of each answer that has some, with the block each is at
     /// (None: its block is gone, the end of the answer).
     placed: HashMap<String, Vec<(Option<usize>, Mark)>>,
     reveal: Option<Reveal>,
+    /// The header's list of them (chat_view/thread_list.rs).
+    pub(super) list: super::thread_list::ThreadList,
 }
 
 /// The plain text of an answer's blocks, numbered as agent_card draws them.
@@ -100,14 +135,21 @@ pub(super) struct BlockTools<'a> {
     placed: Option<&'a Vec<(Option<usize>, Mark)>>,
     reveal: Option<&'a Reveal>,
     offered: bool,
+    /// Text is being selected: no button gets in the way of the drag.
+    dragging: bool,
     view: gpui::WeakEntity<ChatView>,
     scroll: &'a ScrollHandle,
     t: &'a Theme,
 }
 
 impl BlockTools<'_> {
+    /// The answer's id, when a selection in it can start a thread.
+    pub(super) fn selectable(&self) -> Option<SharedString> {
+        self.offered.then(|| self.entry.to_string().into())
+    }
+
     pub(super) fn wrap(&self, n: usize, el: AnyElement) -> AnyElement {
-        let button = self.offered.then(|| -> Button {
+        let button = (self.offered && !self.dragging).then(|| -> Button {
             let (view, entry) = (self.view.clone(), self.entry.to_string());
             Box::new(move |cx| {
                 let t = cx.global::<Theme>().clone();
@@ -172,12 +214,7 @@ impl BlockTools<'_> {
             .iter()
             .filter(|(b, _)| *b == at)
             .map(|(_, m)| {
-                let color = match m.state {
-                    ThreadState::Asking | ThreadState::Failed | ThreadState::Unsure => t.danger,
-                    ThreadState::Starting | ThreadState::Working => t.warn,
-                    ThreadState::Idle => t.accent_text_sel,
-                    ThreadState::Ended => t.muted,
-                };
+                let color = m.color(t);
                 let (view, id) = (self.view.clone(), m.thread.clone());
                 div()
                     .id(SharedString::from(format!("thread-{}", m.thread)))
@@ -198,6 +235,7 @@ impl BlockTools<'_> {
                     .hover(|s| s.border_color(t.accent))
                     .child(icon("message-square", 12., color))
                     .child(chip_text(m, now))
+                    .when(m.dot(), |d| d.child(new_dot(t)))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         let _ = view.update(cx, |_, cx| cx.emit(ChatEvent::OpenThread(id.clone())));
@@ -303,6 +341,85 @@ impl gpui::Element for Block {
     }
 }
 
+/// Where the selection's button goes (its top left): under the selection's
+/// end, over that line at the list's foot, kept within the list. None while
+/// the end is scrolled out of it.
+fn beside_selection(end: (Point<Pixels>, Pixels), button: Size<Pixels>, list: Bounds<Pixels>, gap: Pixels) -> Option<Point<Pixels>> {
+    let (top, bottom) = end;
+    if bottom <= list.top() || top.y >= list.bottom() {
+        return None;
+    }
+    let under = bottom + gap;
+    let y = if under + button.height <= list.bottom() { under } else { top.y - gap - button.height };
+    let x = top.x.min(list.right() - button.width - gap).max(list.left());
+    Some(point(x, y.max(list.top())))
+}
+
+/// The Reply in thread button of the text selected in one answer. It comes
+/// after the list in the tree, so its blocks are this frame's.
+pub(super) struct SelectionButton {
+    sel: Entity<ChatSelection>,
+    list: ScrollHandle,
+    view: gpui::WeakEntity<ChatView>,
+}
+
+impl gpui::Element for SelectionButton {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let style = gpui::Style { position: gpui::Position::Absolute, ..Default::default() };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let end = self.sel.read(cx).picked()?.end;
+        let t = cx.global::<Theme>().clone();
+        let view = self.view.clone();
+        let mut button = div()
+            .id("reply-selection")
+            .occlude()
+            .h(u(28.))
+            .px(u(8.))
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .rounded(u(RADIUS_CONTROL))
+            .border_1()
+            .border_color(t.border_strong)
+            .bg(t.raised)
+            .shadow_md()
+            .text_size(u(12.))
+            .line_height(relative(1.))
+            .text_color(t.text)
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.accent))
+            .child(icon("message-square", 14., t.text))
+            .child("Reply in thread")
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.reply_to_selection(cx));
+            })
+            .into_any_element();
+        let side = button.layout_as_root(AvailableSpace::min_size(), window, cx);
+        let at = beside_selection(end, side, self.list.bounds(), window.rem_size() * 0.25)?;
+        button.prepaint_at(at, window, cx);
+        Some(button)
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), button: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
+        if let Some(b) = button.as_mut() {
+            b.paint(window, cx);
+        }
+    }
+}
+
 impl ChatView {
     /// Whether threads can be started from this Chat, and those it has.
     pub fn set_threads(&mut self, offered: bool, marks: &Rc<Marks>, cx: &mut Context<Self>) {
@@ -321,6 +438,7 @@ impl ChatView {
     /// threads, the session or the entries changed.
     pub(super) fn place_threads(&mut self) {
         self.threads.placed.clear();
+        self.list_threads();
         let all = self.threads.marks.clone();
         let Some(marks) = all.get(&self.update.session) else { return };
         for e in &self.entries {
@@ -343,6 +461,7 @@ impl ChatView {
             placed,
             reveal,
             offered,
+            dragging: self.sel.read(cx).dragging(),
             view: cx.weak_entity(),
             scroll: &self.scroll,
             t,
@@ -351,20 +470,54 @@ impl ChatView {
 
     /// Block `n`'s button: its thread, or a new one's panel.
     fn reply_in_thread(&mut self, entry: &str, n: usize, cx: &mut Context<Self>) {
-        let there = self.threads.placed.get(entry).and_then(|p| p.iter().find(|(b, _)| *b == Some(n)));
-        if let Some((_, m)) = there {
-            cx.emit(ChatEvent::OpenThread(m.thread.clone()));
-            return;
+        let Some((e, anchor)) = self.anchor_at(entry, n) else { return };
+        // The block may also have threads about text selected in it: its own
+        // comes first.
+        let here = || self.threads.placed.get(entry).into_iter().flatten().filter(|(b, _)| *b == Some(n));
+        let there = here().find(|(_, m)| m.anchor.quote == anchor.quote).or_else(|| here().next());
+        match there {
+            Some((_, m)) => cx.emit(ChatEvent::OpenThread(m.thread.clone())),
+            None => self.start_thread(e, anchor, cx),
         }
-        let Some(e) = self.entries.iter().find(|e| e.id == entry) else { return };
+    }
+
+    /// The button by the text selected in one answer: the thread about just
+    /// that text, or a new one's panel.
+    fn reply_to_selection(&mut self, cx: &mut Context<Self>) {
+        let sel = self.sel.read(cx);
+        let Some(p) = sel.picked() else { return };
+        let text = sel.selected_text();
+        self.sel.update(cx, |s, _| s.clear());
+        cx.notify();
+        let Some((e, anchor)) = self.anchor_at(&p.entry, p.block) else { return };
+        let anchor = anchor.selecting(&text);
+        let mut here = self.threads.placed.get(p.entry.as_ref()).into_iter().flatten();
+        match here.find(|(b, m)| *b == Some(p.block) && m.anchor.quote == anchor.quote) {
+            Some((_, m)) => cx.emit(ChatEvent::OpenThread(m.thread.clone())),
+            None => self.start_thread(e, anchor, cx),
+        }
+    }
+
+    /// The button of the selection, while some text may be.
+    pub(super) fn selection_button(&self, cx: &Context<Self>) -> Option<SelectionButton> {
+        let shown = self.threads.offered && self.thread.is_none() && self.sel.read(cx).settled();
+        shown.then(|| SelectionButton { sel: self.sel.clone(), list: self.scroll.clone(), view: cx.weak_entity() })
+    }
+
+    fn anchor_at(&self, entry: &str, n: usize) -> Option<(&Entry, Anchor)> {
+        let e = self.entries.iter().find(|e| e.id == entry)?;
         let blocks = answer_blocks(e);
-        let Some(text) = blocks.get(n).filter(|b| !b.is_empty()) else { return };
+        let text = blocks.get(n).filter(|b| !b.is_empty())?;
+        Some((e, Anchor::new(entry, n, text)))
+    }
+
+    fn start_thread(&self, e: &Entry, anchor: Anchor, cx: &mut Context<Self>) {
         let texts: Vec<&str> = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect();
         let answer = texts.iter().enumerate().map(|(i, p)| if i == 0 { corrected::split_corrected(p).1 } else { p }).collect::<Vec<_>>().join("\n\n");
         cx.emit(ChatEvent::NewThread {
             agent: self.agent.clone(),
             session: self.update.session.clone(),
-            anchor: Anchor::new(entry, n, text),
+            anchor,
             answer,
         });
     }
@@ -425,7 +578,37 @@ mod tests {
     use super::*;
 
     fn mark(state: ThreadState, replies: usize) -> Mark {
-        Mark { thread: "t".into(), anchor: Anchor::default(), state, replies, last_reply_at: 1000 }
+        Mark {
+            thread: "t".into(),
+            anchor: Anchor::default(),
+            state,
+            replies,
+            last_reply_at: 1000,
+            created_at: 900,
+            unseen: false,
+            parent_pane: String::new(),
+            running: true,
+        }
+    }
+
+    #[test]
+    fn a_dot_marks_a_whole_new_reply() {
+        let new = |state| Mark { unseen: true, ..mark(state, 1) };
+        assert!(new(ThreadState::Idle).dot() && new(ThreadState::Ended).dot());
+        assert!(!new(ThreadState::Working).dot() && !new(ThreadState::Asking).dot() && !mark(ThreadState::Idle, 1).dot());
+    }
+
+    #[test]
+    fn the_selections_button_stays_in_the_list() {
+        let list = Bounds::new(point(px(100.), px(50.)), size(px(400.), px(300.)));
+        let side = size(px(120.), px(28.));
+        let at = |x: f32, top: f32| beside_selection((point(px(x), px(top)), px(top + 20.)), side, list, px(4.)).map(|p| (f32::from(p.x), f32::from(p.y)));
+        assert_eq!(at(200., 100.), Some((200., 124.)));
+        // At the right edge, and at the list's foot: over the line.
+        assert_eq!(at(490., 100.), Some((376., 124.)));
+        assert_eq!(at(200., 325.), Some((200., 293.)));
+        // Scrolled out of the list.
+        assert_eq!((at(200., 20.), at(200., 360.)), (None, None));
     }
 
     #[test]
