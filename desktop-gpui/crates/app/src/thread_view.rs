@@ -46,6 +46,9 @@ pub struct ThreadView {
     /// Why the last thing asked for failed, and whether the terminal may say
     /// more.
     note: Option<(SharedString, bool)>,
+    /// What else did not work (End, Show in chat, Copy): it says nothing of
+    /// the first question.
+    said: Option<SharedString>,
     /// The first question may have gone: sent again only by its button.
     unsure: bool,
     /// Its agent takes no message: only a new one, by the button, helps.
@@ -80,7 +83,7 @@ impl ThreadView {
             TextAreaEvent::Changed => cx.notify(),
             _ => {}
         });
-        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
+        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
     }
 
     pub fn chat(&self) -> &Entity<ChatView> {
@@ -114,6 +117,7 @@ impl ThreadView {
         if self.stage != stage {
             self.stage = stage;
             self.note = None;
+            self.said = None;
             self.unsure = false;
             self.stuck = false;
             self.menu = false;
@@ -159,6 +163,13 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// Something asked of the thread did not work; where its first question
+    /// stands does not change.
+    pub fn say(&mut self, why: String, cx: &mut Context<Self>) {
+        self.said = Some(why.into());
+        cx.notify();
+    }
+
     /// After `failed`: the question may have gone all the same.
     pub fn set_unsure(&mut self) {
         (self.unsure, self.tried) = (true, true);
@@ -193,6 +204,7 @@ impl ThreadView {
         }
         self.stage = Stage::Starting;
         self.note = None;
+        self.said = None;
         self.unsure = false;
         self.chat.update(cx, |c, cx| c.expect_first(&question, cx));
         let mode = self.mode;
@@ -202,6 +214,7 @@ impl ThreadView {
 
     fn pick(&mut self, ev: ThreadViewEvent, cx: &mut Context<Self>) {
         self.menu = false;
+        self.said = None;
         cx.emit(ev);
         cx.notify();
     }
@@ -264,7 +277,7 @@ impl ThreadView {
                             .text_color(t.accent_text_sel)
                             .hover(|s| s.underline())
                             .child("Show in chat")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowInChat))),
+                            .on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::ShowInChat, cx))),
                     )
                     .when(running || self.thread.started(), |d| {
                         d.child(dot()).child(if self.thread.read_only { "Started read-only" } else { "Can edit files" })
@@ -317,6 +330,11 @@ impl ThreadView {
                 ))
             })
             .into_any_element()
+    }
+
+    fn said_view(&self, t: &Theme) -> Option<AnyElement> {
+        let why = self.said.clone()?;
+        Some(div().flex_none().text_size(u(12.)).text_color(t.danger).child(why).into_any_element())
     }
 
     fn note_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -418,6 +436,7 @@ impl ThreadView {
                     ),
             )
             .children(self.note_view(t, cx))
+            .children(self.said_view(t))
             .when(self.unsure, |d| {
                 d.child(div().text_size(u(12.)).text_color(t.muted).child("If it went, it shows here by itself. Send it again only if the terminal doesn't have it."))
             })
@@ -446,7 +465,7 @@ impl Render for ThreadView {
                 Stage::Asking => d.child(self.ask_box(&t, window, cx)),
                 _ => d
                     .child(div().flex_1().min_h_0().child(self.chat.clone()))
-                    .children(self.note_view(&t, cx).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
+                    .children(self.note_view(&t, cx).into_iter().chain(self.said_view(&t)).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
                     .when(matches!(self.stage, Stage::Ended | Stage::Continuing), |d| {
                         let busy = self.stage == Stage::Continuing;
                         d.child(

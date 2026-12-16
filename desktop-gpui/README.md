@@ -156,7 +156,8 @@ termote start --web=false
   conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows
   the thread's state, with a dot for a reply not seen yet, and the Chat's header has a button with their count that
   lists them. A thread's tab stays out of the tab bar while the conversation is open, and closing that asks which of its
-  threads end too. End thread, Continue and Copy to main chat (the last reply, quoted in the main box, never sent) are
+  threads end too, and says so when the workspace closes with them. End thread, Continue and Copy to main chat (the
+  last reply, quoted in the main box, never sent, and refused where the box runs commands) are
   in the panel. A question typed and not sent is kept until the app closes; "Started read-only" in the panel means that
   the agent was started so and that nothing approved there lets it edit.
 - Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository

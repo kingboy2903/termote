@@ -85,9 +85,15 @@ impl Block {
     }
 }
 
+/// The block of a line shown with an answer that is none of its text (the
+/// "Corrected message" line): selected with the answer, it is passed over.
+pub const NOTE: usize = usize::MAX;
+
 /// A selection inside one answer.
 pub struct Picked {
     pub entry: SharedString,
+    /// The answer's text in it.
+    pub text: String,
     /// The markdown block it starts in.
     pub block: usize,
     /// Its end in the window: the top of that line, and its bottom.
@@ -95,9 +101,16 @@ pub struct Picked {
 }
 
 /// The answer that holds all of these parts, and the first one's block.
-fn one_answer<'a>(mut parts: impl Iterator<Item = Option<&'a (SharedString, usize)>>) -> Option<(SharedString, usize)> {
-    let first = parts.next()??;
-    parts.all(|p| p.is_some_and(|p| p.0 == first.0)).then(|| first.clone())
+fn one_answer<'a>(parts: impl Iterator<Item = Option<&'a (SharedString, usize)>>) -> Option<(SharedString, usize)> {
+    let (mut entry, mut first) = (None, None);
+    for p in parts {
+        let p = p?;
+        if *entry.get_or_insert(&p.0) != &p.0 {
+            return None;
+        }
+        first = first.or((p.1 != NOTE).then_some(p));
+    }
+    first.cloned()
 }
 
 /// The selection of one Chat, shared by its blocks.
@@ -187,16 +200,23 @@ impl ChatSelection {
         // A drag may end at the start of a block it takes nothing of.
         let parts = || (s.0..=e.0).filter(|i| self.range_in(*i).is_some_and(|r| !r.is_empty()));
         let (entry, block) = one_answer(parts().map(|i| self.blocks[i].part.as_ref()))?;
-        let last = parts().last()?;
-        if self.selected_text().trim().is_empty() {
+        let mut said = parts().filter(|i| self.blocks[*i].part.as_ref().is_some_and(|p| p.1 != NOTE));
+        let first = said.next()?;
+        let last = said.last().unwrap_or(first);
+        let (from, to) = (self.range_in(first)?.start, self.range_in(last)?.end);
+        let text = self.text_between((first, from), (last, to));
+        if text.trim().is_empty() {
             return None;
         }
-        Some(Picked { entry, block, end: self.blocks[last].caret(self.range_in(last)?.end)? })
+        Some(Picked { entry, text, block, end: self.blocks[last].caret(to)? })
     }
 
     /// The selected text, a line break between blocks.
     pub fn selected_text(&self) -> String {
-        let Some((s, e)) = self.ordered() else { return String::new() };
+        self.ordered().map(|(s, e)| self.text_between(s, e)).unwrap_or_default()
+    }
+
+    fn text_between(&self, s: (usize, usize), e: (usize, usize)) -> String {
         let blocks: Vec<(&str, &[usize])> = self.blocks.iter().map(|b| (b.text.as_ref(), b.skip.as_slice())).collect();
         copy_text(&blocks, s, e)
     }
@@ -661,6 +681,10 @@ mod tests {
         assert_eq!(of(&[None, part("a", 0)]), None);
         assert_eq!(of(&[part("a", 0), None]), None);
         assert_eq!(of(&[]), None);
+        // The line over the answer is passed over, another answer's is not.
+        assert_eq!(of(&[part("a", NOTE), part("a", 0), part("a", 1)]), part("a", 0));
+        assert_eq!(of(&[part("a", NOTE)]), None);
+        assert_eq!(of(&[part("a", 3), part("b", NOTE)]), None);
     }
 
     #[test]

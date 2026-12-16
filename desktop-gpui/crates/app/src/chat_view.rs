@@ -903,8 +903,21 @@ impl ChatView {
         .detach();
     }
 
+    /// The card of the agent's question. While the model picker is driven or
+    /// just closed, a lagging read-only card of it is no question: the
+    /// composer stays.
+    fn open_card(&self) -> Option<&Prompt> {
+        self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q)))
+    }
+
+    /// The composer, or the question's card in its place, is drawn.
+    fn foot_shown(&self) -> bool {
+        (!self.screen_shown() || self.auto_picking()) && !self.updating()
+    }
+
     /// The suggestion as the composer's grey text while it is empty.
     fn sync_suggestion(&mut self, cx: &mut Context<Self>) {
+        self.sync_typed(cx);
         // A shell takes commands: Up/Down walk them, no images.
         let shell = self.shell_on();
         self.composer.update(cx, |c, _| {
@@ -924,7 +937,8 @@ impl ChatView {
     /// to be edited or sent.
     fn take_suggestion(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some((text, true)) = suggestion_of(self.prompt.as_ref(), self.sending) else { return };
-        if !self.composer.read(cx).text().is_empty() {
+        // Never an agent's suggestion in a shell's box.
+        if self.shell_on() || !self.composer.read(cx).text().is_empty() {
             return;
         }
         self.composer.update(cx, |c, cx| c.set_text(text, cx));
@@ -939,6 +953,12 @@ impl ChatView {
 
     /// replace_draft: clear the terminal's draft first ("Clear it and send").
     fn send_with(&mut self, replace_draft: bool, cx: &mut Context<Self>) {
+        // The agent came or went since the box was drawn: what Enter was
+        // meant for is not what would take it.
+        if self.sync_typed(cx) {
+            cx.notify();
+            return;
+        }
         if self.shell_on() {
             self.shell_send(cx);
             return;
@@ -1048,9 +1068,7 @@ impl ChatView {
                         Restore::Composer => {
                             // Not over what the user typed since (an answer
                             // that came after the wait ended).
-                            if this.composer.read(cx).text().trim().is_empty() {
-                                this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
-                            }
+                            this.put_back(text.clone(), cx);
                             this.notice = Some(notice);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
@@ -1327,7 +1345,7 @@ impl ChatView {
                 "text" if first_text == Some(pi) => {
                     let (corrected, rest) = corrected::split_corrected(&p.text);
                     if let Some(c) = corrected.filter(|_| self.show_corrected) {
-                        body.push(self.corrected_note(format!("{at}p{pi}-c"), &c, t));
+                        body.push(self.corrected_note(format!("{at}p{pi}-c"), &c, tools.as_ref().and_then(|tools| tools.selectable()), t));
                     }
                     body.extend(markdown::render(rest, &style, &format!("{at}p{pi}"), blocks.as_mut()));
                 }
@@ -1608,7 +1626,7 @@ impl ChatView {
         let thread = self.thread.is_some();
         let queued: Vec<String> = self.prompt.as_ref().map(|p| p.queued.clone()).unwrap_or_default();
         // Tab or the button takes the suggestion while the box is empty.
-        let takeable = self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
+        let takeable = !self.shell_on() && self.composer.read(cx).text().is_empty() && suggestion_of(self.prompt.as_ref(), self.sending).is_some_and(|(_, take)| take);
         div()
             .flex()
             .flex_col()
@@ -1642,6 +1660,7 @@ impl ChatView {
             .when(text_len > TEXT_LIMIT, |d| {
                 d.child(div().mx(u(16.)).text_size(u(12.)).text_color(t.danger).child(format!("{} KB of 16 KB: too long to send.", text_len / 1024)))
             })
+            .children(self.kept_note(t, cx))
             .children(self.send_notice_view(t, cx))
             .children(self.error.as_ref().filter(|e| e.as_str() != "Reconnecting…").map(|e| {
                 div()
@@ -1999,10 +2018,8 @@ impl Render for ChatView {
             .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
             .children(self.update_card(&t, cx).map(|c| self.column(c)))
             .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
-            .when((!self.screen_shown() || self.auto_picking()) && !self.updating(), |d| {
-                // While the model picker is driven or just closed, a lagging
-                // read-only card of it is no question: the composer stays.
-                d.child(self.column(match self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q))).cloned() {
+            .when(self.foot_shown(), |d| {
+                d.child(self.column(match self.open_card().cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),
                     // A thread stays here: that only its terminal shows the

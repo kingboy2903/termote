@@ -500,7 +500,7 @@ impl Workspace {
                         this.error = None;
                         this.end_threads(threads, cx);
                     }
-                    Err(e) => this.api_failed(e, cx),
+                    Err(e) => this.close_failed(e, cx),
                 }
                 this.refresh(cx);
             });
@@ -1020,6 +1020,11 @@ impl Workspace {
 
     fn confirm_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.dialog.take() else { return };
+        if let Some(w) = self.closes_workspace(&d) {
+            self.close_workspace_whole(w, cx);
+            cx.notify();
+            return;
+        }
         let text = self.input.read(cx).text().trim().to_string();
         let text2 = self.input2.read(cx).text().trim().to_string();
         match d {
@@ -1089,14 +1094,14 @@ impl Workspace {
                     if let Some(id) = server_select {
                         let _ = client.select(&id).await;
                     }
-                    let r = client.close_tab(&t).await;
+                    let r = threads::close_but_group(&client, &t.id, client.close_tab(&t)).await;
                     let _ = this.update(cx, |this, cx| {
                         match r {
                             Ok(()) => {
                                 this.error = None;
                                 this.end_threads(threads, cx);
                             }
-                            Err(e) => this.api_failed(e, cx),
+                            Err(e) => this.close_failed(e, cx),
                         }
                         this.refresh(cx);
                         cx.notify();
@@ -1104,7 +1109,7 @@ impl Workspace {
                 })
                 .detach();
             }
-            Dialog::ClosePane(p) => self.close_with_threads(cx, move |c| async move { c.close_pane(&p).await }),
+            Dialog::ClosePane(p) => self.close_with_threads(cx, move |c| async move { threads::close_but_group(&c, &p, c.close_pane(&p)).await }),
             Dialog::CloseGroup(g, _) => self.close_with_threads(cx, move |c| async move { c.close_group(&g).await }),
             Dialog::CloseWorktree(g, _) => self.close_worktree(g, cx),
             Dialog::SignOut => self.sign_out(cx),
@@ -1359,13 +1364,13 @@ impl Workspace {
             ),
             Dialog::CloseTab(tab) => (
                 format!("Close tab \"{}\"?", tab.name),
-                div().text_sm().text_color(t.muted).child("Its panes and the programs in them end.").into_any_element(),
+                div().text_sm().text_color(t.muted).child(self.closing_text(d, "Its panes and the programs in them end.")).into_any_element(),
                 Some("Close"),
                 true,
             ),
             Dialog::ClosePane(_) => (
                 "Close this pane?".into(),
-                div().text_sm().text_color(t.muted).child("The program in it ends.").into_any_element(),
+                div().text_sm().text_color(t.muted).child(self.closing_text(d, "The program in it ends.")).into_any_element(),
                 Some("Close"),
                 true,
             ),

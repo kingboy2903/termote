@@ -486,11 +486,10 @@ impl ChatView {
     fn reply_to_selection(&mut self, cx: &mut Context<Self>) {
         let sel = self.sel.read(cx);
         let Some(p) = sel.picked() else { return };
-        let text = sel.selected_text();
         self.sel.update(cx, |s, _| s.clear());
         cx.notify();
         let Some((e, anchor)) = self.anchor_at(&p.entry, p.block) else { return };
-        let anchor = anchor.selecting(&text);
+        let anchor = anchor.selecting(&p.text);
         let mut here = self.threads.placed.get(p.entry.as_ref()).into_iter().flatten();
         match here.find(|(b, m)| *b == Some(p.block) && m.anchor.quote == anchor.quote) {
             Some((_, m)) => cx.emit(ChatEvent::OpenThread(m.thread.clone())),

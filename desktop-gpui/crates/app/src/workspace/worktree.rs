@@ -72,13 +72,13 @@ fn last_part(path: &str) -> &str {
 
 impl Workspace {
     /// The repository's workspace a worktree's group belongs to, when open.
-    fn worktree_parent(&self, group: &str) -> Option<String> {
+    pub(super) fn worktree_parent(&self, group: &str) -> Option<String> {
         let parent = self.group(group)?.worktree.as_ref()?.parent.clone();
         self.group(&parent).map(|_| parent)
     }
 
     /// After a worktree's workspace closed: its repository's workspace.
-    fn show_parent(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn show_parent(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
         if let Some(p) = parent {
             self.current_group = Some(p);
         }

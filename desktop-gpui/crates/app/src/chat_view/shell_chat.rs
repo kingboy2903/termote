@@ -8,7 +8,7 @@ use super::ChatView;
 use crate::terminal_view::TerminalView;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, button, u};
-use gpui::{AnyElement, Context, Entity, SharedString, Task, div, prelude::*, relative};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, SharedString, Task, div, prelude::*, relative};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -243,6 +243,36 @@ impl History {
     }
 }
 
+/// Whom the box's text was typed for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Typed {
+    Agent,
+    /// Nothing is known of a pane at first: text typed then is not an
+    /// agent's.
+    #[default]
+    Shell,
+}
+
+/// Two texts, one after the other.
+fn joined(a: &str, b: &str) -> String {
+    let (a, b) = (a.trim_end(), b.trim_end());
+    if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a}\n\n{b}") }
+}
+
+/// The box goes from one to the other: a message typed for an agent is taken
+/// out of it before a shell can run it, and comes back with the next agent,
+/// before what is typed by then. Returns the box's new text, when it changes.
+fn set_aside(was: Typed, now: Typed, kept: &mut String, text: &str) -> Option<String> {
+    match (was, now) {
+        (Typed::Agent, Typed::Shell) if !text.trim().is_empty() => {
+            *kept = joined(kept, text);
+            Some(String::new())
+        }
+        (Typed::Shell, Typed::Agent) if !kept.is_empty() => Some(joined(&std::mem::take(kept), text)),
+        _ => None,
+    }
+}
+
 /// The shell side of a Chat: what the workspace tells it about the pane,
 /// and the reading of the running command.
 #[derive(Default)]
@@ -256,6 +286,10 @@ pub struct Shell {
     /// This device may type (not view-only).
     can_write: bool,
     history: History,
+    /// Whom the composer's text is for, and an agent's message kept out of it
+    /// while it runs commands.
+    typed: Typed,
+    kept: String,
     /// The run being read, and its reading.
     reading: Option<(String, u64)>,
     _poll: Option<Task<()>>,
@@ -295,7 +329,57 @@ impl ChatView {
     /// The Chat is the pane's shell now: it waits for a command, or runs
     /// one sent from here.
     pub(super) fn shell_on(&self) -> bool {
-        self.shell_avail() && (self.shell_idle() || !runs(&self.pane).is_empty())
+        self.shell_avail() && (self.shell_idle() || has_runs(&self.pane))
+    }
+
+    /// Keeps an agent's message out of a shell's box, and the other way
+    /// round; true when the box's text changed. While nothing is known of the
+    /// pane (its conversation is being read) the text stays as it is.
+    pub(super) fn sync_typed(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = if self.shell_on() {
+            Typed::Shell
+        } else if self.starting.is_some() || !self.pane_agent.0.is_empty() || !self.cursor.is_empty() {
+            Typed::Agent
+        } else {
+            return false;
+        };
+        let was = std::mem::replace(&mut self.shell.typed, now);
+        if was == now {
+            return false;
+        }
+        let text = self.composer.read(cx).text();
+        let Some(text) = set_aside(was, now, &mut self.shell.kept, &text) else { return false };
+        self.composer.update(cx, |c, cx| c.set_text(text, cx));
+        true
+    }
+
+    /// A message that did not go is back in the box, unless something was
+    /// typed there since; a shell's box never gets it.
+    pub(super) fn put_back(&mut self, text: String, cx: &mut Context<Self>) {
+        self.sync_typed(cx);
+        if self.shell.typed == Typed::Shell {
+            self.shell.kept = joined(&self.shell.kept, &text);
+        } else if self.composer.read(cx).text().trim().is_empty() {
+            self.composer.update(cx, |c, cx| c.set_text(text, cx));
+        }
+    }
+
+    /// Over a shell's box: the agent's message kept out of it.
+    pub(super) fn kept_note(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.shell.typed == Typed::Shell && !self.shell.kept.is_empty()).then(|| {
+            div()
+                .mx(u(16.))
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .text_size(u(12.))
+                .text_color(t.muted)
+                .child(div().flex_1().min_w_0().child("No agent runs here now. Your message to it is kept, and comes back in this box with the next agent."))
+                .child(button("chat-kept-copy", "Copy it", Kind::Ghost, cx).h(u(28.)).on_click(cx.listener(|this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(this.shell.kept.clone()));
+                })))
+                .into_any_element()
+        })
     }
 
     pub(super) fn shell_running(&self) -> bool {
@@ -566,6 +650,27 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_message_never_stays_in_a_shells_box() {
+        use Typed::{Agent, Shell};
+        let mut kept = String::new();
+        // The agent exits: the quote leaves the box, and comes back.
+        assert_eq!(set_aside(Agent, Shell, &mut kept, "look:\n\n> Yes.\n"), Some(String::new()));
+        assert_eq!(kept, "look:\n\n> Yes.");
+        assert_eq!(set_aside(Shell, Agent, &mut kept, ""), Some("look:\n\n> Yes.".into()));
+        assert!(kept.is_empty());
+        // Twice: none is lost.
+        set_aside(Agent, Shell, &mut kept, "one");
+        set_aside(Agent, Shell, &mut kept, "two");
+        assert_eq!(set_aside(Shell, Agent, &mut kept, "three"), Some("one\n\ntwo\n\nthree".into()));
+        // Nothing typed, nothing kept or no change: the box is left alone.
+        assert_eq!(set_aside(Agent, Shell, &mut kept, " \n"), None);
+        assert_eq!(set_aside(Shell, Agent, &mut kept, "claude"), None);
+        assert_eq!(set_aside(Shell, Shell, &mut kept, "ls"), None);
+        assert_eq!(set_aside(Agent, Agent, &mut kept, "hi"), None);
+        assert!(kept.is_empty());
+    }
 
     #[test]
     fn output_between_the_echo_and_the_prompt() {

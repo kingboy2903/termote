@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
-use termote_client::types::{Entry, Group};
+use termote_client::types::{Entry, Group, Tab};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The server's limit on a message: 16 KB of UTF-8.
@@ -381,6 +381,38 @@ pub fn hidden_tabs(groups: &[Group], threads: &[Thread], known: &Known) -> Vec<(
         }
     }
     out
+}
+
+/// Closing the panes in `closing` closes every tab of a group, of which
+/// `tabs` are all (hidden ones too).
+pub fn closes_all(tabs: &[&Tab], closing: &HashSet<String>) -> bool {
+    !tabs.is_empty() && tabs.iter().all(|t| !t.panes.is_empty() && t.panes.iter().all(|p| closing.contains(&p.id)))
+}
+
+/// The tab of a group with no other, whose closing closes the group. Never in
+/// "Other terminals", which is no workspace.
+pub fn only_tab<'a>(groups: &'a [Group], tab: &str) -> Option<&'a Group> {
+    groups.iter().find(|g| !g.other && matches!(g.tabs.as_slice(), [t] if t.id == tab))
+}
+
+/// The tab a thread's pane is in, in a snapshot just read: None when the pane
+/// is gone, an error when it is not surely the thread's. Where a pane is named
+/// by its tab's place (psmux), closing one tab may give its name to another:
+/// there a pane gone may only have moved, and a thread with no conversation
+/// of its own yet has nothing to tell it by.
+pub fn tab_to_close<'a>(groups: &'a [Group], t: &Thread) -> Result<Option<&'a Tab>, &'static str> {
+    let tabs = || groups.iter().flat_map(|g| &g.tabs);
+    let by_place = tabs().any(|t| t.panes.iter().any(|p| p.id == t.id));
+    let Some((tab, p)) = tabs().find_map(|tab| tab.panes.iter().find(|p| p.id == t.pane).map(|p| (tab, p))) else {
+        return if by_place { Err("its tab has moved. Try again in a moment.") } else { Ok(None) };
+    };
+    if !p.agent.as_ref().is_some_and(|a| a.name.eq_ignore_ascii_case(&t.agent)) {
+        return Err("its agent no longer runs in its tab.");
+    }
+    if by_place && !t.started() {
+        return Err("it has no conversation yet to tell its tab by. Close the tab yourself.");
+    }
+    Ok(Some(tab))
 }
 
 // --- the file ----------------------------------------------------------------------
@@ -844,6 +876,45 @@ mod tests {
             ..Default::default()
         };
         Tab { id: format!("t{}", panes[0].0), panes: panes.iter().map(pane).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_close_that_takes_every_tab_is_known() {
+        let (main, side, two) = (tab(&[("p1", None)]), tab(&[("p2", None)]), tab(&[("p2", None), ("p3", None)]));
+        assert!(closes_all(&[&main], &ids(&["p1"])));
+        assert!(closes_all(&[&main, &side], &ids(&["p1", "p2"])));
+        // A thread left running, another tab, or another pane beside it.
+        assert!(!closes_all(&[&main, &side], &ids(&["p1"])));
+        assert!(!closes_all(&[&main, &side, &tab(&[("p4", None)])], &ids(&["p1", "p2"])));
+        assert!(!closes_all(&[&main, &two], &ids(&["p1", "p2"])));
+        assert!(!closes_all(&[], &ids(&["p1"])));
+
+        let group = |tabs: Vec<Tab>, other| Group { id: "g".into(), tabs, other, ..Default::default() };
+        assert!(only_tab(&[group(vec![side.clone()], false)], "tp2").is_some());
+        assert!(only_tab(&[group(vec![main, side.clone()], false)], "tp2").is_none());
+        assert!(only_tab(&[group(vec![side], true)], "tp2").is_none());
+    }
+
+    #[test]
+    fn only_the_tab_that_surely_runs_the_thread_closes() {
+        let new = Thread { agent: "claude".into(), pane: "p2".into(), ..Default::default() };
+        let old = Thread { session: "side".into(), first_id: "m".into(), ..new.clone() };
+        let groups = |tabs: Vec<Tab>| [Group { tabs, ..Default::default() }];
+        let at = |g: &[Group], t: &Thread| tab_to_close(g, t).map(|t| t.map(|t| t.id.clone()));
+        let g = groups(vec![tab(&[("p1", Some("claude"))]), tab(&[("p2", Some("Claude"))])]);
+        assert_eq!(at(&g, &old), Ok(Some("tp2".into())));
+        assert_eq!(at(&g, &new), Ok(Some("tp2".into())));
+        // The pane is gone; it runs something else now.
+        assert_eq!(at(&g[..0], &old), Ok(None));
+        for agent in [None, Some("codex")] {
+            assert!(at(&groups(vec![tab(&[("p2", agent)])]), &old).is_err());
+        }
+        // psmux: a pane is named by its tab's place.
+        let place = |id: &str| Tab { id: id.into(), ..tab(&[(id, Some("claude"))]) };
+        let g = groups(vec![place("p1"), place("p2")]);
+        assert_eq!(at(&g, &old), Ok(Some("p2".into())));
+        assert!(at(&g, &new).is_err());
+        assert!(at(&groups(vec![place("p1")]), &old).is_err());
     }
 
     #[test]

@@ -250,6 +250,18 @@ impl ChatView {
         self.thread_entries().and_then(|(entries, _)| last_reply(entries))
     }
 
+    /// Why a thread's reply can't go into this Chat's box now: the box runs
+    /// commands, or no conversation would take it, or it is not on screen.
+    pub fn no_quote(&self) -> Option<&'static str> {
+        if self.shell_on() || self.no_session || self.updating() || (self.cursor.is_empty() && self.pane_agent.0.is_empty()) {
+            Some("Not copied: the main Chat has no agent conversation now.")
+        } else if !self.foot_shown() || self.open_card().is_some() {
+            Some("Not copied: the main Chat asks you something. Answer that first.")
+        } else {
+            None
+        }
+    }
+
     /// Adds a thread's reply to this Chat's box as a quote, after what is
     /// typed there. Nothing is sent.
     pub fn add_quote(&mut self, reply: &str, cx: &mut Context<Self>) {

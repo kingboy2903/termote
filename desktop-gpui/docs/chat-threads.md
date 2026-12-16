@@ -46,7 +46,8 @@ User stories:
    thread** button at its right edge on hover, with a faint background behind the block. Neither takes room, so text
    never moves.
 2. With text selected inside one answer, a **Reply in thread** button shows by the selection's end
-   and quotes that text. It never shows for a selection over two messages, and the hover button stays away while text
+   and quotes that text, without the "Corrected message" line if that is selected too. It never shows for a selection
+   over two messages, and the hover button stays away while text
    is being selected.
 3. The button opens the panel with the quote and puts the cursor in its box. Nothing starts yet: closing the panel
    now makes no server request and saves no thread. A question already typed stays in memory until the app closes, and
@@ -66,9 +67,12 @@ User stories:
    sends a card for it, one that can only be read, or none.
 8. **Show in chat** scrolls the main Chat to the item and highlights it briefly.
 9. **Copy to main chat** (in the ⋯ menu) appends the last reply, as a quote in its own markdown, to the
-   main message box, and puts the cursor on the line under it. It never sends.
+   main message box, and puts the cursor on the line under it. It never sends. With no agent conversation in the main
+   Chat (its box may run commands, where a quote's `>` writes to a file), or while a question card is in the box's
+   place, it copies nothing and the panel says why.
 10. Esc in an empty thread box, or ✕, closes the panel and returns the cursor to the main box. The agent keeps running.
-11. **End thread** (in the ⋯ menu) closes the agent's tab. The thread and its chip stay, and **Continue** resumes it.
+11. **End thread** (in the ⋯ menu) closes the agent's tab. The thread and its chip stay, and **Continue** resumes it. A
+    failure is said in the panel, or at the foot of the window when the panel isn't on screen.
 
 **Around it**
 
@@ -80,7 +84,9 @@ User stories:
     ever runs where the user can't see it.
 15. Closing the parent tab, or its pane, asks whether to end its running threads too: each is named, and ticked by
     default. They end only once the parent has closed. One left unticked keeps running and shows as a normal tab. A
-    workspace closes with the threads' tabs in it, and its question says so.
+    workspace closes with the threads' tabs in it, and its question says so. When the tab and its ticked threads are
+    all that a workspace has, the question says that the workspace closes too, and it closes in one step. Unticking a
+    thread keeps the workspace, with that thread's tab.
 16. A view-only device sees no thread buttons.
 
 Acceptance:
@@ -258,6 +264,27 @@ read: the panel keeps showing what was said, and a message sent meanwhile goes a
 | Server without `caps.resumeReadOnly`                                                                                   | Works, marked **Can edit files**                                                                                                                                                                     |
 | Thread on an item inside a thread                                                                                      | Not offered                                                                                                                                                                                          |
 
+### Closing a thread's tab
+
+Before a thread's tab closes, a snapshot and the pane's transcript are read again. The tab closes only if its pane still
+runs the thread's agent and session. Otherwise it stays open and the app says why. This matters most with psmux, where
+a pane is named by its tab's position, which may change when another tab closes.
+
+- A thread that has no session of its own yet closes if its pane still runs its agent. With psmux it never closes
+  this way: nothing there tells its tab from another.
+- A thread's tab that is the last one of its workspace doesn't close, since the workspace would go with it. The user
+  closes the workspace instead.
+- A workspace that a tab's question said would close is closed as a workspace. Herdr refuses to close the last tab
+  itself. Nothing closes if the workspace's tabs changed since the question, or a thread's tab fails the check. Herdr
+  also refuses while linked worktrees of that repository are open, so no other workspace closes with it.
+
+### A message typed for an agent that has left
+
+When a pane's agent exits, the Chat's box runs commands in the shell. A message typed for the agent, a copied quote
+included, is taken out of the box then, and comes back when an agent runs there again. So does one that fails to send
+after the agent left. A line above the box says that it is kept, with **Copy it**. The same holds when the user goes
+from an agent's tab to a shell's. If the agent leaves just before Enter, that Enter only takes the message out.
+
 ## Performance
 
 The Chat draws every loaded answer on each redraw, so marks must cost almost nothing:
@@ -273,7 +300,7 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 - A closed thread's Codex that works is also asked every 15 s whether it waits for an approval, since its status doesn't
   say so. The snapshots the app already reads set the pace: there is no timer, and it ends when the agent stops.
 - Reply counts change only while the panel is open, plus one read when it closes and one when a closed thread's agent
-  finishes. The parent's pane gets the same read when its Chat isn't on screen, to notice another session there.
+  finishes. That last read is tried again with each snapshot until it works. The parent's pane gets the same read when its Chat isn't on screen, to notice another session there.
 
 ## Security and privacy
 
@@ -293,7 +320,8 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 
 ## Tests
 
-- **Unit:** anchor match and fallback; the cut (shared ids, no shared id, long thread, option B); what is seen; which threads a close asks about; the first message with
+- **Unit:** anchor match and fallback; the cut (shared ids, no shared id, long thread, option B); what is seen; which threads a close asks about, and when it closes the
+  workspace; which tab surely is a thread's; a reply's read that failed; what a shell's box never keeps; the first message with
   quotes, code and 16 KB limits; the file's bounds and a broken file; which tabs are hidden.
 - **Server:** `readOnly` argv for Claude Code and Codex; refused without `fork`, with `here`, and for OpenCode;
   view-only; `claudeForkOfArgs` still reads the fork with the extra argument.
