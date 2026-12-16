@@ -766,7 +766,9 @@ Codex source at the installed version and with the local rollouts. The tmux stat
 `task_complete` or `turn_aborted` (idle); it is never `blocked`, since the rollout does not record
 an approval request (so a dialog is never answerable on tmux, see Writes). `thread_settings_applied` is skipped: Codex writes it for a model change in
 the middle of a turn as well as for a resume, so a turn killed and then resumed reads as working
-until the next turn ends. Herdr reports its own status.
+until the next turn ends. With no marker the status is `unknown`, but `idle` for a fork not asked
+anything yet (`codexUnaskedFork`): Codex 0.178.0 writes a fork's rollout about 3 s after it starts, before any
+message, and the fork takes its first one like any idle agent. Herdr reports its own status.
 
 **Transcript.** `<claudeDir>/projects/*/<sessionId>.jsonl`, with `sessionId` a UUID and the
 resolved path inside that config dir. The path a search found is kept per config dir and session and checked again on

@@ -730,7 +730,8 @@ const codexMarkerMax = 64 * 1024
 // marker: Codex writes it on a model change in the middle of a turn as well
 // as on a resume, so a turn killed and then resumed reads as working until
 // the next turn ends. A turn can be megabytes long, so no fixed window is
-// enough. path comes from Locate.
+// enough. With no marker at all the status is unknown, except in a fork not
+// asked anything yet (codexUnaskedFork), which is idle. path comes from Locate.
 func codexStatus(path string) string {
 	f, err := os.OpenFile(path, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
@@ -758,7 +759,43 @@ func codexStatus(path string) string {
 	}
 	codexScans.m[key] = codexScan{end: end, status: status}
 	codexScans.Unlock()
+	// Not remembered: the next row can be the first turn's.
+	if status == "unknown" && codexUnaskedFork(f, size) {
+		return "idle"
+	}
 	return status
+}
+
+// codexUnaskedFork: r, read whole, is the rollout of a user's fork that no
+// turn was started in. Codex (0.178.0) writes a fork's rollout a few seconds
+// after it starts, before any message, so without a turn marker it waits for
+// its first one. Any other thread gets its rollout with its first message: one
+// without a marker is about to start that turn, so it stays unknown. So does a
+// fork whose last row is still being written (it may be the marker), one that
+// holds a turn's rows but no marker (a Codex that writes turns otherwise), and
+// one larger than a fork starts with. Only the fork's own rows are read: the
+// parent's, a turn it runs included, are in the parent's rollout.
+func codexUnaskedFork(r io.ReaderAt, size int64) bool {
+	if size == 0 || size > codexMetaMax {
+		return false
+	}
+	data := make([]byte, size)
+	if n, _ := r.ReadAt(data, 0); int64(n) < size || data[size-1] != '\n' {
+		return false
+	}
+	if meta, ok := readCodexRolloutMeta(r, size); !ok || meta.forkOf() == "" {
+		return false
+	}
+	_, rows, _ := bytes.Cut(data, []byte{'\n'})
+	for line := range bytes.Lines(rows) {
+		if !bytes.Contains(line, []byte(`"event_msg"`)) {
+			continue
+		}
+		if ev := codexEventIn(line); ev != "" && ev != "token_count" {
+			return false
+		}
+	}
+	return true
 }
 
 // codexScans remembers, per rollout, where the last codexStatus stopped and

@@ -40,7 +40,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   empty (else 409 `input_has_draft`). A message also goes while the agent works (status `working`): the
   agent takes it into its own queue (Claude Code: Enter; Codex: Tab, since its Enter steers the
   running turn), and the route answers 202 instead of 204; an agent waiting on a dialog
-  (`blocked`) or of unknown status still gets nothing, and so does a `/` command to a working
+  (`blocked`) or of unknown status still gets nothing (a Codex fork not asked yet counts as idle only once its
+  whole rollout is read: see Codex chat), and so does a `/` command to a working
   Codex (Tab would take the popup's pick). Claude Code's `/` popup under its box runs the command under
   its pointer on Enter, not the box's text: the box takes the message only while that pointer is on the
   very command typed (`findCommandPopup`, `TestReadClaudeScreenCommandPopup`); a popup that marks its
@@ -309,7 +310,13 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`pickCodexRollout`: the one file on a new fd or handle, then the latest write since the last
   lookup of that process, then the previous pick; no previous lookup, several new opens or a pick
   no longer held are refused until Codex writes again, never guessed, since a message sent from
-  the view goes to the file picked). Herdr's session id is trusted only when such a process holds that rollout, and
+  the view goes to the file picked). On tmux the status comes from the rollout's latest turn marker; with none
+  it stays unknown, which takes no message, except for a user's fork (`forked_from_id`) whose rollout, read
+  whole, ends on a complete row and holds no turn's row (`codexUnaskedFork`, at most 1 MB): Codex 0.178.0
+  writes it before the first message, so it is idle. Any other thread's rollout comes with its first
+  message, so one without a marker is about to start a turn. Only the fork's own rows count, never the
+  parent's (`TestCodexStatusUnaskedFork`, `TestCodexStatusForkIsNotItsParents`), and idle alone pastes nothing:
+  the screen must show the empty composer as for any message. Herdr's session id is trusted only when such a process holds that rollout, and
   the rollout shown is then that same process's pick (the reported id when it refuses). A pane
   Herdr says runs Codex with no such id (none before the first message after `codex resume`) is
   looked up only through the process tree under that pane's own `shell_pid`, with the same checks,

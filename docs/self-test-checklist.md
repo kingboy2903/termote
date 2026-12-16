@@ -758,6 +758,8 @@ On psmux, Chat messages work; a long one may take seconds to show (the paste is 
       (Herdr itself reports its id only at the first message)
 - [ ] Restart the server while Codex holds two conversations: no Chat view until the next
       message, then the conversation on screen
+- [ ] tmux: a session forked in a new tab shows as idle within a few seconds, and its first message
+      is taken from the Chat view
 - [ ] tmux: an approval dialog (run a command, make edits) shows a read-only card with "Answer
       this dialog in the terminal."
 - [ ] Herdr: the approval card's buttons pick the option, "Cancel (Esc)" sends Escape
