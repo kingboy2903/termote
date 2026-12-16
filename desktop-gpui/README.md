@@ -137,7 +137,9 @@ termote start --web=false
   Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
   asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its
   background commands (a build run in the background, a Monitor, a Workflow) are listed under Background tasks, the
-  running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran.
+  running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran. A task the
+  agent gave no description is named by a summary of its command ("Run tests (cargo) · in tyd", "Wait: Fetch
+  127.0.0.1:7680"), the command itself, secrets masked, on hover.
 - Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository
   (its branch; Conflicts, Staged, Changes, Untracked; a filter past 15 files), read every 5 s while it shows. A
   file opens its diff beside the list, drawn line by line only where on screen, with both line numbers and long
