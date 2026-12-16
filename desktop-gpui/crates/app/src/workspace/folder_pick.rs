@@ -11,7 +11,7 @@
 use super::*;
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::RADIUS_CONTROL;
-use crate::ui::{Kind, button, icon, tip, u};
+use crate::ui::{Kind, button, icon, tip, tip_text, u};
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, Div, Hsla, ScrollStrategy, Stateful, Transformation, UniformListScrollHandle,
     percentage,
@@ -718,63 +718,75 @@ impl Workspace {
         remember(&mut self.start_folder.recent, dir);
     }
 
-    /// The Starts in line: the session's folder (or the one picked), with
-    /// Change… and Reset where the server takes a folder, the server's
-    /// refusal, and the picker while it is open.
+    /// The Starts in block, laid out for the dialog's narrow right column
+    /// under the list of kinds: the label, the session's folder (or the one
+    /// picked) on its own line, cut at the start with the full path as its
+    /// tooltip, Change… and Reset where the server takes a folder, and the
+    /// server's refusal. The picker is drawn apart (folder_picker_view),
+    /// across the whole dialog.
     pub(super) fn starts_in_view(&self, guess: Option<String>, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mono = self.settings.font_family.clone();
         let sf = &self.start_folder;
-        if !self.can_pick_folder() {
-            return div()
-                .id("starts-in")
-                .flex()
-                .items_center()
-                .gap(u(6.))
-                .min_w_0()
-                .text_size(u(12.))
-                .text_color(t.muted)
-                .child(icon("folder", 14., t.muted))
-                .child(div().flex_none().child("Starts in this session's folder"))
-                .children(guess.map(|f| div().min_w_0().truncate().font_family(mono.clone()).text_color(t.text).child(display_path(&f))))
-                .tooltip(tip("This server opens a new tab in its session's folder; it cannot start one elsewhere."))
-                .into_any_element();
-        }
+        let can_pick = self.can_pick_folder();
         let (label, shown) = match &sf.chosen {
-            Some(c) => ("Starts in", Some(c.clone())),
-            None => ("Starts in this session's folder", guess),
+            Some(c) if can_pick => ("Starts in", Some(c.clone())),
+            _ => ("Starts in this session's folder", guess),
         };
         let start = shown.clone();
-        let line = div()
+        let head = div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(u(6.))
             .min_w_0()
-            .text_size(u(12.))
-            .text_color(t.muted)
-            .child(icon("folder", 14., t.muted))
-            .child(div().flex_none().child(label))
-            .children(shown.map(|f| div().min_w_0().flex_1().truncate().font_family(mono.clone()).text_color(t.text).child(display_path(&f))))
-            .when(sf.picker.is_none(), |d| {
-                d.child(
-                    button("folder-change", "Change…", Kind::Plain, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_folder_picker(start.clone(), cx))),
-                )
-            })
-            .when(sf.chosen.is_some(), |d| {
-                d.child(button("folder-reset", "Reset", Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.start_folder.chosen = None;
-                    this.start_folder.error = None;
-                    cx.notify();
-                })))
-            });
-        div()
-            .flex()
-            .flex_col()
-            .gap(u(6.))
-            .child(line)
-            .children(sf.error.map(|e| div().text_size(u(12.)).text_color(t.danger).child(e)))
-            .children(sf.picker.as_ref().map(|p| self.picker_view(p, t, cx)))
+            .child(div().flex_none().pt(u(1.)).child(icon("folder", 14., t.muted)))
+            .child(div().flex_1().min_w_0().child(label));
+        let path = shown.map(|f| {
+            div()
+                .id("starts-in-path")
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .font_family(mono.clone())
+                .text_color(t.text)
+                .child(display_path(&f))
+                .tooltip(tip_text(f))
+        });
+        let block = div().id("starts-in").flex().flex_col().gap(u(4.)).min_w_0().text_size(u(12.)).text_color(t.muted).child(head).children(path);
+        if !can_pick {
+            return block.tooltip(tip("This server opens a new tab in its session's folder; it cannot start one elsewhere.")).into_any_element();
+        }
+        let buttons = (sf.picker.is_none() || sf.chosen.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap(u(6.))
+                .when(sf.picker.is_none(), |d| {
+                    d.child(
+                        button("folder-change", "Change…", Kind::Plain, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_folder_picker(start.clone(), cx))),
+                    )
+                })
+                .when(sf.chosen.is_some(), |d| {
+                    d.child(button("folder-reset", "Reset", Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.start_folder.chosen = None;
+                        this.start_folder.error = None;
+                        cx.notify();
+                    })))
+                })
+        });
+        block
+            .children(buttons)
+            .children(sf.error.map(|e| div().text_color(t.danger).child(e)))
             .into_any_element()
+    }
+
+    /// The folder picker while it is open, drawn across the whole dialog
+    /// under its two columns (the right one is too narrow for it).
+    pub(super) fn folder_picker_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.start_folder.picker.as_ref().map(|p| self.picker_view(p, t, cx))
     }
 
     fn picker_view(&self, p: &Picker, t: &Theme, cx: &mut Context<Self>) -> AnyElement {

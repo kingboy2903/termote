@@ -37,13 +37,14 @@ termote start --web=false
 - The wheel scrolls tmux's history (as the PWA does). Full-screen programs get arrow keys, and programs that ask for
   the mouse get wheel events.
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
-  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
-  Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
+  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the right (Up and
+  Down move in it), with the name and an agent's first message on the left (a box that wraps and grows to six
   lines; Enter is OK, Shift+Enter a new line). The name is two fields with a `/` between them: an optional group
   (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
   agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
-  on to the name. The dialog says the tab starts in its session's folder; where the server takes a folder for a new
-  tab (`caps.tabCwd`), Change… opens a picker that browses any folder where the server lists them (`caps.folders`):
+  on to the name. Under the list of kinds, the dialog says the tab starts in its session's folder (the path on its own
+  line, its start cut when long, in full as a tooltip); where the server takes a folder for a new tab (`caps.tabCwd`),
+  Change… opens a picker across the dialog's width that browses any folder where the server lists them (`caps.folders`):
   Home, Up (also Alt+Up, or Backspace in an empty path field), the drives on Windows and a breadcrumb, sub-folders with
   the dot-named ones last and dimmed (double-click or Enter opens one, "Use <name>" picks it); an older server's picker
   browses only this session's folder and the server's Places, and says so for a path outside them. A full path typed
