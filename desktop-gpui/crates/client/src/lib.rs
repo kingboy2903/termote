@@ -14,6 +14,6 @@ pub mod stream;
 pub mod target;
 pub mod types;
 
-pub use api::{ApiError, Client, SigninResult};
+pub use api::{ApiError, Client, MessageError, SigninResult};
 pub use link::{Link, LinkError};
 pub use target::Target;

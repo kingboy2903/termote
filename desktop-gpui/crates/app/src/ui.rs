@@ -17,11 +17,12 @@ pub fn u(x: f32) -> gpui::Rems {
 
 /// A one-line tooltip: `.tooltip(tip("Settings"))` on a Stateful element.
 pub fn tip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut App) -> AnyView {
-    tip_text(SharedString::new_static(text))
+    tip_text(text)
 }
 
-/// A one-line tooltip of text made at run time.
-pub fn tip_text(text: SharedString) -> impl Fn(&mut gpui::Window, &mut App) -> AnyView {
+/// A one-line tooltip of text made at run time (a full path, say).
+pub fn tip_text(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut App) -> AnyView {
+    let text = text.into();
     move |_, cx| {
         let text = text.clone();
         cx.new(|_| Tip(text)).into()

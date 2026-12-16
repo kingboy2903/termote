@@ -11,12 +11,15 @@ mod corrected;
 mod model;
 mod orchestra;
 mod prompt;
+mod question;
 mod screen;
 mod scroll;
+mod send_notice;
 mod shell_chat;
 mod slash;
 mod update;
 pub use update::UpdateNote;
+use update::no_conversation_note;
 
 use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
@@ -243,6 +246,29 @@ fn step_line(p: &Part) -> String {
 }
 
 /// "5s", "1m 14s", "1h 2m".
+/// The running line's label and its "·" parts: from the agent's activity
+/// (its elapsed time counted on from when it was read, `read_ago`), else
+/// "<agent> is working…" and how long the turn has worked (`working_for`).
+fn running_parts(agent: &str, a: Option<&termote_client::types::Activity>, read_ago: Duration, working_for: Option<Duration>) -> (String, Vec<String>) {
+    let mut parts: Vec<String> = Vec::new();
+    let Some(a) = a else {
+        if let Some(w) = working_for {
+            parts.push(duration(w.as_secs() as i64));
+        }
+        return (format!("{agent} is working…"), parts);
+    };
+    let phase = if a.phase == "thinking" { "Thinking".to_string() } else { visible_unsafe(&a.detail) };
+    if !phase.is_empty() {
+        parts.push(phase);
+    }
+    parts.push(duration(a.elapsed as i64 + read_ago.as_secs() as i64));
+    if !a.tokens.is_empty() {
+        parts.push(format!("↓ {} tokens", visible_unsafe(&a.tokens)));
+    }
+    let label = if a.label.is_empty() { format!("{agent} is working…") } else { format!("{}…", visible_unsafe(&a.label)) };
+    (label, parts)
+}
+
 fn duration(secs: i64) -> String {
     let s = secs.max(0);
     if s < 60 {
@@ -279,9 +305,17 @@ pub struct ChatView {
     sending: bool,
     /// Messages sent but not in the transcript yet.
     pending: Vec<Pending>,
+    /// Why the last message did not go, until the next send or a click.
+    notice: Option<send_notice::SendNotice>,
+    /// Counts the messages sent: a late answer or the wait's end knows
+    /// whether a newer message went since.
+    sends: u64,
     /// A message starting with ! waits for a second Send.
     confirm_shell: bool,
     stopping_until: Option<Instant>,
+    /// When the transcript last turned to working: the running line's clock
+    /// when the agent's own working line isn't read from its screen.
+    working_since: Option<Instant>,
     /// When the user last answered or cancelled a question here (a card or
     /// the screen's menu): the terminal does not take the Chat's place
     /// while the agent's status still says it asks (terminal_takeover).
@@ -428,8 +462,11 @@ impl ChatView {
             composer,
             sending: false,
             pending: Vec::new(),
+            notice: None,
+            sends: 0,
             confirm_shell: false,
             stopping_until: None,
+            working_since: None,
             answered_at: None,
             open_runs: HashSet::new(),
             open_steps: HashSet::new(),
@@ -563,6 +600,7 @@ impl ChatView {
         self.cursor.clear();
         self.before.clear();
         self.status.clear();
+        self.working_since = None;
         self.agent.clear();
         self.no_session = false;
         self.error = None;
@@ -570,6 +608,7 @@ impl ChatView {
         self.ask = prompt::Ask::default();
         self.sel.update(cx, |s, _| s.clear());
         self.pending.clear();
+        self.notice = None;
         self.open_runs.clear();
         self.open_steps.clear();
         // Another conversation: its list starts at its newest message, not
@@ -670,6 +709,7 @@ impl ChatView {
             Ok(t) => {
                 self.error = None;
                 self.no_session = false;
+                self.update.updated = false;
                 let before = self.entries.len();
                 if t.reset {
                     self.entries = t.entries;
@@ -688,6 +728,7 @@ impl ChatView {
                 }
                 if self.status != t.status {
                     self.stopping_until = None;
+                    self.working_since = (t.status == "working").then(Instant::now);
                 }
                 self.status = t.status;
                 self.forget_answer();
@@ -823,6 +864,11 @@ impl ChatView {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
+        self.send_with(false, cx);
+    }
+
+    /// replace_draft: clear the terminal's draft first ("Clear it and send").
+    fn send_with(&mut self, replace_draft: bool, cx: &mut Context<Self>) {
         if self.shell_on() {
             self.shell_send(cx);
             return;
@@ -851,8 +897,9 @@ impl ChatView {
         }
         self.confirm_shell = false;
         self.composer.update(cx, |c, cx| c.set_text("", cx));
+        self.notice = None;
         let images = self.attach.ready();
-        self.deliver(text, images, Restore::Composer, cx);
+        self.deliver_with(text, images, Restore::Composer, replace_draft, cx);
     }
 
     /// Sends text to the agent with the latest cursor, shown as a pending
@@ -861,7 +908,13 @@ impl ChatView {
     /// images: the uploaded images (their token numbers and upload ids), each
     /// pasted where its "[Image #n]" token is.
     fn deliver(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, cx: &mut Context<Self>) {
+        self.deliver_with(text, images, restore, false, cx);
+    }
+
+    fn deliver_with(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, replace_draft: bool, cx: &mut Context<Self>) {
         self.sending = true;
+        self.sends += 1;
+        let send = self.sends;
         let after = said_ids(&self.entries).pop();
         self.pending.push(Pending { text: text.clone(), after });
         self.stick = true;
@@ -873,15 +926,42 @@ impl ChatView {
             // the reads stay quick until it shows.
             self.fresh_until = Instant::now() + FRESH;
         }
+        // The server may never answer (a link that stalls): past the wait the
+        // message stops showing as being sent, and the composer is free.
+        let deadline = send_notice::send_deadline(&text);
+        let watched = text.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(deadline).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation || this.sends != send || !this.sending {
+                    return;
+                }
+                this.sending = false;
+                this.pending.retain(|p| p.text != watched);
+                this.notice = Some(send_notice::SendNotice {
+                    text: "No answer from the server: the message may or may not have gone. If the transcript does not show it, check the terminal.".into(),
+                    warn: true,
+                    terminal: true,
+                    draft: None,
+                    replace: false,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        let agent = self.label().to_string();
         cx.spawn(async move |this, cx| {
             let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
             let r = if starting {
                 client.agent_first_message(&pane, &message).await
             } else {
-                client.agent_message_with_images(&pane, &message, &cursor, &ids, &at).await
+                client.agent_message_with_images(&pane, &message, &cursor, &ids, &at, replace_draft).await
             };
             let _ = this.update(cx, |this, cx| {
-                this.sending = false;
+                // A newer message is being sent: it owns the flag.
+                if this.sends == send {
+                    this.sending = false;
+                }
                 if this.generation != generation {
                     return;
                 }
@@ -892,20 +972,16 @@ impl ChatView {
                 }
                 if let Err(e) = r {
                     this.pending.retain(|p| p.text != text);
-                    let why = match e.code.as_deref() {
-                        Some("session_changed") if starting => "The conversation started meanwhile: send again.".into(),
-                        Some("session_changed") => "The conversation changed meanwhile: check it, then send again.".into(),
-                        Some("input_has_draft") => "The agent's input holds a draft: send or clear it in the terminal first.".into(),
-                        Some("input_not_ready") => "The agent cannot take a message now; try again in a moment.".into(),
-                        Some("target_changed") => "The pane runs another program now.".into(),
-                        Some("view_only") => "This device may only view.".into(),
-                        Some("text_too_long") => "The message is too long (16 KB at most).".into(),
-                        _ => format!("Not sent: {}", e.message),
-                    };
+                    let notice = send_notice::notice_for(e.code.as_deref(), &e.message, e.draft.as_deref(), &agent, starting);
+                    let why = notice.text.clone();
                     match restore {
                         Restore::Composer => {
-                            this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
-                            this.error = Some(why);
+                            // Not over what the user typed since (an answer
+                            // that came after the wait ended).
+                            if this.composer.read(cx).text().trim().is_empty() {
+                                this.composer.update(cx, |c, cx| c.set_text(text.clone(), cx));
+                            }
+                            this.notice = Some(notice);
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
                         Restore::Nothing => {
@@ -1063,8 +1139,16 @@ impl ChatView {
     /// yet, a dialog the server cannot answer or does not recognise): only
     /// the terminal shows it.
     pub fn needs_terminal(&self) -> bool {
-        // An agent away updating asks nothing the Chat should hand over.
-        !self.updating() && asks_in_terminal(self.agent_status(), self.open_prompt())
+        // An agent away updating asks nothing the Chat should hand over;
+        // nor does one whose model picker the chip is driving, or that just
+        // closed (its status lags the screen).
+        !self.updating() && !self.picker_quiet() && asks_in_terminal(self.agent_status(), self.open_prompt())
+    }
+
+    /// The chip drives Claude Code's model picker, or it closed moments
+    /// ago: the Chat shows no card and no terminal for it meanwhile.
+    pub(super) fn picker_quiet(&self) -> bool {
+        self.auto_picking() || self.picker_just_closed()
     }
 
     /// When the user last answered a question here, while the agent may
@@ -1082,6 +1166,7 @@ impl ChatView {
     fn forget_answer(&mut self) {
         if self.agent_status() != "blocked" {
             self.answered_at = None;
+            self.forget_picker_closed();
         }
     }
 
@@ -1396,21 +1481,20 @@ impl ChatView {
         if self.status != "working" {
             return None;
         }
-        let p = self.prompt.as_ref()?;
-        if p.prompt.is_some() {
+        let p = self.prompt.as_ref();
+        if p.is_some_and(|p| p.prompt.is_some()) {
             return None;
         }
-        let a = p.activity.as_ref()?;
-        let mut parts: Vec<String> = Vec::new();
-        let phase = if a.phase == "thinking" { "Thinking".to_string() } else { visible_unsafe(&a.detail) };
-        if !phase.is_empty() {
-            parts.push(phase);
-        }
-        parts.push(duration(a.elapsed as i64 + self.prompt_at.elapsed().as_secs() as i64));
-        if !a.tokens.is_empty() {
-            parts.push(format!("↓ {} tokens", visible_unsafe(&a.tokens)));
-        }
-        let label = if a.label.is_empty() { format!("{} is working…", self.label()) } else { format!("{}…", visible_unsafe(&a.label)) };
+        // The agent's own working line when the server read it; else (a
+        // screen it couldn't read, or not polled yet) how long the
+        // transcript has said the turn works, so a turn with nothing to show
+        // until its answer still shows it runs.
+        let (label, parts) = running_parts(
+            &self.label(),
+            p.and_then(|p| p.activity.as_ref()),
+            self.prompt_at.elapsed(),
+            self.working_since.map(|w| w.elapsed()),
+        );
         Some(
             div()
                 .flex()
@@ -1420,7 +1504,7 @@ impl ChatView {
                 .text_color(t.muted)
                 .child(div().text_color(t.warn).child("✻"))
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child(label))
-                .child(div().truncate().child(format!("· {}", parts.join(" · "))))
+                .when(!parts.is_empty(), |d| d.child(div().truncate().child(format!("· {}", parts.join(" · ")))))
                 .into_any_element(),
         )
     }
@@ -1471,6 +1555,7 @@ impl ChatView {
             .when(text_len > TEXT_LIMIT, |d| {
                 d.child(div().mx(u(16.)).text_size(u(12.)).text_color(t.danger).child(format!("{} KB of 16 KB: too long to send.", text_len / 1024)))
             })
+            .children(self.send_notice_view(t, cx))
             .children(self.error.as_ref().filter(|e| e.as_str() != "Reconnecting…").map(|e| {
                 div()
                     .id("chat-error")
@@ -1580,6 +1665,9 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.take_update_focus() {
+            window.focus(&self.composer.focus_handle(cx), cx);
+        }
         self.sync_suggestion(cx);
         // The command list for the word typed, once per frame; while it
         // shows, ↑/↓/Enter/Tab move in it.
@@ -1688,7 +1776,7 @@ impl Render for ChatView {
         } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
             // The agent runs but has no conversation yet: a first message
             // starts one, or it waits on a question in the terminal.
-            Some(format!("{} has no conversation yet.", self.label()).into())
+            Some(no_conversation_note(&self.label(), self.update.updated).into())
         } else if let Some(note) = self.shell_empty_note() {
             Some(note.into())
         } else if self.no_session && self.shell_on() {
@@ -1802,8 +1890,10 @@ impl Render for ChatView {
             .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
             .children(self.update_card(&t, cx).map(|c| self.column(c)))
             .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
-            .when(!self.screen_shown() && !self.updating(), |d| {
-                d.child(self.column(match self.open_prompt().cloned() {
+            .when((!self.screen_shown() || self.auto_picking()) && !self.updating(), |d| {
+                // While the model picker is driven or just closed, a lagging
+                // read-only card of it is no question: the composer stays.
+                d.child(self.column(match self.open_prompt().filter(|q| !(self.picker_quiet() && read_only(q))).cloned() {
                     // The agent asks: its card takes the composer's place.
                     Some(q) => self.prompt_card(&q, card_max, &t, cx),
                     None => self.composer(&t, window, cx).into_any_element(),
@@ -1970,6 +2060,27 @@ mod tests {
         assert_eq!(send_as("", false, "codex"), SendAs::Not);
     }
     use super::*;
+
+    #[test]
+    fn running_line_without_the_agents_own_line() {
+        let s = Duration::from_secs;
+        // A Codex whose working line wasn't read: the turn's own clock
+        assert_eq!(running_parts("Codex", None, s(0), Some(s(12))), ("Codex is working…".to_string(), vec!["12s".to_string()]));
+        // Not timed yet: the label alone
+        assert_eq!(running_parts("Codex", None, s(0), None), ("Codex is working…".to_string(), Vec::<String>::new()));
+        // The agent's line wins, its time counted on from when it was read
+        let a = termote_client::types::Activity {
+            label: "Working".into(),
+            elapsed: 30,
+            phase: "thinking".into(),
+            tokens: "1.2k".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            running_parts("Codex", Some(&a), s(2), Some(s(99))),
+            ("Working…".to_string(), vec!["Thinking".to_string(), "32s".to_string(), "↓ 1.2k tokens".to_string()])
+        );
+    }
 
     #[test]
     fn chat_offered_for_agents_and_shells() {

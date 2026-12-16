@@ -78,6 +78,11 @@ impl Focusable for TerminalView {
 
 const PAD: f32 = 6.0;
 
+/// The key Claude Code's model picker takes a row with for this session
+/// only (modelPicker:thisSessionOnly; Enter also saves it as the default
+/// for new sessions).
+pub const SESSION_ONLY_KEY: &[u8] = b"s";
+
 impl TerminalView {
     pub fn new(client: Client, pane_id: String, font_family: SharedString, font_size: f32, cx: &mut Context<Self>) -> Self {
         let mut view = TerminalView {
@@ -344,7 +349,7 @@ impl TerminalView {
     /// The same, with "s" for Enter: Claude Code's model picker takes the
     /// highlighted row for this session only, the default left alone.
     pub fn choose_session_only(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.choose_with(index, Some(b"s"), cx);
+        self.choose_with(index, Some(SESSION_ONLY_KEY), cx);
     }
 
     fn choose_with(&mut self, index: usize, last: Option<&[u8]>, cx: &mut Context<Self>) {

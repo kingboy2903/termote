@@ -31,12 +31,76 @@ use gpui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+
+/// How long a pane or tab to show (show_when_listed) waits to appear in
+/// the snapshot: a new tab's first refresh, even from a slow backend.
+const PENDING_SHOW_WAIT: Duration = Duration::from_secs(10);
+
+/// What a pending pane or tab to show does at a frame: shown once the
+/// snapshot lists it, kept until then, dropped once its wait is over.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PendingShow {
+    Show,
+    Wait,
+    Drop,
+}
+
+/// The user picked a tab, pane or session by hand: a switch still waiting
+/// for its tab to be listed is dropped, so it never takes them away later.
+/// Only the user's own picks call it, not the app's selects.
+pub(crate) fn user_picked<T>(pending: &mut Option<T>) {
+    *pending = None;
+}
+
+pub(crate) fn pending_show(listed: bool, now: std::time::Instant, deadline: std::time::Instant) -> PendingShow {
+    if listed {
+        PendingShow::Show
+    } else if now < deadline {
+        PendingShow::Wait
+    } else {
+        PendingShow::Drop
+    }
+}
 use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
 use termote_client::{ApiError, Client, Target};
 
 /// Where a pane is: its session (group) and tab.
 fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
     s.groups.iter().find_map(|g| g.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).map(|t| (g.id.clone(), t.id.clone())))
+}
+
+#[cfg(test)]
+mod pending_show_tests {
+    use super::{PendingShow, pending_show, user_picked};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_pick_by_hand_drops_the_waiting_switch() {
+        let now = Instant::now();
+        let mut pending = Some(("g".to_string(), "new-tab".to_string(), now + Duration::from_secs(10)));
+        // The app's own frames keep it while it is not listed.
+        assert_eq!(pending_show(false, now, pending.as_ref().unwrap().2), PendingShow::Wait);
+        // The user clicks another tab: gone, so the new tab, listed later,
+        // is not switched to.
+        user_picked(&mut pending);
+        assert!(pending.is_none());
+        user_picked(&mut pending);
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    fn a_new_tab_waits_for_the_snapshot_then_shows() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(10);
+        // The frame right after the tab was made: not listed yet, kept.
+        assert_eq!(pending_show(false, now, deadline), PendingShow::Wait);
+        // The refresh listed it: shown.
+        assert_eq!(pending_show(true, now + Duration::from_millis(400), deadline), PendingShow::Show);
+        // Listed at the last moment still counts.
+        assert_eq!(pending_show(true, deadline + Duration::from_secs(1), deadline), PendingShow::Show);
+        // Never listed: dropped once the wait is over.
+        assert_eq!(pending_show(false, deadline, deadline), PendingShow::Drop);
+    }
 }
 
 #[cfg(test)]
@@ -198,9 +262,10 @@ pub struct Workspace {
     tab_order: HashMap<String, (bool, Vec<(String, Option<String>)>)>,
     /// A tab to show at the next frame (which has the window selecting needs).
     pending_select: Option<(String, String)>,
-    /// A pane to show at the next frame (a job's, from the Chat's
-    /// orchestrator list): its session and the pane.
-    pending_pane: Option<(String, String)>,
+    /// A pane (or tab) to show once the snapshot holds it: a job's, from
+    /// the Chat's orchestrator list, or a tab just made. Its session, the
+    /// pane or tab id, and when to give up (PENDING_SHOW_WAIT).
+    pending_pane: Option<(String, String, std::time::Instant)>,
     /// A Chat pane shown as its terminal while its agent asks something
     /// the Chat has no card for and its screen holds no menu to read;
     /// `stay_chat` holds the panes the user kept on Chat anyway (until the
@@ -658,7 +723,7 @@ impl Workspace {
             // Selecting needs the window: done at the next frame.
             ChatEvent::OpenPane { pane } => {
                 if let Some((gid, _)) = this.snapshot.as_ref().and_then(|s| pane_location(s, pane)) {
-                    this.pending_pane = Some((gid, pane.clone()));
+                    this.show_when_listed(gid, pane.clone());
                     cx.notify();
                 }
             }
@@ -761,6 +826,14 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows `id` (a pane or a tab of session `gid`, or `gid` itself: the
+    /// session, in the tab it has selected) at the first frame
+    /// whose snapshot lists it: a tab just made is in the server's list
+    /// before it is in this one (the refresh after it is on its way).
+    pub(super) fn show_when_listed(&mut self, gid: String, id: String) {
+        self.pending_pane = Some((gid, id, std::time::Instant::now() + PENDING_SHOW_WAIT));
+    }
+
     fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
             window.focus(&t.focus_handle(cx), cx);
@@ -833,6 +906,8 @@ impl Workspace {
         let i = active.and_then(|a| ids.iter().position(|id| *id == a)).unwrap_or(0) as isize;
         let n = ids.len() as isize;
         let next = ids[((i + delta) % n + n) as usize % n as usize].clone();
+        // Ctrl+Tab: the user's own pick.
+        user_picked(&mut self.pending_pane);
         self.select(gid, next, window, cx);
     }
 
@@ -909,7 +984,23 @@ impl Workspace {
             Dialog::RenameGroup(g) if !text.is_empty() => self.act(cx, move |c| async move { c.rename_group(&g, &text).await }),
             Dialog::NewGroup if !text.is_empty() => {
                 let cwd = if text2.is_empty() { "~".to_string() } else { text2 };
-                self.act(cx, move |c| async move { c.new_group(&text, &cwd).await.map(|_| ()) })
+                let client = self.client.clone();
+                cx.spawn(async move |this, cx| {
+                    let made = client.new_group(&text, &cwd).await;
+                    let _ = this.update(cx, |this, cx| {
+                        match made {
+                            // Shown once the snapshot lists it.
+                            Ok(gid) if !gid.is_empty() => {
+                                this.error = None;
+                                this.show_when_listed(gid.clone(), gid);
+                            }
+                            Ok(_) => this.error = None,
+                            Err(e) => this.api_failed(e, cx),
+                        }
+                        this.refresh(cx);
+                    });
+                })
+                .detach();
             }
             // A start already sent: wait for its answer.
             Dialog::NewTab(g) if self.start_folder.creating => self.dialog = Some(Dialog::NewTab(g)),

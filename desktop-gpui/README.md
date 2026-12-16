@@ -37,13 +37,14 @@ termote start --web=false
 - The wheel scrolls tmux's history (as the PWA does). Full-screen programs get arrow keys, and programs that ask for
   the mouse get wheel events.
 - Tabs: new, rename (double click), close, next and previous. New tab (the header's + or Ctrl+Shift+T) asks what the
-  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the left (Up and
-  Down move in it), with the name and an agent's first message on the right (a box that wraps and grows to six
+  tab runs, Claude Code, Codex (where the server offers it), OpenCode or a terminal, in a list on the right (Up and
+  Down move in it), with the name and an agent's first message on the left (a box that wraps and grows to six
   lines; Enter is OK, Shift+Enter a new line). The name is two fields with a `/` between them: an optional group
   (filled in for a group's own +, with the session's groups offered as you type) and the tab's name (required, the
   agent's name until you type your own); Tab and Shift+Tab move between the two, and a `/` typed in the group moves
-  on to the name. The dialog says the tab starts in its session's folder; where the server takes a folder for a new
-  tab (`caps.tabCwd`), Change… opens a picker that browses any folder where the server lists them (`caps.folders`):
+  on to the name. Under the list of kinds, the dialog says the tab starts in its session's folder (the path on its own
+  line, its start cut when long, in full as a tooltip); where the server takes a folder for a new tab (`caps.tabCwd`),
+  Change… opens a picker across the dialog's width that browses any folder where the server lists them (`caps.folders`):
   Home, Up (also Alt+Up, or Backspace in an empty path field), the drives on Windows and a breadcrumb, sub-folders with
   the dot-named ones last and dimmed (double-click or Enter opens one, "Use <name>" picks it); an older server's picker
   browses only this session's folder and the server's Places, and says so for a path outside them. A full path typed
@@ -86,10 +87,16 @@ termote start --web=false
   (`caps.agentChat`). It opens on Chat, as the PWA does, and the rail switches between Terminal and Chat for each
   pane. It shows the conversation (answers as cards in Markdown, your messages as bubbles, tool steps folded into
   runs that open to each step's input and output), what the agent is doing now and its queued messages. It reads
-  the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
+  the transcript every 1.5 s and the agent's state every 1 or 4 s. While a turn works, a line under it says so with
+  its time: the agent's own working line when the server reads it, else "Codex is working… 12s" from when the
+  transcript turned to working (Codex writes each step only once it is done, and a reply with no step before it
+  arrives whole). The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
   a line), asks again before a message starting with `!`, and has Stop while the agent works. A Codex with no
   conversation yet (Codex makes one only once it takes a first message) gets the first message as a starting one,
-  text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. The message the agent
+  text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. A message that does not go says why over the
+  composer until the next send, with Open terminal; when the terminal's input box already holds text it shows that
+  text with Send it and Clear it and send, and a server that does not answer in time stops the message showing as
+  sent. A paste of text with a picture beside it (Office, Teams) pastes the text. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
   the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
   custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
@@ -98,8 +105,9 @@ termote start --web=false
   own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
   Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, beside your draft. A Claude Code switch
   is for this session only: the app opens Claude Code's picker and presses `s` on the model's row, since `/model <name>`
-  would also save it as your default for new sessions; the chip shows the picked model at once, until the next answer
-  reports one, and goes back if Claude Code refuses it. For Codex it opens Codex's own model menu, also shown as a card. "Show earlier
+  would also save it as your default for new sessions. Meanwhile the chip says "Switching to <model>…" and no card shows;
+  the picker's card appears only when the model is not on it. The chip shows the picked model at once, until the next
+  answer reports one, and goes back if Claude Code refuses it. For Codex it opens Codex's own model menu, also shown as a card. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
@@ -113,7 +121,9 @@ termote start --web=false
   default) hides it. The copy button still copies the whole answer. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
   as a card in the composer's place and is answered there; the card is at most 70% of the window's height, its
-  middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. When the agent waits on a question the server has no
+  middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. A question held for
+  Claude Code's hook reads as prose in the Chat's font, with its line breaks and markdown; one dense line of the shape
+  "intro: a; b; c. Question?" shows as the intro, a list of its items and the question on its own line. When the agent waits on a question the server has no
   dialog for (one it cannot answer or does not recognise, or one asked before the agent's conversation starts, such
   as Codex's "Update available"), the numbered menu on the pane's terminal screen is read off it and shown as the
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
@@ -125,7 +135,8 @@ termote start --web=false
   now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has
   left the pane), the server starts Codex again in that pane's shell, resuming the session the Chat read
   (`agent/resume`, where "here") or else a new one (`agent/start`); a failed update starts nothing and shows the
-  terminal.
+  terminal. While the installer runs, the card's spinner turns and it shows the time so far and the installer's last
+  line; once Codex runs again with no conversation, the Chat says it was updated and the composer takes the keys.
 - Commands from Chat in a pane with no agent, as the PWA's: what you send is typed into the pane's shell (its
   terminal), and its output is read back from the pane's text once a second (`caps.paneText`, a device that may
   type) until the prompt returns. Each command shows with its output (the last 500 lines; the terminal has the rest);

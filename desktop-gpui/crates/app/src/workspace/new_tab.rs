@@ -11,7 +11,7 @@
 use super::*;
 use crate::theme::RADIUS_CONTROL;
 use crate::ui::{agent_logo, icon, u};
-use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, relative};
+use gpui::{AnyElement, App, FontWeight, KeyDownEvent, div, prelude::*, px, relative};
 use std::time::Instant;
 use termote_client::types::Caps;
 
@@ -357,8 +357,10 @@ impl Workspace {
         self.settings.new_tab_view == "chat" && caps.is_some_and(|(text, write)| text && write)
     }
 
-    /// The dialog's body: the list on the left, the name (and an agent's
-    /// first message) on the right.
+    /// The dialog's body: the name (and an agent's first message) on the
+    /// left, the list of kinds and the start folder under it on the right
+    /// (the row is reversed, so that column, its first child, is drawn
+    /// last), and the folder picker across both while it is open.
     pub(super) fn new_tab_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
         let kinds = self.kinds_now();
@@ -402,10 +404,26 @@ impl Workspace {
         } else {
             "Opens in the terminal."
         };
-        div()
+        let gid = match &self.dialog {
+            Some(Dialog::NewTab(g)) => g.as_str(),
+            _ => "",
+        };
+        let guess = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
+        let right = div()
+            .w(u(220.))
+            .flex_none()
+            .min_w_0()
             .flex()
+            .flex_col()
+            .gap(u(4.))
+            .children(rows)
+            .child(div().h(px(1.)).my(u(8.)).bg(t.border))
+            .child(self.starts_in_view(guess, &t, cx));
+        let columns = div()
+            .flex()
+            .flex_row_reverse()
             .gap(u(16.))
-            .child(div().w(u(190.)).flex_none().flex().flex_col().gap(u(4.)).children(rows))
+            .child(right)
             .child(
                 div()
                     .flex_1()
@@ -415,16 +433,14 @@ impl Workspace {
                     .gap_3()
                     .child(field("Name", self.name_row(&t, cx), cx))
                     .when(agent, |d| d.child(field("First message (optional)", self.first_message_box(&t), cx)))
-                    .child({
-                        let gid = match &self.dialog {
-                            Some(Dialog::NewTab(g)) => g.as_str(),
-                            _ => "",
-                        };
-                        let guess = self.snapshot.as_ref().and_then(|s| session_folder(s, gid));
-                        self.starts_in_view(guess, &t, cx)
-                    })
                     .child(div().text_size(u(12.)).text_color(t.subtle).child(opens)),
-            )
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(columns)
+            .children(self.folder_picker_view(&t, cx))
             .into_any_element()
     }
 
@@ -527,7 +543,7 @@ impl Workspace {
         let agent = kind != "terminal";
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let made: Result<Option<String>, ApiError> = async {
+            let made: Result<(String, Option<String>), ApiError> = async {
                 let tab = client.new_tab(&gid, &name, cwd.as_deref()).await?;
                 // Made in the user's folder: the dialog that waited goes.
                 if let Some(dir) = &cwd {
@@ -545,11 +561,11 @@ impl Workspace {
                 for _ in 0..6 {
                     let s = client.snapshot().await?;
                     if let Some(p) = pane_of_tab(&s, &gid, &tab) {
-                        return Ok(Some(p));
+                        return Ok((tab, Some(p)));
                     }
                     cx.background_executor().timer(Duration::from_millis(300)).await;
                 }
-                Ok(None)
+                Ok((tab, None))
             }
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -565,12 +581,15 @@ impl Workspace {
                         }
                         this.api_failed(e, cx)
                     }
-                    Ok(None) => {}
-                    Ok(Some(pane)) => {
+                    // Its pane was not listed yet: the tab is shown once
+                    // it is (its view follows the usual rule).
+                    Ok((tab, None)) if !tab.is_empty() => this.show_when_listed(gid.clone(), tab),
+                    Ok((_, None)) => {}
+                    Ok((_, Some(pane))) => {
                         this.error = None;
                         let chat = agent || this.terminal_opens_on_chat();
                         this.views.insert(pane.clone(), if chat { View::Chat } else { View::Terminal });
-                        this.pending_pane = Some((gid.clone(), pane.clone()));
+                        this.show_when_listed(gid.clone(), pane.clone());
                         if agent {
                             this.start_agent(pane, kind.clone(), prompt.clone(), cx);
                         }
