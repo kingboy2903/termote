@@ -217,6 +217,8 @@ func TestClaudeForkOfArgs(t *testing.T) {
 		want string
 	}{
 		{[]string{"claude", "--resume", id, "--fork-session"}, id},
+		{[]string{"claude", "--resume", id, "--fork-session", "--permission-mode", "plan"}, id},
+		{[]string{"claude", "--permission-mode", "plan", "--resume", id, "--fork-session"}, id},
 		{[]string{"claude", "--fork-session", "-r", id}, id},
 		{[]string{"claude", "--resume=" + id, "--fork-session"}, id},
 		{[]string{"claude", "--resume", id}, ""},

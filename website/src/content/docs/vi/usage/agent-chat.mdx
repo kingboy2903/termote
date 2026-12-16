@@ -588,6 +588,8 @@ phiên của thư mục trong hôm nay và 7 ngày qua (xem [Token và chi phí]
   `codex fork --no-daemon <id>`), để nguyên phiên cũ. Chế độ xem Chat của bản rẽ nhánh hiện cuộc trò chuyện gốc, rồi tới
   những gì được nói trong bản rẽ nhánh. Với OpenCode, dịch vụ của nó tạo bản rẽ nhánh (một bản sao cuộc trò chuyện,
   tiêu đề "… (fork #1)"), rồi bản này được mở bằng `opencode --session <fork id>`.
+  Qua API (`readOnly`, khi server báo `caps.resumeReadOnly`), bản rẽ nhánh của phiên Claude Code hoặc Codex có
+  thể bắt đầu ở chế độ read-only: plan mode (`--permission-mode plan`) hoặc sandbox chỉ đọc (`--sandbox read-only`).
 
 Giới hạn:
 

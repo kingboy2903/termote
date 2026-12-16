@@ -402,7 +402,7 @@ POST   /api/mux/panes/{id}/agent/start    body: {kind, prompt?} → {ok, state: 
 GET    /api/mux/panes/{id}/agent/start                           → {kind, state} | 404 no_start
 GET    /api/mux/panes/{id}/agent/history?agent=&cursor=          → {sessions: [{agent, id, title, titleSource, cwd, branch?, updatedAt, live?}], next?, truncated}
 GET    /api/mux/panes/{id}/agent/history/{session}/transcript?agent=&before= → as agent/transcript | 404 session_not_found
-POST   /api/mux/panes/{id}/agent/resume   body: {agent, session, where: tab|here, fork?} → {ok, tabId, paneId} | 409 session_live {tabId, paneId} (caps.tasks)
+POST   /api/mux/panes/{id}/agent/resume   body: {agent, session, where: tab|here, fork?, readOnly?} → {ok, tabId, paneId} | 409 session_live {tabId, paneId} (caps.tasks; readOnly: caps.resumeReadOnly)
 GET    /api/mux/panes/{id}/files/tree?path=&root=               → {root, isRepo, dir?, path, entries, truncated}
 GET    /api/mux/panes/{id}/files/content?path=&root=&reveal=&encoding= → {root, path, size, text, hash, encoding, bom?, editable, notEditable?} | {…, previewable: false, reason} | {…, sensitive: true}
 GET    /api/mux/panes/{id}/files/content?path=&root=&hash=1     → {root, path, size, hash} (never the contents, sensitive or not)
@@ -477,7 +477,9 @@ new tab of the pane's group, or into the pane's own idle shell, as Tasks types a
 that agent and of its own dir is opened by sending it `/resume <id>` as a message (`resumeInAgent`;
 Codex's TUI takes an id, `SlashCommand::Resume` with inline args, read in 0.130.0 and 0.172.0; the Chat view
 follows the rollout it opens as below); a session running in a pane is never opened twice (409
-`session_live`). The rules are in `docs/security-invariants/agents.md` (Tasks).
+`session_live`). `readOnly` (`caps.resumeReadOnly`), for a `fork` of a Claude Code or Codex session
+in a new `tab` only (else 400 `invalid_request`), adds `--permission-mode plan` or
+`--sandbox read-only`, so the fork asks before it edits. The rules are in `docs/security-invariants/agents.md` (Tasks).
 
 `/agent/start` (`caps.agentStart`: Herdr 0.8.2 or later, on Linux, macOS and Windows; tmux,
 Zellij and hc where the agent is found under a pane's shell, not psmux) starts
