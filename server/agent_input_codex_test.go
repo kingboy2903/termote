@@ -53,6 +53,8 @@ func TestCodexMessageSends(t *testing.T) {
 		"short":      "xin chào, sửa lỗi này",
 		"lines":      "line one\nline two",
 		"long paste": strings.Repeat("é", 1001),
+		// Blank rows in the box between paragraphs, one and several.
+		"paragraphs": "first paragraph\n\nsecond one\nits next line\n\n\nthird",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCodexWriter()
@@ -64,6 +66,37 @@ func TestCodexMessageSends(t *testing.T) {
 				t.Errorf("pasted %q keys %v", f.pasted, f.keys)
 			}
 		})
+	}
+}
+
+// Codex 0.175.0 draws a rule above and under the composer: a pasted message
+// of several paragraphs shows with blank rows up to the rule under it, and is
+// confirmed and submitted.
+func TestCodexMessageSendsParagraphsFramed(t *testing.T) {
+	shortConfirm(t)
+	rule := strings.Repeat("─", 40)
+	framed := func(draft string) string {
+		row := codexEmptyRow
+		if draft != "" {
+			row = "\x1b[1m›\x1b[0m " + strings.ReplaceAll(draft, "\n", "\n  ")
+		}
+		return codexRows("• Earlier answer.", "", rule, row, rule, codexModelRow)
+	}
+	text := "CSVの日時形式はこちらです。\n改行形式はLFで統一に変更。\n\nPrivate message\n③ E4-10の表示\n\n\n④ サイレントスイッチ\nこれは鳴らすでいいです。"
+	f := newCodexWriter()
+	f.screen = framed("")
+	f.onPaste = func(f *fakeWriter, text string) { f.setScreen(framed(text)) }
+	f.onKeys = func(f *fakeWriter, keys []string) {
+		if keys[0] == "Enter" {
+			f.setScreen(framed(""))
+		}
+	}
+	code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": text, "cursor": codexCursor()})
+	if code != http.StatusNoContent {
+		t.Fatalf("POST = %d %v", code, body)
+	}
+	if len(f.pasted) != 1 || f.pasted[0] != text || len(f.keys) != 1 || f.keys[0][0] != "Enter" {
+		t.Errorf("pasted %q keys %v", f.pasted, f.keys)
 	}
 }
 

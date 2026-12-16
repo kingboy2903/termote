@@ -393,6 +393,50 @@ func TestReadCodexScreenNarrow(t *testing.T) {
 	}
 }
 
+// From 0.175.0 the rule under the composer ends it: blank rows inside a
+// draft of several paragraphs run on to it (a screen recorded from Codex
+// 0.175, sanitised), a blank row right above it is not part of the draft.
+func TestReadCodexScreenFramedParagraphs(t *testing.T) {
+	rule := "\x1b[38;2;128;128;128m" + strings.Repeat("─", 60) + "\x1b[39m"
+	footer := "\x1b[39m  \x1b[38;2;246;226;183mGPT-6.3-Astra low\x1b[39m · ~/w/proj"
+	tests := []struct {
+		name  string
+		rows  []string
+		input string
+		draft string
+	}{
+		{"paragraphs", []string{
+			"\x1b[1m\x1b[39m›\x1b[0m すみません、共有してなかった。。",
+			"  CSVの日時形式、定義、ファイル名はこちらです。",
+			"  改行形式はLFで統一に変更。",
+			"",
+			"  Private message",
+			"  ③ E4-10（記録データ異常）の表示",
+			"",
+			"",
+			"  ④ サイレントスイッチ",
+			"  これは鳴らすでいいです。",
+		}, inputDraft, "すみません、共有してなかった。。 CSVの日時形式、定義、ファイル名はこちらです。 改行形式はLFで統一に変更。\n\nPrivate message ③ E4-10（記録データ異常）の表示\n\n\n④ サイレントスイッチ これは鳴らすでいいです。"},
+		{"blank row above the rule", []string{"› check", ""}, inputDraft, "check"},
+		{"empty with a blank row", []string{codexEmptyRow, ""}, inputEmpty, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := append([]string{"• Earlier answer.", "", rule}, tt.rows...)
+			rows = append(rows, rule, footer, "")
+			sc := readCodexScreen(codexRows(rows...))
+			if sc.input != tt.input || sc.draft != tt.draft || sc.prompt != nil {
+				t.Fatalf("input %q draft %q prompt %+v", sc.input, sc.draft, sc.prompt)
+			}
+		})
+	}
+	// Too many rows under the rule: not the composer.
+	rows := []string{rule, "› a", "", "  b", rule, footer, "  x", "  y", "  z"}
+	if sc := readCodexScreen(codexRows(rows...)); sc.input != inputNone {
+		t.Fatalf("long footer: input %q draft %q", sc.input, sc.draft)
+	}
+}
+
 func TestReadCodexScreenComposer(t *testing.T) {
 	tests := []struct {
 		name, capture, input, draft string
@@ -409,6 +453,14 @@ func TestReadCodexScreenComposer(t *testing.T) {
 		// The last row at column 0 is not the composer.
 		{"other bottom", codexRows("› hello", "", "• reply"), inputNone, ""},
 		{"empty", "", inputNone, ""},
+		// A draft of several paragraphs: blank rows between them, one or
+		// more, stay blank lines; wrapped rows are joined with a space.
+		{"paragraphs", codexRows("› first", "  wrapped", "", "  second", "", "", "  third", "", codexModelRow, codexHintsRow), inputDraft, "first wrapped\n\nsecond\n\n\nthird"},
+		// The footer under the last blank row is not read as a paragraph.
+		{"paragraphs over the footer", codexRows("› a", "", "  b", "", codexModelRow), inputDraft, "a\n\nb"},
+		{"blank rows over the footer", codexRows("› fix the bug", "", "", codexModelRow, codexHintsRow), inputDraft, "fix the bug"},
+		// Too many rows under the last blank row for a footer.
+		{"popup after a blank row", codexRows("› /m", "", "  /model", "  /mention", "  /mcp", "  /more", codexModelRow), inputNone, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

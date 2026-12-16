@@ -952,7 +952,10 @@ the rollout (resolved path and dev:inode), so a Codex that moved to another roll
 `target_changed`. The screen reader (`server/agent_codex_prompt.go`, checked against recorded
 screens of Codex 0.159.3 and 0.160.0 on tmux and Herdr, `server/testdata/codex/screens`) draws
 no frame to lean on: the composer is a `›` row at column 0 not in reverse video, with at most
-four footer rows under it. A message is sent only onto an empty composer (Codex's faint
+four footer rows under it. A draft of several paragraphs has blank rows inside the composer: it
+runs on to the rule Codex 0.175.0 draws under it, or, without one, to the last blank row that
+leaves no more than the footer under it (at most 100 rows read); blank rows stay blank lines in
+the draft read. A message is sent only onto an empty composer (Codex's faint
 placeholder counts as empty), with status idle, done or working. While Codex works (its status,
 or, since the rollout lags, a working line `• Working (… esc to interrupt)` in the rows above the
 composer, read right before the key and above the "Queued follow-up inputs" block) the message
