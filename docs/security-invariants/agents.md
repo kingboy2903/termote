@@ -523,7 +523,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   service's 404 → 404 `session_not_found`, any other failure or no service → 502
   `agent_unavailable`, logged without its body; nothing is typed. `readOnly` (a boolean) only picks a
   fixed flag that narrows what the fork may do, and only for a `fork` with `where: "tab"` of Claude
-  Code (`--fork-session --permission-mode plan`, left only through its own approval dialog) or Codex
+  Code (`--fork-session --permission-mode plan`, left only through its own approval dialog, a card a person answers: see Agent chat) or Codex
   (`codex fork --no-daemon --sandbox read-only <id>`); any other combination (no `fork`, `here`,
   OpenCode) is 400 `invalid_request` before anything is read or opened, never a fork that may edit
   (`readOnlyFork`, `TestResumeReadOnlyRefused`). Codex gets no approval flag: its default
@@ -1302,7 +1302,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   power away; expiry and a pane that no longer runs the agent change nothing stored (checked at each use,
   `grantInForce`, `jobAgent.matches`) and leave no line. `answer` with `delegated: true` is the CLI's alone, the local socket's or that of
   the Termote that reaches this machine (`originCLI`, `TestDelegatedFromOriginTermote`), and names no option (400 otherwise);
-  a question held for Claude Code's hook is refused as `unparsed` (`promptHeldQuestion`); else
+  a question held for Claude Code's hook is refused as `unparsed` (`promptHeldQuestion`), and so is a plan's
+  approval (`Ready to code?` is no header a grant covers, `TestDelegatedAnswerNeverApprovesAPlan`); else
   under the pane's lock it reads the session again (`sessionNow`) and the screen, requires the
   `promptId` to be the dialog on screen now (`promptIs`), then refuses with 409
   `delegation_out_of_scope` and a `reason`, sending no key, unless all hold: the agent is Claude
@@ -1436,7 +1437,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   Termote forwards its own CLI's answer over the bridge (an origin other than `password`, `device`
   or `none`, `browserOrigin`), except cancel, one whose label
   is `No` or starts with `No` and a comma or a space, and the first option when it reads exactly `Yes`, `Yes, proceed` or
-  `Yes, once` (`cliMayChoose`): what is not known for sure is refused; a browser's answers, here
+  `Yes, once` (`cliMayChoose`): what is not known for sure is refused (no option that approves a plan, `Yes, auto-accept
+  edits` or `Yes, manually approve edits`, is one of those); a browser's answers, here
   or through another Termote's Machines, are unchanged. A grant revoked in the milliseconds between the grant check
   and the key still lets that one answer through. Every answer to a permission dialog over the socket, Basic auth or the bridge is logged as
   `audit: dialog_answer` (pane, agent, dialog title, option label, delegated, grant, confirmed, by,

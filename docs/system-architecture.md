@@ -1017,7 +1017,17 @@ the last option of a `permission` dialog, under one that wraps, reading `No` fol
 but `,` is read as `No`, and the option above gets `…` for the row it lost. Once the session has a
 title, Claude Code 2.1.348 draws it under an open dialog's footer (`──── a-title ─`, the input box's
 top border without the box): that row alone, as wide as the dialog's edge, is set aside
-(`titleRowWidth`). In the PWA the card
+(`titleRowWidth`).
+
+The approval of a plan (`Ready to code?`) shows the plan between dashed rules, a second edge, "Would you like
+to proceed?", the options and a footer naming the editor and the plan's file. `findPlanDialog` reads it as a
+`permission` card titled `Ready to code?`, with the plan and the question as the body and the options that approve
+(`Yes, auto-accept edits`, `Yes, manually approve edits`, or what that session offers). "Tell Claude what to
+change" takes typed text and is left out: `cancel` keeps plan mode, and a message then says what to change.
+A screen that differs (2.1.278, whose footer has no "esc to cancel"; an option not known; the pointer on the typed
+one) is an `unsupported` card with that title and body, answered in the terminal.
+
+In the PWA the card
 takes at most 70% of the screen, its content scrolls and the Cancel row stays at its foot. A body
 taller than its box shows a fade and **Show all**; on a `permission` card only the refusing
 options can be tapped until the body is opened or scrolled to its end, so a long command is not approved unread.

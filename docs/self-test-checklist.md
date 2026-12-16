@@ -700,6 +700,8 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
 
 - [ ] A permission dialog shows a card; each button picks that option, Cancel sends Escape
 - [ ] In a session with a title (after a plan is approved, or `/rename`) a permission dialog still shows a card
+- [ ] In plan mode, the approval of a plan ("Ready to code?") shows a card with the plan and a button per way
+      to approve; one starts the work, Cancel stays in plan mode; `termote agents answer` refuses to approve it
 - [ ] A single-choice `AskUserQuestion` (≤ 9 options) shows buttons that pick the right option;
       "Type something" is an "Other…" button instead
 - [ ] "Chat about this" has a button and returns Claude Code to the input box

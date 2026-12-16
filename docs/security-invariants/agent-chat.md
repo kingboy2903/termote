@@ -34,7 +34,16 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   exactly as wide as the dialog's top edge (with the edge off the screen, as wide as any row:
   `titleRowFits`). Anything else under a footer, a title row included when the footer is not right above it, is no
   dialog, so output that reads like one is not answerable (`TestSessionTitleRowLookalikes`). The title is in neither
-  the card nor the signature. A box that already holds this very message as text (an earlier send
+  the card nor the signature. The approval of a plan (`Ready to code?`, the one way out of plan mode) has a footer
+  of its own (the editor and the plan's file: `planFooterRe`) and is read apart (`findPlanDialog`): its options
+  only from the rows under its last edge, so nothing the plan says is one. It is a `permission` card, every row
+  above the options in its body (behind a `…` row when its start is off the screen), only when the footer offers
+  Esc (2.1.348, not 2.1.278), the plan's own edge and title are found, the options number 1, 2, ... and each is
+  `Yes, …` or `No, keep planning`, the last is `Tell Claude what to change` with nothing typed, and one pointer is
+  seen, not on that last one (`planOptions`): a digit would be typed into it, so it is never offered
+  either. Anything else is the same card as `unsupported`, with no options and no `promptId`. No option is
+  marked as the one to pick. No label is a plain `Yes`, so the CLI may only refuse or cancel (`cliMayChoose`),
+  and no grant covers the title (`TestPlanApprovalAnswers`, `TestDelegatedAnswerNeverApprovesAPlan`). A box that already holds this very message as text (an earlier send
   refused `paste_not_confirmed` whose paste showed later) gets no second paste: it is submitted
   as it is. Any other draft, a long-paste token (it carries a count, not the text) or a message
   with images is refused 409 `input_has_draft` with no key sent, its `draft` the box's text as the

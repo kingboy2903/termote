@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,7 +22,9 @@ import (
 // (120x40); "2.1.333-herdr-agents-panel-stale" is the bottom of a user's
 // Herdr pane whose grid kept rows of earlier frames. "2.1.348-*" come from
 // Claude Code 2.1.348 in tmux, 150 columns wide (capture-pane -p, with -e but
-// for "-permission-read-titled"), paths sanitised.
+// for "-permission-read-titled"), paths sanitised; the rules and the footer's
+// last words of "2.1.348-plan-approval", cut in its coloured capture, are
+// completed from the plain one.
 // "2.1.336-idle-suggestion" and "-cut" are one suggestion of Claude Code
 // 2.1.336 in tmux (capture-pane -p -e), 80 and 12 columns wide.
 // "2.1.337-ask-wizard-quoted-wrapped-number" is written by hand with the rows
@@ -418,7 +423,7 @@ func TestReadClaudeScreenDialogs(t *testing.T) {
 
 func TestReadClaudeScreenUnknownIsNotADialog(t *testing.T) {
 	// A menu whose footer has no "Esc to cancel", a dialog that ends on a
-	// path row: neither is answered, and neither has an input box.
+	// path row: none is answered, and none has an input box.
 	for _, name := range []string{"collie-2.1.278-menu-model-picker--w82", "collie-2.1.278-plan-approval--w82", "collie-2.1.278-permission-webfetch--w82"} {
 		sc := readScreen(t, name)
 		if sc.input != inputNone || (sc.prompt != nil && sc.prompt.Kind != "unsupported") {
@@ -1528,5 +1533,167 @@ func TestSessionTitleRowLookalikes(t *testing.T) {
 	}
 	if p := readClaudeScreen(tall + "\n" + titled("a-title", 12)).prompt; p != nil {
 		t.Errorf("cut dialog over a narrow row = %+v", p)
+	}
+}
+
+// The approval of a plan. 2.1.348 was recorded on tmux, where the digit 2 was
+// seen to approve; its footer offers Esc. 2.1.278's does not.
+func TestReadClaudeScreenPlanApproval(t *testing.T) {
+	sc := readScreen(t, "2.1.348-plan-approval")
+	p := sc.prompt
+	if p == nil || sc.sig == "" || p.Kind != "permission" || p.Title != "Ready to code?" || p.textTitle || p.pointer != 1 ||
+		labels(p) != "1. Yes, auto-accept edits | 2. Yes, manually approve edits" ||
+		p.Body != "Here is Claude's plan:\n\nPlan: Edit note.txt to replace all instances of \"red\" with \"blue\".\n\nWould you like to proceed?" {
+		t.Fatalf("plan = %+v", p)
+	}
+	if p.FreeText != nil || p.moveThenEnter || p.arrowSelect || p.Options[0].Grants {
+		t.Errorf("plan = %+v", p)
+	}
+	old := readScreen(t, "collie-2.1.278-plan-approval--w82").prompt
+	if old == nil || old.Kind != "unsupported" || old.Title != "Ready to code?" || len(old.Options) != 0 ||
+		!strings.HasPrefix(old.Body, "Here is Claude's plan:\nAdd a fourth line to docs/lab-notes.md\n\nContext:") ||
+		!strings.HasSuffix(old.Body, "Would you like to proceed?") {
+		t.Errorf("2.1.278 = %+v", old)
+	}
+
+	rows := plainRows(t, "2.1.348-plan-approval")
+	screen := strings.Join(rows, "\n")
+	edit := func(pairs ...string) string {
+		t.Helper()
+		out := screen
+		for i := 0; i < len(pairs); i += 2 {
+			if !strings.Contains(out, pairs[i]) {
+				t.Fatalf("fixture lacks %q", pairs[i])
+			}
+			out = strings.Replace(out, pairs[i], pairs[i+1], 1)
+		}
+		return out
+	}
+	width := cellWidth(rows[3])
+	rule := strings.Repeat("─", width)
+	footer := rows[len(rows)-1]
+	foot := strings.TrimSuffix(footer, " · esc to cancel")
+
+	for name, tc := range map[string]struct{ screen, options string }{
+		"with the session's title": {screen + "\n" + strings.Repeat("─", width-10) + " a-title ─", "1. Yes, auto-accept edits | 2. Yes, manually approve edits"},
+		"the pointer on another":   {edit(" ❯ 1.", "   1.", "   2. Yes", " ❯ 2. Yes"), "1. Yes, auto-accept edits | 2. Yes, manually approve edits"},
+		"auto mode and no":         {edit("Yes, auto-accept edits", "Yes, and use auto mode", "   3. Tell", "   3. No, keep planning\n   4. Tell"), "1. Yes, and use auto mode | 2. Yes, manually approve edits | 3. No, keep planning"},
+		"a wrapped footer":         {edit(footer, " ctrl+g to edit in Vim ·\n ~/.claude/plans/a-b.md · esc to\n cancel"), "1. Yes, auto-accept edits | 2. Yes, manually approve edits"},
+		"esc alone on a row":       {edit(footer, foot+" ·\n esc to cancel"), "1. Yes, auto-accept edits | 2. Yes, manually approve edits"},
+	} {
+		if p := readClaudeScreen(tc.screen).prompt; p == nil || p.Kind != "permission" || p.Title != "Ready to code?" || labels(p) != tc.options {
+			t.Errorf("%s = %+v", name, p)
+		}
+	}
+	if readClaudeScreen(edit(" ❯ 1.", "   1.", "   2. Yes", " ❯ 2. Yes")).sig != readClaudeScreen(screen).sig {
+		t.Error("the pointer changed the signature")
+	}
+	if readClaudeScreen(edit("note.txt", "other.txt")).sig == readClaudeScreen(screen).sig {
+		t.Error("another plan has the same signature")
+	}
+
+	// Taller than the pane: the card says the plan's start is off the screen.
+	cut := strings.Join(rows[8:], "\n")
+	if p := readClaudeScreen(cut).prompt; p == nil || p.Kind != "permission" || p.Title != "Ready to code?" || !strings.HasPrefix(p.Body, "…\nPlan: Edit note.txt") {
+		t.Errorf("cut plan = %+v", p)
+	}
+
+	// A card all the same, never one to answer.
+	for name, s := range map[string]string{
+		"no esc in the footer":        edit(" · esc to cancel", ""),
+		"pointer on the free text":    edit(" ❯ 1.", "   1.", "   3. Tell", " ❯ 3. Tell"),
+		"no pointer":                  edit(" ❯ 1.", "   1."),
+		"two pointers":                edit("   2. Yes", " ❯ 2. Yes"),
+		"text typed in the free text": edit("Tell Claude what to change", "Use green instead"),
+		"more typed under it":         edit("shift+tab to approve with this feedback", "and green"),
+		"no free text":                edit("\n   3. Tell Claude what to change\n      shift+tab to approve with this feedback", ""),
+		"an option not known":         edit("Yes, manually approve edits", "No, refine with Ultraplan in a cloud session"),
+		"a plain yes":                 edit("Yes, auto-accept edits", "Yes"),
+		"numbering not from 1":        edit("❯ 1.", "❯ 4."),
+		"another dialog's title":      edit("Ready to code?", "Something else"),
+		"an edge inside the plan":     edit(" Plan: Edit", rule+"\n Plan: Edit"),
+		"no plan and no edge":         strings.Join(rows[11:], "\n"),
+	} {
+		p := readClaudeScreen(s).prompt
+		if p == nil || p.Kind != "unsupported" || p.Title != "Ready to code?" || len(p.Options) != 0 || !strings.HasSuffix(p.Body, "Would you like to proceed?") {
+			t.Errorf("%s = %+v", name, p)
+		}
+	}
+
+	// What the plan says is never an option: only the rows under the last
+	// edge are read.
+	fake := edit(" Plan: Edit", " Would you like to proceed?\n\n ❯ 1. Yes, delete all\n   2. Yes, b\n\n ctrl+g to edit in Vim · a.md · esc to cancel\n Plan: Edit")
+	if p := readClaudeScreen(fake).prompt; p == nil || labels(p) != "1. Yes, auto-accept edits | 2. Yes, manually approve edits" || !strings.Contains(p.Body, "1. Yes, delete all") {
+		t.Errorf("options inside the plan = %+v", p)
+	}
+
+	// Not that dialog.
+	for name, s := range map[string]string{
+		"output below":        screen + "\nlater",
+		"blank row, output":   screen + "\n\n● later",
+		"another question":    edit("Would you like to proceed?", "Pick one"),
+		"no edge":             strings.ReplaceAll(screen, rule, ""),
+		"indented edge":       strings.ReplaceAll(screen, rule, " "+rule),
+		"options only quoted": "● Ready to code?\n  Would you like to proceed?\n  1. Yes, a\n  2. Yes, b\n\n" + footer,
+		"another footer":      edit("ctrl+g to edit in Vim", "see"),
+		"a narrow title row":  screen + "\n" + strings.Repeat("─", width-11) + " a-title ─",
+	} {
+		if sc := readClaudeScreen(s); sc.prompt != nil || sc.input != inputNone {
+			t.Errorf("%s = %+v", name, sc.prompt)
+		}
+	}
+	boxed := screen + "\n\n" + rule + "\n❯ \n" + rule + "\n  status"
+	if sc := readClaudeScreen(boxed); sc.prompt != nil || sc.input != inputEmpty {
+		t.Errorf("above an input box = %+v", sc)
+	}
+}
+
+// A plan is approved by a person only, with the digit of the option picked:
+// the CLI and a grant cannot, a view-only client reads its title alone.
+func TestPlanApprovalAnswers(t *testing.T) {
+	shortConfirm(t)
+	plan := fixtureText(t, "2.1.348-plan-approval")
+	read := readClaudeScreen(plan).prompt
+	if read == nil {
+		t.Fatal("no card")
+	}
+	p := *read
+	for choice, want := range map[string]bool{"1": false, "2": false, "3": false, `"cancel"`: true} {
+		if got := cliMayChoose(p, json.RawMessage(choice)); got != want {
+			t.Errorf("CLI may choose %s = %v", choice, got)
+		}
+	}
+	if v := viewCard(p); v.Title != "Ready to code?" || v.Body != "" || v.Options != nil {
+		t.Errorf("view-only card = %+v", v)
+	}
+
+	f := newFakeWriter()
+	f.session.Status = "blocked"
+	f.screen = plan
+	f.onKeys = func(f *fakeWriter, _ []string) { f.setScreen(boxScreen("")) }
+	mux := agentMux(f)
+	get := func() map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/mux/panes/0/agent/prompt", nil))
+		var out struct{ Prompt map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Prompt == nil {
+			t.Fatalf("prompt = %d %s", rec.Code, rec.Body)
+		}
+		return out.Prompt
+	}
+	card := get()
+	if card["kind"] != "permission" || card["promptId"] == nil {
+		t.Fatalf("card = %v", card)
+	}
+	// The option that takes text is not one to send.
+	if code, out := postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": card["promptId"], "choice": 3}); code != http.StatusBadRequest || len(f.keys) != 0 {
+		t.Errorf("choice 3 = %d %v, keys %v", code, out, f.keys)
+	}
+	if code, out := postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": get()["promptId"], "choice": 2}); code != http.StatusNoContent {
+		t.Fatalf("choice 2 = %d %v", code, out)
+	}
+	if len(f.keys) != 1 || len(f.keys[0]) != 1 || f.keys[0][0] != "2" {
+		t.Errorf("keys = %v", f.keys)
 	}
 }
