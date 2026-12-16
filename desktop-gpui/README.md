@@ -89,7 +89,10 @@ termote start --web=false
   the transcript every 1.5 s and the agent's state every 1 or 4 s. The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
   a line), asks again before a message starting with `!`, and has Stop while the agent works. A Codex with no
   conversation yet (Codex makes one only once it takes a first message) gets the first message as a starting one,
-  text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. The message the agent
+  text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. A message that does not go says why over the
+  composer until the next send, with Open terminal; when the terminal's input box already holds text it shows that
+  text with Send it and Clear it and send, and a server that does not answer in time stops the message showing as
+  sent. A paste of text with a picture beside it (Office, Teams) pastes the text. The message the agent
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
   the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
   custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered

@@ -48,6 +48,35 @@ impl std::error::Error for ApiError {}
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// A refused agent message: the error, and for input_has_draft the text the
+/// terminal's input box already holds, as the server read it (cut short).
+#[derive(Clone, Debug)]
+pub struct MessageError {
+    pub api: ApiError,
+    pub draft: Option<String>,
+}
+
+impl MessageError {
+    fn of(res: &Response) -> MessageError {
+        let v: Value = serde_json::from_slice(&res.body).unwrap_or(Value::Null);
+        let draft = v.get("draft").and_then(Value::as_str).filter(|d| !d.trim().is_empty()).map(str::to_string);
+        MessageError { api: Client::error_of(res), draft }
+    }
+}
+
+impl From<ApiError> for MessageError {
+    fn from(api: ApiError) -> MessageError {
+        MessageError { api, draft: None }
+    }
+}
+
+impl std::ops::Deref for MessageError {
+    type Target = ApiError;
+    fn deref(&self) -> &ApiError {
+        &self.api
+    }
+}
+
 /// The answer to a sign-in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SigninResult {
@@ -258,12 +287,15 @@ impl Client {
 
     /// Sends a message to the pane's agent, tied to the session `cursor`
     /// names. Ok(true): the agent queued it (202).
-    pub async fn agent_message(&self, pane: &str, text: &str, cursor: &str) -> ApiResult<bool> {
-        self.agent_message_with_images(pane, text, cursor, &[], &[]).await
+    pub async fn agent_message(&self, pane: &str, text: &str, cursor: &str) -> Result<bool, MessageError> {
+        self.agent_message_with_images(pane, text, cursor, &[], &[], false).await
     }
 
     /// agent_message with uploaded images (ids from upload_image), each
     /// pasted at its UTF-8 byte offset into text (`at`, in order).
+    /// replace_draft: clear a draft the terminal's input box holds first
+    /// (the user chose to, after input_has_draft); the server does it only
+    /// for an idle agent.
     pub async fn agent_message_with_images(
         &self,
         pane: &str,
@@ -271,31 +303,51 @@ impl Client {
         cursor: &str,
         images: &[String],
         at: &[usize],
-    ) -> ApiResult<bool> {
+        replace_draft: bool,
+    ) -> Result<bool, MessageError> {
         let mut body = json!({"text": text, "cursor": cursor});
         if !images.is_empty() {
             body["images"] = json!(images);
             body["at"] = json!(at);
         }
+        if replace_draft {
+            body["replaceDraft"] = json!(true);
+        }
+        self.post_message(pane, body).await
+    }
+
+    /// POST agent/message; a refusal keeps the draft the server read.
+    async fn post_message(&self, pane: &str, body: Value) -> Result<bool, MessageError> {
         let body = serde_json::to_vec(&body).unwrap_or_default();
         let r = self
             .request("POST", &format!("/api/mux/panes/{}/agent/message", segment(pane)), Some(("application/json", body)))
             .await?;
+        if !(200..300).contains(&r.head.status) {
+            return Err(MessageError::of(&r));
+        }
         let queued = r.head.status == 202;
-        Self::decode::<Value>(r).map(|_| queued)
+        Ok(Self::decode::<Value>(r).map(|_| queued)?)
+    }
+
+    /// Submits the draft the terminal's input box holds, as Enter there:
+    /// the "Send it" of an input_has_draft refusal. draft is the text that
+    /// refusal showed; the server sends nothing when the box holds anything
+    /// else (draft_changed), the agent works or a dialog is open.
+    pub async fn agent_submit_draft(&self, pane: &str, cursor: &str, draft: &str) -> ApiResult<()> {
+        self.write(
+            "POST",
+            &format!("/api/mux/panes/{}/agent/submit-draft", segment(pane)),
+            Some(json!({"cursor": cursor, "draft": draft})),
+        )
+        .await
     }
 
     /// The first message of a Codex that has no session yet: text alone,
     /// with `starting` and no cursor (the server's startingSend). The server
     /// sends it only while the pane's composer shows empty, and answers
     /// session_changed once a session exists (send with its cursor then).
-    pub async fn agent_first_message(&self, pane: &str, text: &str) -> ApiResult<bool> {
-        let body = serde_json::to_vec(&json!({"text": text, "starting": true})).unwrap_or_default();
-        let r = self
-            .request("POST", &format!("/api/mux/panes/{}/agent/message", segment(pane)), Some(("application/json", body)))
-            .await?;
-        let queued = r.head.status == 202;
-        Self::decode::<Value>(r).map(|_| queued)
+    pub async fn agent_first_message(&self, pane: &str, text: &str) -> Result<bool, MessageError> {
+        self.post_message(pane, json!({"text": text, "starting": true})).await
     }
 
     /// Uploads an image (its raw bytes, never multipart) so an agent can
