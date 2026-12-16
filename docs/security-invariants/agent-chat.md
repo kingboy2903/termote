@@ -28,7 +28,13 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`autoBlock`); the same words inside a command are kept and shown. A Claude Code dialog taller than the pane, its top
   edge off the screen, is answerable only as a `permission` dialog (`findCutDialog`: no rule at
   column 0 above the footer), its body opening with a `…` row so the card never passes a command's
-  visible tail for the whole of it. A box that already holds this very message as text (an earlier send
+  visible tail for the whole of it. A dialog is read only with its footer as the last row with text. One row
+  alone may follow it: the session's title, which Claude Code 2.1.348 draws there once it has one
+  (`──── a-title ─`, `titleRowRe`), set aside only at column 0, right under a whole footer, the last row, and
+  exactly as wide as the dialog's top edge (with the edge off the screen, as wide as any row:
+  `titleRowFits`). Anything else under a footer, a title row included when the footer is not right above it, is no
+  dialog, so output that reads like one is not answerable (`TestSessionTitleRowLookalikes`). The title is in neither
+  the card nor the signature. A box that already holds this very message as text (an earlier send
   refused `paste_not_confirmed` whose paste showed later) gets no second paste: it is submitted
   as it is. Any other draft, a long-paste token (it carries a count, not the text) or a message
   with images is refused 409 `input_has_draft` with no key sent, its `draft` the box's text as the

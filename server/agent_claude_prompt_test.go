@@ -17,7 +17,9 @@ import (
 // Claude Code 2.1.333 with five background agents running, in tmux (200x50,
 // capture-pane -p -e) and "2.1.333-herdr-*" through herdr pane.read ansi
 // (120x40); "2.1.333-herdr-agents-panel-stale" is the bottom of a user's
-// Herdr pane whose grid kept rows of earlier frames.
+// Herdr pane whose grid kept rows of earlier frames. "2.1.348-*" come from
+// Claude Code 2.1.348 in tmux, 150 columns wide (capture-pane -p, with -e but
+// for "-permission-read-titled"), paths sanitised.
 // "2.1.336-idle-suggestion" and "-cut" are one suggestion of Claude Code
 // 2.1.336 in tmux (capture-pane -p -e), 80 and 12 columns wide.
 // "2.1.337-ask-wizard-quoted-wrapped-number" is written by hand with the rows
@@ -1417,5 +1419,114 @@ func TestClaudePermissionLowercaseFooter(t *testing.T) {
 		if isDialogFooter(row) {
 			t.Errorf("%q taken for a footer", row)
 		}
+	}
+}
+
+// Claude Code 2.1.348 draws the session's title under an open dialog's
+// footer. Both screens were recorded there, the first with its colours.
+func TestReadClaudeScreenSessionTitleRow(t *testing.T) {
+	for name, want := range map[string]struct{ title, options, body string }{
+		"2.1.348-permission-edit-titled": {"Edit file",
+			"1. Yes | 2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab) | 3. No",
+			"note.txt\n1 -colour: red\n1 +colour: blue\nDo you want to make this edit to note.txt?"},
+		"2.1.348-permission-read-titled": {"Read file",
+			"1. Yes | 2. Yes, allow reading from /home/user/.claude/plans during this session | 3. No",
+			"Reading Plan(/home/user/.claude/plans/note.txt)\nDo you want to proceed?"},
+	} {
+		sc := readScreen(t, name)
+		p := sc.prompt
+		if p == nil || p.Kind != "permission" || p.Title != want.title || labels(p) != want.options || p.Body != want.body || p.pointer != 1 {
+			t.Errorf("%s = %+v", name, p)
+			continue
+		}
+		// The title is no part of the dialog: one given while it is open
+		// leaves it the same.
+		text := strings.TrimRight(fixtureText(t, name), "\r\n")
+		untitled := readClaudeScreen(text[:strings.LastIndex(text, "\n")])
+		if untitled.prompt == nil || untitled.sig != sc.sig {
+			t.Errorf("%s: the title row changed the dialog: %+v", name, untitled.prompt)
+		}
+	}
+}
+
+func plainRows(t *testing.T, name string) []string {
+	t.Helper()
+	var rows []string
+	for _, l := range parseScreen(fixtureText(t, name)) {
+		rows = append(rows, l.text)
+	}
+	return rows
+}
+
+// Only that very row is set aside, right under a footer.
+func TestSessionTitleRowLookalikes(t *testing.T) {
+	rows := plainRows(t, "2.1.348-permission-edit-titled")
+	n := len(rows) - 1
+	row, body := rows[n], strings.Join(rows[:n], "\n")
+	if !strings.HasSuffix(row, "─ replace-red-with-blue ─") || readClaudeScreen(body+"\n"+row).prompt == nil {
+		t.Fatalf("fixture ends in %q", row)
+	}
+	width := cellWidth(row)
+	titled := func(title string, w int) string {
+		return strings.Repeat("─", w-cellWidth(title)-3) + " " + title + " ─"
+	}
+	if p := readClaudeScreen(body + "\n" + titled("sửa màu 変更", width)).prompt; p == nil || p.Kind != "permission" {
+		t.Errorf("another title = %+v", p)
+	}
+	for name, tail := range map[string]string{
+		"narrower than the dialog": titled("replace-red-with-blue", width-1),
+		"wider than the dialog":    titled("replace-red-with-blue", width+1),
+		"indented":                 " " + titled("replace-red-with-blue", width-1),
+		"no closing rule":          strings.TrimSuffix(row, " ─"),
+		"a longer closing rule":    strings.Repeat("─", width-8) + " abc ───",
+		"two titles":               strings.Repeat("─", width-10) + " ab ─ cd ─",
+		"no title":                 strings.Repeat("─", width),
+		"text":                     "replace-red-with-blue",
+		"a blank row between":      "\n" + row,
+		"twice":                    row + "\n" + row,
+		"output under it":          row + "\nlater",
+		"a blank row and output":   row + "\n\n● later",
+	} {
+		if sc := readClaudeScreen(body + "\n" + tail); sc.prompt != nil || sc.input != inputNone {
+			t.Errorf("%s = %+v", name, sc.prompt)
+		}
+	}
+	// The same row over the input box is the box's border: text above it that
+	// reads as a dialog is none.
+	box := body + "\n" + row + "\n❯ \n" + strings.Repeat("─", width) + "\n  status"
+	if sc := readClaudeScreen(box); sc.prompt != nil || sc.input != inputEmpty {
+		t.Errorf("over the input box = %+v", sc)
+	}
+	// Without a footer above it: plain output, numbered rows, the Submit tab
+	// Claude Code draws with no footer.
+	for name, above := range map[string]string{
+		"output":     "● Here are the steps:\n  1. Yes\n  2. No",
+		"no footer":  strings.Join(rows[:n-2], "\n"),
+		"prose":      strings.Join(rows[:n-1], "\n") + "\n press esc to cancel it",
+		"submit tab": strings.Join(plainRows(t, "2.1.286-ask-wizard-submit"), "\n"),
+	} {
+		w := width
+		if name == "submit tab" {
+			for _, l := range strings.Split(above, "\n") {
+				if isBareRule(l) {
+					w = cellWidth(l)
+				}
+			}
+		}
+		if sc := readClaudeScreen(above + "\n" + titled("a-title", w)); sc.prompt != nil {
+			t.Errorf("%s = %+v", name, sc.prompt)
+		}
+	}
+	// A dialog taller than the pane: the row is as wide as any other.
+	var cut []string
+	for _, l := range parseScreen(cutWriteScreen(30)) {
+		cut = append(cut, l.text)
+	}
+	tall := strings.Join(cut, "\n")
+	if p := readClaudeScreen(tall + "\n" + titled("a-title", 200)).prompt; p == nil || p.Kind != "permission" || !strings.HasPrefix(p.Body, "…") {
+		t.Errorf("cut dialog = %+v", p)
+	}
+	if p := readClaudeScreen(tall + "\n" + titled("a-title", 12)).prompt; p != nil {
+		t.Errorf("cut dialog over a narrow row = %+v", p)
 	}
 }

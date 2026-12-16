@@ -1014,7 +1014,10 @@ the title and every row the screen shows above it as the body, after a `…` row
 like the terminal, does not show the dialog's start. In a narrow pane Claude Code can draw `3. No`
 over the last row of a wrapped path above it without clearing that row's end (`3. Nooject`):
 the last option of a `permission` dialog, under one that wraps, reading `No` followed by anything
-but `,` is read as `No`, and the option above gets `…` for the row it lost. In the PWA the card
+but `,` is read as `No`, and the option above gets `…` for the row it lost. Once the session has a
+title, Claude Code 2.1.348 draws it under an open dialog's footer (`──── a-title ─`, the input box's
+top border without the box): that row alone, as wide as the dialog's edge, is set aside
+(`titleRowWidth`). In the PWA the card
 takes at most 70% of the screen, its content scrolls and the Cancel row stays at its foot. A body
 taller than its box shows a fade and **Show all**; on a `permission` card only the refusing
 options can be tapped until the body is opened or scrolled to its end, so a long command is not approved unread.

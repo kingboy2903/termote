@@ -699,6 +699,7 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
 ### Dialogs
 
 - [ ] A permission dialog shows a card; each button picks that option, Cancel sends Escape
+- [ ] In a session with a title (after a plan is approved, or `/rename`) a permission dialog still shows a card
 - [ ] A single-choice `AskUserQuestion` (≤ 9 options) shows buttons that pick the right option;
       "Type something" is an "Other…" button instead
 - [ ] "Chat about this" has a button and returns Claude Code to the input box

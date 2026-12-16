@@ -606,8 +606,13 @@ var (
 // without "Esc to cancel" (in lower case from 2.1.341) is not a dialog this
 // code knows, except the one vim mode draws on the free-text option
 // (vimFooterRe) and the Submit tab of AskUserQuestion, which Claude Code
-// (before 2.1.339) draws without a footer.
+// (before 2.1.339) draws without a footer. The one row that may follow the
+// footer is the session's title (titleRowWidth).
 func findDialog(lines []screenLine) agentScreen {
+	titleWidth := titleRowWidth(lines)
+	if titleWidth > 0 {
+		lines = lines[:len(lines)-1]
+	}
 	n := len(lines)
 	if n == 0 {
 		return agentScreen{}
@@ -618,6 +623,9 @@ func findDialog(lines []screenLine) agentScreen {
 	footer := n - 1
 	if !isDialogFooter(lines[footer].text) {
 		if n < 2 || !wrappedFooter(lines[n-2].text, lines[n-1].text) {
+			if titleWidth > 0 {
+				return agentScreen{} // the title row goes under a footer only
+			}
 			return findSubmitTab(lines)
 		}
 		footer = n - 2
@@ -639,6 +647,9 @@ func findDialog(lines []screenLine) agentScreen {
 			break
 		}
 	}
+	if !titleRowFits(titleWidth, lines, top) {
+		return agentScreen{}
+	}
 	if top < 0 {
 		return findCutDialog(lines, footer)
 	}
@@ -659,6 +670,36 @@ func findDialog(lines []screenLine) agentScreen {
 		p.textTitle = true
 	}
 	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}
+}
+
+// titleRowRe: the row Claude Code (2.1.348) draws under an open dialog's
+// footer once the session has a title, the input box's top border without the
+// box: a rule at column 0, the title one space apart, one more "─"
+// ("──── replace-red-with-blue ─").
+var titleRowRe = regexp.MustCompile(`^─{3,} [^\s─](?:[^─]*[^\s─])? ─$`)
+
+// titleRowWidth is the width of the session's title row when it is the last
+// row, right under another one (the footer, which the caller checks), else 0.
+// Over an input box the same row has the box under it, so it is not the last.
+func titleRowWidth(lines []screenLine) int {
+	n := len(lines)
+	if n < 2 || !titleRowRe.MatchString(lines[n-1].text) || strings.TrimSpace(lines[n-2].text) == "" {
+		return 0
+	}
+	return cellWidth(lines[n-1].text)
+}
+
+// titleRowFits: a title row of this width (0: none) spans the pane as Claude
+// Code draws it: as wide as the dialog's top edge, row top, or with the edge
+// off the screen (top < 0) at least as wide as every row.
+func titleRowFits(titleWidth int, lines []screenLine, top int) bool {
+	if titleWidth == 0 {
+		return true
+	}
+	if top >= 0 {
+		return cellWidth(lines[top].text) == titleWidth
+	}
+	return !slices.ContainsFunc(lines, func(l screenLine) bool { return cellWidth(l.text) > titleWidth })
 }
 
 // claudeTrustOptions are the options of the dialog Claude Code (2.1.286 to
