@@ -50,8 +50,9 @@ fn unquote(s: &str) -> &str {
 
 impl ChatView {
     /// The note above an answer: "Corrected message", then the text or a
-    /// "no changes" pill, with a line under it.
-    pub(super) fn corrected_note(&self, key: String, c: &Corrected<'_>, t: &Theme) -> AnyElement {
+    /// "no changes" pill, with a line under it. `entry`: its answer, when a
+    /// selection there can start a thread.
+    pub(super) fn corrected_note(&self, key: String, c: &Corrected<'_>, entry: Option<SharedString>, t: &Theme) -> AnyElement {
         let label = div().text_size(u(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.subtle).child("Corrected message");
         let head = div().flex().items_center().gap(u(8.)).child(label).when(*c == Corrected::NoChanges, |d| {
             d.child(
@@ -82,7 +83,7 @@ impl ChatView {
                     div()
                         .text_size(u((self.text_size - 1.).max(11.)))
                         .text_color(t.muted)
-                        .child(self.text(key, s.to_string())),
+                        .child(self.text(key, s.to_string()).part_of(entry.map(|e| (e, crate::selectable_text::NOTE)))),
                 )
             })
             .into_any_element()

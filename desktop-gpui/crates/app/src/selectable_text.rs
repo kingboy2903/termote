@@ -61,9 +61,19 @@ struct Block {
     /// Byte offsets of characters drawn only as spacing (inline code's
     /// padding): left out of what is copied.
     skip: Rc<Vec<usize>>,
+    /// The answer it is in, and its markdown block's number there.
+    part: Option<(SharedString, usize)>,
 }
 
 impl Block {
+    /// Where the caret at an offset is in the window: its top and bottom.
+    fn caret(&self, offset: usize) -> Option<(Point<Pixels>, Pixels)> {
+        let l = self.lines.iter().rev().find(|l| l.start <= offset)?;
+        let p = l.line.position_for_index(offset - l.start, self.line_height)?;
+        let top = self.bounds.origin + point(p.x, p.y + l.top);
+        Some((top, top.y + self.line_height))
+    }
+
     /// The offset at a point relative to the block's top left.
     fn offset_at(&self, p: Point<Pixels>) -> usize {
         let Some(l) = self.lines.iter().rev().find(|l| l.top <= p.y).or(self.lines.first()) else { return 0 };
@@ -73,6 +83,34 @@ impl Block {
         };
         (l.start + i).min(self.text.len())
     }
+}
+
+/// The block of a line shown with an answer that is none of its text (the
+/// "Corrected message" line): selected with the answer, it is passed over.
+pub const NOTE: usize = usize::MAX;
+
+/// A selection inside one answer.
+pub struct Picked {
+    pub entry: SharedString,
+    /// The answer's text in it.
+    pub text: String,
+    /// The markdown block it starts in.
+    pub block: usize,
+    /// Its end in the window: the top of that line, and its bottom.
+    pub end: (Point<Pixels>, Pixels),
+}
+
+/// The answer that holds all of these parts, and the first one's block.
+fn one_answer<'a>(parts: impl Iterator<Item = Option<&'a (SharedString, usize)>>) -> Option<(SharedString, usize)> {
+    let (mut entry, mut first) = (None, None);
+    for p in parts {
+        let p = p?;
+        if *entry.get_or_insert(&p.0) != &p.0 {
+            return None;
+        }
+        first = first.or((p.1 != NOTE).then_some(p));
+    }
+    first.cloned()
 }
 
 /// The selection of one Chat, shared by its blocks.
@@ -145,9 +183,40 @@ impl ChatSelection {
         Some(start..end)
     }
 
+    /// Text may be selected, and not by a drag still going on (unlike
+    /// has_selection, this does not need the blocks of a frame drawn).
+    pub fn settled(&self) -> bool {
+        self.anchor.is_some() && !self.dragging
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.dragging
+    }
+
+    /// The selection as this frame's blocks have it, when all of it is in one
+    /// answer.
+    pub fn picked(&self) -> Option<Picked> {
+        let (s, e) = self.ordered().filter(|_| self.settled())?;
+        // A drag may end at the start of a block it takes nothing of.
+        let parts = || (s.0..=e.0).filter(|i| self.range_in(*i).is_some_and(|r| !r.is_empty()));
+        let (entry, block) = one_answer(parts().map(|i| self.blocks[i].part.as_ref()))?;
+        let mut said = parts().filter(|i| self.blocks[*i].part.as_ref().is_some_and(|p| p.1 != NOTE));
+        let first = said.next()?;
+        let last = said.last().unwrap_or(first);
+        let (from, to) = (self.range_in(first)?.start, self.range_in(last)?.end);
+        let text = self.text_between((first, from), (last, to));
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some(Picked { entry, text, block, end: self.blocks[last].caret(to)? })
+    }
+
     /// The selected text, a line break between blocks.
     pub fn selected_text(&self) -> String {
-        let Some((s, e)) = self.ordered() else { return String::new() };
+        self.ordered().map(|(s, e)| self.text_between(s, e)).unwrap_or_default()
+    }
+
+    fn text_between(&self, s: (usize, usize), e: (usize, usize)) -> String {
         let blocks: Vec<(&str, &[usize])> = self.blocks.iter().map(|b| (b.text.as_ref(), b.skip.as_slice())).collect();
         copy_text(&blocks, s, e)
     }
@@ -366,6 +435,7 @@ pub struct SelectableText {
     fonts: Vec<(Range<usize>, SharedString)>,
     links: Vec<(Range<usize>, String)>,
     skip: Vec<usize>,
+    part: Option<(SharedString, usize)>,
     sel: Entity<ChatSelection>,
 }
 
@@ -379,8 +449,14 @@ impl SelectableText {
             fonts: Vec::new(),
             links: Vec::new(),
             skip: Vec::new(),
+            part: None,
             sel: sel.clone(),
         }
+    }
+    /// The answer and the numbered block (markdown::Blocks) it is in.
+    pub fn part_of(mut self, part: Option<(SharedString, usize)>) -> Self {
+        self.part = part;
+        self
     }
     pub fn highlights(mut self, h: Vec<(Range<usize>, HighlightStyle)>) -> Self {
         self.highlights = h;
@@ -475,6 +551,7 @@ impl Element for SelectableText {
             fonts: self.fonts.clone(),
             links: Vec::new(),
             skip: Vec::new(),
+            part: None,
             sel: self.sel.clone(),
         };
         let id = window.request_measured_layout(Style::default(), move |known: Size<Option<Pixels>>, avail: Size<AvailableSpace>, window, _| {
@@ -497,6 +574,7 @@ impl Element for SelectableText {
             line_height,
             links: Rc::new(std::mem::take(&mut self.links)),
             skip: Rc::new(std::mem::take(&mut self.skip)),
+            part: self.part.take(),
         };
         self.sel.update(cx, |s, _| s.blocks.push(block));
         Prepainted { hitbox, lines, line_height }
@@ -591,6 +669,22 @@ mod tests {
         assert_eq!(copy_text(&blocks, (0, 6), (2, 2)), "para\nacodeb\nla");
         assert_eq!(copy_text(&blocks, (1, 0), (1, 1)), "a");
         assert_eq!(copy_text(&blocks, (2, 1), (2, 3)), "as");
+    }
+
+    #[test]
+    fn a_selection_is_one_answers_or_none() {
+        let part = |e: &str, n| Some((SharedString::from(e.to_string()), n));
+        let of = |l: &[Option<(SharedString, usize)>]| one_answer(l.iter().map(Option::as_ref));
+        assert_eq!(of(&[part("a", 2), part("a", 2), part("a", 3)]), part("a", 2));
+        assert_eq!(of(&[part("a", 2), part("b", 0)]), None);
+        // A question, a step or a note in it is no answer's.
+        assert_eq!(of(&[None, part("a", 0)]), None);
+        assert_eq!(of(&[part("a", 0), None]), None);
+        assert_eq!(of(&[]), None);
+        // The line over the answer is passed over, another answer's is not.
+        assert_eq!(of(&[part("a", NOTE), part("a", 0), part("a", 1)]), part("a", 0));
+        assert_eq!(of(&[part("a", NOTE)]), None);
+        assert_eq!(of(&[part("a", 3), part("b", NOTE)]), None);
     }
 
     #[test]

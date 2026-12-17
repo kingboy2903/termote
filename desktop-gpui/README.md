@@ -151,12 +151,15 @@ termote start --web=false
   running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran. A task the
   agent gave no description is named by a summary of its command ("Run tests (cargo) · in tyd", "Wait: Fetch
   127.0.0.1:7680"), the command itself, secrets masked, on hover.
-- Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer
-  under the mouse, opens a panel beside the Chat where a second agent, which knows the conversation (or only that
-  answer), takes your question; the main agent never sees it. A chip under the block shows the thread's state, and
-  its tab stays out of the tab bar while the conversation is open. End thread and Continue are in the panel. A question
-  typed and not sent is kept until the app closes; "Started read-only" in the panel means that the agent was started so
-  and that nothing approved there lets it edit.
+- Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer under
+  the mouse or by the text selected in one, opens a panel beside the Chat where a second agent, which knows the
+  conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows
+  the thread's state, with a dot for a reply not seen yet, and the Chat's header has a button with their count that
+  lists them. A thread's tab stays out of the tab bar while the conversation is open, and closing that asks which of its
+  threads end too, and says so when the workspace closes with them. End thread, Continue and Copy to main chat (the
+  last reply, quoted in the main box, never sent, and refused where the box runs commands) are
+  in the panel. A question typed and not sent is kept until the app closes; "Started read-only" in the panel means that
+  the agent was started so and that nothing approved there lets it edit.
 - Git, from the rail's git icon: a panel beside the rail with the PWA's Changes for the current pane's repository
   (its branch; Conflicts, Staged, Changes, Untracked; a filter past 15 files), read every 5 s while it shows. A
   file opens its diff beside the list, drawn line by line only where on screen, with both line numbers and long

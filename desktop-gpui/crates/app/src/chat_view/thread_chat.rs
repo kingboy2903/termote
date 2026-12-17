@@ -5,7 +5,7 @@
 //! while the panel shows it or its first question is on its way.
 
 use super::*;
-use crate::threads::{Cut, Mode, Start, Thread, even, shown_question, text_of};
+use crate::threads::{Cut, Mode, Start, Thread, even, shown_question, text_of, with_quote};
 use termote_client::types::Transcript;
 
 /// How long after the first question went a new agent's thread starts at its
@@ -30,6 +30,9 @@ pub(super) struct ThreadChat {
     /// starts where it shows.
     asked: Option<Instant>,
     polling: bool,
+    /// The agent has a question open, as last told (None: not told since the
+    /// pane was last read).
+    asks: Option<bool>,
     ended: bool,
 }
 
@@ -42,6 +45,8 @@ struct First {
     sending: bool,
     /// Taken by the agent, or it may have been: never sent again.
     sent: bool,
+    /// The agent's input did not take the last try.
+    refused: bool,
 }
 
 /// Why a thread's first question did not go.
@@ -52,6 +57,8 @@ pub struct FirstFailed {
     pub terminal: bool,
     /// It may have gone all the same, or wait in the agent's input box.
     pub unsure: bool,
+    /// Another try in the same pane would end the same way.
+    pub stuck: bool,
 }
 
 /// What to do with the first question now.
@@ -91,6 +98,21 @@ fn unsure(status: u16, code: Option<&str>) -> bool {
     status >= 500 || matches!(code, Some("delivered_not_submitted" | "paste_not_confirmed"))
 }
 
+/// A Codex forked whose input took no message all this time: the server has no
+/// way to tell that it is ready before its first message (docs/chat-threads.md).
+fn stuck(f: &First, agent: &str, fork: bool) -> bool {
+    f.refused && fork && agent == "codex"
+}
+
+/// The last answer's text, without its "Corrected message" line.
+fn last_reply(entries: &[Entry]) -> Option<String> {
+    entries.iter().rev().filter(|e| side(e) == Side::Agent).find_map(|e| {
+        let texts = e.parts.iter().filter(|p| p.kind == "text").enumerate();
+        let text = texts.map(|(i, p)| if i == 0 { corrected::split_corrected(&p.text).1 } else { &p.text }).collect::<Vec<_>>().join("\n\n");
+        (!text.trim().is_empty()).then_some(text)
+    })
+}
+
 impl ChatView {
     /// The Chat of a thread; it reads nothing until attached.
     pub fn for_thread(client: Client, mono: SharedString, thread: &Thread, cx: &mut Context<Self>) -> Self {
@@ -101,7 +123,7 @@ impl ChatView {
             ..Cut::default()
         };
         let (quote, parent_session, session) = (thread.anchor.quote.clone(), thread.parent_session.clone(), thread.session.clone());
-        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, ended: false };
+        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, asks: None, ended: false };
         Self::build(client, String::new(), mono, Some(thread), cx)
     }
 
@@ -112,6 +134,7 @@ impl ChatView {
         self.pane = pane;
         let Some(th) = self.thread.as_mut() else { return };
         th.polling = true;
+        th.asks = None;
         th.ended = false;
         // What went to another pane's agent is not looked for here.
         th.asked = None;
@@ -125,6 +148,7 @@ impl ChatView {
     pub fn set_polling(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(th) = self.thread.as_mut().filter(|th| th.polling != on) else { return };
         th.polling = on;
+        th.asks = None;
         self._tasks.clear();
         if on {
             self.poll(cx);
@@ -159,7 +183,7 @@ impl ChatView {
     pub fn expect_first(&mut self, question: &str, cx: &mut Context<Self>) {
         let Some(th) = self.thread.as_mut() else { return };
         th.cut.question = question.trim().to_string();
-        th.first = Some(First { message: None, until: Instant::now() + FRESH, sending: false, sent: false });
+        th.first = Some(First { message: None, until: Instant::now() + FRESH, sending: false, sent: false, refused: false });
         cx.notify();
     }
 
@@ -173,7 +197,7 @@ impl ChatView {
         if sent {
             th.asked = Some(Instant::now());
         }
-        th.first = Some(First { message, until: Instant::now() + FRESH, sending: false, sent });
+        th.first = Some(First { message, until: Instant::now() + FRESH, sending: false, sent, refused: false });
         th.cut.whole = whole;
         if let Some(old) = old {
             th.cut.old = old;
@@ -219,6 +243,47 @@ impl ChatView {
     /// The thread's entries, and whether they are all of them.
     pub fn thread_entries(&self) -> Option<(&[Entry], bool)> {
         self.thread.as_ref().filter(|th| th.cut_done).map(|_| (self.entries.as_slice(), self.before.is_empty()))
+    }
+
+    /// The thread's last reply, for the main Chat.
+    pub fn last_reply(&self) -> Option<String> {
+        self.thread_entries().and_then(|(entries, _)| last_reply(entries))
+    }
+
+    /// Why a thread's reply can't go into this Chat's box now: the box runs
+    /// commands, or no conversation would take it, or it is not on screen.
+    pub fn no_quote(&self) -> Option<&'static str> {
+        if self.shell_on() || self.no_session || self.updating() || (self.cursor.is_empty() && self.pane_agent.0.is_empty()) {
+            Some("Not copied: the main Chat has no agent conversation now.")
+        } else if !self.foot_shown() || self.open_card().is_some() {
+            Some("Not copied: the main Chat asks you something. Answer that first.")
+        } else {
+            None
+        }
+    }
+
+    /// Adds a thread's reply to this Chat's box as a quote, after what is
+    /// typed there. Nothing is sent.
+    pub fn add_quote(&mut self, reply: &str, cx: &mut Context<Self>) {
+        self.composer.update(cx, |c, cx| c.set_text(with_quote(&c.text(), reply), cx));
+        // The caret, under a long quote.
+        self.composer_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// Whether the thread's agent has a question open, as the pane was last
+    /// read here.
+    pub fn asks(&self) -> Option<bool> {
+        self.thread.as_ref().and_then(|th| th.asks)
+    }
+
+    /// The agent's activity was read: its chip may have to say that it asks.
+    pub(super) fn note_asks(&mut self, cx: &mut Context<Self>) {
+        let asks = Some(self.open_prompt().is_some());
+        if let Some(th) = self.thread.as_mut().filter(|th| th.polling && th.asks != asks) {
+            th.asks = asks;
+            cx.emit(ChatEvent::ThreadRead);
+        }
     }
 
     /// The session read from the pane, once it was read.
@@ -345,6 +410,7 @@ impl ChatView {
         let starting = send_as(&self.cursor, self.no_session, &self.pane_agent.0) == SendAs::Starting;
         let (cursor, generation) = (self.cursor.clone(), self.generation);
         let polling = self.thread.as_ref().is_some_and(|th| th.polling);
+        let label = self.label();
         let Some(th) = self.thread.as_mut().filter(|_| polling) else { return };
         let Some(f) = th.first.as_mut() else { return };
         if asks {
@@ -355,24 +421,27 @@ impl ChatView {
             Step::GiveUp => {
                 // No answer to the send: it may have gone.
                 let unsure = f.sent || f.sending;
+                let stuck = !unsure && !blocked && stuck(f, &self.pane_agent.0, !th.cut.whole);
                 let why = if unsure {
-                    "The question doesn't show in the conversation."
+                    "The question doesn't show in the conversation.".into()
                 } else if blocked {
-                    "Not sent: the agent asks something only its terminal shows. Answer it there first."
+                    "Not sent: the agent asks something only its terminal shows. Answer it there first.".into()
+                } else if stuck {
+                    format!("Not sent: this {label} doesn't take the question. Start again ends it and asks a new one.")
                 } else {
-                    "The agent didn't start."
+                    "The agent didn't start.".into()
                 };
                 th.first = None;
                 if unsure {
                     th.asked.get_or_insert_with(Instant::now);
                 }
-                cx.emit(ChatEvent::FirstFailed(FirstFailed { why: why.into(), terminal: true, unsure }));
+                cx.emit(ChatEvent::FirstFailed(FirstFailed { why, terminal: true, unsure, stuck }));
                 cx.notify();
             }
             Step::Send => {
                 let Some(message) = f.message.clone() else { return };
                 f.sending = true;
-                let (client, pane, agent) = (self.client.clone(), self.pane.clone(), self.label());
+                let (client, pane, agent) = (self.client.clone(), self.pane.clone(), label);
                 cx.spawn(async move |this, cx| {
                     let r = if starting {
                         client.agent_first_message(&pane, &message).await
@@ -391,6 +460,7 @@ impl ChatView {
                                     cx.emit(ChatEvent::Unauthorized);
                                 }
                                 let code = e.code.as_deref();
+                                f.refused = matches!(code, Some("input_not_ready" | "session_changed"));
                                 if !passing(code) {
                                     let n = send_notice::notice_for(code, &e.message, e.draft.as_deref(), &agent, starting);
                                     let unsure = unsure(e.status, code);
@@ -401,7 +471,7 @@ impl ChatView {
                                     // "Not sent", which is not known.
                                     let why = if unsure && !n.terminal { "The server could not say whether the question went.".into() } else { n.text };
                                     th.first = None;
-                                    cx.emit(ChatEvent::FirstFailed(FirstFailed { why, terminal: n.terminal || unsure, unsure }));
+                                    cx.emit(ChatEvent::FirstFailed(FirstFailed { why, terminal: n.terminal || unsure, unsure, stuck: false }));
                                 }
                             }
                             _ => {
@@ -427,7 +497,7 @@ mod tests {
     #[test]
     fn the_first_question_waits_for_the_agent_then_goes_once() {
         let now = Instant::now();
-        let mut f = First { message: Some("q".into()), until: now + FRESH, sending: false, sent: false };
+        let mut f = First { message: Some("q".into()), until: now + FRESH, sending: false, sent: false, refused: false };
         assert_eq!(step(&f, false, false, now), Step::Wait);
         // A card of the agent's comes first, however long it takes.
         assert_eq!(step(&f, true, true, now + FRESH), Step::Wait);
@@ -443,6 +513,31 @@ mod tests {
         assert_eq!(step(&f, true, false, now), Step::Wait);
         assert_eq!(step(&f, true, false, now + FRESH), Step::GiveUp);
         assert!(passing(Some("input_not_ready")) && !passing(Some("input_has_draft")) && !passing(None));
+    }
+
+    #[test]
+    fn only_a_forked_codex_that_took_nothing_is_stuck() {
+        let f = |refused| First { message: Some("q".into()), until: Instant::now(), sending: false, sent: false, refused };
+        assert!(stuck(&f(true), "codex", true));
+        assert!(!stuck(&f(false), "codex", true) && !stuck(&f(true), "claude", true) && !stuck(&f(true), "codex", false));
+    }
+
+    #[test]
+    fn the_last_reply_is_the_agents_last_words() {
+        let entry = |role: &str, parts: &[(&str, &str)]| Entry {
+            role: role.into(),
+            parts: parts.iter().map(|(kind, text)| Part { kind: (*kind).into(), text: (*text).into(), ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let e = [
+            entry("user", &[("text", "why?")]),
+            entry("assistant", &[("text", "I'll look.")]),
+            entry("assistant", &[("text", "**Corrected message:** (no changes)\n\nYes."), ("text", "Wait 5 s.")]),
+            entry("assistant", &[("tool", "x")]),
+            entry("user", &[("text", "and then?")]),
+        ];
+        assert_eq!(last_reply(&e).as_deref(), Some("Yes.\n\nWait 5 s."));
+        assert_eq!(last_reply(&e[..1]), None);
     }
 
     #[test]

@@ -484,6 +484,30 @@ impl Workspace {
         .detach();
     }
 
+    /// act for what closes a thread's parent: the threads left ticked end
+    /// once it is closed.
+    fn close_with_threads<F>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(Client) -> F + 'static)
+    where
+        F: std::future::Future<Output = Result<(), ApiError>> + 'static,
+    {
+        let threads = self.take_ticked_threads();
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let r = f(client).await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(()) => {
+                        this.error = None;
+                        this.end_threads(threads, cx);
+                    }
+                    Err(e) => this.close_failed(e, cx),
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
     fn apply(&mut self, mut s: Snapshot, cx: &mut Context<Self>) {
         if s.caps.client_side_select {
             Self::overlay_selection(&mut s, &self.local_sel);
@@ -738,6 +762,7 @@ impl Workspace {
                 this.new_thread(pane, agent.clone(), session.clone(), anchor.clone(), answer.clone(), cx);
             }
             ChatEvent::OpenThread(id) => this.open_thread(id, cx),
+            ChatEvent::EndThread(id) => this.end_thread(id, cx),
             ChatEvent::ThreadRead => this.chat_read(&chat, cx),
             // Only a thread's Chat says these.
             ChatEvent::ThreadStarted { .. } | ChatEvent::FirstFailed(_) | ChatEvent::ThreadMayEdit | ChatEvent::CloseThread => {}
@@ -968,6 +993,7 @@ impl Workspace {
             self.font_names = cx.text_system().all_font_names();
         }
         let new_tab = matches!(d, Dialog::NewTab(_));
+        self.ask_about_threads(&d);
         self.dialog = Some(d);
         if new_tab {
             window.focus(&self.new_tab_name.focus_handle(cx), cx);
@@ -994,6 +1020,11 @@ impl Workspace {
 
     fn confirm_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.dialog.take() else { return };
+        if let Some(w) = self.closes_workspace(&d) {
+            self.close_workspace_whole(w, cx);
+            cx.notify();
+            return;
+        }
         let text = self.input.read(cx).text().trim().to_string();
         let text2 = self.input2.read(cx).text().trim().to_string();
         match d {
@@ -1057,16 +1088,20 @@ impl Workspace {
                     .filter(|_| !self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select))
                     .map(|(_, id)| id.clone());
                 self.pending_select = next;
+                let threads = self.take_ticked_threads();
                 let client = self.client.clone();
                 cx.spawn(async move |this, cx| {
                     if let Some(id) = server_select {
                         let _ = client.select(&id).await;
                     }
-                    let r = client.close_tab(&t).await;
+                    let r = threads::close_but_group(&client, &t.id, client.close_tab(&t)).await;
                     let _ = this.update(cx, |this, cx| {
                         match r {
-                            Ok(()) => this.error = None,
-                            Err(e) => this.api_failed(e, cx),
+                            Ok(()) => {
+                                this.error = None;
+                                this.end_threads(threads, cx);
+                            }
+                            Err(e) => this.close_failed(e, cx),
                         }
                         this.refresh(cx);
                         cx.notify();
@@ -1074,8 +1109,8 @@ impl Workspace {
                 })
                 .detach();
             }
-            Dialog::ClosePane(p) => self.act(cx, move |c| async move { c.close_pane(&p).await }),
-            Dialog::CloseGroup(g, _) => self.act(cx, move |c| async move { c.close_group(&g).await }),
+            Dialog::ClosePane(p) => self.close_with_threads(cx, move |c| async move { threads::close_but_group(&c, &p, c.close_pane(&p)).await }),
+            Dialog::CloseGroup(g, _) => self.close_with_threads(cx, move |c| async move { c.close_group(&g).await }),
             Dialog::CloseWorktree(g, _) => self.close_worktree(g, cx),
             Dialog::SignOut => self.sign_out(cx),
             // Nothing to remove until the checkout is read.
@@ -1329,19 +1364,19 @@ impl Workspace {
             ),
             Dialog::CloseTab(tab) => (
                 format!("Close tab \"{}\"?", tab.name),
-                div().text_sm().text_color(t.muted).child("Its panes and the programs in them end.").into_any_element(),
+                div().text_sm().text_color(t.muted).child(self.closing_text(d, "Its panes and the programs in them end.")).into_any_element(),
                 Some("Close"),
                 true,
             ),
             Dialog::ClosePane(_) => (
                 "Close this pane?".into(),
-                div().text_sm().text_color(t.muted).child("The program in it ends.").into_any_element(),
+                div().text_sm().text_color(t.muted).child(self.closing_text(d, "The program in it ends.")).into_any_element(),
                 Some("Close"),
                 true,
             ),
-            Dialog::CloseGroup(_, name) => (
+            Dialog::CloseGroup(g, name) => (
                 format!("Close session \"{name}\"?"),
-                div().text_sm().text_color(t.muted).child("Every tab in it and the programs in them end.").into_any_element(),
+                div().text_sm().text_color(t.muted).child(format!("Every tab in it{} and the programs in them end.", self.threads_in(g))).into_any_element(),
                 Some("Close"),
                 true,
             ),
@@ -1398,6 +1433,7 @@ impl Workspace {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                     .child(body)
+                    .children(self.closing_threads_view(&t, cx))
                     .child(
                         div()
                             .flex()

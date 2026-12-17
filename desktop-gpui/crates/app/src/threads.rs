@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
-use termote_client::types::{Entry, Group};
+use termote_client::types::{Entry, Group, Tab};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The server's limit on a message: 16 KB of UTF-8.
@@ -54,6 +54,12 @@ impl Anchor {
         Anchor { entry: entry.into(), block, hash: hash(text), quote: quote(text) }
     }
 
+    /// The same block, for only the part of its answer selected there (it may
+    /// run on into later blocks).
+    pub fn selecting(self, selected: &str) -> Anchor {
+        Anchor { quote: quote(selected), ..self }
+    }
+
     /// The block it names among the answer's: the one it was made on, else
     /// the same text elsewhere; None: no longer there.
     pub fn place(&self, blocks: &[String]) -> Option<usize> {
@@ -88,10 +94,36 @@ pub struct Thread {
     /// Questions answered, and when last (Unix seconds).
     pub replies: usize,
     pub last_reply_at: i64,
+    /// The last reply the panel showed (SEEN_NONE: it showed, with none yet);
+    /// 0: not known, as no reply counts as new.
+    pub seen_at: i64,
     pub created_at: i64,
 }
 
+/// `seen_at` before any reply.
+const SEEN_NONE: i64 = 1;
+
 impl Thread {
+    /// The panel shows it as it is now. Returns whether that is news.
+    pub fn see(&mut self) -> bool {
+        let at = self.last_reply_at.max(SEEN_NONE);
+        std::mem::replace(&mut self.seen_at, at) != at
+    }
+
+    /// A reply came that the panel has not shown.
+    pub fn unseen(&self) -> bool {
+        self.seen_at > 0 && self.last_reply_at > self.seen_at
+    }
+
+    /// Closing these panes takes its parent conversation away and leaves its
+    /// own agent running. `sessions`: the one read in each pane.
+    pub fn outlives(&self, closing: &HashSet<String>, sessions: &HashMap<String, String>) -> bool {
+        !self.pane.is_empty()
+            && !closing.contains(&self.pane)
+            && closing.contains(&self.parent_pane)
+            && sessions.get(&self.parent_pane).is_none_or(|s| *s == self.parent_session)
+    }
+
     /// Its first message was seen in a session of its own: worth keeping.
     pub fn started(&self) -> bool {
         !self.session.is_empty() && !self.first_id.is_empty()
@@ -128,6 +160,14 @@ fn quote(text: &str) -> String {
 /// The quote as a markdown quote.
 fn quoted(quote: &str) -> String {
     quote.lines().map(|l| if l.is_empty() { ">".into() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n")
+}
+
+/// A message box's text with a reply added as a quote, the caret's place on
+/// the line after it.
+pub fn with_quote(text: &str, reply: &str) -> String {
+    let text = text.trim_end();
+    let gap = if text.is_empty() { "" } else { "\n\n" };
+    format!("{text}{gap}{}\n", quoted(reply.trim()))
 }
 
 /// The thread's first message. `answer`: the whole answer, for an agent that
@@ -341,6 +381,38 @@ pub fn hidden_tabs(groups: &[Group], threads: &[Thread], known: &Known) -> Vec<(
         }
     }
     out
+}
+
+/// Closing the panes in `closing` closes every tab of a group, of which
+/// `tabs` are all (hidden ones too).
+pub fn closes_all(tabs: &[&Tab], closing: &HashSet<String>) -> bool {
+    !tabs.is_empty() && tabs.iter().all(|t| !t.panes.is_empty() && t.panes.iter().all(|p| closing.contains(&p.id)))
+}
+
+/// The tab of a group with no other, whose closing closes the group. Never in
+/// "Other terminals", which is no workspace.
+pub fn only_tab<'a>(groups: &'a [Group], tab: &str) -> Option<&'a Group> {
+    groups.iter().find(|g| !g.other && matches!(g.tabs.as_slice(), [t] if t.id == tab))
+}
+
+/// The tab a thread's pane is in, in a snapshot just read: None when the pane
+/// is gone, an error when it is not surely the thread's. Where a pane is named
+/// by its tab's place (psmux), closing one tab may give its name to another:
+/// there a pane gone may only have moved, and a thread with no conversation
+/// of its own yet has nothing to tell it by.
+pub fn tab_to_close<'a>(groups: &'a [Group], t: &Thread) -> Result<Option<&'a Tab>, &'static str> {
+    let tabs = || groups.iter().flat_map(|g| &g.tabs);
+    let by_place = tabs().any(|t| t.panes.iter().any(|p| p.id == t.id));
+    let Some((tab, p)) = tabs().find_map(|tab| tab.panes.iter().find(|p| p.id == t.pane).map(|p| (tab, p))) else {
+        return if by_place { Err("its tab has moved. Try again in a moment.") } else { Ok(None) };
+    };
+    if !p.agent.as_ref().is_some_and(|a| a.name.eq_ignore_ascii_case(&t.agent)) {
+        return Err("its agent no longer runs in its tab.");
+    }
+    if by_place && !t.started() {
+        return Err("it has no conversation yet to tell its tab by. Close the tab yourself.");
+    }
+    Ok(Some(tab))
 }
 
 // --- the file ----------------------------------------------------------------------
@@ -666,6 +738,47 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_quotes_its_text_at_its_first_block() {
+        let a = Anchor::new("e", 1, "1. one two").selecting("one\ntwo");
+        assert_eq!((a.quote.as_str(), a.place(&["Intro".into(), "1. one two".into()])), ("one\ntwo", Some(1)));
+        assert_eq!(a.selecting(&"x".repeat(400)).quote.chars().count(), 300);
+    }
+
+    #[test]
+    fn a_copied_reply_goes_after_what_is_typed() {
+        assert_eq!(with_quote("", " Yes.\n\nWait 5 s.\n"), "> Yes.\n>\n> Wait 5 s.\n");
+        assert_eq!(with_quote("So:\n", "Yes."), "So:\n\n> Yes.\n");
+        assert_eq!(with_quote(&with_quote("", "a"), "b"), "> a\n\n> b\n");
+    }
+
+    #[test]
+    fn only_a_reply_after_the_last_one_shown_is_new() {
+        let mut t = Thread { last_reply_at: 100, ..Default::default() };
+        // Saved before replies were noted as seen.
+        assert!(!t.unseen());
+        assert!(t.see() && !t.see() && !t.unseen());
+        t.last_reply_at = 101;
+        assert!(t.unseen() && t.see() && !t.unseen());
+        // Shown before its first reply.
+        let mut t = Thread::default();
+        assert!(t.see() && !t.unseen());
+        t.last_reply_at = 100;
+        assert!(t.unseen());
+    }
+
+    #[test]
+    fn closing_asks_only_about_threads_it_leaves_running() {
+        let t = Thread { parent_pane: "p1".into(), parent_session: "main".into(), pane: "p2".into(), ..Default::default() };
+        let main = HashMap::from([("p1".to_string(), "main".to_string())]);
+        assert!(t.outlives(&ids(&["p1"]), &main) && t.outlives(&ids(&["p1"]), &HashMap::new()));
+        // Another tab; its own closes too; its parent left that pane; ended.
+        assert!(!t.outlives(&ids(&["p3"]), &main));
+        assert!(!t.outlives(&ids(&["p1", "p2"]), &main));
+        assert!(!t.outlives(&ids(&["p1"]), &HashMap::from([("p1".to_string(), "other".to_string())])));
+        assert!(!Thread { pane: String::new(), ..t.clone() }.outlives(&ids(&["p1"]), &main));
+    }
+
+    #[test]
     fn the_first_message_and_the_question_it_shows() {
         let quote = "2. NULL?\n\n```sql\nselect 1";
         let m = first_message(None, quote, " when?\n\n> not a quote\n").unwrap();
@@ -720,8 +833,7 @@ mod tests {
 
     #[test]
     fn the_cut_with_a_first_id() {
-        // Codex reuses positions: an id the parent's later rows also have
-        // is the thread's here, whatever was held before.
+        // The first message's own id decides, whatever was held before.
         let cut = Cut { first_id: "7".into(), old: ids(&["1", "7", "8"]), ..Default::default() };
         let e = [entry("1", "user", "hi"), entry("7", "user", "q"), entry("8", "assistant", "a")];
         assert_eq!(cut.find(&e), Start::At(1));
@@ -764,6 +876,45 @@ mod tests {
             ..Default::default()
         };
         Tab { id: format!("t{}", panes[0].0), panes: panes.iter().map(pane).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_close_that_takes_every_tab_is_known() {
+        let (main, side, two) = (tab(&[("p1", None)]), tab(&[("p2", None)]), tab(&[("p2", None), ("p3", None)]));
+        assert!(closes_all(&[&main], &ids(&["p1"])));
+        assert!(closes_all(&[&main, &side], &ids(&["p1", "p2"])));
+        // A thread left running, another tab, or another pane beside it.
+        assert!(!closes_all(&[&main, &side], &ids(&["p1"])));
+        assert!(!closes_all(&[&main, &side, &tab(&[("p4", None)])], &ids(&["p1", "p2"])));
+        assert!(!closes_all(&[&main, &two], &ids(&["p1", "p2"])));
+        assert!(!closes_all(&[], &ids(&["p1"])));
+
+        let group = |tabs: Vec<Tab>, other| Group { id: "g".into(), tabs, other, ..Default::default() };
+        assert!(only_tab(&[group(vec![side.clone()], false)], "tp2").is_some());
+        assert!(only_tab(&[group(vec![main, side.clone()], false)], "tp2").is_none());
+        assert!(only_tab(&[group(vec![side], true)], "tp2").is_none());
+    }
+
+    #[test]
+    fn only_the_tab_that_surely_runs_the_thread_closes() {
+        let new = Thread { agent: "claude".into(), pane: "p2".into(), ..Default::default() };
+        let old = Thread { session: "side".into(), first_id: "m".into(), ..new.clone() };
+        let groups = |tabs: Vec<Tab>| [Group { tabs, ..Default::default() }];
+        let at = |g: &[Group], t: &Thread| tab_to_close(g, t).map(|t| t.map(|t| t.id.clone()));
+        let g = groups(vec![tab(&[("p1", Some("claude"))]), tab(&[("p2", Some("Claude"))])]);
+        assert_eq!(at(&g, &old), Ok(Some("tp2".into())));
+        assert_eq!(at(&g, &new), Ok(Some("tp2".into())));
+        // The pane is gone; it runs something else now.
+        assert_eq!(at(&g[..0], &old), Ok(None));
+        for agent in [None, Some("codex")] {
+            assert!(at(&groups(vec![tab(&[("p2", agent)])]), &old).is_err());
+        }
+        // psmux: a pane is named by its tab's place.
+        let place = |id: &str| Tab { id: id.into(), ..tab(&[(id, Some("claude"))]) };
+        let g = groups(vec![place("p1"), place("p2")]);
+        assert_eq!(at(&g, &old), Ok(Some("p2".into())));
+        assert!(at(&g, &new).is_err());
+        assert!(at(&groups(vec![place("p1")]), &old).is_err());
     }
 
     #[test]

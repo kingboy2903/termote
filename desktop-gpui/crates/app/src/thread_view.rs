@@ -14,7 +14,11 @@ pub enum ThreadViewEvent {
     Close,
     /// The first question, to send in the mode picked.
     Send { question: String, mode: Mode },
+    /// The same, to a new agent: the one there takes no message.
+    StartAgain { question: String, mode: Mode },
     ShowInChat,
+    /// The last reply, quoted in the main message box.
+    CopyToChat,
     Terminal,
     End,
     Continue,
@@ -42,8 +46,13 @@ pub struct ThreadView {
     /// Why the last thing asked for failed, and whether the terminal may say
     /// more.
     note: Option<(SharedString, bool)>,
+    /// What else did not work (End, Show in chat, Copy): it says nothing of
+    /// the first question.
+    said: Option<SharedString>,
     /// The first question may have gone: sent again only by its button.
     unsure: bool,
+    /// Its agent takes no message: only a new one, by the button, helps.
+    stuck: bool,
     /// Once unsure: the thread may start with an earlier try than the box's.
     tried: bool,
     menu: bool,
@@ -74,7 +83,7 @@ impl ThreadView {
             TextAreaEvent::Changed => cx.notify(),
             _ => {}
         });
-        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, unsure: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
+        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
     }
 
     pub fn chat(&self) -> &Entity<ChatView> {
@@ -108,7 +117,9 @@ impl ThreadView {
         if self.stage != stage {
             self.stage = stage;
             self.note = None;
+            self.said = None;
             self.unsure = false;
+            self.stuck = false;
             self.menu = false;
             if stage == Stage::Running {
                 // An earlier try went after all: what was typed since stays.
@@ -148,6 +159,14 @@ impl ThreadView {
         }
         self.note = Some((why.into(), terminal));
         self.unsure = false;
+        self.stuck = false;
+        cx.notify();
+    }
+
+    /// Something asked of the thread did not work; where its first question
+    /// stands does not change.
+    pub fn say(&mut self, why: String, cx: &mut Context<Self>) {
+        self.said = Some(why.into());
         cx.notify();
     }
 
@@ -156,10 +175,22 @@ impl ThreadView {
         (self.unsure, self.tried) = (true, true);
     }
 
+    /// After `failed`: the same agent would not take it again.
+    pub fn set_stuck(&mut self) {
+        self.stuck = true;
+    }
+
+    /// Enter: one that may have gone goes again, and an agent that takes
+    /// nothing is replaced, only by the button.
     fn send(&mut self, cx: &mut Context<Self>) {
+        if !self.unsure && !self.stuck {
+            self.ask(cx);
+        }
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
         // One start at a time: a second Enter or click finds it Starting.
-        // One that may have gone goes again only by its button.
-        if self.stage != Stage::Asking || self.unsure {
+        if self.stage != Stage::Asking {
             return;
         }
         let question = self.input.read(cx).text().trim().to_string();
@@ -173,19 +204,24 @@ impl ThreadView {
         }
         self.stage = Stage::Starting;
         self.note = None;
+        self.said = None;
+        self.unsure = false;
         self.chat.update(cx, |c, cx| c.expect_first(&question, cx));
-        cx.emit(ThreadViewEvent::Send { question, mode: self.mode });
+        let mode = self.mode;
+        cx.emit(if std::mem::take(&mut self.stuck) { ThreadViewEvent::StartAgain { question, mode } } else { ThreadViewEvent::Send { question, mode } });
         cx.notify();
     }
 
     fn pick(&mut self, ev: ThreadViewEvent, cx: &mut Context<Self>) {
         self.menu = false;
+        self.said = None;
         cx.emit(ev);
         cx.notify();
     }
 
     fn header(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let running = !self.thread.pane.is_empty();
+        let replied = self.thread.replies > 0;
         let dot = || div().text_color(t.subtle).child("·");
         div()
             .relative()
@@ -207,7 +243,7 @@ impl ThreadView {
                         d.child(button("thread-back", "Back", Kind::Ghost, cx).h(u(28.)).px(u(8.)).on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::Close))))
                     })
                     .child(div().flex_1().text_size(u(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child("Thread"))
-                    .when(running, |d| {
+                    .when(running || replied, |d| {
                         d.child(icon_btn("thread-menu", "ellipsis", 28., 16., cx).tooltip(tip("More")).on_click(cx.listener(|this, _, _, cx| {
                             this.menu = !this.menu;
                             cx.notify();
@@ -241,7 +277,7 @@ impl ThreadView {
                             .text_color(t.accent_text_sel)
                             .hover(|s| s.underline())
                             .child("Show in chat")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowInChat))),
+                            .on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::ShowInChat, cx))),
                     )
                     .when(running || self.thread.started(), |d| {
                         d.child(dot()).child(if self.thread.read_only { "Started read-only" } else { "Can edit files" })
@@ -284,11 +320,21 @@ impl ThreadView {
                             this.menu = false;
                             cx.notify();
                         }))
-                        .child(row("thread-terminal", "square-terminal", "Open terminal", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::Terminal, cx))))
-                        .child(row("thread-end", "x", "End thread", t.danger).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::End, cx)))),
+                        .when(replied, |d| {
+                            d.child(row("thread-copy", "copy", "Copy to main chat", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::CopyToChat, cx))))
+                        })
+                        .when(running, |d| {
+                            d.child(row("thread-terminal", "square-terminal", "Open terminal", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::Terminal, cx))))
+                                .child(row("thread-end", "x", "End thread", t.danger).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::End, cx))))
+                        }),
                 ))
             })
             .into_any_element()
+    }
+
+    fn said_view(&self, t: &Theme) -> Option<AnyElement> {
+        let why = self.said.clone()?;
+        Some(div().flex_none().text_size(u(12.)).text_color(t.danger).child(why).into_any_element())
     }
 
     fn note_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -313,8 +359,9 @@ impl ThreadView {
 
     /// The first question: what the agent will know, and the box.
     fn ask_box(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        // A fork already made is asked again: its context is settled.
-        let retry = !self.thread.pane.is_empty();
+        // A fork already made is asked again: its context is settled. One
+        // that takes nothing is replaced, by either kind.
+        let retry = !self.thread.pane.is_empty() && !self.stuck;
         let choice = |id: &'static str, mode: Mode, label: &'static str, detail: &'static str, cx: &mut Context<Self>| {
             let on = self.mode == mode;
             div()
@@ -340,6 +387,7 @@ impl ThreadView {
         let empty = self.input.read(cx).text().trim().is_empty();
         let label = match (&self.note, self.unsure) {
             (_, true) => "Send again",
+            _ if self.stuck => "Start again",
             (Some(_), _) => "Try again",
             _ => "Send",
         };
@@ -383,14 +431,12 @@ impl ThreadView {
                             button("thread-send", label, if self.unsure { Kind::Plain } else { Kind::Primary }, cx)
                                 .h(u(32.))
                                 .when(empty, |d| d.opacity(0.5))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.unsure = false;
-                                    this.send(cx);
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.ask(cx))),
                         ),
                     ),
             )
             .children(self.note_view(t, cx))
+            .children(self.said_view(t))
             .when(self.unsure, |d| {
                 d.child(div().text_size(u(12.)).text_color(t.muted).child("If it went, it shows here by itself. Send it again only if the terminal doesn't have it."))
             })
@@ -419,7 +465,7 @@ impl Render for ThreadView {
                 Stage::Asking => d.child(self.ask_box(&t, window, cx)),
                 _ => d
                     .child(div().flex_1().min_h_0().child(self.chat.clone()))
-                    .children(self.note_view(&t, cx).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
+                    .children(self.note_view(&t, cx).into_iter().chain(self.said_view(&t)).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
                     .when(matches!(self.stage, Stage::Ended | Stage::Continuing), |d| {
                         let busy = self.stage == Stage::Continuing;
                         d.child(
