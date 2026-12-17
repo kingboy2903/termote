@@ -12,6 +12,7 @@ mod model;
 mod orchestra;
 mod prompt;
 mod question;
+mod rows;
 mod screen;
 mod scroll;
 mod send_notice;
@@ -25,13 +26,14 @@ pub use screen::is_update_choice;
 pub use thread_chat::FirstFailed;
 pub use thread_marks::{Mark, Marks, ThreadState};
 pub use update::UpdateNote;
+use rows::{ListHandle, Plan, Rows, What};
 use update::no_conversation_note;
 
 use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::theme::{RADIUS_CONTROL, Theme};
-use crate::ui::{Kind, button, icon, parse_time, status_badge_id, u};
+use crate::ui::{Kind, button, icon, parse_time, status_badge, u};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ScrollHandle, SharedString, Task,
     Window, div, prelude::*, px, relative,
@@ -217,6 +219,24 @@ fn items(entries: &[Entry]) -> Vec<Item> {
     out
 }
 
+/// The name of the run that starts at an entry.
+fn run_key(start: usize, e: &Entry) -> String {
+    if e.id.is_empty() { format!("run{start}") } else { e.id.clone() }
+}
+
+/// An entry's row (rows::Plan::key), by its id: its place changes when
+/// earlier messages load. 0 is no entry's.
+fn entry_key(i: usize, e: &Entry) -> u64 {
+    if e.id.is_empty() { rows::mix(1, i as u64 + 1) } else { rows::mix_str(2, &e.id) }
+}
+
+fn note_text(e: &Entry) -> String {
+    if e.role == "summary" {
+        return "Context compacted".into();
+    }
+    e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
 fn step_kind(p: &Part) -> &'static str {
     let tool = p.tool.as_str();
     if p.detail.as_ref().is_some_and(|d| !d.command.is_empty()) || tool == "Bash" {
@@ -345,7 +365,7 @@ pub struct ChatView {
     open_runs: HashSet<String>,
     open_steps: HashSet<String>,
     loading_older: bool,
-    scroll: ScrollHandle,
+    scroll: ListHandle,
     /// The list follows its newest message; only the reader changes it
     /// (chat_view/scroll.rs).
     stick: bool,
@@ -507,7 +527,7 @@ impl ChatView {
             open_runs: HashSet::new(),
             open_steps: HashSet::new(),
             loading_older: false,
-            scroll: ScrollHandle::new(),
+            scroll: ListHandle::default(),
             stick: true,
             list_scroll: scroll::ListScroll::default(),
             generation: 0,
@@ -892,7 +912,6 @@ impl ChatView {
                 }
                 let ok = r.is_ok();
                 if let Ok(t) = r {
-                    let added = !t.entries.is_empty();
                     let mut older = t.entries;
                     older.append(&mut this.entries);
                     this.entries = older;
@@ -900,11 +919,8 @@ impl ChatView {
                     let session = this.update.session.clone();
                     this.cut_thread(&session, cx);
                     this.place_threads();
+                    // The list stays on the message being read (rows.rs).
                     this.stick = false;
-                    // Keep the reader on the message they were reading.
-                    if added {
-                        this.list_scroll.anchor = Some(this.scroll.max_offset().y);
-                    }
                 }
                 if ok { this.reveal_step(cx) } else { this.reveal_failed() }
                 cx.notify();
@@ -1296,7 +1312,7 @@ impl ChatView {
             .border_b_1()
             .border_color(t.border)
             .text_size(u(12.))
-            .when(!self.status.is_empty(), |d| d.child(status_badge_id("chat-status", &self.status, 14., t)))
+            .when(!self.status.is_empty(), |d| d.child(status_badge(&self.status, 14., t)))
             .child(div().font_weight(FontWeight::MEDIUM).truncate().child(if self.agent.is_empty() { "Chat".to_string() } else { self.label() }))
             .child(self.orchestra_buttons(t, cx))
             .children(self.error.as_ref().filter(|e| e.as_str() == "Reconnecting…").map(|e| div().text_color(t.warn).child(e.clone())))
@@ -1420,7 +1436,7 @@ impl ChatView {
 
     fn run_row(&self, start: usize, end: usize, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.global::<Theme>().clone();
-        let key = self.entries.get(start).map(|e| if e.id.is_empty() { format!("run{start}") } else { e.id.clone() }).unwrap_or_default();
+        let key = self.entries.get(start).map(|e| run_key(start, e)).unwrap_or_default();
         let open = live || self.open_runs.contains(&key);
         let parts: Vec<&Part> = self.entries[start..end].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool").collect();
         let failed = parts.iter().filter(|p| p.is_error).count();
@@ -1542,6 +1558,123 @@ impl ChatView {
             )
             .children(steps)
             .into_any_element()
+    }
+
+    /// The rows of the conversation, in order. It runs for each frame over
+    /// all entries: what it does for one stays small, and what a row shows is
+    /// made only when it is drawn (build_row).
+    fn plan_entries(&self) -> Vec<Plan> {
+        let items = items(&self.entries);
+        let threads = self.threads_offered();
+        let seed = rows::mix_str((self.show_corrected as u64) | (threads as u64) << 1, &self.label());
+        let find = self.threads_find();
+        let (mut step, mut run) = (0, None);
+        let n = items.len();
+        let mut out = Vec::with_capacity(n + 8);
+        for (ii, item) in items.into_iter().enumerate() {
+            match item {
+                Item::Run(from, to) => {
+                    let live = self.status == "working" && ii + 1 == n;
+                    run = Some((from, to));
+                    let e = &self.entries[from];
+                    let key = rows::mix(entry_key(from, e), 1);
+                    let parts = || self.entries[from..to].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool");
+                    let name = run_key(from, e);
+                    let mut hash = rows::mix(seed, live as u64);
+                    if live || self.open_runs.contains(&name) {
+                        hash = rows::mix(hash, 1 + parts().count() as u64);
+                        if !self.open_steps.is_empty() {
+                            for (si, p) in parts().enumerate().filter(|(si, _)| self.open_steps.contains(&format!("{name}/{si}"))) {
+                                hash = [si, p.input.len(), p.result.len()].iter().fold(hash, |h, x| rows::mix(h, *x as u64));
+                            }
+                        }
+                    }
+                    out.push(Plan { key, hash, what: What::Run { from, to, live }, find: false });
+                }
+                Item::Entry(i) => {
+                    let e = &self.entries[i];
+                    let what = What::Entry { i, step: step + 1, run };
+                    let mut hash = e.parts.iter().fold(seed, |h, p| rows::mix(rows::mix(h, p.text.len() as u64), p.kind.len() as u64));
+                    match side(e) {
+                        Side::User => {
+                            (step, run) = (0, None);
+                            let said = |p: &Part| p.kind == "image" || (p.kind == "text" && !p.text.trim().is_empty());
+                            if !e.parts.iter().any(said) {
+                                continue;
+                            }
+                            // A thread's first message shows only a part.
+                            if self.thread.is_some() {
+                                let text = self.user_text(e);
+                                if text.trim().is_empty() {
+                                    continue;
+                                }
+                                hash = rows::mix(hash, text.len() as u64);
+                            }
+                        }
+                        Side::Agent => {
+                            if !e.parts.iter().any(|p| p.kind == "text" && !p.text.trim().is_empty()) {
+                                continue;
+                            }
+                            step += 1;
+                            let steps = run.take().map_or(0, |(a, b)| self.entries[a..b].iter().map(|e| e.parts.len()).sum());
+                            hash = self.threads_hash(&e.id, rows::mix(rows::mix(hash, step as u64), steps as u64));
+                        }
+                        Side::Note if note_text(e).trim().is_empty() => continue,
+                        Side::Note => {}
+                    }
+                    out.push(Plan { key: entry_key(i, e), hash, what, find: find == Some(e.id.as_str()) });
+                }
+            }
+        }
+        out
+    }
+
+    /// The text of a user's message, as its bubble shows it.
+    fn user_text(&self, e: &Entry) -> String {
+        let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+        let images = e.parts.iter().filter(|p| p.kind == "image").count();
+        let text = if images > 0 { format!("{}{text}", "[image] ".repeat(images)) } else { text };
+        self.bubble_text(e, text)
+    }
+
+    /// A row of plan_entries, when it is laid out or drawn.
+    fn build_row(&self, what: &What, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (i, step, run) = match what {
+            What::Run { from, to, live } => return self.run_row(*from, *to, *live, cx),
+            What::Entry { i, step, run } => (*i, *step, *run),
+            What::Made { .. } => return div().into_any_element(),
+        };
+        let Some(e) = self.entries.get(i) else { return div().into_any_element() };
+        match side(e) {
+            Side::User => {
+                let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
+                self.user_bubble(SharedString::from(id), self.user_text(e), false, t, cx)
+            }
+            Side::Agent => {
+                let mut title = format!("✦ {}", self.label());
+                if self.thread.is_none() {
+                    title.push_str(&format!(" · Step {step}"));
+                }
+                if let Some((from, to)) = run {
+                    let parts: Vec<&Part> = self.entries[from..to].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool").collect();
+                    let sum = summary(&parts);
+                    if !sum.is_empty() {
+                        title.push_str(&format!(" · {sum}"));
+                    }
+                }
+                self.agent_card(i, e, title, t, cx)
+            }
+            Side::Note => {
+                let key = if e.id.is_empty() { format!("n{i}") } else { format!("n-{}", e.id) };
+                div()
+                    .flex()
+                    .justify_center()
+                    .text_size(u(12.))
+                    .text_color(t.subtle)
+                    .child(self.text(key, visible_unsafe(&note_text(e))))
+                    .into_any_element()
+            }
+        }
     }
 
     /// What a step was asked and what came back, clipped.
@@ -1803,13 +1936,12 @@ impl Render for ChatView {
         // A question card is at most most of the window (the PWA's 70dvh).
         let card_max = window.viewport_size().height * 0.7;
         // Follow the newest message unless the reader scrolled away.
-        self.settle_scroll(window);
+        self.settle_scroll();
         // A thread's start not found yet: the entries are another's.
         let unread = self.before_thread();
-        let items = if unread { Vec::new() } else { items(&self.entries) };
-        let mut list: Vec<AnyElement> = self.first_rows(&t, cx);
+        let mut first: Vec<AnyElement> = self.first_rows(&t, cx);
         if !self.before.is_empty() && !unread && !self.thread_ended() {
-            list.push(
+            first.push(
                 div()
                     .id("older")
                     .flex()
@@ -1832,73 +1964,16 @@ impl Render for ChatView {
                     .into_any_element(),
             );
         }
-        let mut step = 0;
-        let mut prev_run: Option<String> = None;
-        let n = items.len();
-        for (ii, item) in items.iter().enumerate() {
-            match item {
-                Item::Run(s, e) => {
-                    let live = self.status == "working" && ii + 1 == n;
-                    let parts: Vec<&Part> = self.entries[*s..*e].iter().flat_map(|e| &e.parts).filter(|p| p.kind == "tool").collect();
-                    prev_run = Some(summary(&parts));
-                    list.push(self.run_row(*s, *e, live, cx));
-                }
-                Item::Entry(i) => {
-                    let e = &self.entries[*i];
-                    match side(e) {
-                        Side::User => {
-                            step = 0;
-                            prev_run = None;
-                            let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.clone()).collect::<Vec<_>>().join("\n");
-                            let images = e.parts.iter().filter(|p| p.kind == "image").count();
-                            let text = if images > 0 { format!("{}{text}", "[image] ".repeat(images)) } else { text };
-                            let text = self.bubble_text(e, text);
-                            if !text.trim().is_empty() {
-                                let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
-                                list.push(self.user_bubble(SharedString::from(id), text, false, &t, cx));
-                            }
-                        }
-                        Side::Agent => {
-                            if e.parts.iter().any(|p| p.kind == "text" && !p.text.trim().is_empty()) {
-                                step += 1;
-                                let mut title = format!("✦ {}", self.label());
-                                if self.thread.is_none() {
-                                    title.push_str(&format!(" · Step {step}"));
-                                }
-                                if let Some(sum) = prev_run.take().filter(|s| !s.is_empty()) {
-                                    title.push_str(&format!(" · {sum}"));
-                                }
-                                list.push(self.agent_card(*i, e, title, &t, cx));
-                            }
-                        }
-                        Side::Note => {
-                            let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.clone()).collect::<Vec<_>>().join(" ");
-                            let text = if e.role == "summary" { "Context compacted".to_string() } else { text };
-                            if !text.trim().is_empty() {
-                                let key = if e.id.is_empty() { format!("n{i}") } else { format!("n-{}", e.id) };
-                                list.push(
-                                    div()
-                                        .flex()
-                                        .justify_center()
-                                        .text_size(u(12.))
-                                        .text_color(t.subtle)
-                                        .child(self.text(key, visible_unsafe(&text)))
-                                        .into_any_element(),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let mut plans = if unread { Vec::new() } else { self.plan_entries() };
+        let mut last: Vec<AnyElement> = Vec::new();
         for (pi, p) in self.pending.iter().enumerate() {
-            list.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
+            last.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
         }
         if let Some(line) = self.running_line(&t).filter(|_| !unread) {
-            list.push(line);
+            last.push(line);
         }
-        list.extend(self.shell_list(&t, cx));
-        let empty_note: Option<SharedString> = if self.thread.is_some() && !list.is_empty() {
+        let shell = self.shell_list(&t, cx);
+        let empty_note: Option<SharedString> = if self.thread.is_some() && !(first.is_empty() && plans.is_empty() && last.is_empty() && shell.is_empty()) {
             None
         } else if unread {
             (!self.thread_ended()).then(|| "Loading…".into())
@@ -1924,6 +1999,19 @@ impl Render for ChatView {
             Some("No messages yet.".into())
         } else {
             None
+        };
+        let note = empty_note.map(|n| div().pt(u(24.)).flex().justify_center().text_size(u(13.)).text_color(t.muted).child(n).into_any_element());
+        let made = |el: AnyElement, always: bool| Plan { key: 0, hash: 0, what: What::Made { el: Some(el), always }, find: false };
+        plans.splice(0..0, note.into_iter().chain(first).map(|el| made(el, false)));
+        // A run command's output scrolls in a box of its own.
+        plans.extend(last.into_iter().map(|el| made(el, false)).chain(shell.into_iter().map(|el| made(el, true))));
+        let rows = Rows {
+            view: cx.entity(),
+            handle: self.scroll.clone(),
+            sel: self.sel.clone(),
+            plans,
+            max_width: column_max(&self.width),
+            look: rows::mix_str(self.text_size.to_bits() as u64, &self.mono),
         };
         let popover = self.orchestra_popover(&t, cx);
         let threads = self.thread_list_popover(&t, cx);
@@ -1992,7 +2080,8 @@ impl Render for ChatView {
                     .id("chat-list")
                     // The reader scrolled: whether the list still follows
                     // the newest message is read from where it lands.
-                    .on_scroll(cx.listener(|this, _, _, cx| {
+                    .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                        this.scroll.wheel(ev.delta);
                         this.list_scroll.user_moved = true;
                         cx.notify();
                     }))
@@ -2005,21 +2094,9 @@ impl Render for ChatView {
                     }))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(
-                        self.column(
-                            div()
-                                .w_full()
-                                .px(u(16.))
-                                .py(u(12.))
-                                .flex()
-                                .flex_col()
-                                .gap(u(12.))
-                                .children(empty_note.map(|n| div().pt(u(24.)).flex().justify_center().text_size(u(13.)).text_color(t.muted).child(n)))
-                                .children(list),
-                        ),
-                    ),
+                    .relative()
+                    .overflow_hidden()
+                    .child(rows),
                     )
                     .children(self.selection_button(cx))
                     .children(self.scrollbar(&t, cx))

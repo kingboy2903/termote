@@ -1,8 +1,9 @@
 //! How the Chat's list scrolls: it follows the newest message until the
-//! reader scrolls up, keeps the reader's place when older messages load, and
-//! has a scroll bar and a button that jumps back to the latest message.
+//! reader scrolls up, and has a scroll bar and a button that jumps back to
+//! the latest message. rows.rs lays the list out, and keeps the reader's
+//! place when older messages load.
 //!
-//! GPUI's ScrollHandle only knows last frame's offset and range, so whether
+//! The list's handle only knows last frame's offset and range, so whether
 //! the list follows the bottom (`stick`) is decided by what the reader does
 //! (the wheel, the bar, the button), never by comparing a stale offset with
 //! a range that new content just grew.
@@ -15,18 +16,12 @@ pub(super) const AT_BOTTOM: f32 = 48.;
 /// The thumb is never shorter than this, in px.
 const MIN_THUMB: f32 = 24.;
 
-/// The scroll state beside GPUI's handle.
+/// The scroll state beside the list's handle.
 #[derive(Default)]
 pub(super) struct ListScroll {
     /// The reader moved the list since the last frame: `stick` is read
     /// again from where it ends up.
     pub(super) user_moved: bool,
-    /// Older messages were put above: once laid out, the list moves down by
-    /// what they added, so the reader stays on the same message. Holds the
-    /// range before they came.
-    pub(super) anchor: Option<Pixels>,
-    /// Frames waited for that layout (it gives up after a few).
-    anchor_frames: u8,
     /// Dragging the thumb: the pointer's y and the offset when it began.
     drag: Option<(Pixels, Pixels)>,
     /// Messages came while the reader was away from the bottom.
@@ -57,32 +52,10 @@ pub(super) fn drag_offset(start: f32, dy: f32, viewport: f32, max: f32) -> f32 {
     (start - dy * max / room).clamp(-max, 0.)
 }
 
-/// The offset that keeps the reader on the same message once `added` px of
-/// older messages sit above it.
-pub(super) fn anchored(offset: f32, old_max: f32, new_max: f32) -> f32 {
-    (offset - (new_max - old_max).max(0.)).clamp(-new_max.max(0.), 0.)
-}
-
 impl ChatView {
     /// Applies the frame's scroll decisions, before the list is built.
-    pub(super) fn settle_scroll(&mut self, window: &mut Window) {
+    pub(super) fn settle_scroll(&mut self) {
         let max = self.scroll.max_offset().y;
-        if let Some(old) = self.list_scroll.anchor {
-            // Laid out with the older messages once the range grew.
-            if max > old {
-                let y = anchored(f32::from(self.scroll.offset().y), f32::from(old), f32::from(max));
-                self.scroll.set_offset(point(px(0.), px(y)));
-                self.list_scroll.anchor = None;
-                self.list_scroll.anchor_frames = 0;
-            } else if self.list_scroll.anchor_frames < 4 {
-                // Not laid out with them yet: look again next frame.
-                self.list_scroll.anchor_frames += 1;
-                window.request_animation_frame();
-            } else {
-                self.list_scroll.anchor = None;
-                self.list_scroll.anchor_frames = 0;
-            }
-        }
         if self.list_scroll.user_moved {
             self.list_scroll.user_moved = false;
             self.stick = at_bottom(f32::from(self.scroll.offset().y), f32::from(max));
@@ -104,7 +77,7 @@ impl ChatView {
 
     /// Back to the top of a new conversation's list, following its bottom.
     pub(super) fn reset_scroll(&mut self) {
-        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.scroll.reset();
         self.list_scroll = ListScroll::default();
         self.stick = true;
         self.scroll.scroll_to_bottom();
@@ -244,12 +217,5 @@ mod tests {
         // Dragging the thumb by its whole room scrolls the whole range.
         assert_eq!(drag_offset(0., 250., 500., 500.), -500.);
         assert_eq!(drag_offset(-500., -1000., 500., 500.), 0.);
-    }
-
-    #[test]
-    fn anchor_keeps_place() {
-        // 300 px of older messages came above: move down by 300.
-        assert_eq!(anchored(-100., 1000., 1300.), -400.);
-        assert_eq!(anchored(0., 0., 800.), -800.);
     }
 }

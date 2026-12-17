@@ -6,7 +6,7 @@ use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
 use crate::app_name::APP_NAME;
 use crate::theme::{RADIUS_CONTROL, Theme};
-use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge_id, status_rank, tip, u};
+use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge, status_rank, tip, u};
 use gpui::{
     Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
 };
@@ -300,7 +300,7 @@ impl Workspace {
                         .children(branch.map(|b| {
                             div().max_w(relative(0.45)).truncate().text_size(u(11.)).text_color(t.subtle).child(b)
                         }))
-                        .children(status.map(|s| status_badge_id("tab-status", &s, 12., &t))),
+                        .children(status.map(|s| status_badge(&s, 12., &t))),
                 )
                 .on_click(cx.listener({
                     let gid = gid.clone();
@@ -396,7 +396,7 @@ impl Workspace {
                                 .cursor_pointer()
                                 .when(selected, |d| d.bg(t.accent_soft))
                                 .when(!selected, |d| d.hover(|s| s.bg(t.raised)))
-                                .child(status_badge_id("agent-status", &st, 12., &t))
+                                .child(status_badge(&st, 12., &t))
                                 .child(
                                     div()
                                         .flex_1()
@@ -596,7 +596,7 @@ impl Workspace {
                     None => icon("square-terminal", 16., t.subtle).into_any_element(),
                 })
                 .child(div().flex_1().min_w_0().truncate().child(self.tab_label(tab)))
-                .children(status.map(|s| status_badge_id("group-status", &s, 12., &t)))
+                .children(status.map(|s| status_badge(&s, 12., &t)))
                 .when(can_write, |d| {
                     d.child(
                         div()
@@ -864,7 +864,7 @@ impl Workspace {
                         .cursor_pointer()
                         .when(active, |d| d.bg(t.accent_soft).text_color(t.accent_text_sel))
                         .when(!active, |d| d.text_color(t.muted).hover(|s| s.bg(t.surface)))
-                        .children(p.agent.as_ref().map(|a| status_badge_id("pane-status", &a.status, 12., &t)))
+                        .children(p.agent.as_ref().map(|a| status_badge(&a.status, 12., &t)))
                         .child(div().max_w(u(140.)).truncate().child(p.label()))
                         .when(can_write, |d| {
                             d.child(

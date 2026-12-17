@@ -3,8 +3,10 @@
 //! `SelectableText`; the blocks of one Chat share a `ChatSelection`, which
 //! keeps where a selection starts and ends by block key and byte offset, so
 //! a drag runs on from one block into the next and a selection survives the
-//! transcript's polls. The blocks register themselves in drawing order each
-//! frame: that order is the order of the text.
+//! transcript's polls. The blocks register themselves in the order they are
+//! laid out: that order is the order of the text. A list that draws only the
+//! rows on screen (chat_view/rows.rs) hands over the text of all its rows, so
+//! a selection runs on over rows that are not drawn.
 
 use crate::theme::Theme;
 use gpui::{
@@ -13,6 +15,7 @@ use gpui::{
     Point, SharedString, Size, Style, TextAlign, TextRun, TextStyle, Window, WrappedLine, actions, fill, point, px, size,
 };
 use gpui::CursorStyle;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -51,18 +54,36 @@ struct Laid {
     line: WrappedLine,
 }
 
-struct Block {
+/// Where a block is in the Chat's text: its row (LOOSE outside the rows), and
+/// its number there.
+type At = (usize, usize);
+
+/// The row of the blocks outside a list's rows: after them all.
+const LOOSE: usize = usize::MAX;
+
+/// A block's text, drawn or not.
+pub struct BlockText {
     key: SharedString,
     text: SharedString,
+    /// Byte offsets of characters drawn only as spacing (inline code's
+    /// padding): left out of what is copied.
+    skip: Vec<usize>,
+    /// The answer it is in, and its markdown block's number there.
+    part: Option<(SharedString, usize)>,
+}
+
+/// The text of a row's blocks, in order.
+pub type RowText = Rc<Vec<BlockText>>;
+
+/// A block this frame drew.
+struct Block {
+    at: At,
+    /// Its text's length.
+    len: usize,
     bounds: Bounds<Pixels>,
     lines: Rc<Vec<Laid>>,
     line_height: Pixels,
-    links: Rc<Vec<(Range<usize>, String)>>,
-    /// Byte offsets of characters drawn only as spacing (inline code's
-    /// padding): left out of what is copied.
-    skip: Rc<Vec<usize>>,
-    /// The answer it is in, and its markdown block's number there.
-    part: Option<(SharedString, usize)>,
+    links: Vec<(Range<usize>, String)>,
 }
 
 impl Block {
@@ -81,7 +102,7 @@ impl Block {
         let i = match l.line.closest_index_for_position(local, self.line_height) {
             Ok(i) | Err(i) => i,
         };
-        (l.start + i).min(self.text.len())
+        (l.start + i).min(self.len)
     }
 }
 
@@ -116,7 +137,11 @@ fn one_answer<'a>(parts: impl Iterator<Item = Option<&'a (SharedString, usize)>>
 /// The selection of one Chat, shared by its blocks.
 pub struct ChatSelection {
     focus: FocusHandle,
-    blocks: Vec<Block>,
+    texts: Texts,
+    /// The blocks this frame drew, in order.
+    drawn: Vec<Block>,
+    /// What `ordered` last found: every block drawn asks it.
+    found: RefCell<Option<Found>>,
     anchor: Option<Pos>,
     head: Option<Pos>,
     unit: Unit,
@@ -128,11 +153,74 @@ pub struct ChatSelection {
     down_link: Option<String>,
 }
 
+/// The text of the Chat's blocks, drawn or not.
+#[derive(Default)]
+struct Texts {
+    /// The text of a list's rows, all of them.
+    rows: Vec<RowText>,
+    /// The text of the blocks outside it, this frame's.
+    loose: Vec<BlockText>,
+    /// The row being laid out, and its blocks so far.
+    open: Option<(usize, Vec<BlockText>)>,
+}
+
+impl Texts {
+    fn begin_row(&mut self, i: usize) {
+        self.open = Some((i, Vec::new()));
+    }
+
+    fn end_row(&mut self) -> RowText {
+        Rc::new(self.open.take().map(|(_, b)| b).unwrap_or_default())
+    }
+
+    fn register(&mut self, b: BlockText) -> At {
+        let (row, blocks) = match &mut self.open {
+            Some((i, blocks)) => (*i, blocks),
+            None => (LOOSE, &mut self.loose),
+        };
+        blocks.push(b);
+        (row, blocks.len() - 1)
+    }
+
+    fn row(&self, i: usize) -> &[BlockText] {
+        if i == LOOSE { &self.loose } else { self.rows.get(i).map_or(&[], |r| r.as_slice()) }
+    }
+
+    fn block(&self, at: At) -> Option<&BlockText> {
+        self.row(at.0).get(at.1)
+    }
+
+    /// The blocks from one to another, both included.
+    fn between(&self, s: At, e: At) -> impl DoubleEndedIterator<Item = (At, &BlockText)> {
+        let rows = (s.0..self.rows.len().min(e.0.saturating_add(1))).chain((e.0 == LOOSE).then_some(LOOSE));
+        rows.flat_map(|r| self.row(r).iter().enumerate().map(move |(i, b)| ((r, i), b))).filter(move |(at, _)| *at >= s && *at <= e)
+    }
+
+    fn index(&self, key: &str) -> Option<At> {
+        let rows = self.rows.iter().enumerate().map(|(i, r)| (i, r.as_slice())).chain([(LOOSE, self.loose.as_slice())]);
+        rows.flat_map(|(r, blocks)| blocks.iter().enumerate().map(move |(i, b)| ((r, i), b))).find(|(_, b)| b.key.as_ref() == key).map(|(at, _)| at)
+    }
+
+    fn copy(&self, s: (At, usize), e: (At, usize)) -> String {
+        let blocks: Vec<(&str, &[usize])> = self.between(s.0, e.0).map(|(_, b)| (b.text.as_ref(), b.skip.as_slice())).collect();
+        let Some(last) = blocks.len().checked_sub(1) else { return String::new() };
+        copy_text(&blocks, (0, s.1), (last, e.1))
+    }
+}
+
+/// A selection's start and end as (block, offset), in order.
+type Ends = ((At, usize), (At, usize));
+
+/// The ends looked for, and where they are (None: gone).
+type Found = (Pos, Pos, Option<Ends>);
+
 impl ChatSelection {
     pub fn new(focus: FocusHandle) -> Self {
         ChatSelection {
             focus,
-            blocks: Vec::new(),
+            texts: Texts::default(),
+            drawn: Vec::new(),
+            found: RefCell::new(None),
             anchor: None,
             head: None,
             unit: Unit::Char,
@@ -146,7 +234,24 @@ impl ChatSelection {
 
     /// A new frame: the blocks register again as they are drawn.
     pub fn begin_frame(&mut self) {
-        self.blocks.clear();
+        self.texts.loose.clear();
+        self.drawn.clear();
+        self.found.take();
+    }
+
+    /// The blocks laid out until end_row are row `i`'s.
+    pub fn begin_row(&mut self, i: usize) {
+        self.texts.begin_row(i);
+    }
+
+    pub fn end_row(&mut self) -> RowText {
+        self.texts.end_row()
+    }
+
+    /// The text of the list's rows, from this frame on.
+    pub fn set_rows(&mut self, rows: Vec<RowText>) {
+        self.texts.rows = rows;
+        self.found.take();
     }
 
     pub fn clear(&mut self) {
@@ -159,27 +264,29 @@ impl ChatSelection {
         self.ordered().is_some_and(|(a, b)| a != b)
     }
 
-    fn index(&self, key: &str) -> Option<usize> {
-        self.blocks.iter().position(|b| b.key.as_ref() == key)
-    }
-
-    /// The selection's start and end as (block index, offset), in order.
-    fn ordered(&self) -> Option<((usize, usize), (usize, usize))> {
+    /// The selection's start and end as (block, offset), in order.
+    fn ordered(&self) -> Option<Ends> {
         let (a, h) = (self.anchor.as_ref()?, self.head.as_ref()?);
-        let a = (self.index(&a.key)?, a.offset);
-        let h = (self.index(&h.key)?, h.offset);
-        Some(if a <= h { (a, h) } else { (h, a) })
+        if let Some((fa, fh, ends)) = self.found.borrow().as_ref()
+            && fa == a
+            && fh == h
+        {
+            return *ends;
+        }
+        let place = |p: &Pos| Some((self.texts.index(&p.key)?, p.offset));
+        let ends = place(a).zip(place(h)).map(|(a, h)| if a <= h { (a, h) } else { (h, a) });
+        *self.found.borrow_mut() = Some((a.clone(), h.clone(), ends));
+        ends
     }
 
-    /// What of block `i` is selected.
-    fn range_in(&self, i: usize) -> Option<Range<usize>> {
+    /// What of a block `len` bytes long is selected.
+    fn range_in(&self, at: At, len: usize) -> Option<Range<usize>> {
         let (s, e) = self.ordered()?;
-        if s == e || i < s.0 || i > e.0 {
+        if s == e || at < s.0 || at > e.0 {
             return None;
         }
-        let len = self.blocks[i].text.len();
-        let start = if i == s.0 { s.1.min(len) } else { 0 };
-        let end = if i == e.0 { e.1.min(len) } else { len };
+        let start = if at == s.0 { s.1.min(len) } else { 0 };
+        let end = if at == e.0 { e.1.min(len) } else { len };
         Some(start..end)
     }
 
@@ -194,50 +301,51 @@ impl ChatSelection {
     }
 
     /// The selection as this frame's blocks have it, when all of it is in one
-    /// answer.
+    /// answer and its end is drawn.
     pub fn picked(&self) -> Option<Picked> {
         let (s, e) = self.ordered().filter(|_| self.settled())?;
         // A drag may end at the start of a block it takes nothing of.
-        let parts = || (s.0..=e.0).filter(|i| self.range_in(*i).is_some_and(|r| !r.is_empty()));
-        let (entry, block) = one_answer(parts().map(|i| self.blocks[i].part.as_ref()))?;
-        let mut said = parts().filter(|i| self.blocks[*i].part.as_ref().is_some_and(|p| p.1 != NOTE));
-        let first = said.next()?;
-        let last = said.last().unwrap_or(first);
-        let (from, to) = (self.range_in(first)?.start, self.range_in(last)?.end);
-        let text = self.text_between((first, from), (last, to));
+        let parts = || self.texts.between(s.0, e.0).filter_map(|(at, b)| Some((at, b.part.as_ref(), self.range_in(at, b.text.len()).filter(|r| !r.is_empty())?)));
+        let (entry, block) = one_answer(parts().map(|(_, p, _)| p))?;
+        let mut said = parts().filter(|(_, p, _)| p.is_some_and(|p| p.1 != NOTE));
+        let (first, _, r) = said.next()?;
+        let (from, end) = (r.start, r.end);
+        let (last, to) = said.last().map_or((first, end), |(at, _, r)| (at, r.end));
+        let text = self.texts.copy((first, from), (last, to));
         if text.trim().is_empty() {
             return None;
         }
-        Some(Picked { entry, text, block, end: self.blocks[last].caret(to)? })
+        // Its end is off the screen: there is no place for a button.
+        let end = self.drawn.iter().find(|b| b.at == last)?.caret(to)?;
+        Some(Picked { entry, text, block, end })
     }
 
     /// The selected text, a line break between blocks.
     pub fn selected_text(&self) -> String {
-        self.ordered().map(|(s, e)| self.text_between(s, e)).unwrap_or_default()
-    }
-
-    fn text_between(&self, s: (usize, usize), e: (usize, usize)) -> String {
-        let blocks: Vec<(&str, &[usize])> = self.blocks.iter().map(|b| (b.text.as_ref(), b.skip.as_slice())).collect();
-        copy_text(&blocks, s, e)
+        self.ordered().map(|(s, e)| self.texts.copy(s, e)).unwrap_or_default()
     }
 
     pub fn select_all(&mut self) {
-        let (Some(first), Some(last)) = (self.blocks.first(), self.blocks.last()) else { return };
-        self.anchor = Some(Pos { key: first.key.clone(), offset: 0 });
-        self.head = Some(Pos { key: last.key.clone(), offset: last.text.len() });
+        let mut all = self.texts.between((0, 0), (LOOSE, usize::MAX));
+        let Some((_, first)) = all.next() else { return };
+        let last = all.next_back().map_or(first, |(_, b)| b);
+        let (first, last) = (first.key.clone(), (last.key.clone(), last.text.len()));
+        drop(all);
+        self.anchor = Some(Pos { key: first, offset: 0 });
+        self.head = Some(Pos { key: last.0, offset: last.1 });
         self.origin = None;
     }
 
-    /// The block and offset nearest a point of the window: the block under
-    /// it, else the end of the last block above it, else the first start.
-    fn hit(&self, p: Point<Pixels>) -> Option<(usize, usize)> {
+    /// The drawn block and offset nearest a point of the window: the block
+    /// under it, else the end of the last block above it, else the first
+    /// start.
+    fn hit(&self, p: Point<Pixels>) -> Option<(At, usize)> {
         let local = |b: &Block| point(p.x - b.bounds.left(), p.y - b.bounds.top());
         let across = self
-            .blocks
+            .drawn
             .iter()
-            .enumerate()
-            .filter(|(_, b)| p.y >= b.bounds.top() && p.y < b.bounds.bottom())
-            .min_by(|(_, a), (_, b)| {
+            .filter(|b| p.y >= b.bounds.top() && p.y < b.bounds.bottom())
+            .min_by(|a, b| {
                 let d = |b: &Block| {
                     if p.x < b.bounds.left() {
                         b.bounds.left() - p.x
@@ -249,20 +357,20 @@ impl ChatSelection {
                 };
                 d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
             });
-        if let Some((i, b)) = across {
-            return Some((i, b.offset_at(local(b))));
+        if let Some(b) = across {
+            return Some((b.at, b.offset_at(local(b))));
         }
-        let above = self.blocks.iter().enumerate().filter(|(_, b)| b.bounds.bottom() <= p.y).max_by(|(_, a), (_, b)| {
+        let above = self.drawn.iter().filter(|b| b.bounds.bottom() <= p.y).max_by(|a, b| {
             a.bounds.bottom().partial_cmp(&b.bounds.bottom()).unwrap_or(std::cmp::Ordering::Equal)
         });
         match above {
-            Some((i, b)) => Some((i, b.text.len())),
-            None => (!self.blocks.is_empty()).then_some((0, 0)),
+            Some(b) => Some((b.at, b.len)),
+            None => self.drawn.first().map(|b| (b.at, 0)),
         }
     }
 
-    fn unit_range(&self, i: usize, offset: usize) -> Range<usize> {
-        let text = self.blocks[i].text.as_ref();
+    fn unit_range(&self, at: At, offset: usize) -> Range<usize> {
+        let text = self.texts.block(at).map_or("", |b| b.text.as_ref());
         match self.unit {
             Unit::Char => offset..offset,
             Unit::Word => word_range(text, offset),
@@ -271,15 +379,16 @@ impl ChatSelection {
     }
 
     fn mouse_down(&mut self, key: &SharedString, p: Point<Pixels>, clicks: usize, shift: bool) {
-        let Some(i) = self.index(key) else { return };
-        let b = &self.blocks[i];
+        // The block pressed is on screen.
+        let Some(b) = self.drawn.iter().find(|b| self.texts.block(b.at).is_some_and(|t| t.key == *key)) else { return };
+        let i = b.at;
         let offset = b.offset_at(point(p.x - b.bounds.left(), p.y - b.bounds.top()));
         let pos = Pos { key: key.clone(), offset };
         self.dragging = true;
         self.moved = false;
         self.down = Some(pos.clone());
         self.down_link = None;
-        if shift && self.anchor.is_some() && self.index(&self.anchor.as_ref().map(|a| a.key.clone()).unwrap_or_default()).is_some() {
+        if shift && self.anchor.is_some() && self.texts.index(&self.anchor.as_ref().map(|a| a.key.clone()).unwrap_or_default()).is_some() {
             self.unit = Unit::Char;
             self.origin = None;
             self.head = Some(pos);
@@ -309,7 +418,7 @@ impl ChatSelection {
             return false;
         }
         let Some((i, offset)) = self.hit(p) else { return false };
-        let key = self.blocks[i].key.clone();
+        let Some(key) = self.texts.block(i).map(|b| b.key.clone()) else { return false };
         let pos = Pos { key: key.clone(), offset };
         if self.down.as_ref() != Some(&pos) {
             self.moved = true;
@@ -319,7 +428,7 @@ impl ChatSelection {
             (Some((okey, orange)), Unit::Word | Unit::Line) => {
                 let (okey, orange) = (okey.clone(), orange.clone());
                 let r = self.unit_range(i, offset);
-                let oi = self.index(&okey).unwrap_or(i);
+                let oi = self.texts.index(&okey).unwrap_or(i);
                 if (i, r.start) < (oi, orange.start) {
                     self.anchor = Some(Pos { key: okey, offset: orange.end });
                     self.head = Some(Pos { key, offset: r.start });
@@ -531,7 +640,7 @@ pub struct Prepainted {
 }
 
 impl Element for SelectableText {
-    type RequestLayoutState = Metrics;
+    type RequestLayoutState = (Metrics, At);
     type PrepaintState = Prepainted;
 
     fn id(&self) -> Option<ElementId> {
@@ -541,8 +650,10 @@ impl Element for SelectableText {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, Metrics) {
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, (Metrics, At)) {
         let metrics = Metrics::read(window);
+        let text = BlockText { key: self.key.clone(), text: self.text.clone(), skip: std::mem::take(&mut self.skip), part: self.part.take() };
+        let at = self.sel.update(cx, |s, _| s.texts.register(text));
         let m = metrics.clone();
         let me = SelectableText {
             key: self.key.clone(),
@@ -558,29 +669,20 @@ impl Element for SelectableText {
             let (_, w, h) = me.shape(&m, wrap_width(known.width, avail.width), window);
             size(known.width.unwrap_or(w), h)
         });
-        (id, metrics)
+        (id, (metrics, at))
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, m: &mut Metrics, window: &mut Window, cx: &mut App) -> Prepainted {
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, (m, at): &mut (Metrics, At), window: &mut Window, cx: &mut App) -> Prepainted {
         let (lines, _, _) = self.shape(m, Some(bounds.size.width), window);
         let lines = Rc::new(lines);
         let line_height = m.line_height;
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let block = Block {
-            key: self.key.clone(),
-            text: self.text.clone(),
-            bounds,
-            lines: lines.clone(),
-            line_height,
-            links: Rc::new(std::mem::take(&mut self.links)),
-            skip: Rc::new(std::mem::take(&mut self.skip)),
-            part: self.part.take(),
-        };
-        self.sel.update(cx, |s, _| s.blocks.push(block));
+        let block = Block { at: *at, len: self.text.len(), bounds, lines: lines.clone(), line_height, links: std::mem::take(&mut self.links) };
+        self.sel.update(cx, |s, _| s.drawn.push(block));
         Prepainted { hitbox, lines, line_height }
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut Metrics, state: &mut Prepainted, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, (_, at): &mut (Metrics, At), state: &mut Prepainted, window: &mut Window, cx: &mut App) {
         window.set_cursor_style(CursorStyle::IBeam, &state.hitbox);
         let lh = state.line_height;
         let o = bounds.origin;
@@ -588,10 +690,7 @@ impl Element for SelectableText {
             let _ = l.line.paint_background(o + point(px(0.), l.top), lh, TextAlign::Left, Some(bounds), window, cx);
         }
         // The selected part, painted under the text.
-        let selected = {
-            let s = self.sel.read(cx);
-            s.index(&self.key).and_then(|i| s.range_in(i))
-        };
+        let selected = self.sel.read(cx).range_in(*at, self.text.len());
         if let Some(r) = selected {
             let color = cx.global::<Theme>().selection;
             let w = bounds.size.width;
@@ -669,6 +768,33 @@ mod tests {
         assert_eq!(copy_text(&blocks, (0, 6), (2, 2)), "para\nacodeb\nla");
         assert_eq!(copy_text(&blocks, (1, 0), (1, 1)), "a");
         assert_eq!(copy_text(&blocks, (2, 1), (2, 3)), "as");
+    }
+
+    #[test]
+    fn text_runs_over_rows_not_drawn() {
+        let text = |key: &str| BlockText { key: key.to_string().into(), text: format!("row {key}").into(), skip: Vec::new(), part: None };
+        let mut t = Texts::default();
+        // Outside the list, laid out before it: still the last.
+        assert_eq!(t.register(text("card")), (LOOSE, 0));
+        let mut rows: Vec<RowText> = Vec::new();
+        for (i, key) in ["a", "b", "c"].into_iter().enumerate() {
+            t.begin_row(i);
+            assert_eq!(t.register(text(key)), (i, 0));
+            rows.push(t.end_row());
+        }
+        t.rows = rows.clone();
+        let from_to = |t: &Texts, a, b| t.copy((t.index(a).unwrap(), 4), (t.index(b).unwrap(), 3));
+        assert_eq!(from_to(&t, "a", "c"), "a\nrow b\nrow");
+        assert_eq!(from_to(&t, "c", "card"), "c\nrow");
+        // Older rows came above: the same text.
+        t.begin_row(0);
+        t.register(text("older"));
+        rows.insert(0, t.end_row());
+        t.rows = rows;
+        assert_eq!(t.index("a"), Some((1, 0)));
+        assert_eq!(from_to(&t, "a", "c"), "a\nrow b\nrow");
+        assert_eq!(t.between((0, 0), (LOOSE, usize::MAX)).count(), 5);
+        assert_eq!(t.index("gone"), None);
     }
 
     #[test]

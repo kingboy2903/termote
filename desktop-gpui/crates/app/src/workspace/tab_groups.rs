@@ -12,7 +12,7 @@
 //! stays in the bar.
 
 use super::*;
-use crate::ui::{status_badge_id, u};
+use crate::ui::{status_badge, u};
 use gpui::{AnyElement, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 use std::cmp::Ordering;
 
@@ -701,7 +701,7 @@ impl Workspace {
                                 .child(count.to_string()),
                         )
                     })
-                    .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-status-{name}")), &s, 11., &t))),
+                    .children(status.map(|s| status_badge(&s, 11., &t))),
             )
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
                 // The first click of a double click folded or unfolded it:
@@ -763,7 +763,7 @@ impl Workspace {
                     .when_some(fill.filter(|_| !selected), |d, f| d.child(div().size(u(8.)).flex_none().rounded_full().bg(f)))
                     .child(div().max_w(u(160.)).truncate().child(label))
                     .child(div().text_size(u(11.)).opacity(0.7).child(list.len().to_string()))
-                    .children(status.map(|s| status_badge_id(SharedString::from(format!("tab-group-row-status-{i}")), &s, 11., &t)))
+                    .children(status.map(|s| status_badge(&s, 11., &t)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
                         if ev.click_count() >= 2 && this.can_rename_tabs() {
                             if let Some(name) = key.clone() {

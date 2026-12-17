@@ -4,7 +4,7 @@
 use crate::assets;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, ElementId, Hsla, Img, SharedString, Stateful, Svg, Transformation, div, img, percentage, prelude::*,
+    AnyView, App, Context, Div, ElementId, Hsla, Img, SharedString, Stateful, Svg, TimedTransformation, Transformation, div, img, prelude::*,
     svg,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -151,10 +151,15 @@ pub fn status_rank(status: &str) -> u8 {
     }
 }
 
-/// An agent's status icon; "working" spins once a second, animated by GPUI
-/// each frame (only this icon repaints), in step with every other spinner.
-/// id names the animation: unique among its siblings.
-pub fn status_badge_id(id: impl Into<ElementId>, status: &str, size: f32, t: &Theme) -> AnyElement {
+/// Turns an icon once a second, in step with every other spinner. GPUI moves
+/// it in the scene already drawn: with_animation would draw the whole window
+/// again for each frame of the display, as long as it turns.
+pub fn spin(icon: Svg) -> Svg {
+    icon.with_timed_transformation(TimedTransformation::rotation(std::time::Duration::from_secs(1), Transformation::default()))
+}
+
+/// An agent's status icon; "working" spins.
+pub fn status_badge(status: &str, size: f32, t: &Theme) -> Svg {
     let name = match status {
         "working" => "loader-circle",
         "done" => "circle-check",
@@ -162,14 +167,7 @@ pub fn status_badge_id(id: impl Into<ElementId>, status: &str, size: f32, t: &Th
         _ => "circle-dot",
     };
     let s = icon(name, size, status_color(status, t));
-    if status == "working" {
-        s.with_animation(id, Animation::new(std::time::Duration::from_secs(1)).repeat_synced(), |s, delta| {
-            s.with_transformation(Transformation::rotate(percentage(delta)))
-        })
-        .into_any_element()
-    } else {
-        s.into_any_element()
-    }
+    if status == "working" { spin(s) } else { s }
 }
 
 /// An agent's logo, or None when the PWA has none for it.

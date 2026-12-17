@@ -138,7 +138,7 @@ pub(super) struct BlockTools<'a> {
     /// Text is being selected: no button gets in the way of the drag.
     dragging: bool,
     view: gpui::WeakEntity<ChatView>,
-    scroll: &'a ScrollHandle,
+    scroll: &'a ListHandle,
     t: &'a Theme,
 }
 
@@ -199,7 +199,7 @@ impl BlockTools<'_> {
         }
     }
 
-    fn lit(&self, at: Option<usize>) -> (Option<gpui::Hsla>, Option<(ScrollHandle, Rc<Cell<bool>>)>) {
+    fn lit(&self, at: Option<usize>) -> (Option<gpui::Hsla>, Option<(ListHandle, Rc<Cell<bool>>)>) {
         match self.reveal {
             Some(r) if r.at == Some(at) => (Some(self.t.accent.opacity(0.22)), (!r.done.get()).then(|| (self.scroll.clone(), r.done.clone()))),
             _ => (None, None),
@@ -255,7 +255,7 @@ struct Block {
     button: Option<Button>,
     lit: Option<gpui::Hsla>,
     /// Scrolls the list to the block, once.
-    scroll: Option<(ScrollHandle, Rc<Cell<bool>>)>,
+    scroll: Option<(ListHandle, Rc<Cell<bool>>)>,
 }
 
 /// Room right of a block (the card's padding) that counts as the block, and
@@ -359,7 +359,7 @@ fn beside_selection(end: (Point<Pixels>, Pixels), button: Size<Pixels>, list: Bo
 /// after the list in the tree, so its blocks are this frame's.
 pub(super) struct SelectionButton {
     sel: Entity<ChatSelection>,
-    list: ScrollHandle,
+    list: ListHandle,
     view: gpui::WeakEntity<ChatView>,
 }
 
@@ -451,9 +451,29 @@ impl ChatView {
         }
     }
 
+    /// Threads can be started from this Chat's answers.
+    pub(super) fn threads_offered(&self) -> bool {
+        self.threads.offered && self.thread.is_none() && !self.update.session.is_empty()
+    }
+
+    /// The answer "Show in chat" is yet to scroll to: its row is drawn
+    /// wherever it is, to find the block.
+    pub(super) fn threads_find(&self) -> Option<&str> {
+        self.threads.reveal.as_ref().filter(|r| r.at.is_some() && !r.done.get()).map(|r| r.anchor.entry.as_str())
+    }
+
+    /// `hash` with what an answer's chips add to its height (rows.rs).
+    pub(super) fn threads_hash(&self, entry: &str, hash: u64) -> u64 {
+        let Some(placed) = self.threads.placed.get(entry) else { return hash };
+        placed.iter().fold(hash, |h, (at, m)| {
+            let h = super::rows::mix(h, at.map_or(0, |n| n as u64 + 1));
+            super::rows::mix(super::rows::mix(h, m.state as u64), m.replies as u64)
+        })
+    }
+
     /// What agent_card draws around this answer's blocks.
     pub(super) fn block_tools<'a>(&'a self, e: &'a Entry, t: &'a Theme, cx: &Context<Self>) -> Option<BlockTools<'a>> {
-        let offered = self.threads.offered && self.thread.is_none() && !e.id.is_empty() && !self.update.session.is_empty();
+        let offered = self.threads_offered() && !e.id.is_empty();
         let placed = self.threads.placed.get(&e.id);
         let reveal = self.threads.reveal.as_ref().filter(|r| r.anchor.entry == e.id);
         (offered || placed.is_some() || reveal.is_some()).then(|| BlockTools {
@@ -534,7 +554,6 @@ impl ChatView {
             r.at = Some(r.anchor.place(&answer_blocks(e)));
             let done = r.done.clone();
             self.stick = false;
-            self.list_scroll.anchor = None;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(LIT).await;
                 let _ = this.update(cx, |this, cx| {
