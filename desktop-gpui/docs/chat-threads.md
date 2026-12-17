@@ -64,10 +64,14 @@ User stories:
 6. The panel shows only what was said in the thread, never the copied history.
 7. Questions and permission cards work as in the main Chat. When the server sends no card that can be answered, the
    numbered menu on the agent's screen is read and shown as a card, with **Open terminal** beside it. A click sends its
-   keys only if the screen, read again, still shows the same question. For Claude Code's plan approval the card also
-   shows the plan, and says so when only part of it is on the screen. No option looks picked already, and the one that
-   takes typed text opens the terminal. Only when no menu can be read, a line with **Open terminal** takes the message
-   box's place.
+   keys only if the screen, read again, still shows the same question: the arrows first, and Enter only once the screen
+   shows that option highlighted. Otherwise the card says that the answer wasn't sent. For Claude Code's plan approval
+   the card also shows the plan, and says so when only part of it is on the screen. No option looks picked already. An
+   option that takes typed text opens the terminal, as does Codex's "Update now".
+
+   A list counts as a menu only when the agent waits on it: exactly one option is highlighted, and only the dialog's own
+   rows and its line of keys follow it. A list in a message, an answer or a quote doesn't, and neither does a question
+   with rows to tick. Then, and whenever no menu can be read, a line with **Open terminal** takes the message box's place.
 
    **Open terminal** (there, on a card or in the ⋯ menu) shows the thread's terminal in the panel, in the
    conversation's place, until **Back to chat**. The parent's tab stays selected, and Esc goes to the terminal. It is
@@ -263,7 +267,7 @@ read: the panel keeps showing what was said, and a message sent meanwhile goes a
 | A forked Codex takes no message for 60 s (the server can't tell that it is ready; its fork missed the starting window) | Another try would fail the same way, so the panel offers **Start again** (ends it, then asks a new agent, with either context) and **Open terminal**. Enter does neither.                            |
 | The question may have gone (no answer, or pasted but not submitted)                                                    | "Check the terminal" on the chip, **Open terminal** and **Send again** in the panel. The pane is read up to 10 min more with the panel closed, and the thread starts where the question shows.       |
 | Codex asks for an approval                                                                                             | Its status stays "working". The panel shows the card, to answer in the terminal. With the panel closed the chip still says "Needs your answer", within about 15 s (see [Performance](#performance)). |
-| The agent asks something only its terminal shows                                                                       | A card read off its screen, or a line with **Open terminal**. Before the first question only the line counts toward the 60 s.                                                                        |
+| The agent asks something only its terminal shows                                                                       | A card read off its screen, or a line with **Open terminal**. Before the first question the line counts toward the 60 s, and so does the card while the panel is closed.                             |
 | Two copies of the app run                                                                                              | Each keeps the other's threads in the file, and shows them after a restart. Two writes at the same instant can still lose one change.                                                                |
 | The app closes between fork and question                                                                               | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                                    |
 | Parent used `/clear` or another session                                                                                | Chips show only for the conversation on screen; the list still has the running ones                                                                                                                  |
@@ -309,7 +313,8 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 - A closed thread's Codex that works is also asked every 15 s whether it waits for an approval, since its status doesn't
   say so. The snapshots the app already reads set the pace: there is no timer, and it ends when the agent stops.
 - The pane's text is read for a menu only while the open thread's agent asks with no card: once after each read of its
-  activity (every second then), with no stream and no timer of its own. The terminal's stream is open only while the
+  activity (every second then), with no stream and no timer of its own. A click reads it again, every 120 ms until the
+  option is highlighted, 3 s at most. The terminal's stream is open only while the
   panel shows it.
 - Reply counts change only while the panel is open, plus one read when it closes and one when a closed thread's agent
   finishes. That last read is tried again with each snapshot until it works. The parent's pane gets the same read when its Chat isn't on screen, to notice another session there.
@@ -333,7 +338,7 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 ## Tests
 
 - **Unit:** anchor match and fallback; the cut (shared ids, no shared id, long thread, option B); what is seen; which threads a close asks about, and when it closes the
-  workspace; which tab surely is a thread's, and which belongs in its panel; a plan approval read off the screen, and keys only for the menu clicked; a reply's read that failed; what a shell's box never keeps; the first message with
+  workspace; which tab surely is a thread's, and which belongs in its panel; a plan approval read off the screen, lists that are no menu, and keys only for the menu clicked, Enter only on the option highlighted; a reply's read that failed; what a shell's box never keeps; the first message with
   quotes, code and 16 KB limits; the file's bounds and a broken file; which tabs are hidden.
 - **Server:** `readOnly` argv for Claude Code and Codex; refused without `fork`, with `here`, and for OpenCode;
   view-only; `claudeForkOfArgs` still reads the fork with the extra argument.

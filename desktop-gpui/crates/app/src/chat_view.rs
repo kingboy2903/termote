@@ -21,7 +21,7 @@ mod thread_chat;
 mod thread_list;
 mod thread_marks;
 mod update;
-pub use screen::SCREEN_CHANGED;
+pub use screen::is_update_choice;
 pub use thread_chat::FirstFailed;
 pub use thread_marks::{Mark, Marks, ThreadState};
 pub use update::UpdateNote;

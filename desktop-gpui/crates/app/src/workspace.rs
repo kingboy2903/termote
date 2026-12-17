@@ -19,9 +19,9 @@ use tab_groups::{GroupAction, GroupAsk};
 use worktree::WorktreeAsk;
 
 use crate::actions::*;
-use crate::chat_view::{ChatEvent, ChatView, SCREEN_CHANGED, agent_label, chat_offer, ran_commands};
+use crate::chat_view::{ChatEvent, ChatView, agent_label, chat_offer, ran_commands};
 use crate::settings::Settings;
-use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::terminal_view::{PICK_KEY, SCREEN_CHANGED, SESSION_ONLY_KEY, TerminalEvent, TerminalView};
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::Theme;
@@ -511,6 +511,8 @@ impl Workspace {
     fn apply(&mut self, mut s: Snapshot, cx: &mut Context<Self>) {
         if s.caps.client_side_select {
             Self::overlay_selection(&mut s, &self.local_sel);
+        } else {
+            self.settle_selection(&mut s);
         }
         // Before anything else reads the tabs: the threads' are not shown.
         self.hide_threads(&mut s, cx);
@@ -750,18 +752,15 @@ impl Workspace {
             // Chat: the keys that pick it go to that pane's terminal.
             ChatEvent::ScreenChoose(i) => {
                 let i = *i;
-                if this.press_screen(&chat, cx, |t, menu, cx| t.choose(i, menu, cx)) {
-                    // Codex's "Update now": followed, to start it again after.
-                    this.note_screen_choice(&chat, i, cx);
-                }
+                this.press_screen(&chat, Some(i), cx, |t, menu, cx| t.choose(i, menu, PICK_KEY, cx));
             }
             // Claude Code's model picker: the row with "s", this session only.
             ChatEvent::ScreenChooseSessionOnly(i) => {
                 let i = *i;
-                this.press_screen(&chat, cx, |t, menu, cx| t.choose_session_only(i, menu, cx));
+                this.press_screen(&chat, None, cx, |t, menu, cx| t.choose(i, menu, SESSION_ONLY_KEY, cx));
             }
             ChatEvent::ScreenCancel => {
-                this.press_screen(&chat, cx, |t, menu, cx| t.cancel_menu(menu, cx));
+                this.press_screen(&chat, None, cx, |t, menu, cx| gpui::Task::ready(if t.cancel_menu(menu, cx) { Ok(()) } else { Err(SCREEN_CHANGED) }));
             }
             ChatEvent::NewThread { agent, session, anchor, answer } => {
                 let pane = chat.read(cx).pane().to_string();
@@ -798,14 +797,37 @@ impl Workspace {
     }
 
     /// Keys for the menu a Chat's card shows, to that pane's terminal, which
-    /// sends none once its screen shows another: the card says so then.
-    fn press_screen(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>, press: impl FnOnce(&mut TerminalView, &termote_term::Choices, &mut Context<TerminalView>) -> bool) -> bool {
+    /// sends none once its screen shows another. The card hears how it went;
+    /// `option` is the one picked with Enter.
+    fn press_screen(
+        &self,
+        chat: &Entity<ChatView>,
+        option: Option<usize>,
+        cx: &mut Context<Self>,
+        press: impl FnOnce(&mut TerminalView, &termote_term::Choices, &mut Context<TerminalView>) -> gpui::Task<Result<(), &'static str>>,
+    ) {
         let (term, menu) = (self.screen_terminal(chat, cx), chat.read(cx).screen_menu().cloned());
-        let sent = term.zip(menu).is_some_and(|(term, menu)| term.update(cx, |t, cx| press(t, &menu, cx)));
-        if !sent {
-            chat.update(cx, |c, cx| c.screen_not_sent(SCREEN_CHANGED, cx));
-        }
-        sent
+        let Some((term, menu)) = term.zip(menu) else {
+            chat.update(cx, |c, cx| c.screen_pressed(Err(SCREEN_CHANGED.into()), cx));
+            return;
+        };
+        let task = term.update(cx, |t, cx| press(t, &menu, cx));
+        let (chat, pane) = (chat.clone(), chat.read(cx).pane().to_string());
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // The Chat may show another pane by now, with its own menu.
+                if chat.read(cx).pane() != pane {
+                    return;
+                }
+                if let Some(i) = option.filter(|_| r.is_ok()) {
+                    // Codex's "Update now": followed, to start it again after.
+                    this.note_screen_choice(&chat, &menu, i, cx);
+                }
+                chat.update(cx, |c, cx| c.screen_pressed(r.map_err(Into::into), cx));
+            });
+        })
+        .detach();
     }
 
     /// The terminal's font size: the setting at the window's zoom.

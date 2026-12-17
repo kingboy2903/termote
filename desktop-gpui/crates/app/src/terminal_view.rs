@@ -11,7 +11,7 @@ use gpui::{
     UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use termote_client::Client;
 use termote_client::stream::{self, StreamEvent, StreamInput};
 use termote_term::{Choices, CursorView, Frame, Key, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices};
@@ -84,18 +84,29 @@ const PAD: f32 = 6.0;
 /// for new sessions).
 pub const SESSION_ONLY_KEY: &[u8] = b"s";
 
-/// What picks option `index` of a menu as the keys would: Up or Down from
-/// the highlighted option to it, then `last` (None: Enter). None for an
-/// option it does not have.
-pub fn menu_keys(c: &Choices, index: usize, last: Option<&[u8]>, app_cursor: bool) -> Option<Vec<u8>> {
-    if index >= c.options.len() {
-        return None;
-    }
-    let steps = index as isize - c.selected.unwrap_or(0) as isize;
-    let key = |name: &str| key_bytes(&Key { key: name, ..Default::default() }, app_cursor).unwrap_or_default();
-    let mut bytes = key(if steps > 0 { "down" } else { "up" }).repeat(steps.unsigned_abs());
-    bytes.extend(last.map_or_else(|| key("enter"), <[u8]>::to_vec));
-    Some(bytes)
+/// What ends the pick of an option that is highlighted, but for the model
+/// picker's "s".
+pub const PICK_KEY: &[u8] = b"\r";
+
+/// The menu changed before the keys went: none did.
+pub const SCREEN_CHANGED: &str = "Not sent: the screen changed. Check the question again.";
+
+/// The arrows went and the option was not seen highlighted: no Enter did.
+pub const NOT_MOVED: &str = "Not sent: the agent's menu did not move to that option. Try again, or answer in the terminal.";
+
+/// How long the program has to highlight the option the arrows go to, and how
+/// often its screen is looked at meanwhile.
+const MOVE_WAIT: Duration = Duration::from_secs(2);
+const MOVE_TICK: Duration = Duration::from_millis(40);
+
+/// Up or Down from a menu's highlighted option to option `index`: the first
+/// half of a pick. The key that takes it goes only once the screen shows it
+/// highlighted. None for an option it does not have.
+pub fn arrows_to(c: &Choices, index: usize, app_cursor: bool) -> Option<Vec<u8>> {
+    let from = c.selected.filter(|_| index < c.options.len())?;
+    let name = if index > from { "down" } else { "up" };
+    let key = key_bytes(&Key { key: name, ..Default::default() }, app_cursor)?;
+    Some(key.repeat(index.abs_diff(from)))
 }
 
 impl TerminalView {
@@ -356,28 +367,52 @@ impl TerminalView {
         screen_choices(&self.term.screen_text())
     }
 
-    /// Picks option `index` of the menu on screen, read again now, as the
-    /// keys would; false, and no key, unless it still is `menu`.
-    pub fn choose(&mut self, index: usize, menu: &Choices, cx: &mut Context<Self>) -> bool {
-        self.choose_with(index, menu, None, cx)
+    /// `menu`, as the screen shows it now, while its keys can go.
+    fn menu_now(&self, menu: &Choices) -> Option<Choices> {
+        self.choices().filter(|c| self.input.is_some() && c.same_question(menu))
     }
 
-    /// The same, with "s" for Enter: Claude Code's model picker takes the
-    /// highlighted row for this session only, the default left alone.
-    pub fn choose_session_only(&mut self, index: usize, menu: &Choices, cx: &mut Context<Self>) -> bool {
-        self.choose_with(index, menu, Some(SESSION_ONLY_KEY), cx)
-    }
-
-    fn choose_with(&mut self, index: usize, menu: &Choices, last: Option<&[u8]>, cx: &mut Context<Self>) -> bool {
-        let now = self.choices().filter(|c| self.input.is_some() && c.same_question(menu));
-        let Some(bytes) = now.and_then(|c| menu_keys(&c, index, last, self.term.app_cursor())) else { return false };
-        self.type_bytes(bytes, cx);
-        true
+    /// Picks option `index` of `menu`: the arrows to it, then `last` once the
+    /// screen shows it highlighted. No key goes unless the screen still shows
+    /// that menu. Err says why the pick did not go.
+    pub fn choose(&mut self, index: usize, menu: &Choices, last: &'static [u8], cx: &mut Context<Self>) -> Task<Result<(), &'static str>> {
+        let Some(arrows) = self.menu_now(menu).and_then(|c| arrows_to(&c, index, self.term.app_cursor())) else {
+            return Task::ready(Err(SCREEN_CHANGED));
+        };
+        if arrows.is_empty() {
+            self.type_bytes(last.to_vec(), cx);
+            return Task::ready(Ok(()));
+        }
+        self.type_bytes(arrows, cx);
+        let (menu, pane, generation) = (menu.clone(), self.pane_id.clone(), self.generation);
+        let until = Instant::now() + MOVE_WAIT;
+        cx.spawn(async move |this, cx| {
+            while Instant::now() < until {
+                cx.background_executor().timer(MOVE_TICK).await;
+                let gone = this.update(cx, |t, cx| {
+                    if t.pane_id != pane || t.generation != generation {
+                        return Some(Err(SCREEN_CHANGED));
+                    }
+                    // Half drawn, or not there yet: looked at again.
+                    if t.menu_now(&menu)?.selected != Some(index) {
+                        return None;
+                    }
+                    t.type_bytes(last.to_vec(), cx);
+                    Some(Ok(()))
+                });
+                match gone {
+                    Ok(Some(r)) => return r,
+                    Ok(None) => {}
+                    Err(_) => return Err(SCREEN_CHANGED),
+                }
+            }
+            Err(NOT_MOVED)
+        })
     }
 
     /// Esc, as the menu's cancel, under the same check.
     pub fn cancel_menu(&mut self, menu: &Choices, cx: &mut Context<Self>) -> bool {
-        if self.input.is_none() || !self.choices().is_some_and(|c| c.same_question(menu)) {
+        if self.menu_now(menu).is_none() {
             return false;
         }
         let b = key_bytes(&Key { key: "escape", ..Default::default() }, self.term.app_cursor()).unwrap_or_else(|| vec![0x1b]);
@@ -939,11 +974,14 @@ mod tests {
 
     #[test]
     fn a_menus_keys_start_at_its_cursor() {
-        let c = Choices { options: vec!["a".into(), "b".into(), "c".into()], selected: Some(1), ..Default::default() };
-        assert_eq!(menu_keys(&c, 2, None, false).unwrap(), b"\x1b[B\r");
-        assert_eq!(menu_keys(&c, 0, Some(SESSION_ONLY_KEY), false).unwrap(), b"\x1b[As");
-        assert_eq!(menu_keys(&c, 1, None, false).unwrap(), b"\r");
-        assert_eq!(menu_keys(&c, 3, None, false), None);
+        let mut c = Choices { options: vec!["a".into(), "b".into(), "c".into()], selected: Some(1), ..Default::default() };
+        assert_eq!(arrows_to(&c, 2, false).unwrap(), b"\x1b[B");
+        assert_eq!(arrows_to(&c, 0, true).unwrap(), b"\x1bOA");
+        assert_eq!(arrows_to(&c, 1, false).unwrap(), b"");
+        assert_eq!(arrows_to(&c, 3, false), None);
+        // Where they would start is not known.
+        c.selected = None;
+        assert_eq!(arrows_to(&c, 0, false), None);
     }
 
     #[test]

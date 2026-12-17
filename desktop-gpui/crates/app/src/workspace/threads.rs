@@ -27,6 +27,8 @@ const REVEAL: Duration = Duration::from_secs(10);
 /// How often a closed thread's Codex is asked whether it waits for the user,
 /// while it works.
 const ASKS_EVERY: Duration = Duration::from_secs(15);
+/// A tab selected on the server shows in its snapshots within this.
+const SETTLING: Duration = Duration::from_secs(3);
 /// After an agent stops, its last answer is in the transcript by then.
 const SETTLED: Duration = Duration::from_millis(1500);
 
@@ -88,6 +90,8 @@ struct Open {
 enum Focus {
     Thread,
     Main,
+    /// The thread's terminal went: the panel, if that had the keys.
+    AfterTerminal,
 }
 
 #[derive(Default)]
@@ -126,6 +130,9 @@ pub(super) struct ThreadsPanel {
     /// A session, and the pane it stays on while a tab is made for a thread
     /// (some servers select a new tab).
     stay: Option<(String, String)>,
+    /// A session and the pane just selected there on the server, until a
+    /// snapshot says so: one read before would show the tab left behind.
+    settling: Option<(String, String, Instant)>,
     focus: Option<Focus>,
     marks: Rc<Marks>,
     made: u32,
@@ -141,6 +148,23 @@ pub(super) enum ThreadPlace {
 /// The fork is not possible here, but a new agent may still answer.
 fn no_fork(e: &ApiError) -> bool {
     matches!(e.code.as_deref(), Some("session_not_found" | "unsupported"))
+}
+
+/// Makes `pane` the one on screen in its session; false, and nothing done,
+/// where it already is or is gone.
+fn keep_selected(s: &mut Snapshot, gid: &str, pane: &str) -> bool {
+    let Some(g) = s.groups.iter_mut().find(|g| g.id == gid) else { return false };
+    let Some(i) = g.tabs.iter().position(|t| t.panes.iter().any(|p| p.id == pane)) else { return false };
+    if g.tabs[i].active && g.tabs[i].active_pane().is_some_and(|p| p.id == pane) {
+        return false;
+    }
+    for (j, t) in g.tabs.iter_mut().enumerate() {
+        t.active = j == i;
+    }
+    for p in g.tabs[i].panes.iter_mut() {
+        p.active = p.id == pane;
+    }
+    true
 }
 
 /// Whether it is time to ask a working Codex again; `last`: when it was asked,
@@ -521,6 +545,7 @@ impl Workspace {
             self.push_chat_style(&chat, cx);
             chat.update(cx, |c, cx| {
                 c.set_mono(mono.clone(), cx);
+                c.set_shown(on_screen);
                 c.set_pane_agent(name, status, cx);
                 c.set_polling(on, cx);
             });
@@ -528,6 +553,9 @@ impl Workspace {
             let want = on_screen && !t.pane.is_empty() && open.view.read(cx).in_terminal();
             let has = open.view.read(cx).terminal().map(|term| term.read(cx).pane_id().to_string());
             if t.pane.is_empty() {
+                if on_screen && has.is_some() {
+                    self.threads.focus.get_or_insert(Focus::AfterTerminal);
+                }
                 open.view.update(cx, |v, cx| v.set_in_terminal(false, cx));
             } else if want && has.as_ref() != Some(&t.pane) {
                 let (client, pane, family, size) = (self.client.clone(), t.pane.clone(), mono.clone(), self.term_font_size());
@@ -707,6 +735,13 @@ impl Workspace {
                     window.focus(&v.focus_handle(cx), cx);
                 }
             }
+            // Its focus went with it: no element has the keys.
+            Some(Focus::AfterTerminal) => {
+                let lost = window.focused(cx).is_none();
+                if let Some(v) = self.threads.open.as_ref().filter(|_| lost).and_then(|id| self.thread_view(id)) {
+                    window.focus(&v.focus_handle(cx), cx);
+                }
+            }
             Some(Focus::Main) => match self.current_group.as_ref().and_then(|g| self.chats.get(g)) {
                 Some(c) => window.focus(&c.focus_handle(cx), cx),
                 None => self.focus_terminal(window, cx),
@@ -783,17 +818,33 @@ impl Workspace {
         let Some(parent) = self.thread(id).map(|t| t.parent_pane.clone()) else { return };
         self.threads.revealed = None;
         self.views.remove(pane);
-        self.views.insert(parent, View::Chat);
+        self.views.insert(parent.clone(), View::Chat);
         if let Some(v) = self.thread_view(id) {
             v.update(cx, |v, cx| v.set_in_terminal(false, cx));
         }
         self.show_thread(id, window, cx);
+        self.threads.settling = self
+            .snapshot
+            .as_ref()
+            .filter(|s| !s.caps.client_side_select)
+            .and_then(|s| pane_location(s, &parent))
+            .map(|(gid, _)| (gid, parent, Instant::now()));
         self.threads_changed(cx);
+    }
+
+    /// Keeps the pane `back_to_panel` selected in a snapshot read before the
+    /// server had selected it.
+    pub(super) fn settle_selection(&mut self, s: &mut Snapshot) {
+        let Some((gid, pane, at)) = self.threads.settling.clone() else { return };
+        if at.elapsed() > SETTLING || !keep_selected(s, &gid, &pane) {
+            self.threads.settling = None;
+        }
     }
 
     /// Something else was picked while a thread's tab was being made.
     pub(super) fn threads_selected(&mut self) {
         self.threads.stay = None;
+        self.threads.settling = None;
     }
 
     // --- events ---------------------------------------------------------------------
@@ -1491,6 +1542,16 @@ mod tests {
         let now = Instant::now();
         assert!(!asks_due(None, now) && !asks_due(Some(now), now + ASKS_EVERY / 2));
         assert!(asks_due(Some(now), now + ASKS_EVERY));
+    }
+
+    #[test]
+    fn a_snapshot_read_before_the_selection_keeps_it() {
+        let tab = |id: &str, active: bool| serde_json::json!({"id": id, "name": id, "active": active, "panes": [{"id": format!("%{id}"), "active": true}]});
+        let mut s: Snapshot = serde_json::from_value(serde_json::json!({"groups": [{"id": "g", "name": "g", "tabs": [tab("1", false), tab("2", true)]}]})).unwrap();
+        assert!(keep_selected(&mut s, "g", "%1"));
+        assert!(s.groups[0].tabs[0].active && !s.groups[0].tabs[1].active);
+        // The server says so itself, or the pane is gone.
+        assert!(!keep_selected(&mut s, "g", "%1") && !keep_selected(&mut s, "g", "%9") && !keep_selected(&mut s, "x", "%1"));
     }
 
     #[test]

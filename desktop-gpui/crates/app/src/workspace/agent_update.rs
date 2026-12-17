@@ -11,7 +11,7 @@
 //! and shows the terminal. Meanwhile the pane keeps its Chat, which says so.
 
 use super::*;
-use crate::chat_view::UpdateNote;
+use crate::chat_view::{UpdateNote, is_update_choice};
 use std::time::Instant;
 
 /// How often a pane being updated is looked at.
@@ -52,13 +52,6 @@ enum Progress {
     Running,
     Done,
     Failed,
-}
-
-/// The option picked updates the agent: Codex's "Update available" menu
-/// answered "Update now" (its installer runs codex/install.sh).
-fn is_update_choice(agent: &str, title: &str, option: &str) -> bool {
-    let codex = agent == "codex" || option.contains("codex");
-    codex && title.trim_start().starts_with("Update available") && option.trim_start().starts_with("Update now")
 }
 
 /// What the pane's screen and the snapshot say of the update. Only the
@@ -107,10 +100,9 @@ fn resume_refused(e: &ApiError) -> bool {
 }
 
 impl Workspace {
-    /// Option `i` of the Chat's screen menu was just picked: an update
+    /// Option `i` of `menu`, the Chat's screen menu, was just picked: an update
     /// choice starts following the pane.
-    pub(super) fn note_screen_choice(&mut self, chat: &Entity<ChatView>, i: usize, cx: &mut Context<Self>) {
-        let Some(menu) = chat.read(cx).screen_menu().cloned() else { return };
+    pub(super) fn note_screen_choice(&mut self, chat: &Entity<ChatView>, menu: &termote_term::Choices, i: usize, cx: &mut Context<Self>) {
         let Some(option) = menu.options.get(i) else { return };
         let (pane, agent, session) = {
             let c = chat.read(cx);

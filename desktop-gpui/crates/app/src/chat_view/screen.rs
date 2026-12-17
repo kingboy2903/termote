@@ -3,10 +3,11 @@
 //! the questions the server reads no dialog of. The workspace reads the
 //! screen and hands the menu here; the card takes the composer's place, and
 //! a click goes back to the workspace, which sends the keys that pick the
-//! option (Up or Down to it, then Enter) to the pane's terminal.
+//! option (Up or Down to it, then Enter once it is highlighted) to the pane's
+//! terminal.
 
 use super::*;
-use crate::terminal_view::{SESSION_ONLY_KEY, menu_keys};
+use crate::terminal_view::{NOT_MOVED, PICK_KEY, SCREEN_CHANGED, SESSION_ONLY_KEY, arrows_to};
 use termote_term::Choices;
 
 #[derive(Default)]
@@ -23,10 +24,36 @@ pub(super) struct ScreenMenu {
     /// A row of the model picker was picked and the picker left the
     /// screen: the agent's status may still say it asks for a moment.
     closed_at: Option<Instant>,
-    /// A thread's keys are on their way: no other click sends any.
+    /// A pick's keys are on their way: no other click sends any.
     pressing: bool,
+    /// That pick is a row of the model picker: the chip names it already.
+    switching: bool,
+    /// A card of the server's was just answered: while its agent may still
+    /// show as asking, the menu first read is taken for the one answered.
+    answered: bool,
+    old: Option<Choices>,
     /// Why the last pick was not sent.
     notice: Option<SharedString>,
+}
+
+impl ScreenMenu {
+    /// `menu`, unless a card was just answered and this is the first menu
+    /// seen since, or still that one.
+    fn new_question(&mut self, menu: Option<Choices>) -> Option<Choices> {
+        if !self.answered {
+            return menu;
+        }
+        let menu = menu?;
+        match &self.old {
+            None => self.old = Some(menu),
+            Some(old) if old.same_question(&menu) => {}
+            Some(_) => {
+                (self.answered, self.old) = (false, None);
+                return Some(menu);
+            }
+        }
+        None
+    }
 }
 
 /// How long a model picker is waited for after "/model" was sent.
@@ -75,12 +102,14 @@ const SENT_GRACE: Duration = Duration::from_secs(3);
 /// transcript is read every 1.5 s), not a question.
 const PICKER_CLOSE_HOLD: Duration = Duration::from_secs(5);
 
-/// The menu changed before the keys went: none did.
-pub const SCREEN_CHANGED: &str = "Not sent: the screen changed. Check the question again.";
-
 /// How many of the pane's last lines a thread reads its menu off: enough for
 /// a tall pane's whole screen.
 pub(super) const SCREEN_LINES: u32 = 120;
+
+/// How long a thread's agent has to highlight the option the arrows go to,
+/// and how long between two reads of its screen meanwhile.
+const MOVE_WAIT: Duration = Duration::from_secs(3);
+const MOVE_TICK: Duration = Duration::from_millis(120);
 
 /// What a click on a thread's screen card sends.
 #[derive(Clone, Copy)]
@@ -91,29 +120,50 @@ enum Press {
     Cancel,
 }
 
-/// The keys for `press` on the screen as it was just read; None when it no
-/// longer shows `menu`.
-fn press_keys(screen: &str, menu: &Choices, press: Press) -> Option<String> {
-    let now = thread_menu(screen).filter(|c| c.same_question(menu))?;
-    let keys = match press {
-        Press::Pick(i) => menu_keys(&now, i, None, false)?,
-        Press::PickForSession(i) => menu_keys(&now, i, Some(SESSION_ONLY_KEY), false)?,
-        Press::Cancel => vec![0x1b],
-    };
-    String::from_utf8(keys).ok()
+/// The keys to send now for a press.
+#[derive(Debug, PartialEq)]
+enum Keys {
+    /// To highlight the option: what takes it goes once it is.
+    Move(String),
+    Last(&'static [u8]),
 }
 
-/// The menu in a pane's text. One with no option highlighted is none: where
-/// the keys would start is not known.
-fn thread_menu(screen: &str) -> Option<Choices> {
-    termote_term::screen_choices(screen).filter(|c| c.selected.is_some())
+/// The keys for `press` on the screen as it was just read; None when it no
+/// longer shows `menu`.
+fn press_keys(screen: &str, menu: &Choices, press: Press) -> Option<Keys> {
+    let now = termote_term::screen_choices(screen).filter(|c| c.same_question(menu))?;
+    let (i, last) = match press {
+        Press::Pick(i) => (i, PICK_KEY),
+        Press::PickForSession(i) => (i, SESSION_ONLY_KEY),
+        Press::Cancel => return Some(Keys::Last(b"\x1b")),
+    };
+    let arrows = arrows_to(&now, i, false)?;
+    Some(if arrows.is_empty() { Keys::Last(last) } else { Keys::Move(String::from_utf8(arrows).ok()?) })
+}
+
+/// Why keys did not go, or may not have.
+fn send_failed(e: ApiError) -> String {
+    if e.status == 0 { "No answer from the server: it may have been sent. Check the question again.".into() } else { format!("Not sent: {}", e.message) }
+}
+
+/// The option picked updates the agent: Codex's "Update available" menu
+/// answered "Update now" (its installer runs codex/install.sh).
+pub fn is_update_choice(agent: &str, title: &str, option: &str) -> bool {
+    let codex = agent == "codex" || option.contains("codex");
+    codex && title.trim_start().starts_with("Update available") && option.trim_start().starts_with("Update now")
 }
 
 /// A pick that lets a read-only agent do more than read, or may: what is not
-/// a refusal, of a plan's approval or of a permission ("Do you want to…").
-fn screen_lets_edit(c: &Choices, i: usize) -> bool {
-    let asks = c.plan || c.title.to_ascii_lowercase().starts_with("do you want to");
-    asks && c.options.get(i).is_some_and(|o| !super::prompt::refusing(o))
+/// a refusal, of a plan's approval or of a permission (Claude Code's "Do you
+/// want to…", Codex's "Would you like to…"). `title`: the question as the
+/// server has it, where more than the screen's last words.
+fn screen_lets_edit(c: &Choices, title: Option<&str>, i: usize) -> bool {
+    let permission = |t: &str| {
+        let t = t.trim_start().to_ascii_lowercase();
+        t.starts_with("do you want to") || t.starts_with("would you like to")
+    };
+    let asks = c.plan || permission(&c.title) || title.is_some_and(permission);
+    asks && !c.typed.contains(&i) && c.options.get(i).is_some_and(|o| !super::prompt::refusing(o))
 }
 
 impl ChatView {
@@ -121,6 +171,7 @@ impl ChatView {
     pub fn set_screen_menu(&mut self, menu: Option<Choices>, cx: &mut Context<Self>) {
         // While only a model picker is expected, any other menu is none.
         let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || (self.picker_waited() && is_model_picker(c))) };
+        let menu = self.not_answered(menu);
         // A model picker, even while the status says the agent asks (the
         // server may read it as a dialog): its rows take "s".
         let picker = menu.as_ref().is_some_and(|c| !self.needs_terminal() || (self.model_agent() == "claude" && is_claude_model_picker(c)));
@@ -128,7 +179,8 @@ impl ChatView {
             self.screen.picker = true;
             self.screen.picker_until = None;
         }
-        if menu == self.screen.menu {
+        // While a pick's keys go, a screen with no menu may be half drawn.
+        if menu == self.screen.menu || (menu.is_none() && self.screen.pressing) {
             return;
         }
         let claude_picker = self.model_agent() == "claude" && self.screen.menu.as_ref().is_some_and(is_claude_model_picker);
@@ -158,6 +210,21 @@ impl ChatView {
         // A model picked from the chip: its row, once the picker shows it.
         self.model_auto_pick(false, cx);
         cx.notify();
+    }
+
+    /// Not the menu of a card just answered, which may show a moment longer:
+    /// another one is a new question.
+    fn not_answered(&mut self, menu: Option<Choices>) -> Option<Choices> {
+        if self.screen.answered && (!self.answer_pending() || self.screen.picker || self.picker_waited()) {
+            self.card_answered(false);
+        }
+        self.screen.new_question(menu)
+    }
+
+    /// A card of the server's was answered, or that is over.
+    pub(super) fn card_answered(&mut self, on: bool) {
+        self.screen.answered = on;
+        self.screen.old = None;
     }
 
     fn picker_closed(&mut self, cx: &mut Context<Self>) {
@@ -203,62 +270,92 @@ impl ChatView {
         self.screen.sent || self.screen.pressing
     }
 
+    /// How the keys of a pick went: Err says why they did not.
+    pub fn screen_pressed(&mut self, r: Result<(), SharedString>, cx: &mut Context<Self>) {
+        self.screen.pressing = false;
+        match r {
+            // Unless another question came since.
+            Ok(()) if self.screen.sent => self.mark_sent(cx),
+            Ok(()) => {}
+            Err(why) => self.screen_not_sent(why, cx),
+        }
+        self.screen.switching = false;
+        cx.notify();
+    }
+
     /// A pick did not go: the card takes another, and says why.
-    pub fn screen_not_sent(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
+    fn screen_not_sent(&mut self, why: SharedString, cx: &mut Context<Self>) {
+        if self.screen.switching {
+            self.model_switch_failed(None, cx);
+        }
         self.screen.sent = false;
         self.screen.sent_at = None;
-        self.screen.notice = Some(why.into());
+        self.screen.notice = Some(why);
         self.answered_at = None;
         cx.notify();
     }
 
     /// The pane is read no more: what its screen showed is not known now.
     pub(super) fn forget_screen(&mut self) {
-        self.screen = ScreenMenu { pressing: self.screen.pressing, ..ScreenMenu::default() };
+        let s = std::mem::take(&mut self.screen);
+        self.screen = ScreenMenu { pressing: s.pressing, switching: s.switching, answered: s.answered, old: s.old, ..ScreenMenu::default() };
     }
 
     /// A thread has no terminal on its pane: its menu is in the pane's text,
     /// read along with the agent's activity while it asks. The keys for a
-    /// click go to that pane by its id, once the text, read again, still
-    /// shows the same menu.
+    /// click go to that pane by its id, each time only once the text, read
+    /// again, still shows the same menu: the arrows first, then what takes the
+    /// option, once it is highlighted.
     fn press(&mut self, press: Press, cx: &mut Context<Self>) {
         let Some(menu) = self.screen.menu.clone() else { return };
-        self.screen.pressing = true;
+        let title = self.open_prompt().map(|q| q.title.clone());
         let (client, pane, generation) = (self.client.clone(), self.pane.clone(), self.generation);
         cx.spawn(async move |this, cx| {
-            let text = client.pane_text(&pane, SCREEN_LINES).await;
-            let keys = match &text {
-                Ok(t) => press_keys(&t.text, &menu, press).ok_or_else(|| SCREEN_CHANGED.to_string()),
-                Err(e) => Err(format!("Not sent: {}", e.message)),
-            };
-            let keys = this.update(cx, |this, cx| {
-                // Another pane, or the menu's grace ended while a slow link read.
-                let keys = keys.and_then(|k| if this.generation == generation { Ok(k) } else { Err(SCREEN_CHANGED.to_string()) });
-                if keys.is_ok() && matches!(press, Press::Pick(i) if screen_lets_edit(&menu, i)) {
-                    cx.emit(ChatEvent::ThreadMayEdit);
+            let mut moved: Option<Instant> = None;
+            let mut text = None;
+            let r = loop {
+                let over = moved.is_some_and(|at| at.elapsed() >= MOVE_WAIT);
+                let read = match client.pane_text(&pane, SCREEN_LINES).await {
+                    Ok(t) => text.insert(t.text),
+                    Err(e) => break Err(format!("Not sent: {}", e.message)),
+                };
+                // Another pane meanwhile.
+                match this.read_with(cx, |this, _| this.generation == generation) {
+                    Ok(true) => {}
+                    Ok(false) => break Err(SCREEN_CHANGED.to_string()),
+                    Err(_) => return,
                 }
-                keys
-            });
-            let failed = match keys {
-                Ok(Ok(keys)) => match client.send_keys(&pane, &keys).await {
-                    Ok(()) => None,
-                    Err(e) if e.status == 0 => Some("No answer from the server: it may have been sent. Check the question again.".to_string()),
-                    Err(e) => Some(format!("Not sent: {}", e.message)),
-                },
-                Ok(Err(why)) => Some(why),
-                Err(_) => return,
+                match press_keys(read, &menu, press) {
+                    None => break Err(SCREEN_CHANGED.to_string()),
+                    Some(Keys::Last(key)) => {
+                        if matches!(press, Press::Pick(i) if screen_lets_edit(&menu, title.as_deref(), i)) {
+                            let _ = this.update(cx, |_, cx| cx.emit(ChatEvent::ThreadMayEdit));
+                        }
+                        let key = String::from_utf8_lossy(key);
+                        break client.send_keys(&pane, &key).await.map_err(send_failed);
+                    }
+                    Some(Keys::Move(_)) if over => break Err(NOT_MOVED.to_string()),
+                    // Sent once: what is read next may be older than them.
+                    Some(Keys::Move(arrows)) if moved.is_none() => {
+                        if let Err(e) = client.send_keys(&pane, &arrows).await {
+                            break Err(format!("Not sent: {}", e.message));
+                        }
+                        moved = Some(Instant::now());
+                    }
+                    Some(Keys::Move(_)) => {}
+                }
+                cx.background_executor().timer(MOVE_TICK).await;
             };
             let _ = this.update(cx, |this, cx| {
-                this.screen.pressing = false;
-                if this.generation == generation {
-                    if let Some(why) = failed {
-                        this.screen_not_sent(why, cx);
-                        if let Ok(t) = text {
-                            this.set_screen_menu(thread_menu(&t.text), cx);
-                        }
-                    }
+                if this.generation != generation {
+                    this.screen.pressing = false;
+                    return;
                 }
-                cx.notify();
+                let failed = r.is_err();
+                this.screen_pressed(r.map_err(Into::into), cx);
+                if let Some(text) = text.filter(|_| failed) {
+                    this.set_screen_menu(termote_term::screen_choices(&text), cx);
+                }
             });
         })
         .detach();
@@ -270,7 +367,7 @@ impl ChatView {
         if self.screen.pressing {
             return;
         }
-        self.set_screen_menu(text.and_then(thread_menu), cx);
+        self.set_screen_menu(text.and_then(termote_term::screen_choices), cx);
     }
 
     fn picker_waited(&self) -> bool {
@@ -316,13 +413,29 @@ impl ChatView {
         .detach();
     }
 
+    /// A pick's keys are about to go: the card takes no other until
+    /// `screen_pressed`.
+    fn start_press(&mut self, cx: &mut Context<Self>) {
+        self.note_answer();
+        self.screen.sent = true;
+        self.screen.sent_at = Some(Instant::now());
+        self.screen.pressing = true;
+        cx.notify();
+    }
+
+    /// An option that is finished in the terminal: one that takes typed text,
+    /// and, for a thread, Codex's update, which nothing follows there to start
+    /// Codex again after.
+    fn in_terminal_only(&self, c: &Choices, i: usize) -> bool {
+        c.typed.contains(&i) || (self.is_thread() && c.options.get(i).is_some_and(|o| is_update_choice(&self.model_agent(), &c.title, o)))
+    }
+
     fn screen_choose(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.screen_sent() {
             return;
         }
         self.screen.notice = None;
-        // Typed text finishes it: that is done in the terminal.
-        if self.screen.menu.as_ref().is_some_and(|c| c.typed.contains(&i)) {
+        if self.screen.menu.as_ref().is_some_and(|c| self.in_terminal_only(c, i)) {
             cx.emit(ChatEvent::ShowTerminal);
             return;
         }
@@ -333,7 +446,7 @@ impl ChatView {
             self.choose_session_only(i, name, cx);
             return;
         }
-        self.mark_sent(cx);
+        self.start_press(cx);
         if self.is_thread() {
             self.press(Press::Pick(i), cx);
         } else {
@@ -351,7 +464,8 @@ impl ChatView {
     /// Picks row i of the model picker with "s"; the chip shows the model
     /// at once, when its name is known.
     pub(super) fn choose_session_only(&mut self, i: usize, name: Option<String>, cx: &mut Context<Self>) {
-        self.mark_sent(cx);
+        self.start_press(cx);
+        self.screen.switching = true;
         self.model_switch_picked(name, cx);
         if self.is_thread() {
             self.press(Press::PickForSession(i), cx);
@@ -368,7 +482,7 @@ impl ChatView {
         self.screen.notice = None;
         // The picker left: a quick pick waiting on it is off.
         self.model_switch_failed(None, cx);
-        self.mark_sent(cx);
+        self.start_press(cx);
         if self.is_thread() {
             self.press(Press::Cancel, cx);
         } else {
@@ -398,7 +512,11 @@ impl ChatView {
             .map(|(i, label)| {
                 // A plan's approval never looks picked already.
                 let on = c.selected == Some(i) && !c.plan;
-                let detail = if c.typed.contains(&i) { "Opens the terminal, to type it there" } else { "" };
+                let detail = match () {
+                    _ if c.typed.contains(&i) => "Opens the terminal, to type it there",
+                    _ if self.in_terminal_only(c, i) => "Opens the terminal, to update it there",
+                    _ => "",
+                };
                 self.choice_row(SharedString::from(format!("screen-opt-{i}")), Some(i as u32 + 1), visible_unsafe(label), detail.into(), on, None, false, t)
                     .when(sent, |d| d.opacity(0.6))
                     .when(!sent, |d| d.on_click(cx.listener(move |this, _, _, cx| this.screen_choose(i, cx))))
@@ -505,32 +623,53 @@ mod tests {
         assert!(!menu(0).same_question(&other));
     }
 
+    #[test]
+    fn a_card_just_answered_is_not_asked_again() {
+        let mut s = ScreenMenu { answered: true, ..Default::default() };
+        assert_eq!(s.new_question(None), None);
+        assert_eq!(s.new_question(Some(menu(0))), None);
+        assert_eq!(s.new_question(Some(menu(1))), None);
+        let mut other = menu(0);
+        other.title = "Trust this folder?".into();
+        assert_eq!(s.new_question(Some(other.clone())), Some(other));
+        // From then on every menu is the agent's.
+        assert!(s.new_question(Some(menu(0))).is_some());
+    }
+
     const PLAN: &str = "▔▔▔▔▔▔▔▔\n   Ready to code?\n\n  ╌╌╌╌╌╌\n   Rename the button\n  ──────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n        shift+tab to approve with this feedback\n\n   ctrl+g to edit in VS Code · ~/.claude/plans/x.md · esc to cancel\n";
 
     #[test]
     fn keys_go_only_to_the_menu_that_was_clicked() {
-        let c = thread_menu(PLAN).unwrap();
-        assert_eq!(press_keys(PLAN, &c, Press::Pick(0)).as_deref(), Some("\r"));
-        assert_eq!(press_keys(PLAN, &c, Press::Pick(1)).as_deref(), Some("\x1b[B\r"));
-        assert_eq!(press_keys(PLAN, &c, Press::Cancel).as_deref(), Some("\x1b"));
+        let c = termote_term::screen_choices(PLAN).unwrap();
+        assert_eq!(press_keys(PLAN, &c, Press::Pick(0)), Some(Keys::Last(b"\r")));
+        // Not highlighted yet: the arrow alone, and Enter once it is.
+        assert_eq!(press_keys(PLAN, &c, Press::Pick(1)), Some(Keys::Move("\x1b[B".into())));
+        assert_eq!(press_keys(PLAN, &c, Press::PickForSession(0)), Some(Keys::Last(b"s")));
+        assert_eq!(press_keys(PLAN, &c, Press::Cancel), Some(Keys::Last(b"\x1b")));
         // The cursor was moved in the terminal meanwhile.
         let moved = PLAN.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.");
-        assert_eq!(press_keys(&moved, &c, Press::Pick(0)).as_deref(), Some("\x1b[A\r"));
+        assert_eq!(press_keys(&moved, &c, Press::Pick(1)), Some(Keys::Last(b"\r")));
+        assert_eq!(press_keys(&moved, &c, Press::Pick(0)), Some(Keys::Move("\x1b[A".into())));
         // Another plan, another question, or none: no key, not even Esc.
         for screen in [PLAN.replace("button", "table"), PLAN.replace("Would you like", "Do you want"), "done\n\n> \n".into()] {
             assert_eq!(press_keys(&screen, &c, Press::Pick(0)), None);
             assert_eq!(press_keys(&screen, &c, Press::Cancel), None);
         }
         // No option highlighted: no menu.
-        assert!(thread_menu(&PLAN.replace('❯', " ")).is_none());
+        assert_eq!(press_keys(&PLAN.replace('❯', " "), &c, Press::Pick(0)), None);
     }
 
     #[test]
     fn only_an_approval_on_the_screen_lets_a_thread_edit() {
-        let c = thread_menu(PLAN).unwrap();
-        assert!(screen_lets_edit(&c, 0) && screen_lets_edit(&c, 1) && !screen_lets_edit(&c, 9));
-        assert!(!screen_lets_edit(&menu(0), 0));
-        let ask = Choices { title: "Do you want to make this edit?".into(), options: vec!["Yes".into(), "No".into()], selected: Some(0), ..Default::default() };
-        assert!(screen_lets_edit(&ask, 0) && !screen_lets_edit(&ask, 1));
+        let c = termote_term::screen_choices(PLAN).unwrap();
+        assert!(screen_lets_edit(&c, None, 0) && screen_lets_edit(&c, None, 1) && !screen_lets_edit(&c, None, 2) && !screen_lets_edit(&c, None, 9));
+        assert!(!screen_lets_edit(&menu(0), None, 0));
+        let mut ask = Choices { title: "Do you want to make this edit?".into(), options: vec!["Yes".into(), "No".into()], selected: Some(0), ..Default::default() };
+        assert!(screen_lets_edit(&ask, None, 0) && !screen_lets_edit(&ask, None, 1));
+        // Codex's: the screen's last words over the options are the command.
+        ask.title = "$ touch a.txt".into();
+        assert!(!screen_lets_edit(&ask, None, 0));
+        assert!(screen_lets_edit(&ask, Some("Would you like to run the following command?"), 0));
+        assert!(!screen_lets_edit(&ask, Some("Would you like to run the following command?"), 1));
     }
 }

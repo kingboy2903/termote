@@ -166,6 +166,7 @@ impl ChatView {
             cx.emit(ChatEvent::ThreadMayEdit);
         }
         self.note_answer();
+        self.card_answered(true);
         self.ask.busy = true;
         self.ask.notice = None;
         let agent = self.label();

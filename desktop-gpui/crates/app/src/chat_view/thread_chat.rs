@@ -41,6 +41,8 @@ pub(super) struct ThreadChat {
     no_text: bool,
     /// The thread's terminal is in the conversation's place.
     covered: bool,
+    /// The panel shows the thread: a question on its screen can be answered.
+    shown: bool,
 }
 
 /// A thread's first question on its way.
@@ -130,7 +132,7 @@ impl ChatView {
             ..Cut::default()
         };
         let (quote, parent_session, session) = (thread.anchor.quote.clone(), thread.parent_session.clone(), thread.session.clone());
-        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, asks: None, ended: false, screen_read: false, no_text: false, covered: false };
+        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, asks: None, ended: false, screen_read: false, no_text: false, covered: false, shown: false };
         Self::build(client, String::new(), mono, Some(thread), cx)
     }
 
@@ -177,6 +179,13 @@ impl ChatView {
         }
     }
 
+    /// Whether the panel with the thread is on screen.
+    pub fn set_shown(&mut self, on: bool) {
+        if let Some(th) = self.thread.as_mut() {
+            th.shown = on;
+        }
+    }
+
     pub(super) fn is_thread(&self) -> bool {
         self.thread.is_some()
     }
@@ -185,7 +194,7 @@ impl ChatView {
     /// read off the pane's text. What was read before is forgotten once it
     /// asks nothing: a later question is another one.
     pub(super) fn reads_screen(&mut self) -> bool {
-        let wants = self.wants_screen_menu();
+        let wants = self.wants_screen_menu() && self.thread.as_ref().is_some_and(|th| th.shown);
         let Some(th) = self.thread.as_mut() else { return false };
         if !wants && th.screen_read {
             th.screen_read = false;
@@ -469,9 +478,11 @@ impl ChatView {
     pub(super) fn thread_step(&mut self, cx: &mut Context<Self>) {
         // A card here waits for the user, however long, and so does the
         // terminal in its place; a question that only a terminal not shown
-        // has counts toward the time.
-        let covered = self.thread.as_ref().is_some_and(|th| th.covered);
-        let asks = self.open_prompt().is_some_and(|q| !read_only(q)) || self.screen_shown() || (covered && self.agent_status() == "blocked");
+        // has counts toward the time, as does one read off the screen while
+        // the panel is closed.
+        let (shown, covered) = self.thread.as_ref().map_or((false, false), |th| (th.shown, th.covered));
+        let on_screen = shown && (self.screen_shown() || (covered && self.agent_status() == "blocked"));
+        let asks = self.open_prompt().is_some_and(|q| !read_only(q)) || on_screen;
         let blocked = !asks && (self.open_prompt().is_some() || self.agent_status() == "blocked");
         // The screen was read too: a dialog of the agent's start comes first.
         let ready = self.prompt.is_some() && self.takes_messages() && !blocked;
