@@ -11,7 +11,7 @@
 //! show it.
 
 use super::*;
-use crate::ui::{agent_logo, ago, status_badge_id, tip_text};
+use crate::ui::{agent_logo, ago, status_badge, tip_text};
 use gpui::{MouseButton, Subscription};
 use task_title::{TaskTitle, task_title};
 use termote_client::jobs::{BgCommand, Job, SubagentNode, background_tasks, jobs_of, running_subagents};
@@ -58,7 +58,7 @@ pub(super) fn count_text(running: usize, total: usize) -> String {
     if running == total { total.to_string() } else { format!("{running}/{total}") }
 }
 
-/// The badge a job's agent gets (ui::status_badge_id's statuses).
+/// The badge a job's agent gets (ui::status_badge's statuses).
 fn job_badge(status: &str) -> &'static str {
     match status {
         "working" | "background" => "working",
@@ -328,7 +328,7 @@ impl ChatView {
             .items_center()
             .gap(u(8.))
             .text_size(u(13.))
-            .child(status_badge_id(SharedString::from(format!("{id}-st")), badge, 14., t))
+            .child(status_badge(badge, 14., t))
             .map(|d| match logo.and_then(|l| agent_logo(l, 14.)) {
                 Some(img) => d.child(img),
                 None if bot => d.child(icon("bot", 14., t.muted)),

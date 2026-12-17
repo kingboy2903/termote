@@ -11,10 +11,9 @@
 use super::*;
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::RADIUS_CONTROL;
-use crate::ui::{Kind, button, icon, tip, tip_text, u};
+use crate::ui::{Kind, button, icon, spin, tip, tip_text, u};
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClickEvent, Div, Hsla, ScrollStrategy, Stateful, Transformation, UniformListScrollHandle,
-    percentage,
+    AnyElement, ClickEvent, Div, Hsla, ScrollStrategy, Stateful, UniformListScrollHandle,
     uniform_list,
 };
 use std::ops::Range;
@@ -915,12 +914,7 @@ impl Workspace {
                     .when(i != last, |d| d.on_click(cx.listener(move |this, _, _, cx| this.browse(dir.clone(), cx))))
             })))
             .when(b.loading, |d| {
-                d.child(
-                    icon("loader-circle", 13., t.muted)
-                        .with_animation("folder-loading", Animation::new(std::time::Duration::from_secs(1)).repeat(), |s, delta| {
-                            s.with_transformation(Transformation::rotate(percentage(delta)))
-                        }),
-                )
+                d.child(spin(icon("loader-circle", 13., t.muted)))
             })
             .into_any_element();
         let n = b.entries.len();

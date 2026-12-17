@@ -5,7 +5,6 @@
 //! of handing the pane to its terminal.
 
 use super::*;
-use gpui::AnimationExt;
 
 /// Where the pane's agent update is, as the Chat shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,12 +100,7 @@ impl ChatView {
             }
             UpdateNote::Starting => (format!("{label} is updated: starting it again…"), None),
         };
-        // Turned by GPUI each frame while shown (only this icon repaints).
-        let spin = icon("loader-circle", 16., t.accent).with_animation(
-            "update-spin",
-            gpui::Animation::new(Duration::from_secs(1)).repeat(),
-            |s, delta| s.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta))),
-        );
+        let spin = crate::ui::spin(icon("loader-circle", 16., t.accent));
         Some(
             div()
                 .mx(u(16.))
