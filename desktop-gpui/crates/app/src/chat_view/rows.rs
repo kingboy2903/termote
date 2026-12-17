@@ -157,21 +157,46 @@ struct Keep {
     under: f32,
 }
 
-/// The row the reader looks at, of those on screen: the first that has not
-/// changed, else the first that is still there. `find` gives a row's place in
-/// the new list, and whether it is as it was.
-fn keep(old: &[Row], pad: f32, gap: f32, scroll: f32, view: f32, find: impl Fn(&Row) -> Option<(usize, bool)>) -> Option<Keep> {
+impl Keep {
+    /// For the row's height now: one that got so short that it would be all
+    /// above the view keeps its end in it.
+    fn fit(&mut self, height: f32) {
+        if self.under + height <= 0. {
+            self.under = 1. - height;
+        }
+    }
+}
+
+/// The row the reader looks at, of those on screen: the first whose top can
+/// be trusted, else the first that is still there. `find` gives a row's place
+/// in the new list, and whether its top can (`steady`).
+fn keep(old: &[Row], pad: f32, gap: f32, scroll: f32, view: f32, find: impl Fn(usize) -> Option<(usize, bool)>) -> Option<Keep> {
     let (tops, _) = tops(old.iter().map(|r| r.height), pad, gap);
     let mut first = None;
     for i in within(&tops, |i| old[i].height, scroll, scroll + view) {
-        let Some((row, same)) = find(&old[i]).filter(|_| old[i].said) else { continue };
+        let Some((row, steady)) = find(i).filter(|_| old[i].said) else { continue };
         let k = Keep { row, under: tops[i] - scroll };
-        if same {
+        if steady {
             return Some(k);
         }
         first = first.or(Some(k));
     }
     first
+}
+
+/// Whether what shows of a row stays in place with the row's top. A run or a
+/// step that opens, and text that comes in, grow downwards from there. Not so
+/// when the row is laid out for another width or text size, nor when it
+/// changed as rows came above it (older messages may add to its start).
+fn steady(width_changed: bool, changed: bool, moved: bool) -> bool {
+    !width_changed && !(changed && moved)
+}
+
+/// Whether the scroll bar, which is drawn from the frame before, has to be
+/// drawn again. Less than half a px doesn't count: a place worked out anew
+/// each frame may differ by a rounding, and would ask for frames forever.
+fn bar_is_late(drawn: (f32, f32, Bounds<Pixels>), now: (f32, f32, Bounds<Pixels>)) -> bool {
+    (drawn.0 - now.0).abs() > 0.5 || (drawn.1 - now.1).abs() > 0.5 || drawn.2 != now.2
 }
 
 /// The list's rows, in a parent that clips them.
@@ -236,10 +261,10 @@ impl Element for Rows {
         }
         let look = [f32::from(width), rem.into()].iter().fold(self.look, |h, x| mix(h, x.to_bits() as u64));
         let (pad, gap, near) = (at(PAD_Y), at(GAP), at(NEAR));
-        let (old, offset, to_bottom) = {
+        let (old, offset, to_bottom, drawn_bar) = {
             let mut s = self.handle.0.borrow_mut();
             s.line_height = window.line_height();
-            (std::mem::take(&mut s.rows), s.offset, std::mem::take(&mut s.to_bottom))
+            (std::mem::take(&mut s.rows), s.offset, std::mem::take(&mut s.to_bottom), (s.offset, s.max, s.bounds))
         };
 
         // Each row as it was, where it has not changed; the others are laid
@@ -276,9 +301,15 @@ impl Element for Rows {
         let mut hold = (!to_bottom && !still)
             .then(|| {
                 let place: HashMap<u64, usize> = rows.iter().enumerate().filter(|(_, r)| r.said).map(|(i, r)| (r.key, i)).collect();
-                keep(&old, pad, gap, -offset, view, |r| place.get(&r.key).map(|i| (*i, r.look == look && rows[*i].hash == r.hash)))
+                keep(&old, pad, gap, -offset, view, |j| {
+                    let r = &old[j];
+                    place.get(&r.key).map(|i| (*i, steady(r.look != look, rows[*i].hash != r.hash, *i != j)))
+                })
             })
             .flatten();
+        if let Some(k) = hold.as_mut() {
+            k.fit(rows[k.row].height);
+        }
 
         // The rows on screen are built, each by the width of now; one that
         // has another height than thought moves the others.
@@ -309,7 +340,7 @@ impl Element for Rows {
             }
             // Never past the row it holds on to.
             if let Some(k) = hold.as_mut() {
-                k.under = k.under.max(1. - rows[k.row].height);
+                k.fit(rows[k.row].height);
             }
         };
 
@@ -318,6 +349,9 @@ impl Element for Rows {
         {
             let mut s = self.handle.0.borrow_mut();
             (s.offset, s.max, s.bounds, s.rows) = (-scroll, max, bounds, rows);
+        }
+        if bar_is_late(drawn_bar, (-scroll, max, bounds)) {
+            window.request_animation_frame();
         }
         // "Show in chat" may move the list from in here, for the next frame.
         let left = bounds.left() + (bounds.size.width - column) / 2. + px(at(PAD_X));
@@ -372,16 +406,46 @@ mod tests {
     #[test]
     fn the_reader_stays_on_the_same_row() {
         let old = [row(0, 28.), row(1, 100.), row(2, 100.), row(3, 100.)];
-        let at = |scroll, f: &dyn Fn(&Row) -> Option<(usize, bool)>| keep(&old, 0., 0., scroll, 150., f);
+        let at = |scroll, f: &dyn Fn(usize) -> Option<(usize, bool)>| keep(&old, 0., 0., scroll, 150., f);
         // A page loaded above, read from the top: the button there is no row
         // to stay on, the first message is.
-        assert_eq!(at(0., &|r| Some((r.key as usize + 10, true))), Some(Keep { row: 11, under: 28. }));
-        assert_eq!(at(50., &|r| Some((r.key as usize, true))), Some(Keep { row: 1, under: -22. }));
-        // One that keeps its height goes before one that may not.
-        assert_eq!(at(50., &|r| Some((r.key as usize, r.key == 2))), Some(Keep { row: 2, under: 78. }));
-        assert_eq!(at(50., &|r| Some((r.key as usize, false))), Some(Keep { row: 1, under: -22. }));
+        assert_eq!(at(0., &|i| Some((i + 10, true))), Some(Keep { row: 11, under: 28. }));
+        assert_eq!(at(50., &|i| Some((i, true))), Some(Keep { row: 1, under: -22. }));
+        // One whose top can be trusted goes before one that can't.
+        assert_eq!(at(50., &|i| Some((i, i == 2))), Some(Keep { row: 2, under: 78. }));
+        assert_eq!(at(50., &|i| Some((i, false))), Some(Keep { row: 1, under: -22. }));
         // Gone: the next one; all gone: none.
-        assert_eq!(at(50., &|r| (r.key == 2).then_some((7, true))), Some(Keep { row: 7, under: 78. }));
+        assert_eq!(at(50., &|i| (i == 2).then_some((7, true))), Some(Keep { row: 7, under: 78. }));
         assert_eq!(at(50., &|_| None), None);
+    }
+
+    #[test]
+    fn a_row_that_opens_grows_downwards() {
+        // Clicked, or still being written: its top stays, be it the first on
+        // screen or not.
+        assert!(steady(false, true, false) && steady(false, false, false));
+        // Older messages above: an unchanged row is a better hold.
+        assert!(steady(false, false, true) && !steady(false, true, true));
+        assert!(!steady(true, false, false));
+
+        // A run with its header above the view (50 px of it), a step of it
+        // opened: the rows under it move, not what shows of it.
+        let old = [row(1, 100.), row(2, 100.)];
+        let mut k = keep(&old, 0., 0., 50., 150., |i| Some((i, steady(false, i == 0, false)))).unwrap();
+        assert_eq!(k, Keep { row: 0, under: -50. });
+        k.fit(400.);
+        assert_eq!(k.under, -50.);
+        // Closed to less than what is above the view: its end shows.
+        k.fit(30.);
+        assert_eq!(k.under, -29.);
+    }
+
+    #[test]
+    fn the_bar_is_drawn_again_only_when_it_moved() {
+        let b = Bounds::default();
+        assert!(bar_is_late((0., 0., b), (-500., 500., b)));
+        assert!(bar_is_late((-500., 500., b), (-500., 520., b)));
+        assert!(bar_is_late((0., 0., b), (0., 0., Bounds { size: size(px(1.), px(1.)), ..b })));
+        assert!(!bar_is_late((-116128.5, 116128.5, b), (-116128.51, 116128.5, b)));
     }
 }
