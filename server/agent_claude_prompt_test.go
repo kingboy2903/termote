@@ -25,6 +25,10 @@ import (
 // for "-permission-read-titled"), paths sanitised; the rules and the footer's
 // last words of "2.1.348-plan-approval", cut in its coloured capture, are
 // completed from the plain one.
+// "2.1.351-*" come from Claude Code 2.1.351 in tmux (capture-pane -p -e), its
+// default fullscreen renderer but for "-plan-classic-tall", 100 columns wide, 46
+// for "-narrow", or 80 in a pane of 8 to 14 rows for "-short" and "-cut-list"; the
+// rows above the dialog are cut and the folder's path replaced, width for width.
 // "2.1.336-idle-suggestion" and "-cut" are one suggestion of Claude Code
 // 2.1.336 in tmux (capture-pane -p -e), 80 and 12 columns wide.
 // "2.1.337-ask-wizard-quoted-wrapped-number" is written by hand with the rows
@@ -1695,5 +1699,290 @@ func TestPlanApprovalAnswers(t *testing.T) {
 	}
 	if len(f.keys) != 1 || len(f.keys[0]) != 1 || f.keys[0][0] != "2" {
 		t.Errorf("keys = %v", f.keys)
+	}
+}
+
+// Every dialog of Claude Code 2.1.351 recorded, in both renderers.
+func TestReadClaudeScreen2_1_351(t *testing.T) {
+	const bash = "1. Yes | 2. Yes, and always allow access to | 3. Yes, and switch to auto mode · auto mode handles these prompts for you | 4. No"
+	const plan = "1. Yes, and use auto mode | 2. Yes, manually approve edits"
+	const sizes = "1. Small | 2. Medium | 3. Large"
+	for name, want := range map[string]struct {
+		kind, title, options string
+		free                 bool
+	}{
+		"permission-bash": {"permission", "Bash command",
+			"1. Yes | 2. Yes, and always allow access to /home/user/projects/neutral-folder/for/dialog/test/work from | 3. Yes, and switch to auto mode · auto mode handles these prompts for you | 4. No", false},
+		"permission-bash-narrow": {"permission", "Bash command",
+			"1. Yes | 2. Yes, and always allow access to | 3. Yes, and switch to auto mode · auto | 4. No", false},
+		"permission-bash-short":         {"permission", "Do you want to proceed?", bash, false},
+		"permission-bash-scrolled-away": {"unsupported", "Waiting for your answer", "", false},
+		"permission-write-titled": {"permission", "Create file",
+			"1. Yes | 2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this | 3. No", false},
+		"permission-edit-titled": {"permission", "Edit file",
+			"1. Yes | 2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this | 3. No", false},
+		"trust-folder-narrow":           {"trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder", false},
+		"model-picker":                  {"unsupported", "Select model", "", false},
+		"model-picker-narrow":           {"unsupported", "Select model", "", false},
+		"ask-multi-single":              {"multiselect", "Extras", "1. Milk | 2. Sugar | 3. Lemon", true},
+		"ask-multi-single-free-pointer": {"unsupported", "Extras", "", false},
+		"ask-wizard-titled-narrow":      {"select", "Which size do you want?", sizes, true},
+		"ask-wizard-titled-submit":      {"select", "Size:    Small", "1. Submit answers | 2. Cancel", false},
+		"ask-wizard-submit-short":       {"unsupported", "Waiting for your answer", "", false},
+		"ask-wizard-cut-list":           {"unsupported", "Which size do you want?", "", false},
+		"ask-wizard-free-pointer":       {"unsupported", "Which size do you want?", "", false},
+		"ask-wizard-free-typed":         {"unsupported", "Which size do you want?", "", false},
+		"ask-wizard-free-typed-narrow":  {"unsupported", "Which size do you want?", "", false},
+		"plan-fullscreen-start":         {"permission", "Ready to code?", plan, false},
+		"plan-fullscreen-middle":        {"permission", "Ready to code?", plan, false},
+		"plan-fullscreen-end":           {"permission", "Ready to code?", plan, false},
+		"plan-fullscreen-free-pointer":  {"unsupported", "Ready to code?", "", false},
+		"plan-fullscreen-cut-options":   {"unsupported", "Ready to code?", "", false},
+		"plan-fullscreen-titled":        {"permission", "Ready to code?", plan, false},
+		"plan-fullscreen-titled-narrow": {"permission", "Ready to code?", plan, false},
+		"plan-fullscreen-short":         {"permission", "Ready to code?", plan, false},
+		"plan-classic-tall":             {"permission", "Ready to code?", plan, false},
+	} {
+		sc := readScreen(t, "2.1.351-"+name)
+		p := sc.prompt
+		if p == nil || sc.sig == "" || sc.input != inputNone || p.Kind != want.kind || p.Title != want.title || labels(p) != want.options || (p.FreeText != nil) != want.free {
+			t.Errorf("%s = %+v", name, p)
+			continue
+		}
+		for _, o := range p.Options {
+			if strings.Contains(o.Detail, "more line") {
+				t.Errorf("%s: option %d took Claude Code's count of hidden rows: %q", name, o.Index, o.Detail)
+			}
+		}
+		if p.Kind == "unsupported" && p.Title != "Ready to code?" && viewCard(*p).Title == p.Title && p.textTitle {
+			t.Errorf("%s: a text title shown to a view-only client", name)
+		}
+	}
+	// The text typed for a question is read back, so an answer can be confirmed.
+	if p := readScreen(t, "2.1.351-ask-wizard-free-pointer").prompt; p.free != (freeField{4, "Type something else", true, false}) || p.pointer != 4 {
+		t.Errorf("free text = %+v, pointer %d", p.free, p.pointer)
+	}
+	for _, name := range []string{"2.1.351-ask-wizard-free-typed", "2.1.351-ask-wizard-free-typed-narrow"} {
+		if p := readScreen(t, name).prompt; p.free.value != "a pinch" || p.free.empty {
+			t.Errorf("%s = %+v", name, p.free)
+		}
+	}
+	if b := readScreen(t, "2.1.351-permission-bash-short").prompt.Body; !strings.HasPrefix(b, "…\n") || strings.Contains(b, "more lines") {
+		t.Errorf("short permission body = %q", b)
+	}
+}
+
+// The part of the plan in view, "…" at each end where it is cut.
+func TestFullscreenPlanBody(t *testing.T) {
+	const question = "\n\nWould you like to proceed?"
+	for name, want := range map[string][2]string{
+		"plan-fullscreen-start":         {"Here is Claude's plan:\n\nPlan: Create 60 Text Files\n", "\n7. Create file-7.txt\n…" + question},
+		"plan-fullscreen-middle":        {"…\n│ Naming pattern │", "\n21. Create file-21.txt\n…" + question},
+		"plan-fullscreen-end":           {"…\n39. Create file-39.txt\n", "confirm the output is 60." + question},
+		"plan-fullscreen-titled":        {"Here is Claude's plan:\n\nContext: ", "\n   exists with ls." + question},
+		"plan-fullscreen-titled-narrow": {"Here is Claude's plan:\n\nContext: ", "\n   exists with ls." + question},
+		"plan-fullscreen-short":         {"…", "…" + question},
+		"plan-classic-tall":             {"…\n22. Create file-22.txt\n", "confirm it prints 45." + question},
+	} {
+		b := readScreen(t, "2.1.351-"+name).prompt.Body
+		if !strings.HasPrefix(b, want[0]) || !strings.HasSuffix(b, want[1]) || strings.ContainsAny(b, "↑↓╌▔") {
+			t.Errorf("%s = %q", name, b)
+		}
+	}
+	// Scrolled, it is another card: one read before is not answered unseen.
+	if readScreen(t, "2.1.351-plan-fullscreen-start").sig == readScreen(t, "2.1.351-plan-fullscreen-middle").sig {
+		t.Error("the scrolled plan has the same signature")
+	}
+}
+
+func TestFullscreenPlanLookalikes(t *testing.T) {
+	rows := plainRows(t, "2.1.351-plan-fullscreen-start")
+	screen := strings.Join(rows, "\n")
+	edit := func(pairs ...string) string {
+		t.Helper()
+		out := screen
+		for i := 0; i < len(pairs); i += 2 {
+			if !strings.Contains(out, pairs[i]) {
+				t.Fatalf("fixture lacks %q", pairs[i])
+			}
+			out = strings.Replace(out, pairs[i], pairs[i+1], 1)
+		}
+		return out
+	}
+	frame := strings.Repeat("▔", 100)
+	edge := "  " + strings.Repeat("─", 96)
+	dash := "  " + strings.Repeat("╌", 96)
+	arrow := strings.Repeat(" ", 3)
+	const all = "1. Yes, and use auto mode | 2. Yes, manually approve edits"
+	if p := readClaudeScreen(screen).prompt; p == nil || labels(p) != all {
+		t.Fatalf("plain rows = %+v", p)
+	}
+
+	// A card all the same, never one to answer.
+	for name, s := range map[string]string{
+		"another title":               edit("Ready to code?", "Something else"),
+		"no arrow where it is cut":    strings.Replace(screen, "↓", "", 1),
+		"the arrow in another column": strings.Replace(screen, arrow+"↓", "↓", 1),
+		"an option not known":         edit("Yes, manually approve edits", "Delete everything"),
+		"a plain yes":                 edit("Yes, and use auto mode", "Yes"),
+		"pointer on the free text":    edit("   ❯ 1.", "     1.", "     3. Tell", "   ❯ 3. Tell"),
+		"no pointer":                  edit("   ❯ 1.", "     1."),
+		"two pointers":                edit("     2. Yes", "   ❯ 2. Yes"),
+		"text typed":                  edit("Tell Claude what to change", "Use green"),
+		"no esc in the footer":        edit(" · esc to cancel", ""),
+	} {
+		p := readClaudeScreen(s).prompt
+		if p == nil || p.Kind != "unsupported" || p.Title != "Ready to code?" || len(p.Options) != 0 {
+			t.Errorf("%s = %+v", name, p)
+		}
+	}
+
+	// Not that dialog.
+	for name, s := range map[string]string{
+		"no frame":                    edit(frame, ""),
+		"an indented frame":           edit(frame, " "+frame[:len(frame)-len("▔")]),
+		"a narrower frame":            edit(frame, strings.Repeat("▔", 99)),
+		"a wider frame":               edit(frame, strings.Repeat("▔", 101)),
+		"no edge":                     edit(edge, ""),
+		"an edge one column off":      edit(edge, " "+strings.Repeat("─", 97)),
+		"a rule at column 0 between":  edit("   Steps", strings.Repeat("─", 100)+"\n   Steps"),
+		"output at column 0 in it":    edit("   Steps", "Steps"),
+		"output at column 2 in it":    edit("   Steps", "  Steps"),
+		"another question":            edit("Would you like to proceed?", "Pick one"),
+		"another footer":              edit("ctrl+g to edit in VS Code", "see"),
+		"output below":                screen + "\n● later",
+		"a title row of another size": screen + "\n" + strings.Repeat("─", 80) + " a-title ─",
+		"hidden rows in the pane":     edit("\n\n   ctrl+g", "\n ↑ 3 more lines\n   ctrl+g"),
+		"quoted in an answer":         "● " + strings.Join(rows, "\n  "),
+	} {
+		if p := readClaudeScreen(s).prompt; p != nil {
+			t.Errorf("%s = %+v", name, p)
+		}
+	}
+	rule := strings.Repeat("─", 100)
+	if sc := readClaudeScreen(screen + "\n" + rule + "\n❯ \n" + rule + "\n  status"); sc.prompt != nil || sc.input != inputEmpty {
+		t.Errorf("above an input box = %+v", sc)
+	}
+	// What the plan says is no option, nor its end.
+	said := edit("   Steps", "   Would you like to proceed?\n\n   ❯ 1. Yes, delete all\n\n   ───────────────\n   ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n   Steps")
+	if p := readClaudeScreen(said).prompt; p == nil || labels(p) != all || !strings.Contains(p.Body, "1. Yes, delete all") {
+		t.Errorf("options inside the plan = %+v", p)
+	}
+	whole := strings.Join(plainRows(t, "2.1.351-plan-fullscreen-titled"), "\n")
+	last := strings.LastIndex(whole, dash)
+	if p := readClaudeScreen(whole[:last] + whole[last+len(dash):]).prompt; p == nil || p.Kind != "unsupported" {
+		t.Errorf("no closing rule and no arrow = %+v", p)
+	}
+}
+
+// Rows Claude Code 2.1.351 adds around a dialog are only taken in their place.
+func TestClaude2_1_351RowLookalikes(t *testing.T) {
+	join := func(name string) string { return strings.Join(plainRows(t, name), "\n") }
+	// Blank rows over the session's title: a question with tabs alone.
+	perm := plainRows(t, "2.1.351-permission-write-titled")
+	n := len(perm) - 1
+	if p := readClaudeScreen(strings.Join(perm[:n], "\n") + "\n\n\n" + perm[n]).prompt; p != nil {
+		t.Errorf("a padded permission = %+v", p)
+	}
+	ask := join("2.1.351-ask-wizard-titled-submit")
+	if p := readClaudeScreen(strings.Replace(ask, "  Ask  Size ✔   Extras ✔   Submit", "  Sizes", 1)).prompt; p != nil {
+		t.Errorf("padded without tabs = %+v", p)
+	}
+	if p := readClaudeScreen(strings.Replace(ask, " lab-title ─", "─ lab-title ─", 1)).prompt; p != nil {
+		t.Errorf("padded over a wider title = %+v", p)
+	}
+	// The count of hidden rows: only right over the footer, in its exact words.
+	short := join("2.1.351-permission-bash-short")
+	for _, row := range []string{" ↑ some more lines", "  ↑ 4 more lines", " ↑ 4 more lines of output"} {
+		if p := readClaudeScreen(strings.Replace(short, " ↑ 4 more lines", row, 1)).prompt; p == nil || !strings.Contains(p.Options[3].Detail, "more lines") {
+			t.Errorf("%q left out: %+v", row, p)
+		}
+	}
+	// With the dialog's edge in view nothing should be hidden: not answered.
+	whole := join("2.1.351-permission-bash")
+	if p := readClaudeScreen(strings.Replace(whole, "\n\n tab to amend", "\n ↑ 4 more lines\n tab to amend", 1)).prompt; p == nil || p.Kind != "unsupported" || p.Title != "Bash command" || p.Options != nil {
+		t.Errorf("hidden rows under an edge = %+v", p)
+	}
+	// Scrolled away: Claude Code draws it on a background, on the last row.
+	away := fixtureText(t, "2.1.351-permission-bash-scrolled-away")
+	if p := readClaudeScreen(join("2.1.351-permission-bash-scrolled-away")).prompt; p != nil {
+		t.Errorf("the words in plain text = %+v", p)
+	}
+	if p := readClaudeScreen(away + "\n● later").prompt; p != nil {
+		t.Errorf("output below it = %+v", p)
+	}
+	// The fullscreen pane: any dialog in it is read only.
+	framed := strings.Replace(whole, strings.Repeat("─", 100), strings.Repeat("▔", 100), 1)
+	if p := readClaudeScreen(framed).prompt; p == nil || p.Kind != "unsupported" || p.Options != nil || !p.textTitle {
+		t.Errorf("a permission in the pane = %+v", p)
+	}
+	// Footers: the editor's hint, and a wrap before the last one.
+	for footer, want := range map[string]bool{
+		"enter to submit · ctrl+g to edit in VS Code · esc to cancel":       true,
+		"enter to submit · ctrl+g to edit in nvim · esc to cancel":          true,
+		"enter to submit · ctrl+g to edit in VS Code":                       false,
+		"Run ctrl+g to edit in VS Code · esc to cancel":                     false,
+		"ctrl+g to edit in the file, then save: it is done · esc to cancel": false,
+	} {
+		if isDialogFooter(footer) != want {
+			t.Errorf("footer %q = %v", footer, !want)
+		}
+	}
+	for _, tc := range []struct {
+		prev, last string
+		want       bool
+	}{
+		{"s to use this session only · enter to save", "· esc to cancel", true},
+		{"enter to submit · ctrl+g to edit in VS", "Code · esc to cancel", true},
+		{"Some text", "· esc to cancel", false},
+		{"enter to select · esc to cancel", "· esc to cancel", false},
+		{"Press it", "now · esc to cancel", false},
+	} {
+		if wrappedFooter(tc.prev, tc.last) != tc.want {
+			t.Errorf("wrapped %q / %q = %v", tc.prev, tc.last, !tc.want)
+		}
+	}
+}
+
+// A plan in the fullscreen pane is answered as one in the classic renderer: by
+// a person alone, and not once it was scrolled to another part.
+func TestFullscreenPlanAnswers(t *testing.T) {
+	shortConfirm(t)
+	for _, name := range []string{"2.1.351-plan-fullscreen-middle", "2.1.351-plan-classic-tall"} {
+		p := *readScreen(t, name).prompt
+		for choice, want := range map[string]bool{"1": false, "2": false, "3": false, `"cancel"`: true} {
+			if got := cliMayChoose(p, json.RawMessage(choice)); got != want {
+				t.Errorf("%s: CLI may choose %s = %v", name, choice, got)
+			}
+		}
+	}
+	open := func(name string) (*fakeWriter, http.Handler, any) {
+		t.Helper()
+		f := newFakeWriter()
+		f.session.Status = "blocked"
+		f.screen = fixtureText(t, name)
+		f.onKeys = func(f *fakeWriter, _ []string) { f.setScreen(boxScreen("")) }
+		mux := agentMux(f)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/mux/panes/0/agent/prompt", nil))
+		var out struct{ Prompt map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Prompt["promptId"] == nil {
+			t.Fatalf("prompt = %d %s", rec.Code, rec.Body)
+		}
+		return f, mux, out.Prompt["promptId"]
+	}
+	f, mux, id := open("2.1.351-plan-fullscreen-start")
+	f.setScreen(fixtureText(t, "2.1.351-plan-fullscreen-middle"))
+	if code, _ := postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": id, "choice": 2}); code != http.StatusConflict || len(f.keys) != 0 {
+		t.Errorf("a card read before scrolling = %d, keys %v", code, f.keys)
+	}
+	for choice, key := range map[any]string{2: "2", "cancel": "Escape"} {
+		f, mux, id := open("2.1.351-plan-fullscreen-middle")
+		if code, out := postJSON(t, mux, "/api/mux/panes/0/agent/answer", map[string]any{"promptId": id, "choice": choice}); code != http.StatusNoContent {
+			t.Fatalf("choice %v = %d %v", choice, code, out)
+		}
+		if len(f.keys) != 1 || len(f.keys[0]) != 1 || f.keys[0][0] != key {
+			t.Errorf("choice %v: keys = %v", choice, f.keys)
+		}
 	}
 }

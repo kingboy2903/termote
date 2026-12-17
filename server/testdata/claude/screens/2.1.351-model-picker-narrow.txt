@@ -1,0 +1,25 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1mSelect model[0m
+  [38;5;248mYour pick is the default for new sessions.[39m
+  [38;5;248mFor other models, use --model.[39m
+
+    [38;5;248m1.  [39mDefault              [38;5;248mOpus 5.5[39m
+        (recommended)
+    [38;5;248m2.  [39mOpus 5.5             [38;5;248mFor complex [39m
+                             [38;5;248mwork and [39m
+                             [38;5;248meveryday tasks[39m
+    [38;5;248m3.  [38;5;174mFable 5.2[39m            [38;5;248mFor your [39m
+                             [38;5;248mtoughest [39m
+                             [38;5;248mchallenges[39m
+    [38;5;248m4.  [39mSonnet 5.5           [38;5;248mMost efficient [39m
+                             [38;5;248mfor simpler [39m
+                             [38;5;248mtasks[39m
+  [38;5;153m❯[39m [38;5;248m5.  [38;5;114mHaiku 5.5[39m [38;5;114m✔[39m          [38;5;248mFastest for [39m
+                             [38;5;248mquick answers[39m
+    [38;5;248m▸   [39mMore models          [38;5;248m [39m
+
+
+  [38;5;174m◐[38;5;248m Medium effort (default) ←/→ to adjust[39m
+
+  [38;5;248ms to use this session only · enter to save[39m
+  [38;5;248m· esc to cancel[39m

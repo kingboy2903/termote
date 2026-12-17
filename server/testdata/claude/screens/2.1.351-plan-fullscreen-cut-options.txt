@@ -1,0 +1,11 @@
+[38;5;248m  ⎿  /plan to preview[39m
+[38;5;153m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   41. Create file-41.txt                                                                          [38;5;248m↑
+[39m   42. Create file-42.txt
+   43. Create file-43.txt
+   44. Create file-44.txt                                                                          [38;5;248m↓
+[39m  [38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────[39m
+   Would you like to proceed?
+   [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, and use auto mode[39m
+
+   [38;5;248mctrl+g to edit in VS Code · ~/.claude/p…/do-not-explore-write-radiant-bunny.md · esc to cancel[39m

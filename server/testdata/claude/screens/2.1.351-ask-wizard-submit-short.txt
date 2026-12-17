@@ -1,0 +1,7 @@
+  [1mSize:[0m    Small
+  [1mExtras:[0m  Milk
+
+  [38;5;153m❯[39m [38;5;248m1. [38;5;153mSubmit answers[39m
+[38;5;220m ↑ 2 more lines [39m
+  [38;5;248m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[39m
+[38;5;244m──────────────────────────────────────────────────────────────────── lab-title ─

@@ -33,15 +33,30 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   (`──── a-title ─`, `titleRowRe`), set aside only at column 0, right under a whole footer, the last row, and
   exactly as wide as the dialog's top edge (with the edge off the screen, as wide as any row:
   `titleRowFits`). Anything else under a footer, a title row included when the footer is not right above it, is no
-  dialog, so output that reads like one is not answerable (`TestSessionTitleRowLookalikes`). The title is in neither
-  the card nor the signature. The approval of a plan (`Ready to code?`, the one way out of plan mode) has a footer
+  dialog, so output that reads like one is not answerable (`TestSessionTitleRowLookalikes`). Blank rows may
+  stand between the two (2.1.351 keeps a question's tabs at one height) only under an `AskUserQuestion` whose `Ask`
+  tab row is right under the edge (`findPaddedQuestion`). The title is in neither the card nor the signature. A footer
+  in lower case is hints alone (`isLowerFooter`), one of them may name the user's editor (`editorHintRe`), and one
+  wrapped onto a second row counts only when both joined are such a footer (`wrappedFooter`).
+  Of a dialog partly off the screen in 2.1.351, only a permission or a plan is answerable, behind its `…` row: the
+  `↑ N more lines` row right over the footer (`moreLinesRe`) is set aside, and the dialog is `unsupported` when its
+  edge is in view all the same or it is another kind; a question showing only some of its options (`cutListRe`) is `unsupported`; the terminal scrolled
+  away from a dialog (`Waiting for your answer (ctrl+end) ↓` on a background, on the last row) is an `unsupported`
+  card with that title alone. A dialog in the pane of the fullscreen renderer (top edge `▔` at column 0,
+  `isFrameRule`: `/model`) is `unsupported` whatever it asks, its title kept from a view-only client, but for a
+  plan's approval (`TestClaude2_1_351RowLookalikes`). The approval of a plan (`Ready to code?`, the one way out of plan mode) has a footer
   of its own (the editor and the plan's file: `planFooterRe`) and is read apart (`findPlanDialog`): its options
   only from the rows under its last edge, so nothing the plan says is one. It is a `permission` card, every row
   above the options in its body (behind a `…` row when its start is off the screen), only when the footer offers
   Esc (2.1.348, not 2.1.278), the plan's own edge and title are found, the options number 1, 2, ... and each is
   `Yes, …` or `No, keep planning`, the last is `Tell Claude what to change` with nothing typed, and one pointer is
   seen, not on that last one (`planOptions`): a digit would be typed into it, so it is never offered
-  either. Anything else is the same card as `unsupported`, with no options and no `promptId`. No option is
+  either. In the fullscreen renderer (2.1.351) the same dialog is in a pane where the plan scrolls: it is one only with
+  the `▔` edge at column 0, the last edge at column 2 ending two columns before it, no rule at column 0 between them and every
+  row down to the footer at the pane's columns (`planFrame`), and a `permission` only when each end of the plan is
+  accounted for (`framedPlan`): its title or `↑` in the pane's last column at the start, its closing dashed rule or
+  `↓` there at the end, each cut shown as a `…` row. Scrolling changes the signature, so a card
+  read before is refused (`TestFullscreenPlanLookalikes`, `TestFullscreenPlanAnswers`). Anything else is the same card as `unsupported`, with no options and no `promptId`. No option is
   marked as the one to pick. No label is a plain `Yes`, so the CLI may only refuse or cancel (`cliMayChoose`),
   and no grant covers the title (`TestPlanApprovalAnswers`, `TestDelegatedAnswerNeverApprovesAPlan`). A box that already holds this very message as text (an earlier send
   refused `paste_not_confirmed` whose paste showed later) gets no second paste: it is submitted
