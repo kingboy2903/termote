@@ -383,6 +383,15 @@ pub fn hidden_tabs(groups: &[Group], threads: &[Thread], known: &Known) -> Vec<(
     out
 }
 
+/// The thread whose panel a pane's tab belongs in, by the rule that leaves it
+/// out of the tab bar, whether or not it is on screen: None for any other
+/// pane, or with its parent not surely open.
+pub fn panel_thread(groups: &[Group], threads: &[Thread], sessions: &HashMap<String, String>, fresh: &HashMap<String, Instant>, pane: &str) -> Option<String> {
+    let known = Known { sessions, fresh, shown: &HashSet::new(), now: Instant::now() };
+    let of = |(gi, ti, _): &(usize, usize, String)| groups[*gi].tabs[*ti].panes.iter().any(|p| p.id == pane);
+    hidden_tabs(groups, threads, &known).into_iter().find(of).map(|(_, _, id)| id)
+}
+
 /// Closing the panes in `closing` closes every tab of a group, of which
 /// `tabs` are all (hidden ones too).
 pub fn closes_all(tabs: &[&Tab], closing: &HashSet<String>) -> bool {
@@ -941,6 +950,14 @@ mod tests {
         assert_eq!(hidden(&groups, &both, &none, None), 1);
         // On screen; not read yet; another session in either pane.
         assert_eq!(hidden(&groups, &both, &none, Some("p2")), 0);
+        // On screen all the same, its Chat is its panel's, beside its parent.
+        let panel = |groups: &[Group], sessions: &[(&str, &str)], pane: &str| panel_thread(groups, &threads, &map(sessions), &none, pane);
+        assert_eq!(panel(&groups, &both, "p2").as_deref(), Some("x"));
+        // Not the parent's tab, nor where the parent is closed or runs
+        // another conversation: that is a tab as any other.
+        assert_eq!(panel(&groups, &both, "p1"), None);
+        assert_eq!(panel(&[group(vec![tab(&[("p2", Some("claude"))])])], &both, "p2"), None);
+        assert_eq!(panel(&groups, &[("p1", "cleared"), ("p2", "side")], "p2"), None);
         assert_eq!(hidden(&groups, &[("p1", "main")], &none, None), 0);
         assert_eq!(hidden(&groups, &[("p1", "main"), ("p2", "other")], &none, None), 0);
         assert_eq!(hidden(&groups, &[("p1", "cleared"), ("p2", "side")], &none, None), 0);

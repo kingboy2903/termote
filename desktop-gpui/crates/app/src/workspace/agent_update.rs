@@ -107,10 +107,10 @@ fn resume_refused(e: &ApiError) -> bool {
 }
 
 impl Workspace {
-    /// Called before option `i` of the Chat's screen menu is picked: an
-    /// update choice starts following the pane.
-    pub(super) fn note_screen_choice(&mut self, chat: &Entity<ChatView>, term: &Entity<TerminalView>, i: usize, cx: &mut Context<Self>) {
-        let Some(menu) = term.read(cx).choices() else { return };
+    /// Option `i` of the Chat's screen menu was just picked: an update
+    /// choice starts following the pane.
+    pub(super) fn note_screen_choice(&mut self, chat: &Entity<ChatView>, i: usize, cx: &mut Context<Self>) {
+        let Some(menu) = chat.read(cx).screen_menu().cloned() else { return };
         let Some(option) = menu.options.get(i) else { return };
         let (pane, agent, session) = {
             let c = chat.read(cx);

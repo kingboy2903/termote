@@ -524,6 +524,23 @@ impl Workspace {
                 c.set_pane_agent(name, status, cx);
                 c.set_polling(on, cx);
             });
+            // Its terminal has a stream only while the panel shows it.
+            let want = on_screen && !t.pane.is_empty() && open.view.read(cx).in_terminal();
+            let has = open.view.read(cx).terminal().map(|term| term.read(cx).pane_id().to_string());
+            if t.pane.is_empty() {
+                open.view.update(cx, |v, cx| v.set_in_terminal(false, cx));
+            } else if want && has.as_ref() != Some(&t.pane) {
+                let (client, pane, family, size) = (self.client.clone(), t.pane.clone(), mono.clone(), self.term_font_size());
+                let term = cx.new(|cx| TerminalView::new(client, pane, family, size, cx));
+                let sub = cx.subscribe(&term, |_, _, ev: &TerminalEvent, cx| {
+                    if matches!(ev, TerminalEvent::Ended(msg) if msg.starts_with("Signed out")) {
+                        cx.emit(WorkspaceEvent::Unauthorized);
+                    }
+                });
+                open.view.update(cx, |v, cx| v.set_terminal(Some((term, sub)), cx));
+            } else if !want && has.is_some() {
+                open.view.update(cx, |v, cx| v.set_terminal(None, cx));
+            }
         }
         // Its last answer may have come after the last read.
         for pane in left {
@@ -649,6 +666,8 @@ impl Workspace {
         let Some(id) = self.threads.open.take() else { return };
         let unasked = self.thread(&id).is_some_and(|t| t.pane.is_empty() && !t.started());
         let Some(view) = self.thread_view(&id) else { return };
+        // Opened again, it shows its conversation.
+        view.update(cx, |v, cx| v.set_in_terminal(false, cx));
         let keep = match view.read(cx).stage() {
             Stage::Asking => !unasked || view.read(cx).has_question(cx),
             Stage::Starting | Stage::Continuing => true,
@@ -738,6 +757,40 @@ impl Workspace {
         self.open_thread(id, cx);
     }
 
+    /// The terminals shown in panels.
+    pub(super) fn thread_terminals(&self, cx: &gpui::App) -> Vec<Entity<TerminalView>> {
+        self.threads.views.values().filter_map(|o| o.view.read(cx).terminal().cloned()).collect()
+    }
+
+    /// The thread whose agent surely runs in this pane, alone in its tab,
+    /// while its parent is open beside it: its panel can show it.
+    pub(super) fn panel_thread(&self, pane: &str) -> Option<String> {
+        let s = self.snapshot.as_ref().filter(|s| s.caps.can_write())?;
+        let (sessions, fresh) = (&self.threads.sessions, &self.threads.fresh);
+        threads::panel_thread(&s.groups, &self.threads.list, sessions, fresh, pane)
+    }
+
+    /// A tab about to be selected, or its pane, as a thread and its pane.
+    pub(super) fn thread_tab(&self, gid: &str, id: &str) -> Option<(String, String)> {
+        let tab = self.group(gid)?.tabs.iter().find(|t| t.id == id || t.panes.iter().any(|p| p.id == id))?;
+        let [p] = tab.panes.as_slice() else { return None };
+        Some((self.panel_thread(&p.id)?, p.id.clone()))
+    }
+
+    /// From a thread's own tab to its panel, beside its parent's Chat. The
+    /// tab leaves the tab bar in the same step.
+    pub(super) fn back_to_panel(&mut self, id: &str, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(parent) = self.thread(id).map(|t| t.parent_pane.clone()) else { return };
+        self.threads.revealed = None;
+        self.views.remove(pane);
+        self.views.insert(parent, View::Chat);
+        if let Some(v) = self.thread_view(id) {
+            v.update(cx, |v, cx| v.set_in_terminal(false, cx));
+        }
+        self.show_thread(id, window, cx);
+        self.threads_changed(cx);
+    }
+
     /// Something else was picked while a thread's tab was being made.
     pub(super) fn threads_selected(&mut self) {
         self.threads.stay = None;
@@ -763,6 +816,13 @@ impl Workspace {
             ThreadViewEvent::ShowInChat => self.show_in_chat(id, cx),
             ThreadViewEvent::CopyToChat => self.copy_to_chat(id, cx),
             ThreadViewEvent::Terminal => self.show_thread_terminal(id, cx),
+            ThreadViewEvent::Chat => {
+                if let Some(v) = self.thread_view(id) {
+                    v.update(cx, |v, cx| v.set_in_terminal(false, cx));
+                    self.threads.focus = Some(Focus::Thread);
+                    cx.notify();
+                }
+            }
             ThreadViewEvent::End => self.end_thread(id, cx),
             ThreadViewEvent::Continue => self.continue_thread(id, cx),
         }
@@ -1399,9 +1459,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open terminal: the thread's tab shows, until another is picked.
+    /// Open terminal: in the panel, until the user goes back. A server whose
+    /// streams follow the selected tab, or resize the pane to the window they
+    /// are in, shows the thread's tab instead, until another is picked.
     fn show_thread_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(pane) = self.thread(id).map(|t| t.pane.clone()).filter(|p| !p.is_empty()) else { return };
+        if self.snapshot.as_ref().is_some_and(|s| s.caps.drive_size) {
+            if let Some(v) = self.thread_view(id).filter(|_| self.panel_shown(id)) {
+                v.update(cx, |v, cx| v.set_in_terminal(true, cx));
+                self.sync_threads(cx);
+                self.threads.focus = Some(Focus::Thread);
+                cx.notify();
+            }
+            return;
+        }
         self.threads.revealed = Some((pane.clone(), Instant::now()));
         self.views.insert(pane.clone(), View::Terminal);
         self.threads_changed(cx);

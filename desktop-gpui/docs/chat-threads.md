@@ -62,9 +62,17 @@ User stories:
 **In the thread**
 
 6. The panel shows only what was said in the thread, never the copied history.
-7. Questions and permission cards work as in the main Chat. For one that only the terminal can show, a line with
-   **Open terminal** takes the message box's place. So Claude Code's plan approval can be answered whether the server
-   sends a card for it, one that can only be read, or none.
+7. Questions and permission cards work as in the main Chat. When the server sends no card that can be answered, the
+   numbered menu on the agent's screen is read and shown as a card, with **Open terminal** beside it. A click sends its
+   keys only if the screen, read again, still shows the same question. For Claude Code's plan approval the card also
+   shows the plan, and says so when only part of it is on the screen. No option looks picked already, and the one that
+   takes typed text opens the terminal. Only when no menu can be read, a line with **Open terminal** takes the message
+   box's place.
+
+   **Open terminal** (there, on a card or in the ⋯ menu) shows the thread's terminal in the panel, in the
+   conversation's place, until **Back to chat**. The parent's tab stays selected, and Esc goes to the terminal. It is
+   drawn at the pane's own size, in a box that scrolls, so the agent's screen is never resized. Where a terminal can't
+   be shown so (tmux, psmux and Zellij: its stream selects the tab or resizes the pane), the thread's tab opens instead.
 8. **Show in chat** scrolls the main Chat to the item and highlights it briefly.
 9. **Copy to main chat** (in the ⋯ menu) appends the last reply, as a quote in its own markdown, to the
    main message box, and puts the cursor on the line under it. It never sends. With no agent conversation in the main
@@ -79,9 +87,10 @@ User stories:
 12. A thread button in the Chat header, with a count, lists this conversation's threads: quote, state, last reply time
     and **End** for the running ones. After `/clear` it still has the earlier conversation's running threads.
 13. A thread's tab is left out of the tab bar, the tab counts and Ctrl+Tab. The Agents list shows it, marked
-    "Thread", and a click there opens the panel.
-14. If the parent conversation is no longer open in that workspace, the thread's tab shows as a normal tab. No agent
-    ever runs where the user can't see it.
+    "Thread", and a click there opens the panel. If the tab is on screen all the same, switching it to Chat, or picking
+    it while it would show as a Chat, goes to the parent's tab with the thread's panel open.
+14. If the parent conversation is no longer open in that workspace, the thread's tab shows as a normal tab, and its
+    Chat stays there. No agent ever runs where the user can't see it.
 15. Closing the parent tab, or its pane, asks whether to end its running threads too: each is named, and ticked by
     default. They end only once the parent has closed. One left unticked keeps running and shows as a normal tab. A
     workspace closes with the threads' tabs in it, and its question says so. When the tab and its ticked threads are
@@ -254,7 +263,7 @@ read: the panel keeps showing what was said, and a message sent meanwhile goes a
 | A forked Codex takes no message for 60 s (the server can't tell that it is ready; its fork missed the starting window) | Another try would fail the same way, so the panel offers **Start again** (ends it, then asks a new agent, with either context) and **Open terminal**. Enter does neither.                            |
 | The question may have gone (no answer, or pasted but not submitted)                                                    | "Check the terminal" on the chip, **Open terminal** and **Send again** in the panel. The pane is read up to 10 min more with the panel closed, and the thread starts where the question shows.       |
 | Codex asks for an approval                                                                                             | Its status stays "working". The panel shows the card, to answer in the terminal. With the panel closed the chip still says "Needs your answer", within about 15 s (see [Performance](#performance)). |
-| The agent asks something only its terminal shows                                                                       | A line with **Open terminal**. Before the first question it counts toward the 60 s.                                                                                                                  |
+| The agent asks something only its terminal shows                                                                       | A card read off its screen, or a line with **Open terminal**. Before the first question only the line counts toward the 60 s.                                                                        |
 | Two copies of the app run                                                                                              | Each keeps the other's threads in the file, and shows them after a restart. Two writes at the same instant can still lose one change.                                                                |
 | The app closes between fork and question                                                                               | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                                    |
 | Parent used `/clear` or another session                                                                                | Chips show only for the conversation on screen; the list still has the running ones                                                                                                                  |
@@ -299,6 +308,9 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
   reads. The exception is a first question on its way, or that may have gone (10 min at most).
 - A closed thread's Codex that works is also asked every 15 s whether it waits for an approval, since its status doesn't
   say so. The snapshots the app already reads set the pace: there is no timer, and it ends when the agent stops.
+- The pane's text is read for a menu only while the open thread's agent asks with no card: once after each read of its
+  activity (every second then), with no stream and no timer of its own. The terminal's stream is open only while the
+  panel shows it.
 - Reply counts change only while the panel is open, plus one read when it closes and one when a closed thread's agent
   finishes. That last read is tried again with each snapshot until it works. The parent's pane gets the same read when its Chat isn't on screen, to notice another session there.
 
@@ -321,7 +333,7 @@ The Chat draws every loaded answer on each redraw, so marks must cost almost not
 ## Tests
 
 - **Unit:** anchor match and fallback; the cut (shared ids, no shared id, long thread, option B); what is seen; which threads a close asks about, and when it closes the
-  workspace; which tab surely is a thread's; a reply's read that failed; what a shell's box never keeps; the first message with
+  workspace; which tab surely is a thread's, and which belongs in its panel; a plan approval read off the screen, and keys only for the menu clicked; a reply's read that failed; what a shell's box never keeps; the first message with
   quotes, code and 16 KB limits; the file's bounds and a broken file; which tabs are hidden.
 - **Server:** `readOnly` argv for Claude Code and Codex; refused without `fork`, with `here`, and for OpenCode;
   view-only; `claudeForkOfArgs` still reads the fork with the extra argument.

@@ -6,6 +6,7 @@
 //! option (Up or Down to it, then Enter) to the pane's terminal.
 
 use super::*;
+use crate::terminal_view::{SESSION_ONLY_KEY, menu_keys};
 use termote_term::Choices;
 
 #[derive(Default)]
@@ -22,6 +23,10 @@ pub(super) struct ScreenMenu {
     /// A row of the model picker was picked and the picker left the
     /// screen: the agent's status may still say it asks for a moment.
     closed_at: Option<Instant>,
+    /// A thread's keys are on their way: no other click sends any.
+    pressing: bool,
+    /// Why the last pick was not sent.
+    notice: Option<SharedString>,
 }
 
 /// How long a model picker is waited for after "/model" was sent.
@@ -70,9 +75,45 @@ const SENT_GRACE: Duration = Duration::from_secs(3);
 /// transcript is read every 1.5 s), not a question.
 const PICKER_CLOSE_HOLD: Duration = Duration::from_secs(5);
 
-/// The same question: the cursor moving over it is no new menu.
-fn same_question(a: &Choices, b: &Choices) -> bool {
-    a.title == b.title && a.body == b.body && a.options == b.options
+/// The menu changed before the keys went: none did.
+pub const SCREEN_CHANGED: &str = "Not sent: the screen changed. Check the question again.";
+
+/// How many of the pane's last lines a thread reads its menu off: enough for
+/// a tall pane's whole screen.
+pub(super) const SCREEN_LINES: u32 = 120;
+
+/// What a click on a thread's screen card sends.
+#[derive(Clone, Copy)]
+enum Press {
+    Pick(usize),
+    /// The row with "s": Claude Code's model picker, this session only.
+    PickForSession(usize),
+    Cancel,
+}
+
+/// The keys for `press` on the screen as it was just read; None when it no
+/// longer shows `menu`.
+fn press_keys(screen: &str, menu: &Choices, press: Press) -> Option<String> {
+    let now = thread_menu(screen).filter(|c| c.same_question(menu))?;
+    let keys = match press {
+        Press::Pick(i) => menu_keys(&now, i, None, false)?,
+        Press::PickForSession(i) => menu_keys(&now, i, Some(SESSION_ONLY_KEY), false)?,
+        Press::Cancel => vec![0x1b],
+    };
+    String::from_utf8(keys).ok()
+}
+
+/// The menu in a pane's text. One with no option highlighted is none: where
+/// the keys would start is not known.
+fn thread_menu(screen: &str) -> Option<Choices> {
+    termote_term::screen_choices(screen).filter(|c| c.selected.is_some())
+}
+
+/// A pick that lets a read-only agent do more than read, or may: what is not
+/// a refusal, of a plan's approval or of a permission ("Do you want to…").
+fn screen_lets_edit(c: &Choices, i: usize) -> bool {
+    let asks = c.plan || c.title.to_ascii_lowercase().starts_with("do you want to");
+    asks && c.options.get(i).is_some_and(|o| !super::prompt::refusing(o))
 }
 
 impl ChatView {
@@ -101,8 +142,12 @@ impl ChatView {
         if menu.is_none() && self.screen.sent && self.screen.sent_at.is_some_and(|at| at.elapsed() < SENT_GRACE) {
             return;
         }
-        let same = matches!((&menu, &self.screen.menu), (Some(a), Some(b)) if same_question(a, b));
+        let same = matches!((&menu, &self.screen.menu), (Some(a), Some(b)) if a.same_question(b));
         if !same {
+            // Said of the menu before: the one that came instead keeps it.
+            if menu.is_none() || self.screen.menu.is_none() {
+                self.screen.notice = None;
+            }
             self.screen.sent = false;
             self.screen.sent_at = None;
         }
@@ -150,12 +195,82 @@ impl ChatView {
     }
 
     /// The menu read off the screen, and whether a pick was just sent.
-    pub(super) fn screen_menu(&self) -> Option<&Choices> {
+    pub fn screen_menu(&self) -> Option<&Choices> {
         self.screen.menu.as_ref()
     }
 
     pub(super) fn screen_sent(&self) -> bool {
-        self.screen.sent
+        self.screen.sent || self.screen.pressing
+    }
+
+    /// A pick did not go: the card takes another, and says why.
+    pub fn screen_not_sent(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.screen.sent = false;
+        self.screen.sent_at = None;
+        self.screen.notice = Some(why.into());
+        self.answered_at = None;
+        cx.notify();
+    }
+
+    /// The pane is read no more: what its screen showed is not known now.
+    pub(super) fn forget_screen(&mut self) {
+        self.screen = ScreenMenu { pressing: self.screen.pressing, ..ScreenMenu::default() };
+    }
+
+    /// A thread has no terminal on its pane: its menu is in the pane's text,
+    /// read along with the agent's activity while it asks. The keys for a
+    /// click go to that pane by its id, once the text, read again, still
+    /// shows the same menu.
+    fn press(&mut self, press: Press, cx: &mut Context<Self>) {
+        let Some(menu) = self.screen.menu.clone() else { return };
+        self.screen.pressing = true;
+        let (client, pane, generation) = (self.client.clone(), self.pane.clone(), self.generation);
+        cx.spawn(async move |this, cx| {
+            let text = client.pane_text(&pane, SCREEN_LINES).await;
+            let keys = match &text {
+                Ok(t) => press_keys(&t.text, &menu, press).ok_or_else(|| SCREEN_CHANGED.to_string()),
+                Err(e) => Err(format!("Not sent: {}", e.message)),
+            };
+            let keys = this.update(cx, |this, cx| {
+                // Another pane, or the menu's grace ended while a slow link read.
+                let keys = keys.and_then(|k| if this.generation == generation { Ok(k) } else { Err(SCREEN_CHANGED.to_string()) });
+                if keys.is_ok() && matches!(press, Press::Pick(i) if screen_lets_edit(&menu, i)) {
+                    cx.emit(ChatEvent::ThreadMayEdit);
+                }
+                keys
+            });
+            let failed = match keys {
+                Ok(Ok(keys)) => match client.send_keys(&pane, &keys).await {
+                    Ok(()) => None,
+                    Err(e) if e.status == 0 => Some("No answer from the server: it may have been sent. Check the question again.".to_string()),
+                    Err(e) => Some(format!("Not sent: {}", e.message)),
+                },
+                Ok(Err(why)) => Some(why),
+                Err(_) => return,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.screen.pressing = false;
+                if this.generation == generation {
+                    if let Some(why) = failed {
+                        this.screen_not_sent(why, cx);
+                        if let Ok(t) = text {
+                            this.set_screen_menu(thread_menu(&t.text), cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A thread's screen was read (None: it could not be).
+    pub(super) fn on_screen_text(&mut self, text: Option<&str>, cx: &mut Context<Self>) {
+        // Before the click's own read: what it shows is older.
+        if self.screen.pressing {
+            return;
+        }
+        self.set_screen_menu(text.and_then(thread_menu), cx);
     }
 
     fn picker_waited(&self) -> bool {
@@ -202,7 +317,13 @@ impl ChatView {
     }
 
     fn screen_choose(&mut self, i: usize, cx: &mut Context<Self>) {
-        if self.screen.sent {
+        if self.screen_sent() {
+            return;
+        }
+        self.screen.notice = None;
+        // Typed text finishes it: that is done in the terminal.
+        if self.screen.menu.as_ref().is_some_and(|c| c.typed.contains(&i)) {
+            cx.emit(ChatEvent::ShowTerminal);
             return;
         }
         // Claude Code's own model picker: "s" on the row, this session only
@@ -213,7 +334,11 @@ impl ChatView {
             return;
         }
         self.mark_sent(cx);
-        cx.emit(ChatEvent::ScreenChoose(i));
+        if self.is_thread() {
+            self.press(Press::Pick(i), cx);
+        } else {
+            cx.emit(ChatEvent::ScreenChoose(i));
+        }
         cx.notify();
     }
 
@@ -228,18 +353,27 @@ impl ChatView {
     pub(super) fn choose_session_only(&mut self, i: usize, name: Option<String>, cx: &mut Context<Self>) {
         self.mark_sent(cx);
         self.model_switch_picked(name, cx);
-        cx.emit(ChatEvent::ScreenChooseSessionOnly(i));
+        if self.is_thread() {
+            self.press(Press::PickForSession(i), cx);
+        } else {
+            cx.emit(ChatEvent::ScreenChooseSessionOnly(i));
+        }
         cx.notify();
     }
 
     fn screen_cancel(&mut self, cx: &mut Context<Self>) {
-        if self.screen.sent {
+        if self.screen_sent() {
             return;
         }
+        self.screen.notice = None;
         // The picker left: a quick pick waiting on it is off.
         self.model_switch_failed(None, cx);
         self.mark_sent(cx);
-        cx.emit(ChatEvent::ScreenCancel);
+        if self.is_thread() {
+            self.press(Press::Cancel, cx);
+        } else {
+            cx.emit(ChatEvent::ScreenCancel);
+        }
         cx.notify();
     }
 
@@ -251,7 +385,7 @@ impl ChatView {
         }
         let c = self.screen.menu.as_ref()?;
         let agent = self.label();
-        let sent = self.screen.sent;
+        let sent = self.screen_sent();
         // The screen's own text first; else the server's read-only card of
         // the same dialog (its title and body), when it sent one.
         let server = self.open_prompt().filter(|q| super::read_only(q));
@@ -262,8 +396,10 @@ impl ChatView {
             .iter()
             .enumerate()
             .map(|(i, label)| {
-                let on = c.selected == Some(i);
-                self.choice_row(SharedString::from(format!("screen-opt-{i}")), Some(i as u32 + 1), visible_unsafe(label), String::new(), on, None, false, t)
+                // A plan's approval never looks picked already.
+                let on = c.selected == Some(i) && !c.plan;
+                let detail = if c.typed.contains(&i) { "Opens the terminal, to type it there" } else { "" };
+                self.choice_row(SharedString::from(format!("screen-opt-{i}")), Some(i as u32 + 1), visible_unsafe(label), detail.into(), on, None, false, t)
                     .when(sent, |d| d.opacity(0.6))
                     .when(!sent, |d| d.on_click(cx.listener(move |this, _, _, cx| this.screen_choose(i, cx))))
                     .into_any_element()
@@ -302,9 +438,15 @@ impl ChatView {
             .into_any_element();
         let mut middle: Vec<AnyElement> = vec![div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(if title.is_empty() { format!("{agent} is asking") } else { title }).into_any_element()];
         if !body.is_empty() {
-            middle.push(self.body_box("screen-body".into(), &body, false, t, cx));
+            middle.push(self.body_box("screen-body".into(), &body, c.plan, t, cx));
+        }
+        if c.partial {
+            middle.push(div().text_size(u(12.)).text_color(t.warn).child("Only a part of the plan is on the screen. Open the terminal to read the rest.").into_any_element());
         }
         middle.push(div().flex().flex_col().gap(u(6.)).children(rows).into_any_element());
+        if let Some(why) = self.screen.notice.clone() {
+            middle.push(div().text_size(u(12.)).text_color(t.danger).child(why).into_any_element());
+        }
         Some(self.card_frame("screen-card", max_h, vec![header], middle, actions.into_any_element(), t, cx))
     }
 }
@@ -314,7 +456,7 @@ mod tests {
     use super::*;
 
     fn menu(selected: usize) -> Choices {
-        Choices { title: "Update available".into(), body: String::new(), options: vec!["Update now".into(), "Skip".into()], selected: Some(selected) }
+        Choices { title: "Update available".into(), body: String::new(), options: vec!["Update now".into(), "Skip".into()], selected: Some(selected), ..Default::default() }
     }
 
     #[test]
@@ -349,7 +491,7 @@ mod tests {
         bare.title.clear();
         assert!(is_claude_model_picker(&bare));
         // Claude Code's yes/no about the model takes Enter.
-        let confirm = Choices { title: "Confirm switching the model".into(), body: String::new(), options: vec!["Yes".into(), "No".into()], selected: Some(0) };
+        let confirm = Choices { title: "Confirm switching the model".into(), body: String::new(), options: vec!["Yes".into(), "No".into()], selected: Some(0), ..Default::default() };
         assert!(!is_claude_model_picker(&confirm));
         // Its rows are picked with "s", the default left alone.
         assert_eq!(crate::terminal_view::SESSION_ONLY_KEY, b"s");
@@ -357,9 +499,38 @@ mod tests {
 
     #[test]
     fn the_cursor_moving_is_the_same_question() {
-        assert!(same_question(&menu(0), &menu(1)));
+        assert!(menu(0).same_question(&menu(1)));
         let mut other = menu(0);
         other.title = "Trust this folder?".into();
-        assert!(!same_question(&menu(0), &other));
+        assert!(!menu(0).same_question(&other));
+    }
+
+    const PLAN: &str = "▔▔▔▔▔▔▔▔\n   Ready to code?\n\n  ╌╌╌╌╌╌\n   Rename the button\n  ──────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n        shift+tab to approve with this feedback\n\n   ctrl+g to edit in VS Code · ~/.claude/plans/x.md · esc to cancel\n";
+
+    #[test]
+    fn keys_go_only_to_the_menu_that_was_clicked() {
+        let c = thread_menu(PLAN).unwrap();
+        assert_eq!(press_keys(PLAN, &c, Press::Pick(0)).as_deref(), Some("\r"));
+        assert_eq!(press_keys(PLAN, &c, Press::Pick(1)).as_deref(), Some("\x1b[B\r"));
+        assert_eq!(press_keys(PLAN, &c, Press::Cancel).as_deref(), Some("\x1b"));
+        // The cursor was moved in the terminal meanwhile.
+        let moved = PLAN.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.");
+        assert_eq!(press_keys(&moved, &c, Press::Pick(0)).as_deref(), Some("\x1b[A\r"));
+        // Another plan, another question, or none: no key, not even Esc.
+        for screen in [PLAN.replace("button", "table"), PLAN.replace("Would you like", "Do you want"), "done\n\n> \n".into()] {
+            assert_eq!(press_keys(&screen, &c, Press::Pick(0)), None);
+            assert_eq!(press_keys(&screen, &c, Press::Cancel), None);
+        }
+        // No option highlighted: no menu.
+        assert!(thread_menu(&PLAN.replace('❯', " ")).is_none());
+    }
+
+    #[test]
+    fn only_an_approval_on_the_screen_lets_a_thread_edit() {
+        let c = thread_menu(PLAN).unwrap();
+        assert!(screen_lets_edit(&c, 0) && screen_lets_edit(&c, 1) && !screen_lets_edit(&c, 9));
+        assert!(!screen_lets_edit(&menu(0), 0));
+        let ask = Choices { title: "Do you want to make this edit?".into(), options: vec!["Yes".into(), "No".into()], selected: Some(0), ..Default::default() };
+        assert!(screen_lets_edit(&ask, 0) && !screen_lets_edit(&ask, 1));
     }
 }

@@ -4,11 +4,12 @@
 //! starts, ends and continues the thread (workspace/threads.rs).
 
 use crate::chat_view::ChatView;
+use crate::terminal_view::TerminalView;
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::threads::{Mode, Thread, first_message};
 use crate::ui::{Kind, button, icon, icon_btn, tip, u};
-use gpui::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, prelude::*, relative};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, ScrollHandle, SharedString, Window, div, prelude::*, relative};
 
 pub enum ThreadViewEvent {
     Close,
@@ -20,6 +21,8 @@ pub enum ThreadViewEvent {
     /// The last reply, quoted in the main message box.
     CopyToChat,
     Terminal,
+    /// From the terminal back to the conversation.
+    Chat,
     End,
     Continue,
 }
@@ -59,6 +62,21 @@ pub struct ThreadView {
     /// In the Chat's place rather than beside it.
     alone: bool,
     focus: FocusHandle,
+    /// Open terminal was picked: it shows in the conversation's place until
+    /// the user goes back.
+    in_terminal: bool,
+    /// That terminal, while the panel is on screen.
+    terminal: Option<Inline>,
+    _sub: gpui::Subscription,
+}
+
+/// The thread's terminal: drawn at the pane's own size, never resizing it, in
+/// a box that scrolls over it.
+struct Inline {
+    view: Entity<TerminalView>,
+    scroll: ScrollHandle,
+    /// The size last drawn: a new one starts at its end, where agents ask.
+    size: Option<gpui::Size<Pixels>>,
     _sub: gpui::Subscription,
 }
 
@@ -66,6 +84,9 @@ impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl Focusable for ThreadView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if let Some(t) = &self.terminal {
+            return t.view.focus_handle(cx);
+        }
         match self.stage {
             Stage::Asking => self.input.focus_handle(cx),
             Stage::Running => self.chat.focus_handle(cx),
@@ -83,7 +104,7 @@ impl ThreadView {
             TextAreaEvent::Changed => cx.notify(),
             _ => {}
         });
-        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), _sub: sub }
+        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), in_terminal: false, terminal: None, _sub: sub }
     }
 
     pub fn chat(&self) -> &Entity<ChatView> {
@@ -96,6 +117,38 @@ impl ThreadView {
 
     pub fn alone(&self) -> bool {
         self.alone
+    }
+
+    pub fn in_terminal(&self) -> bool {
+        self.in_terminal
+    }
+
+    /// Open terminal, or back to the conversation. The terminal itself comes
+    /// with `set_terminal`.
+    pub fn set_in_terminal(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.in_terminal != on {
+            self.in_terminal = on;
+            self.menu = false;
+            self.chat.update(cx, |c, cx| c.set_covered(on, cx));
+            if !on {
+                self.terminal = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
+        self.terminal.as_ref().map(|t| &t.view)
+    }
+
+    /// The terminal to show, or None to end its stream.
+    pub fn set_terminal(&mut self, term: Option<(Entity<TerminalView>, gpui::Subscription)>, cx: &mut Context<Self>) {
+        self.terminal = term.map(|(view, sub)| {
+            let scroll = ScrollHandle::new();
+            view.update(cx, |t, _| t.set_scroller(scroll.clone()));
+            Inline { view, scroll, size: None, _sub: sub }
+        });
+        cx.notify();
     }
 
     pub fn stage(&self) -> Stage {
@@ -324,12 +377,62 @@ impl ThreadView {
                             d.child(row("thread-copy", "copy", "Copy to main chat", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::CopyToChat, cx))))
                         })
                         .when(running, |d| {
-                            d.child(row("thread-terminal", "square-terminal", "Open terminal", t.text).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::Terminal, cx))))
+                            let to_chat = self.in_terminal;
+                            let (name, label) = if to_chat { ("messages-square", "Back to chat") } else { ("square-terminal", "Open terminal") };
+                            d.child(row("thread-terminal", name, label, t.text).on_click(cx.listener(move |this, _, _, cx| this.pick(if to_chat { ThreadViewEvent::Chat } else { ThreadViewEvent::Terminal }, cx))))
                                 .child(row("thread-end", "x", "End thread", t.danger).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::End, cx))))
                         }),
                 ))
             })
             .into_any_element()
+    }
+
+    /// The terminal in the conversation's place, under its way back.
+    fn terminal_box(&mut self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.in_terminal {
+            return None;
+        }
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(8.))
+            .px(u(12.))
+            .py(u(6.))
+            .bg(t.raised)
+            .border_b_1()
+            .border_color(t.border)
+            .text_size(u(13.))
+            .child(icon("square-terminal", 14., t.muted))
+            .child(div().flex_1().text_color(t.muted).child("This thread's terminal"))
+            .child(button("thread-to-chat", "Back to chat", Kind::Plain, cx).h(u(28.)).on_click(cx.listener(|this, _, _, cx| this.pick(ThreadViewEvent::Chat, cx))));
+        let screen = self.terminal.as_mut().map(|term| {
+            let size = term.view.update(cx, |v, _| v.screen_size(window));
+            if size != term.size {
+                term.size = size;
+                term.scroll.scroll_to_bottom();
+            }
+            div()
+                .id("thread-terminal-box")
+                .size_full()
+                .overflow_scroll()
+                .track_scroll(&term.scroll)
+                .child(div().min_w_full().min_h_full().map(|d| match size {
+                    Some(s) => d.w(s.width).h(s.height),
+                    None => d.size_full(),
+                }).child(term.view.clone()))
+        });
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(bar)
+                .child(div().flex_1().min_h_0().bg(t.term_bg).children(screen))
+                .children(self.said_view(t).map(|n| div().px(u(12.)).py(u(6.)).child(n)))
+                .into_any_element(),
+        )
     }
 
     fn said_view(&self, t: &Theme) -> Option<AnyElement> {
@@ -448,9 +551,10 @@ impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         // The first question went: its reply box takes the keys.
-        if self.stage == Stage::Running && self.input.focus_handle(cx).is_focused(window) {
+        if self.stage == Stage::Running && !self.in_terminal && self.input.focus_handle(cx).is_focused(window) {
             window.focus(&self.chat.focus_handle(cx), cx);
         }
+        let terminal = self.terminal_box(&t, window, cx);
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -462,6 +566,7 @@ impl Render for ThreadView {
             .when(!self.alone, |d| d.border_l_1().border_color(t.border))
             .child(self.header(&t, cx))
             .map(|d| match self.stage {
+                _ if terminal.is_some() => d.children(terminal),
                 Stage::Asking => d.child(self.ask_box(&t, window, cx)),
                 _ => d
                     .child(div().flex_1().min_h_0().child(self.chat.clone()))

@@ -41,7 +41,7 @@ pub(super) struct Ask {
 }
 
 /// Words that refuse: such an option is drawn in red.
-fn refusing(label: &str) -> bool {
+pub(super) fn refusing(label: &str) -> bool {
     let l = label.trim_start().to_ascii_lowercase();
     ["no", "cancel", "deny", "reject"].iter().any(|w| {
         l.strip_prefix(w).is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))

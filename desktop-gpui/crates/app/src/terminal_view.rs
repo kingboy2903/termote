@@ -7,7 +7,7 @@ use crate::theme::{Theme, color};
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Font, FontStyle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UTF16Selection,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UTF16Selection,
     UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use std::ops::Range;
@@ -65,6 +65,7 @@ pub struct TerminalView {
     /// clipped): the pane is resized once, when the drag ends, instead of
     /// at every column the drag crosses.
     resize_frozen: bool,
+    scroller: Option<ScrollHandle>,
     _task: Option<Task<()>>,
 }
 
@@ -82,6 +83,20 @@ const PAD: f32 = 6.0;
 /// only (modelPicker:thisSessionOnly; Enter also saves it as the default
 /// for new sessions).
 pub const SESSION_ONLY_KEY: &[u8] = b"s";
+
+/// What picks option `index` of a menu as the keys would: Up or Down from
+/// the highlighted option to it, then `last` (None: Enter). None for an
+/// option it does not have.
+pub fn menu_keys(c: &Choices, index: usize, last: Option<&[u8]>, app_cursor: bool) -> Option<Vec<u8>> {
+    if index >= c.options.len() {
+        return None;
+    }
+    let steps = index as isize - c.selected.unwrap_or(0) as isize;
+    let key = |name: &str| key_bytes(&Key { key: name, ..Default::default() }, app_cursor).unwrap_or_default();
+    let mut bytes = key(if steps > 0 { "down" } else { "up" }).repeat(steps.unsigned_abs());
+    bytes.extend(last.map_or_else(|| key("enter"), <[u8]>::to_vec));
+    Some(bytes)
+}
 
 impl TerminalView {
     pub fn new(client: Client, pane_id: String, font_family: SharedString, font_size: f32, cx: &mut Context<Self>) -> Self {
@@ -102,6 +117,7 @@ impl TerminalView {
             marked: None,
             server_size: None,
             resize_frozen: false,
+            scroller: None,
             _task: None,
         };
         view.connect(cx);
@@ -340,42 +356,33 @@ impl TerminalView {
         screen_choices(&self.term.screen_text())
     }
 
-    /// Picks option `index` of the menu on screen as the keys would: Up or
-    /// Down from the highlighted option to it, then Enter.
-    pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.choose_with(index, None, cx);
+    /// Picks option `index` of the menu on screen, read again now, as the
+    /// keys would; false, and no key, unless it still is `menu`.
+    pub fn choose(&mut self, index: usize, menu: &Choices, cx: &mut Context<Self>) -> bool {
+        self.choose_with(index, menu, None, cx)
     }
 
     /// The same, with "s" for Enter: Claude Code's model picker takes the
     /// highlighted row for this session only, the default left alone.
-    pub fn choose_session_only(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.choose_with(index, Some(SESSION_ONLY_KEY), cx);
+    pub fn choose_session_only(&mut self, index: usize, menu: &Choices, cx: &mut Context<Self>) -> bool {
+        self.choose_with(index, menu, Some(SESSION_ONLY_KEY), cx)
     }
 
-    fn choose_with(&mut self, index: usize, last: Option<&[u8]>, cx: &mut Context<Self>) {
-        let Some(c) = self.choices() else { return };
-        if index >= c.options.len() {
-            return;
-        }
-        let from = c.selected.unwrap_or(0) as isize;
-        let steps = index as isize - from;
-        let app = self.term.app_cursor();
-        let key = |name: &str| key_bytes(&Key { key: name, ..Default::default() }, app).unwrap_or_default();
-        let mut bytes = Vec::new();
-        for _ in 0..steps.unsigned_abs() {
-            bytes.extend(key(if steps > 0 { "down" } else { "up" }));
-        }
-        match last {
-            Some(b) => bytes.extend_from_slice(b),
-            None => bytes.extend(key("enter")),
-        }
+    fn choose_with(&mut self, index: usize, menu: &Choices, last: Option<&[u8]>, cx: &mut Context<Self>) -> bool {
+        let now = self.choices().filter(|c| self.input.is_some() && c.same_question(menu));
+        let Some(bytes) = now.and_then(|c| menu_keys(&c, index, last, self.term.app_cursor())) else { return false };
         self.type_bytes(bytes, cx);
+        true
     }
 
-    /// Esc, as the menu's cancel.
-    pub fn cancel_menu(&mut self, cx: &mut Context<Self>) {
+    /// Esc, as the menu's cancel, under the same check.
+    pub fn cancel_menu(&mut self, menu: &Choices, cx: &mut Context<Self>) -> bool {
+        if self.input.is_none() || !self.choices().is_some_and(|c| c.same_question(menu)) {
+            return false;
+        }
         let b = key_bytes(&Key { key: "escape", ..Default::default() }, self.term.app_cursor()).unwrap_or_else(|| vec![0x1b]);
         self.type_bytes(b, cx);
+        true
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -523,6 +530,9 @@ impl TerminalView {
     fn on_scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.metrics else { return };
         let dy = f32::from(ev.delta.pixel_delta(m.line_h).y);
+        if self.scroller.as_ref().is_some_and(|s| can_scroll(f32::from(s.offset().y), f32::from(s.max_offset().y), dy)) {
+            return;
+        }
         let lines = (dy / f32::from(m.line_h)).round() as i32;
         if lines == 0 {
             return;
@@ -561,19 +571,7 @@ impl TerminalView {
     /// Lays the grid out for bounds; resizes the terminal and the stream when
     /// the size changed.
     fn layout(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Metrics {
-        let font_size = px(self.font_size);
-        let metrics = match self.metrics {
-            Some(m) if m.font_size == font_size => m,
-            _ => {
-                let font = self.font(false, false);
-                let ts = window.text_system();
-                let id = ts.resolve_font(&font);
-                let cell_w = ts.advance(id, font_size, 'm').map(|s| s.width).unwrap_or(font_size * 0.6);
-                let m = Metrics { cell_w, line_h: (font_size * 1.25).round(), font_size };
-                self.metrics = Some(m);
-                m
-            }
-        };
+        let metrics = self.measure(window);
         self.origin = bounds.origin;
         let w = f32::from(bounds.size.width) - 2.0 * PAD;
         let h = f32::from(bounds.size.height) - 2.0 * PAD;
@@ -588,6 +586,36 @@ impl TerminalView {
             }
         }
         metrics
+    }
+
+    /// The room the whole screen takes, while the server draws it at the
+    /// pane's own size: what a view smaller than that scrolls over.
+    pub fn screen_size(&mut self, window: &Window) -> Option<gpui::Size<Pixels>> {
+        let (cols, rows) = self.server_size?;
+        let m = self.measure(window);
+        Some(size(m.cell_w * cols as f32 + px(2. * PAD), m.line_h * rows as f32 + px(2. * PAD)))
+    }
+
+    /// The box that scrolls over this terminal: the wheel moves that first.
+    pub fn set_scroller(&mut self, scroller: ScrollHandle) {
+        self.scroller = Some(scroller);
+    }
+
+    /// A cell's size at the font's.
+    fn measure(&mut self, window: &Window) -> Metrics {
+        let font_size = px(self.font_size);
+        match self.metrics {
+            Some(m) if m.font_size == font_size => m,
+            _ => {
+                let font = self.font(false, false);
+                let ts = window.text_system();
+                let id = ts.resolve_font(&font);
+                let cell_w = ts.advance(id, font_size, 'm').map(|s| s.width).unwrap_or(font_size * 0.6);
+                let m = Metrics { cell_w, line_h: (font_size * 1.25).round(), font_size };
+                self.metrics = Some(m);
+                m
+            }
+        }
     }
 
     fn font(&self, bold: bool, italic: bool) -> Font {
@@ -606,6 +634,11 @@ impl TerminalView {
         }
         f
     }
+}
+
+/// A box scrolled to `offset` (0 to -`max`) still moves by a wheel's `dy`.
+fn can_scroll(offset: f32, max: f32, dy: f32) -> bool {
+    if dy > 0. { offset < -0.5 } else { dy < 0. && offset > 0.5 - max }
 }
 
 /// One run of cells drawn with the same style.
@@ -897,5 +930,27 @@ impl EntityInputHandler for TerminalView {
 
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menus_keys_start_at_its_cursor() {
+        let c = Choices { options: vec!["a".into(), "b".into(), "c".into()], selected: Some(1), ..Default::default() };
+        assert_eq!(menu_keys(&c, 2, None, false).unwrap(), b"\x1b[B\r");
+        assert_eq!(menu_keys(&c, 0, Some(SESSION_ONLY_KEY), false).unwrap(), b"\x1b[As");
+        assert_eq!(menu_keys(&c, 1, None, false).unwrap(), b"\r");
+        assert_eq!(menu_keys(&c, 3, None, false), None);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_box_until_its_end() {
+        // At the bottom of 100: up moves it, down is the program's.
+        assert!(can_scroll(-100., 100., 20.) && !can_scroll(-100., 100., -20.));
+        assert!(can_scroll(0., 100., -20.) && !can_scroll(0., 100., 20.));
+        assert!(!can_scroll(0., 0., 20.) && !can_scroll(0., 0., -20.));
     }
 }
