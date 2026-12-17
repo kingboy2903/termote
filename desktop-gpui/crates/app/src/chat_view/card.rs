@@ -12,6 +12,13 @@ use gpui::{Pixels, point};
 /// The body box's height while shut (the PWA's max-h-40).
 const BODY_SHUT: f32 = 160.;
 
+/// The columns a body with a table drawn in lines needs: wrapped, its cells
+/// would not line up. None for any other.
+fn table_columns(body: &str) -> Option<usize> {
+    let wide = |c: char| if ('\u{1100}'..='\u{ffdc}').contains(&c) && !('\u{2000}'..='\u{2e7f}').contains(&c) { 2 } else { 1 };
+    body.contains('│').then(|| body.lines().map(|l| l.chars().map(wide).sum()).max().unwrap_or(0))
+}
+
 /// Whether a body is likely taller than its shut box, so "Show all" is
 /// offered: more lines than fit, counting a long line as the lines it wraps
 /// to at about `per_line` characters.
@@ -78,6 +85,7 @@ impl ChatView {
     /// opens.
     pub(super) fn body_box(&self, key: String, body: &str, mono: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let open = self.ask.body_open;
+        let columns = if mono { table_columns(body) } else { None };
         let long = body_is_long(body, if mono { 90 } else { 110 });
         div()
             .flex()
@@ -87,6 +95,7 @@ impl ChatView {
                 div()
                     .id(SharedString::from(format!("{key}-box")))
                     .when(long && !open, |d| d.max_h(u(BODY_SHUT)).overflow_y_scroll())
+                    .when(columns.is_some(), |d| d.overflow_x_scroll())
                     .px(u(10.))
                     .py(u(8.))
                     .rounded(u(RADIUS_CONTROL))
@@ -96,7 +105,7 @@ impl ChatView {
                     .when(mono, |d| d.font_family(self.mono.clone()).text_size(u(12.)))
                     .when(!mono, |d| d.text_size(u(13.)))
                     .text_color(t.text)
-                    .child(self.text(key.clone(), visible_lines(body))),
+                    .child(div().when_some(columns, |d, n| d.min_w(u((n + 1) as f32 * 7.4))).child(self.text(key.clone(), visible_lines(body)))),
             )
             .when(long, |d| {
                 d.child(div().flex().child(button(SharedString::from(format!("{key}-all")), if open { "Show less" } else { "Show all" }, Kind::Ghost, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -112,6 +121,12 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_table_keeps_its_width() {
+        assert_eq!(table_columns("a long line of plain text"), None);
+        assert_eq!(table_columns("┌──┐\n│ab│\n│表│"), Some(4));
+    }
 
     #[test]
     fn long_bodies_get_show_all() {

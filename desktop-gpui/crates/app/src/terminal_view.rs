@@ -7,11 +7,11 @@ use crate::theme::{Theme, color};
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Font, FontStyle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UTF16Selection,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StrikethroughStyle, Task, TextAlign, TextRun, UTF16Selection,
     UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use termote_client::Client;
 use termote_client::stream::{self, StreamEvent, StreamInput};
 use termote_term::{Choices, CursorView, Frame, Key, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices};
@@ -65,6 +65,7 @@ pub struct TerminalView {
     /// clipped): the pane is resized once, when the drag ends, instead of
     /// at every column the drag crosses.
     resize_frozen: bool,
+    scroller: Option<ScrollHandle>,
     _task: Option<Task<()>>,
 }
 
@@ -82,6 +83,31 @@ const PAD: f32 = 6.0;
 /// only (modelPicker:thisSessionOnly; Enter also saves it as the default
 /// for new sessions).
 pub const SESSION_ONLY_KEY: &[u8] = b"s";
+
+/// What ends the pick of an option that is highlighted, but for the model
+/// picker's "s".
+pub const PICK_KEY: &[u8] = b"\r";
+
+/// The menu changed before the keys went: none did.
+pub const SCREEN_CHANGED: &str = "Not sent: the screen changed. Check the question again.";
+
+/// The arrows went and the option was not seen highlighted: no Enter did.
+pub const NOT_MOVED: &str = "Not sent: the agent's menu did not move to that option. Try again, or answer in the terminal.";
+
+/// How long the program has to highlight the option the arrows go to, and how
+/// often its screen is looked at meanwhile.
+const MOVE_WAIT: Duration = Duration::from_secs(2);
+const MOVE_TICK: Duration = Duration::from_millis(40);
+
+/// Up or Down from a menu's highlighted option to option `index`: the first
+/// half of a pick. The key that takes it goes only once the screen shows it
+/// highlighted. None for an option it does not have.
+pub fn arrows_to(c: &Choices, index: usize, app_cursor: bool) -> Option<Vec<u8>> {
+    let from = c.selected.filter(|_| index < c.options.len())?;
+    let name = if index > from { "down" } else { "up" };
+    let key = key_bytes(&Key { key: name, ..Default::default() }, app_cursor)?;
+    Some(key.repeat(index.abs_diff(from)))
+}
 
 impl TerminalView {
     pub fn new(client: Client, pane_id: String, font_family: SharedString, font_size: f32, cx: &mut Context<Self>) -> Self {
@@ -102,6 +128,7 @@ impl TerminalView {
             marked: None,
             server_size: None,
             resize_frozen: false,
+            scroller: None,
             _task: None,
         };
         view.connect(cx);
@@ -340,42 +367,57 @@ impl TerminalView {
         screen_choices(&self.term.screen_text())
     }
 
-    /// Picks option `index` of the menu on screen as the keys would: Up or
-    /// Down from the highlighted option to it, then Enter.
-    pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.choose_with(index, None, cx);
+    /// `menu`, as the screen shows it now, while its keys can go.
+    fn menu_now(&self, menu: &Choices) -> Option<Choices> {
+        self.choices().filter(|c| self.input.is_some() && c.same_question(menu))
     }
 
-    /// The same, with "s" for Enter: Claude Code's model picker takes the
-    /// highlighted row for this session only, the default left alone.
-    pub fn choose_session_only(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.choose_with(index, Some(SESSION_ONLY_KEY), cx);
+    /// Picks option `index` of `menu`: the arrows to it, then `last` once the
+    /// screen shows it highlighted. No key goes unless the screen still shows
+    /// that menu. Err says why the pick did not go.
+    pub fn choose(&mut self, index: usize, menu: &Choices, last: &'static [u8], cx: &mut Context<Self>) -> Task<Result<(), &'static str>> {
+        let Some(arrows) = self.menu_now(menu).and_then(|c| arrows_to(&c, index, self.term.app_cursor())) else {
+            return Task::ready(Err(SCREEN_CHANGED));
+        };
+        if arrows.is_empty() {
+            self.type_bytes(last.to_vec(), cx);
+            return Task::ready(Ok(()));
+        }
+        self.type_bytes(arrows, cx);
+        let (menu, pane, generation) = (menu.clone(), self.pane_id.clone(), self.generation);
+        let until = Instant::now() + MOVE_WAIT;
+        cx.spawn(async move |this, cx| {
+            while Instant::now() < until {
+                cx.background_executor().timer(MOVE_TICK).await;
+                let gone = this.update(cx, |t, cx| {
+                    if t.pane_id != pane || t.generation != generation {
+                        return Some(Err(SCREEN_CHANGED));
+                    }
+                    // Half drawn, or not there yet: looked at again.
+                    if t.menu_now(&menu)?.selected != Some(index) {
+                        return None;
+                    }
+                    t.type_bytes(last.to_vec(), cx);
+                    Some(Ok(()))
+                });
+                match gone {
+                    Ok(Some(r)) => return r,
+                    Ok(None) => {}
+                    Err(_) => return Err(SCREEN_CHANGED),
+                }
+            }
+            Err(NOT_MOVED)
+        })
     }
 
-    fn choose_with(&mut self, index: usize, last: Option<&[u8]>, cx: &mut Context<Self>) {
-        let Some(c) = self.choices() else { return };
-        if index >= c.options.len() {
-            return;
+    /// Esc, as the menu's cancel, under the same check.
+    pub fn cancel_menu(&mut self, menu: &Choices, cx: &mut Context<Self>) -> bool {
+        if self.menu_now(menu).is_none() {
+            return false;
         }
-        let from = c.selected.unwrap_or(0) as isize;
-        let steps = index as isize - from;
-        let app = self.term.app_cursor();
-        let key = |name: &str| key_bytes(&Key { key: name, ..Default::default() }, app).unwrap_or_default();
-        let mut bytes = Vec::new();
-        for _ in 0..steps.unsigned_abs() {
-            bytes.extend(key(if steps > 0 { "down" } else { "up" }));
-        }
-        match last {
-            Some(b) => bytes.extend_from_slice(b),
-            None => bytes.extend(key("enter")),
-        }
-        self.type_bytes(bytes, cx);
-    }
-
-    /// Esc, as the menu's cancel.
-    pub fn cancel_menu(&mut self, cx: &mut Context<Self>) {
         let b = key_bytes(&Key { key: "escape", ..Default::default() }, self.term.app_cursor()).unwrap_or_else(|| vec![0x1b]);
         self.type_bytes(b, cx);
+        true
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -523,6 +565,9 @@ impl TerminalView {
     fn on_scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.metrics else { return };
         let dy = f32::from(ev.delta.pixel_delta(m.line_h).y);
+        if self.scroller.as_ref().is_some_and(|s| can_scroll(f32::from(s.offset().y), f32::from(s.max_offset().y), dy)) {
+            return;
+        }
         let lines = (dy / f32::from(m.line_h)).round() as i32;
         if lines == 0 {
             return;
@@ -561,19 +606,7 @@ impl TerminalView {
     /// Lays the grid out for bounds; resizes the terminal and the stream when
     /// the size changed.
     fn layout(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Metrics {
-        let font_size = px(self.font_size);
-        let metrics = match self.metrics {
-            Some(m) if m.font_size == font_size => m,
-            _ => {
-                let font = self.font(false, false);
-                let ts = window.text_system();
-                let id = ts.resolve_font(&font);
-                let cell_w = ts.advance(id, font_size, 'm').map(|s| s.width).unwrap_or(font_size * 0.6);
-                let m = Metrics { cell_w, line_h: (font_size * 1.25).round(), font_size };
-                self.metrics = Some(m);
-                m
-            }
-        };
+        let metrics = self.measure(window);
         self.origin = bounds.origin;
         let w = f32::from(bounds.size.width) - 2.0 * PAD;
         let h = f32::from(bounds.size.height) - 2.0 * PAD;
@@ -588,6 +621,36 @@ impl TerminalView {
             }
         }
         metrics
+    }
+
+    /// The room the whole screen takes, while the server draws it at the
+    /// pane's own size: what a view smaller than that scrolls over.
+    pub fn screen_size(&mut self, window: &Window) -> Option<gpui::Size<Pixels>> {
+        let (cols, rows) = self.server_size?;
+        let m = self.measure(window);
+        Some(size(m.cell_w * cols as f32 + px(2. * PAD), m.line_h * rows as f32 + px(2. * PAD)))
+    }
+
+    /// The box that scrolls over this terminal: the wheel moves that first.
+    pub fn set_scroller(&mut self, scroller: ScrollHandle) {
+        self.scroller = Some(scroller);
+    }
+
+    /// A cell's size at the font's.
+    fn measure(&mut self, window: &Window) -> Metrics {
+        let font_size = px(self.font_size);
+        match self.metrics {
+            Some(m) if m.font_size == font_size => m,
+            _ => {
+                let font = self.font(false, false);
+                let ts = window.text_system();
+                let id = ts.resolve_font(&font);
+                let cell_w = ts.advance(id, font_size, 'm').map(|s| s.width).unwrap_or(font_size * 0.6);
+                let m = Metrics { cell_w, line_h: (font_size * 1.25).round(), font_size };
+                self.metrics = Some(m);
+                m
+            }
+        }
     }
 
     fn font(&self, bold: bool, italic: bool) -> Font {
@@ -606,6 +669,11 @@ impl TerminalView {
         }
         f
     }
+}
+
+/// A box scrolled to `offset` (0 to -`max`) still moves by a wheel's `dy`.
+fn can_scroll(offset: f32, max: f32, dy: f32) -> bool {
+    if dy > 0. { offset < -0.5 } else { dy < 0. && offset > 0.5 - max }
 }
 
 /// One run of cells drawn with the same style.
@@ -897,5 +965,30 @@ impl EntityInputHandler for TerminalView {
 
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menus_keys_start_at_its_cursor() {
+        let mut c = Choices { options: vec!["a".into(), "b".into(), "c".into()], selected: Some(1), ..Default::default() };
+        assert_eq!(arrows_to(&c, 2, false).unwrap(), b"\x1b[B");
+        assert_eq!(arrows_to(&c, 0, true).unwrap(), b"\x1bOA");
+        assert_eq!(arrows_to(&c, 1, false).unwrap(), b"");
+        assert_eq!(arrows_to(&c, 3, false), None);
+        // Where they would start is not known.
+        c.selected = None;
+        assert_eq!(arrows_to(&c, 0, false), None);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_box_until_its_end() {
+        // At the bottom of 100: up moves it, down is the program's.
+        assert!(can_scroll(-100., 100., 20.) && !can_scroll(-100., 100., -20.));
+        assert!(can_scroll(0., 100., -20.) && !can_scroll(0., 100., 20.));
+        assert!(!can_scroll(0., 0., 20.) && !can_scroll(0., 0., -20.));
     }
 }

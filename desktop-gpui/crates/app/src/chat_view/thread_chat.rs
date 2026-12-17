@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::threads::{Cut, Mode, Start, Thread, even, shown_question, text_of, with_quote};
-use termote_client::types::Transcript;
+use termote_client::types::{PaneText, Transcript};
 
 /// How long after the first question went a new agent's thread starts at its
 /// first message even if it reads otherwise.
@@ -34,6 +34,15 @@ pub(super) struct ThreadChat {
     /// pane was last read).
     asks: Option<bool>,
     ended: bool,
+    /// The pane's text was read since it is polled: what its screen shows is
+    /// known, or that it can't be read.
+    screen_read: bool,
+    /// This server has no pane text.
+    no_text: bool,
+    /// The thread's terminal is in the conversation's place.
+    covered: bool,
+    /// The panel shows the thread: a question on its screen can be answered.
+    shown: bool,
 }
 
 /// A thread's first question on its way.
@@ -123,7 +132,7 @@ impl ChatView {
             ..Cut::default()
         };
         let (quote, parent_session, session) = (thread.anchor.quote.clone(), thread.parent_session.clone(), thread.session.clone());
-        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, asks: None, ended: false };
+        let thread = ThreadChat { cut, quote, parent_session, session, cut_done: false, first: None, asked: None, polling: false, asks: None, ended: false, screen_read: false, no_text: false, covered: false, shown: false };
         Self::build(client, String::new(), mono, Some(thread), cx)
     }
 
@@ -134,12 +143,14 @@ impl ChatView {
         self.pane = pane;
         let Some(th) = self.thread.as_mut() else { return };
         th.polling = true;
+        th.screen_read = false;
         th.asks = None;
         th.ended = false;
         // What went to another pane's agent is not looked for here.
         th.asked = None;
         let shown = if th.cut_done { std::mem::take(&mut self.entries) } else { Vec::new() };
         th.cut_done = !shown.is_empty();
+        self.forget_screen();
         self.start(cx);
         self.entries = shown;
     }
@@ -149,9 +160,69 @@ impl ChatView {
         let Some(th) = self.thread.as_mut().filter(|th| th.polling != on) else { return };
         th.polling = on;
         th.asks = None;
+        th.screen_read = false;
+        self.forget_screen();
         self._tasks.clear();
         if on {
             self.poll(cx);
+        }
+    }
+
+    /// The thread's terminal shows in this Chat's place, or no longer: its
+    /// screen is not read for a card meanwhile.
+    pub fn set_covered(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(th) = self.thread.as_mut().filter(|th| th.covered != on) {
+            th.covered = on;
+            th.screen_read = false;
+            self.forget_screen();
+            cx.notify();
+        }
+    }
+
+    /// Whether the panel with the thread is on screen.
+    pub fn set_shown(&mut self, on: bool) {
+        if let Some(th) = self.thread.as_mut() {
+            th.shown = on;
+        }
+    }
+
+    pub(super) fn is_thread(&self) -> bool {
+        self.thread.is_some()
+    }
+
+    /// A thread's agent asks something there is no card for: its menu is
+    /// read off the pane's text. What was read before is forgotten once it
+    /// asks nothing: a later question is another one.
+    pub(super) fn reads_screen(&mut self) -> bool {
+        let wants = self.wants_screen_menu() && self.thread.as_ref().is_some_and(|th| th.shown);
+        let Some(th) = self.thread.as_mut() else { return false };
+        if !wants && th.screen_read {
+            th.screen_read = false;
+            self.forget_screen();
+            return false;
+        }
+        wants && th.polling && !th.covered && !(th.no_text && th.screen_read)
+    }
+
+    /// What that read gave.
+    pub(super) fn screen_was_read(&mut self, r: Result<PaneText, ApiError>, cx: &mut Context<Self>) {
+        if !self.reads_screen() {
+            return;
+        }
+        if let Some(th) = self.thread.as_mut().filter(|th| !th.screen_read) {
+            th.screen_read = true;
+            cx.notify();
+        }
+        match r {
+            Ok(t) => self.on_screen_text(Some(&t.text), cx),
+            Err(e) if e.status == 501 => {
+                if let Some(th) = self.thread.as_mut() {
+                    th.no_text = true;
+                }
+                self.on_screen_text(None, cx);
+            }
+            // A read that failed says nothing of the screen.
+            Err(_) => {}
         }
     }
 
@@ -328,6 +399,10 @@ impl ChatView {
     }
 
     pub(super) fn terminal_line(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        // Not before its screen was read: a card may come instead.
+        if !self.thread.as_ref().is_some_and(|th| th.screen_read) {
+            return div().into_any_element();
+        }
         div()
             .px(u(16.))
             .py(u(10.))
@@ -401,9 +476,13 @@ impl ChatView {
 
     /// Moves the first question on, after each read.
     pub(super) fn thread_step(&mut self, cx: &mut Context<Self>) {
-        // A card here waits for the user, however long; a question that only
-        // the terminal shows counts toward the time.
-        let asks = self.open_prompt().is_some_and(|q| !read_only(q));
+        // A card here waits for the user, however long, and so does the
+        // terminal in its place; a question that only a terminal not shown
+        // has counts toward the time, as does one read off the screen while
+        // the panel is closed.
+        let (shown, covered) = self.thread.as_ref().map_or((false, false), |th| (th.shown, th.covered));
+        let on_screen = shown && (self.screen_shown() || (covered && self.agent_status() == "blocked"));
+        let asks = self.open_prompt().is_some_and(|q| !read_only(q)) || on_screen;
         let blocked = !asks && (self.open_prompt().is_some() || self.agent_status() == "blocked");
         // The screen was read too: a dialog of the agent's start comes first.
         let ready = self.prompt.is_some() && self.takes_messages() && !blocked;

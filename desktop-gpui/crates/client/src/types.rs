@@ -18,6 +18,9 @@ pub struct Caps {
     pub client_side_select: bool,
     pub scroll: bool,
     pub pane_text: bool,
+    /// A stream shows its own pane at that pane's size, and never resizes it
+    /// unless it asks to.
+    pub drive_size: bool,
     pub auth: bool,
     pub groups: bool,
     pub rename_group: bool,

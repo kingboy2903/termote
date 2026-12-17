@@ -21,7 +21,7 @@ use worktree::WorktreeAsk;
 use crate::actions::*;
 use crate::chat_view::{ChatEvent, ChatView, agent_label, chat_offer, ran_commands};
 use crate::settings::Settings;
-use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::terminal_view::{PICK_KEY, SCREEN_CHANGED, SESSION_ONLY_KEY, TerminalEvent, TerminalView};
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::Theme;
@@ -511,6 +511,8 @@ impl Workspace {
     fn apply(&mut self, mut s: Snapshot, cx: &mut Context<Self>) {
         if s.caps.client_side_select {
             Self::overlay_selection(&mut s, &self.local_sel);
+        } else {
+            self.settle_selection(&mut s);
         }
         // Before anything else reads the tabs: the threads' are not shown.
         self.hide_threads(&mut s, cx);
@@ -675,8 +677,13 @@ impl Workspace {
 
     fn current_view(&self) -> View {
         let Some(pane) = self.current_pane() else { return View::Terminal };
-        let offered = self.chat_offered(&pane);
-        match self.views.get(&pane) {
+        self.view_of(&pane)
+    }
+
+    /// The view a pane shows in.
+    fn view_of(&self, pane: &str) -> View {
+        let offered = self.chat_offered(pane);
+        match self.views.get(pane) {
             Some(View::Chat) if offered => View::Chat,
             Some(_) => View::Terminal,
             None if offered && self.settings.new_tab_view == "chat" => View::Chat,
@@ -686,6 +693,12 @@ impl Workspace {
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.current_pane() else { return };
+        if view == View::Chat {
+            if let Some(id) = self.panel_thread(&pane) {
+                self.back_to_panel(&id, &pane, window, cx);
+                return;
+            }
+        }
         self.views.insert(pane, view);
         self.sync_chat(cx);
         match view {
@@ -739,23 +752,15 @@ impl Workspace {
             // Chat: the keys that pick it go to that pane's terminal.
             ChatEvent::ScreenChoose(i) => {
                 let i = *i;
-                if let Some(term) = this.screen_terminal(&chat, cx) {
-                    // Codex's "Update now": followed, to start it again after.
-                    this.note_screen_choice(&chat, &term, i, cx);
-                    term.update(cx, |t, cx| t.choose(i, cx));
-                }
+                this.press_screen(&chat, Some(i), cx, |t, menu, cx| t.choose(i, menu, PICK_KEY, cx));
             }
             // Claude Code's model picker: the row with "s", this session only.
             ChatEvent::ScreenChooseSessionOnly(i) => {
                 let i = *i;
-                if let Some(term) = this.screen_terminal(&chat, cx) {
-                    term.update(cx, |t, cx| t.choose_session_only(i, cx));
-                }
+                this.press_screen(&chat, None, cx, |t, menu, cx| t.choose(i, menu, SESSION_ONLY_KEY, cx));
             }
             ChatEvent::ScreenCancel => {
-                if let Some(term) = this.screen_terminal(&chat, cx) {
-                    term.update(cx, |t, cx| t.cancel_menu(cx));
-                }
+                this.press_screen(&chat, None, cx, |t, menu, cx| gpui::Task::ready(if t.cancel_menu(menu, cx) { Ok(()) } else { Err(SCREEN_CHANGED) }));
             }
             ChatEvent::NewThread { agent, session, anchor, answer } => {
                 let pane = chat.read(cx).pane().to_string();
@@ -789,6 +794,40 @@ impl Workspace {
             .and_then(|(g, _)| self.terminals.get(g))
             .filter(|t| t.read(cx).pane_id() == pane)
             .cloned()
+    }
+
+    /// Keys for the menu a Chat's card shows, to that pane's terminal, which
+    /// sends none once its screen shows another. The card hears how it went;
+    /// `option` is the one picked with Enter.
+    fn press_screen(
+        &self,
+        chat: &Entity<ChatView>,
+        option: Option<usize>,
+        cx: &mut Context<Self>,
+        press: impl FnOnce(&mut TerminalView, &termote_term::Choices, &mut Context<TerminalView>) -> gpui::Task<Result<(), &'static str>>,
+    ) {
+        let (term, menu) = (self.screen_terminal(chat, cx), chat.read(cx).screen_menu().cloned());
+        let Some((term, menu)) = term.zip(menu) else {
+            chat.update(cx, |c, cx| c.screen_pressed(Err(SCREEN_CHANGED.into()), cx));
+            return;
+        };
+        let task = term.update(cx, |t, cx| press(t, &menu, cx));
+        let (chat, pane) = (chat.clone(), chat.read(cx).pane().to_string());
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // The Chat may show another pane by now, with its own menu.
+                if chat.read(cx).pane() != pane {
+                    return;
+                }
+                if let Some(i) = option.filter(|_| r.is_ok()) {
+                    // Codex's "Update now": followed, to start it again after.
+                    this.note_screen_choice(&chat, &menu, i, cx);
+                }
+                chat.update(cx, |c, cx| c.screen_pressed(r.map_err(Into::into), cx));
+            });
+        })
+        .detach();
     }
 
     /// The terminal's font size: the setting at the window's zoom.
@@ -899,6 +938,11 @@ impl Workspace {
     /// terminal follows.
     fn select(&mut self, gid: String, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.threads_selected();
+        // A thread's tab, to show as a Chat: its panel, beside its parent.
+        if let Some((thread, pane)) = self.thread_tab(&gid, &id).filter(|(_, pane)| self.view_of(pane) == View::Chat) {
+            self.back_to_panel(&thread, &pane, window, cx);
+            return;
+        }
         self.select_group(gid.clone(), window, cx);
         let client_side = self.snapshot.as_ref().is_some_and(|s| s.caps.client_side_select);
         // Show it at once; the snapshot confirms.
@@ -1227,6 +1271,10 @@ impl Workspace {
             let family = family.clone();
             t.update(cx, |t, cx| t.set_font(family, size, cx));
         }
+        for t in self.thread_terminals(cx) {
+            let family = family.clone();
+            t.update(cx, |t, cx| t.set_font(family, size, cx));
+        }
         for c in self.chats.values() {
             let family = family.clone();
             c.update(cx, |c, cx| c.set_mono(family, cx));
@@ -1318,8 +1366,10 @@ impl Workspace {
     fn on_refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
         self.refresh(cx);
     }
-    fn on_reconnect(&mut self, _: &Reconnect, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
+    fn on_reconnect(&mut self, _: &Reconnect, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.thread_terminals(cx).into_iter().find(|t| t.focus_handle(cx).is_focused(window)) {
+            t.update(cx, |t, cx| t.reconnect(cx));
+        } else if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
             t.update(cx, |t, cx| t.reconnect(cx));
         }
     }

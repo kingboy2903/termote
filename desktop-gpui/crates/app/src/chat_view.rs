@@ -21,6 +21,7 @@ mod thread_chat;
 mod thread_list;
 mod thread_marks;
 mod update;
+pub use screen::is_update_choice;
 pub use thread_chat::FirstFailed;
 pub use thread_marks::{Mark, Marks, ThreadState};
 pub use update::UpdateNote;
@@ -726,6 +727,15 @@ impl ChatView {
                     Ok(Some(b)) => b,
                     _ => break,
                 };
+                // A thread's question with no card: its menu, off the text.
+                if this.update(cx, |this, _| this.reads_screen()).unwrap_or(false) {
+                    let r = client.pane_text(&pane, screen::SCREEN_LINES).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.generation == generation {
+                            this.screen_was_read(r, cx);
+                        }
+                    });
+                }
                 cx.background_executor().timer(Duration::from_millis(if busy { 1000 } else { 4000 })).await;
             }
         }));
