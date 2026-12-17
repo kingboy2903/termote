@@ -344,6 +344,13 @@ func isEdgeRule(l screenLine) bool {
 	return atColumnZero(l) && isBareRule(l.text)
 }
 
+// isFrameRule: the top edge of the pane Claude Code's fullscreen renderer
+// (2.1.351) opens some dialogs in, the approval of a plan and /model: a row of
+// "▔" at column 0. Everything inside it is indented.
+func isFrameRule(l screenLine) bool {
+	return utf8.RuneCountInString(l.text) >= 10 && strings.Trim(l.text, "▔") == ""
+}
+
 // isTopBorder also accepts the top border with a session label in it
 // ("─── Read README.md ─").
 func isTopBorder(s string) bool {
@@ -607,18 +614,48 @@ var (
 // code knows, except the one vim mode draws on the free-text option
 // (vimFooterRe) and the Submit tab of AskUserQuestion, which Claude Code
 // (before 2.1.339) draws without a footer. The one row that may follow the
-// footer is the session's title (titleRowWidth). A plan's approval, whose
-// footer names the plan's file, is read apart (findPlanDialog).
+// footer is the session's title (titleRowWidth), right under it, or under the
+// blank rows that keep the tabs of an AskUserQuestion at the height of its
+// tallest one. A plan's approval, whose footer names the plan's file, is read
+// apart (findPlanDialog).
 func findDialog(lines []screenLine) agentScreen {
-	titleWidth := titleRowWidth(lines)
+	titleWidth, padding := titleRowWidth(lines)
 	if titleWidth > 0 {
-		lines = lines[:len(lines)-1]
+		lines = lines[:len(lines)-1-padding]
 	}
+	if padding > 0 {
+		return findPaddedQuestion(lines, titleWidth)
+	}
+	return findDialogAt(lines, titleWidth)
+}
+
+// findPaddedQuestion reads the dialog over the blank rows above a title row:
+// only an AskUserQuestion with tabs (2.1.339 and later) has any, its tab row
+// right under the nearest rule at column 0.
+func findPaddedQuestion(lines []screenLine, titleWidth int) agentScreen {
+	edge := len(lines) - 1
+	for edge >= 0 && !isEdgeRule(lines[edge]) {
+		edge--
+	}
+	if edge < 0 || edge+1 == len(lines) || !isAskTabs(strings.TrimSpace(lines[edge+1].text)) {
+		return agentScreen{}
+	}
+	if sc := findDialogAt(lines, titleWidth); sc.prompt != nil && len(sc.prompt.Steps) > 0 {
+		return sc
+	}
+	return agentScreen{}
+}
+
+// findDialogAt is findDialog without the title row; titleWidth is its width.
+func findDialogAt(lines []screenLine, titleWidth int) agentScreen {
 	n := len(lines)
 	if n == 0 {
 		return agentScreen{}
 	}
 	if sc, ok := findPlanDialog(lines, titleWidth); ok {
+		return sc
+	}
+	if sc, ok := findScrolledDialog(lines, titleWidth); ok {
 		return sc
 	}
 	// A narrow pane wraps the footer onto two rows ("… · Esc to" / "cancel").
@@ -642,6 +679,10 @@ func findDialog(lines []screenLine) agentScreen {
 	// edge it would leave the command's start off the card.
 	top := -1
 	for i := footer - 1; i >= 0 && i >= footer-claudeMaxDialogRows; i-- {
+		if isFrameRule(lines[i]) {
+			top = i
+			break
+		}
 		next := ""
 		if i+1 < footer {
 			next = strings.TrimSpace(lines[i+1].text)
@@ -661,12 +702,23 @@ func findDialog(lines []screenLine) agentScreen {
 	for _, l := range lines[footer:] {
 		hints = append(hints, strings.TrimSpace(l.text))
 	}
+	if isFrameRule(lines[top]) {
+		// The fullscreen renderer's pane: /model, or a dialog this code does
+		// not know there. What it asks is shown, never answered.
+		p := parseDialog(lines[top+1:footer], false)
+		return agentScreen{sig: dialogSig(lines[top:]), prompt: &AgentPrompt{Kind: "unsupported", Title: p.Title, Body: p.Body, textTitle: true}}
+	}
 	// Only a question whose options have previews offers notes.
 	preview := strings.Contains(strings.ToLower(strings.Join(hints, " ")), "n to add notes")
 	if t := claudeTrustDialog(lines[top+1 : footer]); t != nil {
 		return agentScreen{sig: dialogSig(lines[top:]), prompt: t}
 	}
-	p := parseDialog(lines[top+1:footer], preview)
+	end, hidden := withoutMoreLines(lines, footer)
+	p := parseDialog(lines[top+1:end], preview)
+	if hidden {
+		// Rows are off the screen, yet the edge is on it: not as known.
+		p.Kind, p.Options, p.FreeText = "unsupported", nil, nil
+	}
 	// The edge may be a rule the dialog's text draws at column 0 (a command
 	// or a file that wraps), and the row under it then a row of that text:
 	// only a question's title or a known header is kept for a view-only card.
@@ -683,14 +735,53 @@ func findDialog(lines []screenLine) agentScreen {
 var titleRowRe = regexp.MustCompile(`^─{3,} [^\s─](?:[^─]*[^\s─])? ─$`)
 
 // titleRowWidth is the width of the session's title row when it is the last
-// row, right under another one (the footer, which the caller checks), else 0.
-// Over an input box the same row has the box under it, so it is not the last.
-func titleRowWidth(lines []screenLine) int {
+// row, under another one (the footer, which the caller checks), else 0, and how
+// many blank rows are between them. Over an input box the same row has the box
+// under it, so it is not the last.
+func titleRowWidth(lines []screenLine) (width, padding int) {
 	n := len(lines)
-	if n < 2 || !titleRowRe.MatchString(lines[n-1].text) || strings.TrimSpace(lines[n-2].text) == "" {
-		return 0
+	if n < 2 || !titleRowRe.MatchString(lines[n-1].text) {
+		return 0, 0
 	}
-	return cellWidth(lines[n-1].text)
+	for padding < n-1 && strings.TrimSpace(lines[n-2-padding].text) == "" {
+		padding++
+	}
+	if padding == n-1 {
+		return 0, 0
+	}
+	return cellWidth(lines[n-1].text), padding
+}
+
+// moreLinesRe: the row Claude Code (2.1.351) draws over the footer of a dialog
+// taller than the pane, for the rows off its top (" ↑ 4 more lines").
+var moreLinesRe = regexp.MustCompile(`^ ↑ \d+ more lines?$`)
+
+// withoutMoreLines is where the rows of the dialog end: at its footer, or at
+// the moreLinesRe row right over it, which belongs to no option.
+func withoutMoreLines(lines []screenLine, footer int) (end int, hidden bool) {
+	if footer > 0 && moreLinesRe.MatchString(lines[footer-1].text) {
+		return footer - 1, true
+	}
+	return footer, false
+}
+
+// scrolledDialogRe: what the fullscreen renderer (2.1.351) draws on a
+// background over the last row while the terminal is scrolled away from an open
+// dialog, whose footer and options are then off the screen.
+var scrolledDialogRe = regexp.MustCompile(`(?:^| )Waiting for your answer \([^\s()]+\) ↓$`)
+
+// claudeWaitingTitle titles a dialog that is open but whose own title is off
+// the screen, in Claude Code's words.
+const claudeWaitingTitle = "Waiting for your answer"
+
+// findScrolledDialog recognises that row: a read-only card, since nothing of
+// what is asked can be told from the conversation around it.
+func findScrolledDialog(lines []screenLine, titleWidth int) (agentScreen, bool) {
+	last := lines[len(lines)-1]
+	if !scrolledDialogRe.MatchString(last.text) || !scrolledDialogRe.MatchString(last.hl) || !titleRowFits(titleWidth, lines, -1) {
+		return agentScreen{}, false
+	}
+	return agentScreen{sig: dialogSig(lines), prompt: &AgentPrompt{Kind: "unsupported", Title: claudeWaitingTitle}}, true
 }
 
 // titleRowFits: a title row of this width (0: none) spans the pane as Claude
@@ -721,7 +812,7 @@ const (
 
 // planFooterRe: the footer of a plan's approval, its rows joined: the editor
 // and the plan's file, then, from a version between 2.1.278 and 2.1.348, "esc
-// to cancel".
+// to cancel". 2.1.351 cuts a long path with "…".
 var planFooterRe = regexp.MustCompile(`^ctrl\+g to edit in \S.* · \S.*\.md( · esc to cancel)?$`)
 
 // findPlanDialog reads the approval of a plan ("Ready to code?"), the one way
@@ -735,36 +826,55 @@ var planFooterRe = regexp.MustCompile(`^ctrl\+g to edit in \S.* · \S.*\.md( · 
 // cliMayChoose and a delegated answer refuse, so only a person approves a
 // plan. Anything else is the same card, unsupported: what is asked, answered
 // in the terminal. ok is false when it is no such dialog.
+//
+// The fullscreen renderer (2.1.351) draws the dialog in a pane instead, where
+// the plan scrolls (framedPlan); the rest of it is the same.
 func findPlanDialog(lines []screenLine, titleWidth int) (agentScreen, bool) {
 	n := len(lines)
 	foot, footer := n, ""
 	for foot > 0 && n-foot < claudePlanFooterRows {
 		t := strings.TrimSpace(lines[foot-1].text)
-		if t == "" {
+		if t == "" || moreLinesRe.MatchString(lines[foot-1].text) {
 			break
 		}
 		foot--
 		footer = strings.TrimSpace(t + " " + footer)
 	}
 	m := planFooterRe.FindStringSubmatch(footer)
-	if m == nil || foot == 0 || strings.TrimSpace(lines[foot-1].text) != "" {
+	if m == nil || foot == 0 {
 		return agentScreen{}, false
 	}
+	end, hidden := withoutMoreLines(lines, foot)
+	if !hidden && strings.TrimSpace(lines[foot-1].text) != "" {
+		return agentScreen{}, false
+	}
+	foot = end
 	edge := -1
 	for i := foot - 1; i >= 0; i-- {
-		if isEdgeRule(lines[i]) {
+		if isEdgeRule(lines[i]) || isPaneEdge(lines[i]) {
 			edge = i
 			break
 		}
 	}
-	if edge < 0 || !titleRowFits(titleWidth, lines, edge) {
+	if edge < 0 {
+		return agentScreen{}, false
+	}
+	frame, indent, wide := -1, 1, edge
+	if isPaneEdge(lines[edge]) {
+		frame, indent = planFrame(lines, edge), planPaneIndent
+		if frame < 0 || hidden {
+			return agentScreen{}, false
+		}
+		wide = frame
+	}
+	if !titleRowFits(titleWidth, lines, wide) {
 		return agentScreen{}, false
 	}
 	first := edge + 1
 	for first < foot && !optionRowRe.MatchString(strings.TrimSpace(lines[first].text)) {
 		first++
 	}
-	question := planText(lines[edge+1 : first])
+	question := planText(lines[edge+1:first], indent)
 	if first == foot || !strings.HasSuffix(strings.Join(strings.Fields(question), " "), claudePlanQuestion) {
 		return agentScreen{}, false
 	}
@@ -773,17 +883,24 @@ func findPlanDialog(lines []screenLine, titleWidth int) (agentScreen, bool) {
 	// the screen, which the card says ("…", as findCutDialog). Another edge
 	// there is something this code does not know: the plan is left out.
 	top, plan, known := edge, "", false
-	for i := edge - 1; i >= 0; i-- {
-		if !isEdgeRule(lines[i]) {
-			continue
+	if frame >= 0 {
+		top = frame
+		plan, known = framedPlan(lines[frame+1:edge], cellWidth(lines[frame].text))
+	} else {
+		above := lines[:edge]
+		for i := edge - 1; i >= 0; i-- {
+			if !isEdgeRule(lines[i]) {
+				continue
+			}
+			if strings.TrimSpace(lines[i+1].text) == claudePlanTitle {
+				top, plan, known = i, planText(lines[i+2:edge], indent), !hidden
+			}
+			break
 		}
-		if strings.TrimSpace(lines[i+1].text) == claudePlanTitle {
-			top, plan, known = i, planText(lines[i+2:edge]), true
+		if !slices.ContainsFunc(above, isEdgeRule) && !slices.ContainsFunc(above, isFrameRule) &&
+			slices.ContainsFunc(above, func(l screenLine) bool { return isDashedRule(l.text) }) {
+			top, plan, known = 0, "…\n"+planText(above, indent), true
 		}
-		break
-	}
-	if !slices.ContainsFunc(lines[:edge], isEdgeRule) && slices.ContainsFunc(lines[:edge], func(l screenLine) bool { return isDashedRule(l.text) }) {
-		top, plan, known = 0, "…\n"+planText(lines[:edge]), true
 	}
 	p := &AgentPrompt{Kind: "unsupported", Title: claudePlanTitle, Body: strings.TrimSpace(plan + "\n\n" + question)}
 	if opts, pointer, ok := planOptions(lines[first:foot]); ok && known && m[1] != "" {
@@ -792,13 +909,93 @@ func findPlanDialog(lines []screenLine, titleWidth int) (agentScreen, bool) {
 	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}, true
 }
 
+// planPaneIndent is the column the text of a plan's dialog starts at in the
+// fullscreen renderer's pane; its rules start one before.
+const planPaneIndent = 3
+
+// isPaneEdge: the rule above the question in that pane, at column 2.
+func isPaneEdge(l screenLine) bool {
+	return isBareRule(l.text) && strings.HasPrefix(l.text, "  ─")
+}
+
+// planFrame is the top edge of the pane whose second edge is row edge, or -1:
+// the nearest isFrameRule row, as wide as the pane, the edge ending two columns
+// before it, no rule at column 0 between them, and every row down to the last
+// at the pane's columns. So text drawn in no pane is not taken for a plan.
+func planFrame(lines []screenLine, edge int) int {
+	frame := edge - 1
+	for frame >= 0 && !isFrameRule(lines[frame]) {
+		if isEdgeRule(lines[frame]) {
+			return -1
+		}
+		frame--
+	}
+	if frame < 0 || cellWidth(lines[frame].text) != cellWidth(lines[edge].text)+2 {
+		return -1
+	}
+	for i, l := range lines[frame+1:] {
+		inPane := l.text == "" || strings.HasPrefix(l.text, strings.Repeat(" ", planPaneIndent)) ||
+			strings.HasPrefix(l.text, "  ╌") || frame+1+i == edge
+		if !inPane {
+			return -1
+		}
+	}
+	return frame
+}
+
+// framedPlan reads the plan's part of the pane: its title and the plan between
+// its dashed rules, or, scrolled, the part of them in view, with "↑" at the
+// right end of the first row and "↓" of the last where more is cut. The card says
+// each cut with "…". known is false when a part is missing with no arrow.
+func framedPlan(rows []screenLine, width int) (plan string, known bool) {
+	rows = slices.Clone(rows)
+	n := len(rows)
+	if n == 0 {
+		return "…", false
+	}
+	// The arrows are in the pane's last column, where no text reaches.
+	cut := func(i int, arrow string) bool {
+		rest, ok := strings.CutSuffix(rows[i].text, " "+arrow)
+		if !ok || cellWidth(rows[i].text) != width {
+			return false
+		}
+		rows[i].text = strings.TrimRight(rest, " ")
+		return true
+	}
+	up, down := cut(0, "↑"), cut(n-1, "↓")
+	start := !up && strings.TrimSpace(rows[0].text) == claudePlanTitle
+	if start {
+		rows = rows[1:]
+	}
+	// Whole at its end: the dashed rule that closes the plan, the last row with
+	// text, not the one that opens it.
+	last, dashed := "", 0
+	for _, l := range rows {
+		if strings.TrimSpace(l.text) == "" {
+			continue
+		}
+		last = l.text
+		if strings.HasPrefix(last, "  ╌") && isDashedRule(last) {
+			dashed++
+		}
+	}
+	end := !down && strings.HasPrefix(last, "  ╌") && isDashedRule(last) && (!start || dashed > 1)
+	plan = planText(rows, planPaneIndent)
+	if !start {
+		plan = "…\n" + plan
+	}
+	if !end {
+		plan += "\n…"
+	}
+	return strings.TrimSpace(plan), (start || up) && (end || down)
+}
+
 // planText is a part of the plan's dialog as the card shows it: without the
-// one column the dialog is indented by, its dashed rules and repeated blank
-// rows.
-func planText(rows []screenLine) string {
+// columns the dialog is indented by, its dashed rules and repeated blank rows.
+func planText(rows []screenLine, indent int) string {
 	var out []string
 	for _, l := range rows {
-		t := strings.TrimPrefix(l.text, " ")
+		t := l.text[min(indent, len(l.text)-len(strings.TrimLeft(l.text, " "))):]
 		if isDashedRule(t) || (strings.TrimSpace(t) == "" && (len(out) == 0 || out[len(out)-1] == "")) {
 			continue
 		}
@@ -925,13 +1122,19 @@ var claudeDialogHeaders = map[string]bool{
 // the terminal, does not show the dialog's start.
 func findCutDialog(lines []screenLine, footer int) agentScreen {
 	for _, l := range lines[:footer] {
-		if isEdgeRule(l) {
+		if isEdgeRule(l) || isFrameRule(l) {
 			return agentScreen{} // a dialog taller than the search, or not one
 		}
 	}
-	p := parseDialog(lines[:footer], false)
+	end, hidden := withoutMoreLines(lines, footer)
+	p := parseDialog(lines[:end], false)
 	if p.Kind != "permission" {
-		return agentScreen{}
+		if !hidden {
+			return agentScreen{}
+		}
+		// Claude Code says itself that the dialog's start is off the screen
+		// (the Submit tab in a very short pane): a card, never one to answer.
+		return agentScreen{sig: dialogSig(lines), prompt: &AgentPrompt{Kind: "unsupported", Title: claudeWaitingTitle}}
 	}
 	head := append([]string{p.Title}, strings.Split(p.Body, "\n")...)
 	p.Title = head[len(head)-1]
@@ -954,6 +1157,10 @@ var vimFooterRe = regexp.MustCompile(`^-- [A-Z]+ -- · (?:Enter to select|↑/�
 // key may be a chord ("ctrl+x r to report unwanted prompt").
 var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: [^\sA-Z])? to [a-z]+(?: [a-z]+)*$`)
 
+// editorHintRe is the hint of the free-text option for the user's editor, named
+// as it writes itself ("ctrl+g to edit in VS Code", 2.1.351).
+var editorHintRe = regexp.MustCompile(`^ctrl\+g to edit in [A-Za-z][A-Za-z0-9 ._+-]{0,30}$`)
+
 // isLowerFooter: a footer from Claude Code 2.1.341, in lower case: hints
 // alone, joined by " · ", the last "esc to cancel" ("↑/↓ to navigate · ←/→
 // to switch · enter to select · esc to cancel" on AskUserQuestion, "enter to
@@ -965,7 +1172,7 @@ func isLowerFooter(t string) bool {
 		return false
 	}
 	for _, h := range hints {
-		if !lowerHintRe.MatchString(h) {
+		if !lowerHintRe.MatchString(h) && !editorHintRe.MatchString(h) {
 			return false
 		}
 	}
@@ -983,13 +1190,18 @@ func isDialogFooter(t string) bool {
 
 // wrappedFooter reports a footer a narrow pane wrapped onto two rows: only
 // the end of its last hint ("… · Esc to" / "cancel") may move to the last
-// row, and the row above is not a whole footer on its own.
+// row, and the row above is not a whole footer on its own. From 2.1.341 the break
+// may be earlier ("… · enter to save" / "· esc to cancel", "… edit in VS" /
+// "Code · esc to cancel"): both rows joined are then hints alone.
 func wrappedFooter(prev, last string) bool {
 	prev, last = strings.TrimSpace(prev), strings.TrimSpace(last)
 	if last == "" || isDialogFooter(prev) {
 		return false
 	}
 	joined := prev + " " + last
+	if strings.HasSuffix(last, " · esc to cancel") || last == "· esc to cancel" {
+		return isLowerFooter(joined)
+	}
 	for _, end := range dialogFooterEnds {
 		if strings.HasSuffix(end, last) && strings.HasSuffix(joined, end) {
 			return isDialogFooter(joined)
@@ -1260,6 +1472,11 @@ func parseDialog(region []screenLine, preview bool) *AgentPrompt {
 			return p
 		}
 	}
+	// A short pane shows only some of a question's options: the card would be
+	// missing the rest, the free-text one among them.
+	if question && slices.ContainsFunc(region, isCutListRow) {
+		return p
+	}
 	// A preview the footer does not announce: a digit might only move the
 	// pointer, so the question is left to the terminal.
 	if boxed && !preview {
@@ -1329,6 +1546,14 @@ func parseDialog(region []screenLine, preview bool) *AgentPrompt {
 	}
 	return p
 }
+
+// cutListRe: how a question (2.1.351) marks options off the screen: an arrow
+// for the pointer on the first or last one shown ("  ↓ 3. Large"), and a count
+// under them ("  +1 more option"), both at the pointer's column, where no
+// option's text is.
+var cutListRe = regexp.MustCompile(`^  (?:[↑↓] \d+\. |\+\d+ more options?$)`)
+
+func isCutListRow(l screenLine) bool { return cutListRe.MatchString(l.text) }
 
 // refusalLabel is the label of a permission dialog's option without what
 // Claude Code left of a row it drew it over. Claude Code 2.1.288 can lay out

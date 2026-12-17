@@ -1,0 +1,32 @@
+[38;5;248m[48;5;236m❯ [38;5;231m"Call AskUserQuestion once with two [39m
+  [38;5;231mquestions: (1) header Size, question Which [39m
+  [38;5;231msize do you want?, single choice, options [39m
+  [38;5;231mSmall, Medium, Large each with a short [39m
+  [38;5;231mdescription; (2) header Extras, question [39m
+  [38;5;231mWhich extras do you want?, multiSelect [39m
+  [38;5;231mtrue, options Milk, Sugar, Lemon. Nothing [39m
+  [38;5;231melse."[39m
+
+
+
+
+
+
+
+
+
+[49m──────────────────────────────────────────────
+  [1mAsk[0m [1;7m Size [0m  Extras   Submit
+
+  Which size do you want?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mSmall[39m
+       [38;5;248mA small serving[39m
+    [38;5;248m2.[39m Medium
+       [38;5;248mA medium serving[39m
+    [38;5;248m3.[39m Large
+       [38;5;248mA large serving[39m
+    [38;5;248m4. Type something else[39m
+
+  [38;5;248menter to select · esc to cancel[39m
+
+[38;5;244m────────────────────────────────── lab-title ─

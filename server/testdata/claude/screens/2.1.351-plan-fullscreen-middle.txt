@@ -1,0 +1,39 @@
+[38;5;248m  ⎿  /plan to preview[39m
+[38;5;153m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   │ Naming pattern │ file-N.txt │                                                                 [38;5;248m↑
+[39m   ├────────────────┼────────────┤
+   │ Count          │ 60         │
+   └────────────────┴────────────┘
+
+   [1mSteps[0m
+
+   1. Create file-1.txt
+   2. Create file-2.txt
+   3. Create file-3.txt
+   4. Create file-4.txt
+   5. Create file-5.txt
+   6. Create file-6.txt
+   7. Create file-7.txt
+   8. Create file-8.txt
+   9. Create file-9.txt
+   10. Create file-10.txt
+   11. Create file-11.txt
+   12. Create file-12.txt
+   13. Create file-13.txt
+   14. Create file-14.txt
+   15. Create file-15.txt
+   16. Create file-16.txt
+   17. Create file-17.txt
+   18. Create file-18.txt
+   19. Create file-19.txt
+   20. Create file-20.txt
+   21. Create file-21.txt                                                                          [38;5;248m↓
+[39m  [38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────[39m
+   Would you like to proceed?
+
+   [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, and use auto mode[39m
+     [38;5;248m2. [39mYes, manually approve edits
+     [38;5;248m3. Tell Claude what to change[39m
+        [38;5;248mshift+tab to approve with this feedback[39m
+
+   [38;5;248mctrl+g to edit in VS Code · ~/.claude/p…/do-not-explore-write-radiant-bunny.md · esc to cancel[39m

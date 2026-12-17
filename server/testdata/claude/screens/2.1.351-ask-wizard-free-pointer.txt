@@ -1,0 +1,33 @@
+[38;5;248m[48;5;236m❯ [38;5;231m"Call AskUserQuestion once with two questions: (1) header Size, question Which size do you want?,[39m
+  [38;5;231msingle choice, options Small, Medium, Large each with a short description; (2) header Extras, [39m
+  [38;5;231mquestion Which extras do you want?, multiSelect true, options Milk, Sugar, Lemon. Nothing else."[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Size ✔ [0m  Extras ✔   Submit
+
+  Which size do you want?
+    [38;5;248m1.[39m [38;5;114mSmall[39m [38;5;114m✔[39m
+       [38;5;248mA small serving[39m
+    [38;5;248m2.[39m Medium
+       [38;5;248mA medium serving[39m
+    [38;5;248m3.[39m Large
+       [38;5;248mA large serving[39m
+  [38;5;153m❯[39m [38;5;248m4. [2m[39mType something else[0m
+
+  [38;5;248m↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel[39m
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────── lab-title ─

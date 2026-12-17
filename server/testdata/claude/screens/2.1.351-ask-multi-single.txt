@@ -1,0 +1,33 @@
+[38;5;248m[48;5;236m❯ [38;5;231m"Call AskUserQuestion once with one multiSelect question: header Extras, question Which extras do[39m
+  [38;5;231myou want?, options Milk, Sugar, Lemon with short descriptions. Nothing else."[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mExtras
+
+  Which extras do you want?
+  [38;5;153m❯[39m [38;5;248m1.[39m [ ] [38;5;153mMilk[39m
+           [38;5;248mAdd milk[39m
+    [38;5;248m2.[39m [ ] Sugar
+           [38;5;248mAdd sugar[39m
+    [38;5;248m3.[39m [ ] Lemon
+           [38;5;248mAdd a lemon slice[39m
+    [38;5;248m4. [39m[ ] [38;5;248mType something else[39m
+       [1mSubmit[0m
+
+  [38;5;248m↑/↓ to navigate · space to toggle · esc to cancel[39m

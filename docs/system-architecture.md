@@ -1027,6 +1027,15 @@ change" takes typed text and is left out: `cancel` keeps plan mode, and a messag
 A screen that differs (2.1.278, whose footer has no "esc to cancel"; an option not known; the pointer on the typed
 one) is an `unsupported` card with that title and body, answered in the terminal.
 
+Claude Code's fullscreen renderer (the alternate screen: `/tui fullscreen`, `CLAUDE_CODE_NO_FLICKER=1`, and what
+2.1.351 may pick with nothing set) draws two dialogs in a pane: a `▔` top edge at column 0, everything else
+indented. The plan scrolls in that pane, `↑` and `↓` in its last column saying more is off it, and the last edge is
+at column 2; the card shows the part in view with `…` at each end that is cut. `/model` there is a read-only card, as
+in the classic renderer. Permissions, questions and the folder's trust look the same in both. In a short pane
+2.1.351 adds `↑ 4 more lines` over the footer (no part of the last option), shows only some of a question's options
+(`↓ 3. Large`, `+1 more option`: `unsupported`), and, scrolled away from an open dialog, draws `Waiting for your
+answer (ctrl+end) ↓` over the last row: an `unsupported` card with that title.
+
 In the PWA the card
 takes at most 70% of the screen, its content scrolls and the Cancel row stays at its foot. A body
 taller than its box shows a fade and **Show all**; on a `permission` card only the refusing
