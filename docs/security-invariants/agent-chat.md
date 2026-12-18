@@ -72,7 +72,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   running turn), and the route answers 202 instead of 204; an agent waiting on a dialog
   (`blocked`) or of unknown status still gets nothing (a Codex fork not asked yet counts as idle only once its
   whole rollout is read: see Codex chat), and so does a `/` command to a working
-  Codex (Tab would take the popup's pick). Claude Code's `/` popup under its box runs the command under
+  Codex (Tab would take the popup's pick), but a bare `/model` (no images, no arguments,
+  `runsWhileWorking`), submitted with Enter and answered 204: Codex 0.178.0 opens its model picker in
+  the middle of a turn (`TestCodexModelWhileWorking`). Claude Code's `/` popup under its box runs the command under
   its pointer on Enter, not the box's text: the box takes the message only while that pointer is on the
   very command typed (`findCommandPopup`, `TestReadClaudeScreenCommandPopup`); a popup that marks its
   pick by colour alone is no box. The list of background agents Claude Code draws under its statusline
@@ -393,7 +395,7 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   dev:inode) and screen read again right before each write. A message is pasted (bracketed)
   only onto an empty composer with status idle/done/working (status working, or a working line
   above it right before the key, looked for above the queued messages, submits with Tab: queued
-  for after the turn), and must show in the
+  for after the turn; a bare `/model` with Enter, which opens Codex's picker), and must show in the
   composer (`[Pasted Content N chars]` over 1000 characters) before Enter. psmux sends Chat
   messages: its `paste-buffer -b` finds no buffer (3.3.8), so `Paste` there types the bracketed
   paste (`ESC[200~` … `ESC[201~`, LF sent as CR) as hex bytes through `send-keys -H -t <exact

@@ -410,8 +410,10 @@ impl ChatView {
     /// The switch went no further: the chip shows the reported model.
     pub(super) fn model_switch_failed(&mut self, why: Option<String>, cx: &mut Context<Self>) {
         if self.model_switch.take().is_some() {
-            if why.is_some() {
-                self.error = why;
+            // A notice, not the error line, which the next transcript read
+            // clears a moment later.
+            if let Some(why) = why {
+                self.notice = Some(super::send_notice::SendNotice::new(why));
             }
             cx.notify();
         }
@@ -534,7 +536,7 @@ impl ChatView {
         self.model_custom_on = false;
         self.model_custom_err = None;
         if self.sending || self.cursor.is_empty() {
-            self.error = Some("The agent cannot take a command now; try again in a moment.".into());
+            self.notice = Some(super::send_notice::SendNotice::new("The agent cannot take a command now; try again in a moment."));
             cx.notify();
             return;
         }
