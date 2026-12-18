@@ -231,6 +231,12 @@ Vài lệnh mở một màn hình mà chế độ xem Chat không điều khiể
 `/resume` và `/mcp`. Các lệnh này có nhãn `sẽ mở trong Terminal`: chọn một lệnh như vậy sẽ gửi nó đi và
 chuyển sang terminal. `/exit` hỏi lại trước khi gửi, vì nó tắt Claude Code; sau đó app quay về terminal.
 
+Những gì một lệnh do chính Claude Code chạy in ra, như `/context`, `/agents` hay câu trả lời của `/model`,
+hiện trong cuộc trò chuyện thành một ghi chú, đọc nguyên vẹn từ transcript, nên cả output cao hơn màn hình
+hay in ra trước khi bạn mở Chat cũng có. Màu bị bỏ đi và output rất dài bị cắt (khoảng 16 KB). Một màn hình
+đóng lại mà không trả lời gì (`/status`, `/help`, `/mcp`) không để lại gì trong transcript. Thiết bị chỉ xem
+không thấy các ghi chú này.
+
 Termote chỉ đọc tên và mô tả, không bao giờ đọc nội dung lệnh. Skill cài dưới dạng symlink chỉ được liệt kê
 khi symlink trỏ vào dự án, thư mục cấu hình hoặc `~/.agents/skills`; trỏ đi nơi khác thì không, MCP prompt
 cũng không. Lệnh nào cũng vẫn gõ đầy đủ được.

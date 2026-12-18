@@ -780,6 +780,20 @@ the server reads the end of the current file again and answers `reset: true`: th
 replace what the client holds (a `/clear` or a resume changed the session). Reads are shared
 between clients through a 500 ms cache per pane.
 
+**Slash command output.** What a command Claude Code runs itself prints (`/context`, `/model`,
+`/agents`, `/compact`, ...) is an entry of its own, in transcript order: a `note` whose `command` is
+`{name, args?, output, clipped?}` (`server/agent_claude_command.go`). Claude Code 2.1.35x writes it as a
+`system` row of subtype `local_command` (`commandRun` names the command, `content` holds the
+`<local-command-stdout>`/`<local-command-stderr>` envelope with the ANSI codes the terminal drew);
+older releases and some commands keep both the command and its output as user rows, the output's
+note then named from the command row it follows. `output` is plain text (ANSI codes and control
+characters but line breaks and tabs removed), at most 16 KiB (`clipped`). The note's text part says
+the same for a client that does not know `command` (the command line first when no user entry
+shows it), so an older PWA or desktop app shows it as any note. A view-only client gets no note, so
+none of these; `caps.commandOutput` tells a full client the server sends them, so it need not read
+the output off the screen. Dialogs closed without output (`/status`, `/help`, `/mcp`, `/cost`)
+write nothing, and Codex's rollout records no slash command output.
+
 **Custom commands.** `commands` lists the slash commands and skills the Chat composer
 suggests after `/`, next to Claude Code's built-ins (a static list in the PWA,
 `pwa/src/utils/slash-commands.ts`). It reads `.claude/commands/**/*.md` and

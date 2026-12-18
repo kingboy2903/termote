@@ -124,11 +124,18 @@ type TranscriptEntry struct {
 	TS    string           `json:"ts,omitempty"`
 	Role  string           `json:"role"` // user | assistant | summary | note
 	Parts []TranscriptPart `json:"parts"`
-	off   int64            // offset of the line the entry came from
+	// Command: on a note, the Claude Code slash command it is the output
+	// of (agent_claude_command.go); a client that does not know it shows
+	// the note's text part, which says the same.
+	Command *TranscriptCommand `json:"command,omitempty"`
+	off     int64              // offset of the line the entry came from
 	// command: a Claude Code slash command as typed, whose images are in
-	// the row that expands it (claudeJournal.Parse); parent: the uuid of
-	// the row a Claude Code row follows. Neither is sent.
+	// the row that expands it (claudeJournal.Parse), cmdName and cmdArgs
+	// its name and arguments; parent: the uuid of the row a Claude Code row
+	// follows. None is sent.
 	command bool
+	cmdName string
+	cmdArgs string
 	parent  string
 	// viewHidesText: a view-only client gets none of the entry's text (an
 	// OpenCode user message, whose text may be a command template expanded
