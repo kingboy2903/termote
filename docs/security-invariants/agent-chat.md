@@ -165,6 +165,10 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   its `[image]` chip when it cannot be read). The PWA reads those thumbnails one at a time
   (`pwa/src/utils/image-load-queue.ts`), only once one nears the screen and none while the viewer
   is open, so the viewer keeps the other slot; a 429 is tried again after a pause, never shown.
+  The GPUI desktop app (`desktop-gpui/crates/app/src/chat_view/images.rs`) reads the same route
+  through its desktop link with its own cookies and `Sec-Fetch-Site: same-origin`, the part's `src`
+  as given, only once a thumbnail is drawn, at most two at once; it decodes only PNG, JPEG, GIF and
+  WebP answers (never an SVG) and builds no path on its side.
   Each read becomes a `blob:` URL only for raster bytes (`imageSource`; never one of an SVG),
   revoked when the thumbnail goes. The viewer shows such a `blob:` URL too (`loadImage`: the
   thumbnail's kept read, else one read at once outside the queue), never an `<img>` on the route:

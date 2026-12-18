@@ -281,6 +281,19 @@ impl Client {
         self.get(&path).await
     }
 
+    /// An image the user pasted into a message (GET …/agent/image?src=,
+    /// server/agent_image.go): its bytes and type. src is the part's signed
+    /// reference, as the transcript read gave it; nothing else names it.
+    pub async fn agent_image(&self, pane: &str, src: &str) -> ApiResult<(Vec<u8>, String)> {
+        let path = format!("/api/mux/panes/{}/agent/image?src={}", segment(pane), segment(src));
+        let res = self.request("GET", &path, None).await?;
+        if !(200..300).contains(&res.head.status) {
+            return Err(Self::error_of(&res));
+        }
+        let ct = res.head.header("Content-Type").unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
+        Ok((res.body, ct))
+    }
+
     pub async fn agent_prompt(&self, pane: &str) -> ApiResult<AgentPrompt> {
         self.get(&format!("/api/mux/panes/{}/agent/prompt", segment(pane))).await
     }

@@ -53,6 +53,18 @@ impl Attachments {
             .collect()
     }
 
+    /// The images of a message being sent (its token numbers and upload
+    /// ids), to show in it until the transcript has it.
+    pub(super) fn shown(&self, images: &[(u32, String)]) -> Vec<(u32, super::images::Shown)> {
+        images
+            .iter()
+            .filter_map(|(n, id)| {
+                let a = self.items.iter().find(|a| matches!(&a.state, State::Ready(r) if r == id))?;
+                Some((*n, super::images::Shown::of(a.thumb.clone())?))
+            })
+            .collect()
+    }
+
     /// Why a message cannot go with these images yet.
     pub(super) fn not_ready(&self) -> Option<&'static str> {
         if self.items.iter().any(|a| matches!(a.state, State::Uploading)) {
