@@ -779,7 +779,7 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 		}
 	}
 	// A command is a "/" before any image; one after an image is text
-	if agentWorking(s, sc) && !agentQueueing[s.Agent].commands && strings.HasPrefix(strings.TrimSpace(parts[0]), "/") {
+	if agentWorking(s, sc) && !agentQueueing[s.Agent].commands && strings.HasPrefix(strings.TrimSpace(parts[0]), "/") && !runsWhileWorking(s.Agent, parts) {
 		return fail(http.StatusConflict, "input_not_ready", "the agent is working; send a command once it is done")
 	}
 	// resend: the box already holds this very message, as text, not a
@@ -970,7 +970,7 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	if err != nil || !sameAgent(now, s) || agentReady(now, true) != nil {
 		return fail(http.StatusBadGateway, "delivered_not_submitted", "the text is in the input box but was not submitted")
 	}
-	key, queued := "Enter", agentWorking(now, shown)
+	key, queued := "Enter", agentWorking(now, shown) && !runsWhileWorking(s.Agent, parts)
 	if queued {
 		// A turn started since the first check: a command for an agent that
 		// takes none while it works stays in the box, for the user to see
@@ -1026,13 +1026,23 @@ func agentLeft(ctx context.Context, wr agentWriter, paneID string, s AgentSessio
 // agentQueueing is how each agent takes a message while it works, into a
 // queue it reads when ready: Claude Code queues what Enter submits. Codex's
 // Enter steers the turn it runs and Tab queues; Tab also takes the "/"
-// popup's pick, so a command waits until Codex is idle.
+// popup's pick, so a command waits until Codex is idle (but for
+// runsWhileWorking's).
 var agentQueueing = map[string]struct {
 	key      string
 	commands bool
 }{
 	"claude": {"Enter", true},
 	"codex":  {"Tab", false},
+}
+
+// runsWhileWorking: a command the agent runs in the middle of a turn, sent
+// with Enter rather than queued: Codex's bare "/model" (0.178.0 opens its
+// picker while it works; the model it picks takes the next request). Tab
+// would take the "/" popup's pick, and Enter on any other command could
+// steer the turn, so only this one, without images or arguments.
+func runsWhileWorking(agent string, parts []string) bool {
+	return agent == "codex" && len(parts) == 1 && strings.TrimSpace(parts[0]) == "/model"
 }
 
 // agentWorking: the agent works, by its status or by the screen (Codex's

@@ -1271,7 +1271,9 @@ impl ChatView {
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
                         Restore::Nothing => {
-                            this.error = Some(why);
+                            // A notice: the error line goes at the next
+                            // transcript read, a moment later.
+                            this.notice = Some(send_notice::command_notice(notice));
                             this.model_send_failed(cx);
                         }
                     }
