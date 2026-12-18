@@ -592,7 +592,7 @@ impl ChatView {
                         .rounded(u(RADIUS_CONTROL))
                         .border_1()
                         .border_color(t.border)
-                        .bg(t.code_bg)
+                        .bg(t.output_bg)
                         .font_family(self.mono.clone())
                         .text_size(u(12.5))
                         .line_height(relative(1.35))

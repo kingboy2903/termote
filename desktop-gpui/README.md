@@ -81,8 +81,9 @@ termote start --web=false
   theme: Light, Dark, Soft dark (calm mid-dark grey surfaces, off-white text, muted colours, nothing bright or black)
   or Custom (from Dark, Soft dark or Light, a colour of your own for each part: the workspaces and agents panels, the
   tab bar, the Chat, your and the agent's messages, the typing area, code blocks, the right rail, the side panels,
-  menus, text, borders, the terminal; a hex field and presets, the contrast shown, a colour that would make the text
-  unreadable refused; [docs/themes.md](docs/themes.md)); interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
+  menus, text, borders, the terminal; a hex field and presets, the contrast shown, the text kept readable (a background
+  brings a readable text colour along, a refusal names a step that works, the terminal's colours swap in one step);
+  [docs/themes.md](docs/themes.md)); interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
   host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (Ctrl+W
   closes the tab, off by default, and whether the next or the previous tab shows then), Termote on
   this computer (the Termote to reach), Devices & sign-in (paired devices, revoke, log out) and About.

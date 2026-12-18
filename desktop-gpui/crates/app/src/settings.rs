@@ -14,10 +14,11 @@ pub struct Settings {
     /// this; a file without `theme` takes Dark or Light from it.
     pub dark: bool,
     /// The theme (theme::THEMES): light, dark, soft-dark or custom. Empty
-    /// when the file has none: `dark` then picks.
-    #[serde(default)]
+    /// when the file has none, or not a string: `dark` then picks.
+    #[serde(default, deserialize_with = "lenient_string")]
     pub theme: String,
     /// The custom theme: its base and the parts given colours of their own.
+    /// Read leniently: a wrong shape never costs the other settings.
     pub custom_theme: crate::theme::CustomTheme,
     /// The accent colour, as the PWA names it (theme::ACCENTS).
     pub accent: String,
@@ -150,6 +151,12 @@ pub fn config_dir() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .map(|d| d.join("termote-gpui"))
     }
+}
+
+/// A string field added after older builds, read so that any other value
+/// (null, a number, an object) becomes empty instead of failing the file.
+fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_str().unwrap_or_default().to_string())
 }
 
 impl Settings {
@@ -349,6 +356,33 @@ mod tests {
         s.custom_theme.colors.insert("user_msg".into(), "#3a4048".into());
         let back = Settings::from_json(&serde_json::to_vec(&s).unwrap());
         assert_eq!((back.theme, back.custom_theme), (s.theme, s.custom_theme));
+    }
+
+    #[test]
+    fn a_bad_theme_value_keeps_the_other_settings() {
+        // Each shape alone would have failed the whole file before.
+        for bad in [
+            r#""custom_theme":null"#,
+            r#""custom_theme":"soft-dark""#,
+            r#""custom_theme":{"colors":{"chat":123}}"#,
+            r#""custom_theme":{"base":1}"#,
+            r#""custom_theme":{"colors":[1,2]}"#,
+            r#""custom_theme":{"colors":{"chat":{"r":1,"g":2,"b":3}}}"#,
+            r#""theme":5"#,
+            r#""theme":null"#,
+        ] {
+            let json = format!(r#"{{"target":"wsl:Ubuntu","font_size":15.0,"dark":false,{bad}}}"#);
+            let s = Settings::from_json(json.as_bytes());
+            assert_eq!((s.target.as_str(), s.font_size), ("wsl:Ubuntu", 15.0), "{bad}");
+            assert_eq!(s.custom_theme.base, "soft-dark", "{bad}");
+            assert!(s.custom_theme.colors.is_empty(), "{bad}");
+        }
+        // Good colours beside a bad one are kept.
+        let s = Settings::from_json(br##"{"theme":"custom","custom_theme":{"base":"light","colors":{"chat":"#eeeeee","text":7}}}"##);
+        assert_eq!((s.theme.as_str(), s.custom_theme.base.as_str()), ("custom", "light"));
+        assert_eq!(s.custom_theme.colors.len(), 1);
+        // A theme that is no string: Dark or Light from `dark`.
+        assert_eq!(Settings::from_json(br#"{"dark":false,"theme":5}"#).theme, "light");
     }
 
     #[test]

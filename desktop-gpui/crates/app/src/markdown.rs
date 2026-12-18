@@ -405,7 +405,7 @@ impl Builder<'_> {
                     div()
                         .px(u(12.))
                         .py(u(4.))
-                        .bg(t.text.opacity(0.04))
+                        .bg(t.code_head_bg)
                         .border_b_1()
                         .border_color(t.border)
                         .text_size(u(11.))

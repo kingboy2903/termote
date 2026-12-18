@@ -9,7 +9,7 @@ use super::{Workspace, WorkspaceEvent};
 use crate::app_name::APP_NAME;
 use crate::settings::{AFTER_CLOSE_TAB, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
 use crate::text_input::TextInputEvent;
-use crate::theme::{self as theme, ACCENTS, AA_TEXT, Base, PARTS, RADIUS_CONTROL, THEMES, Theme, color};
+use crate::theme::{self as theme, ACCENTS, AA_TEXT, Base, PARTS, PartKind, RADIUS_CONTROL, THEMES, Theme, Verdict, color};
 use crate::ui::{Kind, ago, button, icon, icon_btn, parse_time, u};
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
@@ -204,6 +204,7 @@ impl Workspace {
     /// in the hex field.
     fn open_theme_part(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.theme_error = None;
+        self.theme_note = None;
         if self.theme_part == Some(id) {
             self.theme_part = None;
         } else {
@@ -218,17 +219,48 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Gives the open part `c`, unless the text could no longer be read.
+    /// Gives the open part `c`, unless the text could no longer be read; or
+    /// with the one other colour that keeps it readable, which it says.
     fn set_theme_color(&mut self, c: u32, cx: &mut Context<Self>) {
         let Some(p) = self.theme_part.and_then(theme::part) else { return };
-        if let Some(why) = theme::refusal(p, c, cx.global::<Theme>()) {
-            self.theme_error = Some(why);
-            cx.notify();
-            return;
+        self.theme_note = None;
+        match theme::check(p, c, &self.settings.custom_theme, &self.settings.accent) {
+            Verdict::No(why) => {
+                self.theme_error = Some(why);
+                cx.notify();
+                return;
+            }
+            Verdict::With { part, color, note } => {
+                self.settings.custom_theme.colors.insert(part.to_string(), theme::hex(color));
+                self.theme_note = Some(note);
+            }
+            Verdict::Ok => {}
         }
         self.theme_error = None;
         self.settings.custom_theme.colors.insert(p.id.to_string(), theme::hex(c));
         self.set_theme(cx);
+    }
+
+    /// The terminal's background and text swapped, in one step.
+    fn swap_terminal_colors(&mut self, cx: &mut Context<Self>) {
+        self.settings.custom_theme = theme::swap_terminal(&self.settings.custom_theme, &self.settings.accent);
+        self.theme_error = None;
+        self.theme_note = None;
+        self.set_theme(cx);
+        if let Some(p) = self.theme_part.and_then(theme::part) {
+            let current = theme::hex(p.get(cx.global::<Theme>()));
+            self.theme_hex.update(cx, |i, cx| i.set_text(current, cx));
+        }
+    }
+
+    /// Esc in the hex field: the open part closes and the keys go back to
+    /// Settings, where the next Esc closes a menu, then Settings itself.
+    fn close_theme_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_part = None;
+        self.theme_error = None;
+        self.theme_note = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// The hex field: a whole #rrggbb shows at once; Enter takes #rgb too,
@@ -261,7 +293,12 @@ impl Workspace {
                     cx.notify();
                 }
             },
-            TextInputEvent::Cancel => self.close_dialog(cx),
+            // Esc is taken before the field sees it (close_theme_part);
+            // this is only a fallback, and closes the part alone.
+            TextInputEvent::Cancel => {
+                self.theme_part = None;
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -275,6 +312,7 @@ impl Workspace {
             None => self.settings.custom_theme.colors.clear(),
         }
         self.theme_error = None;
+        self.theme_note = None;
         self.set_theme(cx);
         if let Some(p) = self.theme_part.and_then(theme::part) {
             let current = theme::hex(p.get(cx.global::<Theme>()));
@@ -687,7 +725,11 @@ impl Workspace {
                     Base::ALL.iter().map(|b| (b.label().to_string(), *b == base)).collect(),
                     cx,
                     Rc::new(|this, i, _, cx| {
+                        // Taken whatever the colours: the lines below say if
+                        // text no longer reads, and how to fix it.
                         this.settings.custom_theme.base = Base::ALL[i].id().to_string();
+                        this.theme_error = None;
+                        this.theme_note = None;
                         this.set_theme(cx);
                         if let Some(p) = this.theme_part.and_then(theme::part) {
                             let current = theme::hex(p.get(cx.global::<Theme>()));
@@ -698,10 +740,11 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        // The text's worst contrast, said once above the parts.
+        // The text's worst contrast, said once above the parts; and, when
+        // it can no longer be read (after another base), how to fix it.
         let (worst, on) = theme::worst_contrast(theme::to_u32(t.text), t);
         let warn = worst < AA_TEXT;
-        let mut list: Vec<AnyElement> = vec![
+        let line = |text: String, warn: bool| {
             div()
                 .flex()
                 .items_center()
@@ -711,13 +754,25 @@ impl Workspace {
                 .text_size(u(12.))
                 .text_color(if warn { t.warn } else { t.muted })
                 .when(warn, |d| d.child(icon("circle-alert", 14., t.warn)))
-                .child(format!(
+                .child(text)
+                .into_any_element()
+        };
+        let mut list: Vec<AnyElement> = vec![line(
+            if worst < theme::MIN_TEXT {
+                format!("Text is {worst:.1}:1 on {}, too hard to read: give Text another colour, or Reset all colours", on.to_lowercase())
+            } else {
+                format!(
                     "Text contrast: at least {worst:.1}:1 (lowest on {}){}",
                     on.to_lowercase(),
                     if warn { ", under the 4.5:1 body text needs" } else { "" }
-                ))
-                .into_any_element(),
-        ];
+                )
+            },
+            warn,
+        )];
+        let term = theme::contrast(t.term.fg, t.term.bg);
+        if term < theme::MIN_TEXT {
+            list.push(line(format!("Terminal text is {term:.1}:1 on its background, too hard to read: open Terminal text and pick one, or Reset all colours"), true));
+        }
         for (i, p) in PARTS.iter().enumerate() {
             let value = p.get(t);
             let own = custom.colors.contains_key(p.id);
@@ -810,6 +865,11 @@ impl Workspace {
                             .bg(t.bg)
                             .text_size(u(13.))
                             .font_family(SharedString::from(self.settings.font_family.clone()))
+                            // Esc closes the part, not all of Settings.
+                            .capture_action(cx.listener(|this, _: &crate::text_input::Cancel, w, cx| {
+                                cx.stop_propagation();
+                                this.close_theme_part(w, cx);
+                            }))
                             .child(self.theme_hex.clone()),
                     )
                     .children(presets.iter().enumerate().map(|(i, &c)| {
@@ -835,8 +895,18 @@ impl Workspace {
                             button("theme-reset-part", "Reset", Kind::Ghost, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| this.reset_theme_colors(Some(id), cx))),
                         )
+                    })
+                    // A light terminal on a dark theme, or back, in one step.
+                    .when(matches!(p.kind, PartKind::TermBg | PartKind::TermFg), |d| {
+                        d.child(
+                            button("theme-swap-terminal", "Swap terminal colours", Kind::Ghost, cx)
+                                .on_click(cx.listener(|this, _, _, cx| this.swap_terminal_colors(cx))),
+                        )
                     }),
             )
+            .children(self.theme_note.clone().filter(|_| self.theme_error.is_none()).map(|n| {
+                div().flex().items_center().gap(u(6.)).text_size(u(12.)).text_color(t.muted).child(icon("info", 14., t.muted)).child(n)
+            }))
             .children(self.theme_error.clone().map(|e| {
                 div().flex().items_center().gap(u(6.)).text_size(u(12.)).text_color(t.danger).child(icon("circle-alert", 14., t.danger)).child(e)
             }))
@@ -1455,7 +1525,7 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.45 })
+            .bg(t.overlay)
             .on_click(cx.listener(|this, _, w, cx| {
                 this.dialog = None;
                 this.settings_menu = None;

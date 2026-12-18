@@ -258,6 +258,8 @@ pub struct Workspace {
     theme_part: Option<&'static str>,
     theme_hex: Entity<TextInput>,
     theme_error: Option<String>,
+    /// What else a colour changed (another part's colour, so text reads).
+    theme_note: Option<String>,
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
@@ -425,6 +427,7 @@ impl Workspace {
             theme_part: None,
             theme_hex,
             theme_error: None,
+            theme_note: None,
             row_last_shown: HashMap::new(),
             tab_order: HashMap::new(),
             _subs: subs,

@@ -27,12 +27,14 @@ These are design choices, not medical advice:
   white text. This avoids the glare and halo of very high contrast, and keeps saturated accents from vibrating on
   dark surfaces. So the main surface is a grey-blue `#2b2f34`, the text is `#d6d9dc` at about 9.5:1 (Dark is 10.1:1,
   white on black is 21:1), and the accents are the dark theme's own with their saturation cut to 55% and their
-  lightness held between 62% and 70%.
+  lightness held between 62% and 70%, then made only as much lighter as they need to read at 4.5:1 everywhere they
+  are drawn.
 - WCAG 2 AA asks 4.5:1 for body text. Every text colour meets it on every surface it is drawn on, including muted
   and subtle text, links and status colours.
 - The surfaces are a few small steps apart (`#272a2f` to `#363a41`), and the borders are subtle (1.3:1 and 1.65:1
   against the window). Panels read as one calm area, with no bright edges or high-contrast stripes. The selection
-  is the accent at 28% opacity, so it shows without glaring.
+  is the accent at 28% opacity, so it shows without glaring, and a selected item (a list row, the open page) is the
+  accent at 10% over its surface.
 
 ## Soft dark
 
@@ -45,25 +47,26 @@ These are design choices, not medical advice:
 | Your messages                          | accent 10% on Chat                      |
 | Code blocks, tables, tool output       | `#272a2f`                               |
 | Terminal background / text             | `#282c31`/`d0d3d6`                      |
-| Text / muted / subtle                  | `#d6d9dc`/`aeb3b9`/`a5abb1`             |
+| Text / muted / subtle                  | `#d6d9dc`/`b6bbc1`/`b1b6bc`             |
 | Borders / strong borders               | `#3c4148`/`4a5058`                      |
-| Accent (Follow style) / text on it     | `#8fa8c8`/`1f2226`                      |
+| Accent (Follow style) / text on it     | `#a4b8d2`/`1f2226`                      |
 | OK / warning / danger / info           | `#8cc49a` `#d9b46a` `#e39490` `#8fb3d9` |
 | Overlay under a dialog                 | `#1a1c1f` at 50%                        |
 
-Contrast ratios (WCAG 2), each on the window, panels, menus, your messages, code blocks and the terminal:
+Lowest contrast ratios (WCAG 2), for every accent a user can pick:
 
-| Colour | Window | Panels | Menus | Your msg | Code | Terminal |
-| ------ | ------ | ------ | ----- | -------- | ---- | -------- |
-| Text   | 9.5    | 8.8    | 8.1   | 8.0      | 10.2 | 9.9      |
-| Muted  | 6.4    | 5.9    | 5.4   | 5.4      | 6.8  | 6.7      |
-| Subtle | 5.8    | 5.4    | 4.9   | 4.9      | 6.2  | 6.1      |
-| Accent | 5.5    | 5.1    | 4.7   | 4.6      | 5.9  | 5.8      |
-| Danger | 5.7    | 5.3    | 4.8   | 4.8      | 6.1  | 6.0      |
+| Colour                  | On the window, panels, menus, your messages, code, fields | On a selected item |
+| ----------------------- | --------------------------------------------------------- | ------------------ |
+| Text                    | 7.7                                                       | 6.6                |
+| Muted                   | 5.7                                                       | 4.8                |
+| Subtle                  | 5.4                                                       | 4.6                |
+| Accent (links)          | 5.4                                                       |                    |
+| A selected item's label |                                                           | 4.6                |
+| Status colours          | 4.8                                                       |                    |
 
 Terminal text is 9.3:1, and button text on the accent is 6.5:1. The terminal's ANSI colours are muted too. Each
 reads at 4.5:1 or more on the terminal, except bright black (comments, hints), which reads at 3.7:1. The accents a
-user can pick are softened the same way, and each still meets 4.5:1. The avatar and tab group colours are deep
+user can pick are softened the same way, then lifted until they meet 4.5:1 on every surface and selected item. The avatar and tab group colours are deep
 muted tones under off-white letters (`#e4e6e8`, 4.2:1 or more). The tests check all of these ratios
 (`theme::tests::soft_dark_is_mid_dark_and_readable`).
 
@@ -108,10 +111,22 @@ A user message that shows the accent's tint follows a custom accent, unless "You
 
 - The hex field takes `#rrggbb`. A complete value shows at once, and Enter also takes `#rgb`. Anything else is
   refused with a message, and nothing changes.
-- The text stays readable. A colour is refused when it would leave the interface's text under 3:1 on a background
-  (a background part, or Text), or the terminal's text under 3:1 (Terminal background or text). The message gives
-  the ratio and says what to change first. Between 3:1 and 4.5:1 the colour is taken, with a warning that shows
-  the ratio. Muted text, the accent and the borders only warn. Every preset is allowed on its base (a test checks).
+- The text stays readable, and there is always a way to the colour you want:
+  - A background the interface's text would read under 3:1 on is taken together with a text colour that reads on it
+    and on every other background; the editor says which. When no text colour can read on it and on the other
+    backgrounds (a light Chat among dark panels), it is refused, and the message names the base on which it would be
+    taken ("Pick Start from: Light first").
+  - A text colour under 3:1 on a background is refused. The message names only a step that would let it: reset the
+    backgrounds of your own it fails on, or another base, or both.
+  - A terminal background is always taken: the terminal text changes with it when it would no longer read.
+    Terminal text under 3:1 is refused, and the message says to pick a background it reads on first. "Swap
+    terminal colours" (under either terminal part) swaps the two in one step, for a light terminal on a dark theme,
+    or back.
+  - Between 3:1 and 4.5:1 a colour is taken, with a warning that shows the ratio. Muted text, the accent and the
+    borders only warn. Every preset is allowed on its base (a test checks).
+- Start from is always taken. When the text or the terminal text no longer reads after it, the line above the parts
+  says so and how to fix it.
+- Esc in the hex field closes the open part; the next Esc closes Settings, as anywhere else.
 - Each change is drawn at once, and saved in the app's settings file (`settings.json`, in `%APPDATA%\Termote GPUI`
   on Windows), written off the UI thread.
 
@@ -132,6 +147,10 @@ A user message that shows the accent's tint follows a custom accent, unless "You
   `composer`, `code`, `rail`, `side`, `raised`, `window`, `text`, `muted`, `border`, `term_bg`, `term_fg`). When the
   file is read, an unknown part or a value that is no colour is dropped, an unknown base becomes Soft dark, and
   `#ABC` is written `#aabbcc`.
+- A value of the wrong shape (`"custom_theme": null`, a number for a colour, `"theme": 5`) is left out on its own;
+  the file's other settings are kept.
+- An older build that saves its settings writes the file again without `theme` and `custom_theme`: back on this
+  build, Soft dark or the custom colours are gone, and its Dark or Light stays.
 
 ## How it is drawn
 
@@ -144,8 +163,12 @@ Colours that used to bypass the theme now follow it:
 
 - the white of avatar letters, tab group chips, the image badges in the composer and the Settings switch's knob
   (`on_color`: off-white in Soft dark);
-- the black overlays under dialogs and the new-agent sheet (`overlay`);
+- the black overlays under dialogs, Settings and the new-agent sheet (`overlay`: unchanged in Dark and Light, a soft
+  near-black at 50% in Soft dark);
 - the Chat, thread and side panel backgrounds, which now use their own parts instead of the window's.
+
+Dark and Light look as before, except the Git panel, which now has the Files panel's background: one part colours
+both.
 
 ## Not done
 

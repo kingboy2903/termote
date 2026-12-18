@@ -436,7 +436,8 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(t.overlay)
+                // A little lighter than a dialog's, as it always was.
+                .bg(t.overlay.opacity(0.89))
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_new_agent(cx)))
                 .child(
@@ -470,7 +471,7 @@ impl ChatView {
                                 .rounded(u(RADIUS_CONTROL))
                                 .border_1()
                                 .border_color(t.accent)
-                                .bg(t.composer_bg)
+                                .bg(t.field_bg)
                                 .text_size(u(14.))
                                 .line_height(relative(1.5))
                                 .child(m.input.clone()),
