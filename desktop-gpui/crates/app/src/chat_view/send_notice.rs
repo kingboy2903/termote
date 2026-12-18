@@ -29,7 +29,7 @@ pub(super) struct SendNotice {
 }
 
 impl SendNotice {
-    fn new(text: impl Into<String>) -> SendNotice {
+    pub(super) fn new(text: impl Into<String>) -> SendNotice {
         SendNotice { text: text.into(), warn: true, terminal: false, draft: None, replace: false }
     }
     fn terminal(mut self) -> SendNotice {

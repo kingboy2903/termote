@@ -245,7 +245,7 @@ impl History {
 
 /// Whom the box's text was typed for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Typed {
+pub(super) enum Typed {
     Agent,
     /// Nothing is known of a pane at first: text typed then is not an
     /// agent's.
@@ -254,7 +254,7 @@ enum Typed {
 }
 
 /// Two texts, one after the other.
-fn joined(a: &str, b: &str) -> String {
+pub(super) fn joined(a: &str, b: &str) -> String {
     let (a, b) = (a.trim_end(), b.trim_end());
     if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a}\n\n{b}") }
 }
@@ -285,11 +285,11 @@ pub struct Shell {
     pane_text: bool,
     /// This device may type (not view-only).
     can_write: bool,
-    history: History,
+    pub(super) history: History,
     /// Whom the composer's text is for, and an agent's message kept out of it
-    /// while it runs commands.
-    typed: Typed,
-    kept: String,
+    /// while it runs commands; each pane's own (chat_view/drafts.rs).
+    pub(super) typed: Typed,
+    pub(super) kept: String,
     /// The run being read, and its reading.
     reading: Option<(String, u64)>,
     _poll: Option<Task<()>>,
@@ -353,15 +353,20 @@ impl ChatView {
         true
     }
 
-    /// A message that did not go is back in the box, unless something was
-    /// typed there since; a shell's box never gets it.
+    /// A message that did not go is back in the box, after what was typed
+    /// there since (neither is lost); a shell's box never gets it.
     pub(super) fn put_back(&mut self, text: String, cx: &mut Context<Self>) {
         self.sync_typed(cx);
         if self.shell.typed == Typed::Shell {
             self.shell.kept = joined(&self.shell.kept, &text);
-        } else if self.composer.read(cx).text().trim().is_empty() {
-            self.composer.update(cx, |c, cx| c.set_text(text, cx));
+            return;
         }
+        let now = self.composer.read(cx).text();
+        if now.trim() == text.trim() {
+            return;
+        }
+        let back = if now.trim().is_empty() { text } else { joined(&now, &text) };
+        self.composer.update(cx, |c, cx| c.set_text(back, cx));
     }
 
     /// Over a shell's box: the agent's message kept out of it.

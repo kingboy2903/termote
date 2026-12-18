@@ -295,8 +295,21 @@ a pane is named by its tab's position, which may change when another tab closes.
 
 When a pane's agent exits, the Chat's box runs commands in the shell. A message typed for the agent, a copied quote
 included, is taken out of the box then, and comes back when an agent runs there again. So does one that fails to send
-after the agent left. A line above the box says that it is kept, with **Copy it**. The same holds when the user goes
-from an agent's tab to a shell's. If the agent leaves just before Enter, that Enter only takes the message out.
+after the agent left. A line above the box says that it is kept, with **Copy it**. If the agent leaves just before
+Enter, that Enter only takes the message out.
+
+### A message typed and not sent
+
+Each pane keeps its own box. What is typed there and not sent, with its pasted images, its caret and a message kept for
+an agent that left, stays with that pane while the user goes to another tab, another workspace or the Terminal view, and
+is back in the box when the pane's Chat shows again. Another pane's box never shows it, so it never goes to another
+pane's agent, and nothing is sent by itself. A send or an image upload that ends after the user left its pane ends in the
+box that shows the pane now, or in its draft: a message that did not go comes back after what was typed since, with why;
+an image that went is not attached again; an upload that ends late shows as ready (or failed) on its chip. A thread's tab
+hidden from the tabs keeps its draft. Drafts are kept in memory only: a pane that closes takes its draft with it, and so
+does closing the app. A restart does not bring them back, since a pane id can name another pane by then; for the same
+reason a pane id the server reuses at once (a multiplexer restarted between two reads) can show the old pane's draft,
+still never sent by itself.
 
 ## Performance
 
