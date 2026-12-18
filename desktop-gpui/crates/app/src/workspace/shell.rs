@@ -1044,8 +1044,14 @@ impl Render for Workspace {
             self.asking_watch = watching;
         }
         if let Some(c) = chat.as_ref() {
-            let menu = screen_term.as_ref().and_then(|t| t.read(cx).choices());
-            c.update(cx, |c, cx| c.set_screen_menu(menu, cx));
+            // One read of the screen: its menu, and what the slash card
+            // shows of it (a view, a live copy, a command's output).
+            let read = screen_term.as_ref().map(|term| term.read(cx).screen_read(&t.term));
+            let menu = read.as_ref().and_then(|r| termote_term::screen_choices(&r.text));
+            c.update(cx, |c, cx| {
+                c.set_screen_menu(menu, cx);
+                c.slash_screen_read(read.as_ref(), cx);
+            });
         }
         let asking = asking.filter(|_| !chat.as_ref().is_some_and(|c| c.read(cx).screen_shown()));
         self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));

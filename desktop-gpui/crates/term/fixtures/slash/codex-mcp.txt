@@ -1,0 +1,36 @@
+  >_ OpenAI Codex (v0.178.0)
+     /tmp/sample-project
+
+/mcp
+
+🔌  MCP Tools
+
+  • codex_apps: connected (251 tools)
+  • codex_tui: connected (13 tools)
+
+  Use /mcp verbose for tools and resources.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Local  ^x b cycle
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra low · /tmp/sample-project
+  ← for agents · ? for shortcuts

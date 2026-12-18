@@ -1,0 +1,22 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  sample.io Ledger Docs
+  MCP server
+
+  Status:           ✔ connected
+  Protocol:         2026-07-28
+  URL:
+  https://mcp.example.com
+  Config location:  sample.io
+  Capabilities:     9 tools
+
+  ❯ View tools
+    Clear authentication
+    Reconnect
+    Disable in this project
+    Back
+
+  enter to select · esc to go back

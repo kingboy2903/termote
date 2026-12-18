@@ -1,0 +1,27 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  MCP servers
+  26 servers
+
+    sample.io
+  ❯ ✔ sample.io Ledger Data       12 tools
+    ✔ sample.io Ledger Docs       9 tools
+    ✔ sample.io Draws             60 tools
+    ✔ sample.io Mails             31 tools
+    ✔ sample.io Sample Calendar   9 tools
+    ✔ sample.io Sample Docs       2 tools
+    ✔ sample.io Sample Drive      15 tools
+    ✔ sample.io Sample Sheets     9 tools
+    ✔ sample.io Sample Slides     4 tools
+    ✔ sample.io Meetups           5 tools
+    → Show unused connectors      15 hidden
+
+    Other MCPs
+    ✔ local-files-tool            43 tools
+
+  Learn more: https://code.claude.com/docs/en/mcp
+
+  ↑/↓ to navigate · enter to view · esc to close

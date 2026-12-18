@@ -791,6 +791,25 @@ impl Workspace {
                 let i = *i;
                 this.press_screen(&chat, None, cx, |t, menu, cx| t.choose(i, menu, SESSION_ONLY_KEY, cx));
             }
+            // The slash card's key buttons and rows: to this pane's terminal only.
+            ChatEvent::ScreenKey { key, title } => {
+                let key = *key;
+                let sent = this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, title.as_deref(), cx)));
+                chat.update(cx, |c, cx| c.slash_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
+            }
+            ChatEvent::ScreenRow(target) => {
+                let Some(term) = this.screen_terminal(&chat, cx) else {
+                    chat.update(cx, |c, cx| c.slash_pressed(Err(SCREEN_CHANGED.into()), cx));
+                    return;
+                };
+                let task = term.update(cx, |term, cx| term.step_to_row(target.clone(), cx));
+                let chat = chat.clone();
+                cx.spawn(async move |_, cx| {
+                    let r = task.await;
+                    let _ = chat.update(cx, |c, cx| c.slash_pressed(r.map_err(Into::into), cx));
+                })
+                .detach();
+            }
             ChatEvent::ScreenCancel => {
                 this.press_screen(&chat, None, cx, |t, menu, cx| gpui::Task::ready(if t.cancel_menu(menu, cx) { Ok(()) } else { Err(SCREEN_CHANGED) }));
             }

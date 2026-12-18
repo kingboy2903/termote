@@ -1,0 +1,19 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Tools for sample.io Ledger Docs
+  9 tools
+
+  ❯ Create doc, tab, or comment
+    Read content                       read-only
+    Update content
+    Delete all or part of a document   destructive
+    Read comments and history          read-only
+    Make changes
+    guide                              read-only
+    export                             read-only
+    refresh_connected_table
+
+  ↑/↓ to navigate · enter to view · esc to go back

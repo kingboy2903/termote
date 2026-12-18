@@ -1,0 +1,12 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+❯ /copy
+  ⎿  Copied to clipboard (131 characters, 3 lines)
+     Also written to /tmp/claude/response.md
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent

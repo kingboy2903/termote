@@ -1,0 +1,123 @@
+# Slash-command screens in the Chat
+
+Status: built. Scope: the GPUI desktop app only (`crates/app`, `crates/term`); no server, PWA or Wails change.
+
+## Why nothing showed before
+
+Typing `/mcp` in the Chat sends it as a message: the server pastes it and presses Enter. Claude Code then opens a
+full-screen view under its frame (a row of `▔` across the pane) and its session file says `waiting`, which the server
+reports as status `blocked`. The server's dialog reader knows no such view (its footer, "↑/↓ to navigate · enter to
+view · esc to close", is no dialog footer), so `prompt` is null. The Chat had no card for that: the screen-menu fallback
+(`term/src/choices.rs`) takes only a numbered menu with exactly one marked option, and `/mcp` has no numbers. All that
+was left was "Claude Code is waiting for you in the terminal" and, after 1.5 s, the terminal in the Chat's place, or
+nothing when the Chat was kept. The transcript gets nothing for a view; Claude Code 2.1.35x writes a command's printed
+output (`/context`, `/agents`) as a `system` row with `subtype: local_command`, which the server does not read, so that
+output never showed either.
+
+## What the Chat does now
+
+`ChatView::watch_slash` starts when a message that is a slash command goes to Claude Code or Codex: for 12 s (one
+timer, which ends the wait) the pane's screen is read for what the command opens or prints. Once the server says the
+command was submitted, output under its line is taken as its own. While the agent is `blocked` with no answerable card,
+the screen is read as before. Nothing is read otherwise: the workspace reads the pane's terminal only while
+`wants_screen_menu` says so (a thread reads its pane's text the same way), and the read is done when the terminal
+changes, not per frame.
+
+What the screen shows decides the card, in the composer's place:
+
+1. A numbered menu (Codex's `/permissions`, `/skills`, Claude Code's `/model`): the existing menu card
+   (`chat_view/screen.rs`). After a slash command any such menu is taken, and kept until it leaves the screen.
+2. A view (`term::screen_view`): the slash card shows its title, its tabs, its lines in their columns, group names, and
+   its rows with their state marks (✔, ⚠, →) and counts, the pointer's row highlighted. It updates as the screen
+   changes (into a server, back out) and goes when the view closes.
+3. Anything else the agent waits on there (a view taller than the pane, whose footer is off the screen; a trust
+   screen without numbers; Codex's `/status` panel after a command): a live copy of the screen's last lines (from
+   Claude Code's frame down, at most 40), in the terminal's colours, read only.
+
+A command's printed output (`term::command_output`: the lines under "❯ /cmd" that start with "⎿", once the input box
+follows them) shows as an entry: "Claude Code printed for /context" over the text in a monospace box. It goes right
+after the command's own message when the transcript has it, else before the next message, else at the end; the pending
+bubble of a command the transcript never shows goes once the screen shows it ran.
+
+### A view is strict
+
+`screen_view` takes a screen only when all of this holds, so output in the conversation is never read as a view:
+
+- the last line is a footer of key hints parted by " · ", each starting with a key name, Esc among them;
+- a row of `▔` at the pane's left edge is above it, and the title is the first line under it;
+- exactly one `❯` row, for rows a click can pick (`/memory` draws two: its lines show, no row is clickable).
+
+Rows are the lines at the pointer's text column (and two further, where rows leave a mark's place blank). When rows
+carry marks, a line at that column without one is a group's name ("claude.ai", "Other MCPs", "PreToolUse").
+
+### Clicks and keys
+
+A row is clickable only where Enter only shows something: the footer says "enter to view" (`/mcp`'s list and a
+server's tools, `/hooks`), or it says "enter to select" and the row is "View …", "Show …" or "Back". A row that
+changes something ("Clear authentication", "Disable in this project", a setting, a box to tick, a theme, a session to
+resume) is not clicked from the Chat.
+
+A click brings the pointer there one arrow at a time: each arrow goes only after the screen showed the one before
+move the pointer, Enter only once the row is the one marked on the same view (same title). Nothing more goes when the
+view or the row is gone, the pointer does not move in time, or it passes the row (a group's name, which the pointer
+skips). The main Chat steps through the pane's terminal (`TerminalView::step_to_row`), a thread through the pane's text
+and `keys` (`slash_screen::thread_step`).
+
+The card's buttons send exactly one key each to this pane: the footer's Esc ("Close", "Back" or "Cancel"), ↑, ↓, ←,
+→, Enter and Tab; each press is the user's own choice, as in the terminal. A key goes only while the screen still
+shows the view by its title (any screen for a live copy, while the agent still waits there); another key waits until
+the last one went. "Open terminal" is there for anything typed (a search box, a new rule) or not understood.
+
+## Commands
+
+Claude Code 2.1.352 and Codex 0.178, measured in a private tmux in an empty folder ("blocked" is the server's status
+while it shows).
+
+| Claude Code                         | Terminal                                                                      | Status  | Chat before                  | Chat now                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------- | ------- | ---------------------------- | -------------------------------------------------------------------------- |
+| `/mcp`                              | View: servers by group, ✔/⚠ and tool counts; Enter opens a server, then tools | blocked | waiting line, then terminal  | View card; list and tools rows click; a server's "View tools"/"Back" click |
+| `/hooks`                            | View: hooks by event, read only; Enter shows a hook                           | blocked | waiting line, then terminal  | View card; rows click                                                      |
+| `/permissions`                      | Tabbed view with a search box and "Add a new rule…"                           | blocked | waiting line, then terminal  | View card; keys; typing in the terminal                                    |
+| `/config`, `/status`                | Tabbed settings (toggles, a search box) / version and account                 | blocked | waiting line, then terminal  | View card; ←/→ switch tabs; settings by keys or the terminal               |
+| `/help`, `/ide`, `/tasks`           | Text views (Help has a Commands tab)                                          | blocked | waiting line, then terminal  | View card                                                                  |
+| `/memory`                           | View with two `❯` (a toggle and the list); Enter opens an editor              | blocked | waiting line, then terminal  | View card without clickable rows; keys                                     |
+| `/resume`, `/export`, `/theme`      | Lists where Enter resumes, exports, sets the theme                            | blocked | waiting line, then terminal  | View card; rows not clicked; keys                                          |
+| `/effort`                           | Slider: ←/→, `s` this session only, Enter saves                               | blocked | waiting line, then terminal  | View card; keys                                                            |
+| `/plugin`                           | Tabbed list of plugins with boxes to tick                                     | blocked | waiting line, then terminal  | View card; rows not clicked                                                |
+| `/usage`, `/cost`, `/release-notes` | Views taller than the pane: the footer is off the screen                      | blocked | waiting line, then terminal  | Live copy with keys                                                        |
+| `/skills`                           | List with toggles; "No changes" printed when it closes                        | blocked | waiting line, then terminal  | View card (live copy if taller than the pane), then the output             |
+| `/context`, `/agents`, `/diff`      | Output under the command (`/diff` outside a git repository)                   | idle    | only the command, or nothing | Output entry                                                               |
+| `/color`, `/copy`                   | One or two lines of output                                                    | idle    | only the command, or nothing | Output entry                                                               |
+| `/list-agents`                      | Output taller than the screen                                                 | idle    | nothing                      | Nothing: the command's line is off the screen (terminal)                   |
+| `/doctor`                           | A prompt: Claude works on it (not run through here)                           | working | the conversation             | Unchanged                                                                  |
+| `/model`                            | Numbered picker                                                               | blocked | menu card                    | Unchanged                                                                  |
+
+| Codex                     | Terminal                                            | Chat now                                      |
+| ------------------------- | --------------------------------------------------- | --------------------------------------------- |
+| `/permissions`, `/skills` | Numbered menus ("enter select · esc back")          | Menu card after the command (was none)        |
+| `/status`                 | Panel: tabs, "esc close"                            | Live copy with keys, after the command        |
+| `/mcp`, `/pwd`, `/ps`     | Output in the history, not always under the command | Unchanged: Codex's lines carry no "⎿" to read |
+| `/diff`                   | Side panel beside the composer, its own find box    | Unchanged (terminal)                          |
+
+Not run, so not measured: commands that sign in or out, end the agent, install (`/install-github-app`, plugins'
+installs, `/upgrade`, `/import`), change settings for good (`/fast`, `/autocompact`, `/advisor`, `/chrome`), send data
+(`/feedback`, `/bug`), open an editor (`/keybindings`), or start a model turn or another session (`/init`, `/review`,
+`/security-review`, `/compact`, `/recap`, `/btw`, `/background`, `/fork`, `/branch`, `/statusline`). Commands with
+arguments stay in the composer as text; whatever they print or open is read the same way.
+
+## Limits and a server change for later
+
+- Output taller than the screen is not taken: its first line is gone. The server reading Claude Code's `system` /
+  `local_command` rows as notes would give every command's output, whole, in the transcript, also after a reconnect.
+  That is a server change, kept out of this one.
+- A view's selected tab is drawn in reverse video, which the screen's text does not carry: the card lists the tabs
+  without marking one.
+- Codex's outputs and its side panels stay in the terminal.
+
+## Tests
+
+`crates/term/fixtures/slash/` holds the screens as captured (connector names, paths, the account and IDs replaced
+with sample values of the same shape), at normal and narrow width. `crates/term/src/screen_view.rs` tests the views,
+their rows, groups and clickable rows, steps to a row, outputs, Codex's panel and negatives: output, a footer with
+something under it, no frame or an indented one, a footer without Esc or with prose, a view whose footer is off the
+screen, an output under a later message.

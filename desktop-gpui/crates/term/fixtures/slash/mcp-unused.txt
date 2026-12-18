@@ -1,0 +1,42 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  MCP servers
+  26 servers
+
+    sample.io
+    ✔ sample.io Service 01        12 tools
+    ✔ sample.io Service 02        9 tools
+    ✔ sample.io Service 03             60 tools
+    ✔ sample.io Service 04             31 tools
+    ✔ sample.io Service 05        9 tools
+    ✔ sample.io Service 06        2 tools
+    ✔ sample.io Service 07        15 tools
+    ✔ sample.io Service 08        9 tools
+    ✔ sample.io Service 09        4 tools
+    ✔ sample.io Service 10          5 tools
+  ❯ ↓ Show unused connectors      15 shown
+    ⚠ sample.io Service 11             needs sign-in
+    ⚠ sample.io Service 12        needs sign-in
+    ⚠ sample.io Service 13               needs sign-in
+    ⚠ sample.io Service 14        needs sign-in
+    ⚠ sample.io Service 15             needs sign-in
+    ⚠ sample.io Service 16           needs sign-in
+    ⚠ sample.io Service 17          needs sign-in
+    ⚠ sample.io Service 18            needs sign-in
+    ⚠ sample.io Service 19        needs sign-in
+    ⚠ sample.io Service 20              needs sign-in
+    ⚠ sample.io Service 21        needs sign-in
+    ⚠ sample.io Service 22            needs sign-in
+    ⚠ sample.io Service 23        needs sign-in
+    ⚠ sample.io Service 24        needs sign-in
+    ⚠ sample.io Service 25        needs sign-in
+
+    Other MCPs
+    ✔ local-files-tool            43 tools
+
+  Learn more: https://code.claude.com/docs/en/mcp
+
+  ↑/↓ to navigate · enter to view · esc to close

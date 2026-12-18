@@ -1,0 +1,29 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Hooks
+  6 hooks on 5 events
+
+  This menu is read-only. To add or change a hook, edit settings.json or ask Claude. Learn more
+
+    PreToolUse  before tool execution
+  ❯ [Plugin] node ${CLAUDE_PLUGIN_ROOT}/hooks/sample-before.m…   demo@demo · Skill · command
+
+    PostToolUse  after tool execution
+    [User]   /home/user/bin/sample-relay --event claude-…   ^AskUserQuestion$ · command
+
+    SessionStart  when a new session is started
+    [User]   bash '/home/user/.claude/hooks/sample-state.sh…   ^(startup|resume|clear|compact|fork)$ · command
+    [Plugin] node ${CLAUDE_PLUGIN_ROOT}/hooks/sample-start.mjs   demo@demo · command
+
+    Stop  right before Claude concludes its response
+    [User]   /home/user/bin/sample-relay --event claude-…   command
+
+    PermissionRequest  when a permission dialog is displayed
+    [User]   /home/user/bin/sample-relay --event claude-…   ^AskUserQuestion$ · command
+
+    All events
+
+  ↑/↓ to navigate · enter to view · esc to close

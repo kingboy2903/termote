@@ -107,7 +107,11 @@ termote start --web=false
   proposes in its empty input box shows as the composer's grey text, and Tab, → or "Use the suggestion" takes it (one
   the agent cut short only shows). Typing `/` lists the agent's commands as the PWA does: its built-ins, then the
   custom commands and skills the server reads for the pane (`$` for a Codex skill, `@` for an OpenCode one), filtered
-  as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. A chip
+  as you type; ↑/↓ and Enter or Tab or a click pick one, and one that opens a screen of its own is sent at once. What
+  a slash command shows in the terminal shows in the Chat ([docs/slash-screens.md](docs/slash-screens.md)): Claude
+  Code's full-screen views (`/mcp`, `/hooks`, `/permissions`, `/config`, `/status`…) as a card with their title, lines
+  and rows, where a row that only shows something (a server, its tools, a hook) is clicked, and key buttons (Esc, ↑, ↓,
+  ←, →, Enter, Tab) send one key each; what a command prints (`/context`, `/agents`) as an entry under it. A chip
   under the composer shows the model of the agent's last answer; for Claude Code it opens a small dropdown over it: All models… (Claude Code's
   own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
   Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, beside your draft. A Claude Code switch
@@ -135,8 +139,10 @@ termote start --web=false
   as Codex's "Update available"), the numbered menu on the pane's terminal screen is read off it and shown as the
   same card: its question, its options (the highlighted one marked), "Cancel (Esc)" and "Open terminal". A click
   sends the keys that pick the option to the pane's terminal (Up or Down to it, then Enter), and the card says
-  "Answer sent…" until the menu goes. Only when the screen holds no menu to read does the pane's terminal take the
-  Chat's place, with a bar saying so, until it is answered; "Show Chat" keeps the Chat instead. It does so only
+  "Answer sent…" until the menu goes. When the screen holds no menu to read, the card shows the view the agent has
+  open, or else a live copy of the screen with the same key buttons (docs/slash-screens.md). Only when nothing of the
+  screen can be read does the pane's terminal take the Chat's place, with a bar saying so, until it is answered; "Show
+  Chat" keeps the Chat instead. It does so only
   once the question has lasted 1.5 s, and not for 8 s after an answer while the agent's status catches up, so
   answering a card never flashes the terminal. Codex's "Update
   now" picked there keeps the Chat, which says Codex is updating: once its installer reports success (or Codex has

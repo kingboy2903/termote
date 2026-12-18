@@ -3,6 +3,8 @@
 
 mod choices;
 pub use choices::{Choices, screen_choices};
+mod screen_view;
+pub use screen_view::{Hint, LineKind, RowTarget, ScreenView, Step, ViewLine, command_output, footer_hints, live_lines, panel_footer, screen_view, view_step};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};

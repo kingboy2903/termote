@@ -1,0 +1,35 @@
+  >_ OpenAI Codex (v0.178.0)
+     /tmp/sample-project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  >_ Session status                                                                                           v0.178.0
+
+   Overview   Configuration   Session
+
+  Server:              Local background server
+  Model:               GPT-6.3-Astra (reasoning low)
+  5h limit:            [████████████████████] 100% left (resets 08:46)
+  Weekly limit:        [███████████████████░] 97% left (resets 01:47 on 23 Dec)
+
+
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · u usage settings · esc close
