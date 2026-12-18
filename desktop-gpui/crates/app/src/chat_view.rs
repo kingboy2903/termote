@@ -13,6 +13,7 @@ mod model;
 mod orchestra;
 mod prompt;
 mod question;
+mod reply_parts;
 mod rows;
 mod screen;
 mod scroll;
@@ -502,6 +503,8 @@ pub struct ChatView {
     copy_on_select: bool,
     /// Answers' leading "Corrected message" line shows as a note above them.
     show_corrected: bool,
+    /// Where each answer drawn is cut into boxes (reply_parts.rs).
+    reply_parts: reply_parts::Cache,
     /// The card of the dialog the agent has open.
     ask: prompt::Ask,
     /// The numbered menu on the pane's terminal screen, while the agent
@@ -673,6 +676,7 @@ impl ChatView {
             enter_sends: false,
             copy_on_select: true,
             show_corrected: true,
+            reply_parts: reply_parts::Cache::default(),
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
             drafts: Drafts::default(),
@@ -1586,43 +1590,74 @@ impl ChatView {
 
     fn agent_card(&self, i: usize, e: &Entry, title: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let style = self.md_style(t);
-        let mut body: Vec<AnyElement> = Vec::new();
         let tools = self.block_tools(e, t, cx);
         let wrap = |n: usize, el: AnyElement| match &tools {
             Some(tools) => tools.wrap(n, el),
             None => el,
         };
+        // Numbered on across the parts as across the whole text: a thread's
+        // mark stays on its block (reply_parts.rs keeps only such cuts).
         let mut blocks = tools.as_ref().map(|tools| markdown::Blocks { next: 0, wrap: &wrap, entry: tools.selectable() });
         // By the answer's id: earlier messages loaded above it move its
         // place in the list, not what is selected in it.
         let at = if e.id.is_empty() { format!("e{i}") } else { format!("e-{}-", e.id) };
         let first_text = e.parts.iter().position(|p| p.kind == "text");
+        // The answer cut where its subject changes: each part a box of its
+        // own (the PWA's bubbles layout), when any of its texts is cut.
+        let mut note: Option<corrected::Corrected<'_>> = None;
+        let mut parts: Vec<Vec<AnyElement>> = Vec::new();
+        let mut cut = false;
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
-                "text" if first_text == Some(pi) => {
-                    let (corrected, rest) = corrected::split_corrected(&p.text);
-                    if let Some(c) = corrected.filter(|_| self.show_corrected) {
-                        body.push(self.corrected_note(format!("{at}p{pi}-c"), &c, tools.as_ref().and_then(|tools| tools.selectable()), t));
+                "text" => {
+                    let rest = if first_text == Some(pi) {
+                        let (corrected, rest) = corrected::split_corrected(&p.text);
+                        note = corrected.filter(|_| self.show_corrected);
+                        rest
+                    } else {
+                        &p.text
+                    };
+                    let ranges = self.reply_parts.get(rest);
+                    cut |= ranges.len() > 1;
+                    for (k, r) in ranges.iter().enumerate() {
+                        let id = if k == 0 { format!("{at}p{pi}") } else { format!("{at}p{pi}s{k}") };
+                        let els = markdown::render(&rest[r.clone()], &style, &id, blocks.as_mut());
+                        if !els.is_empty() {
+                            parts.push(els);
+                        }
                     }
-                    body.extend(markdown::render(rest, &style, &format!("{at}p{pi}"), blocks.as_mut()));
                 }
-                "text" => body.extend(markdown::render(&p.text, &style, &format!("{at}p{pi}"), blocks.as_mut())),
-                "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
+                "image" => {
+                    let el = div().text_color(t.muted).child("[image]").into_any_element();
+                    match parts.last_mut() {
+                        Some(last) => last.push(el),
+                        None => parts.push(vec![el]),
+                    }
+                }
                 _ => {}
             }
         }
-        if body.is_empty() {
+        if parts.is_empty() && note.is_none() {
             return div().into_any_element();
         }
-        body.extend(tools.as_ref().and_then(|tools| tools.last_chips()));
+        let entry = tools.as_ref().and_then(|tools| tools.selectable());
+        let note = note.map(|c| self.corrected_note(format!("{at}p{}-c", first_text.unwrap_or(0)), &c, entry, cut, t));
+        let chips = tools.as_ref().and_then(|tools| tools.last_chips());
         let key = SharedString::from(if e.id.is_empty() { format!("a{i}") } else { format!("a-{}", e.id) });
         let group = SharedString::from(format!("msg-{key}"));
         let raw = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let copy = self.copy_button(key, group.clone(), raw, t, cx);
-        let card = div()
-            .group(group)
-            .flex()
-            .child(
+        let label = div().min_w_0().text_size(u(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.accent_text_sel).child(title.to_uppercase());
+        let card = if cut {
+            // The answer's own box goes: its title over the first part, its
+            // threads' chips in the last.
+            let mut parts = parts;
+            if let Some(last) = parts.last_mut() {
+                last.extend(chips);
+            }
+            let count = parts.len();
+            let boxes = parts.into_iter().enumerate().map(|(k, els)| {
+                let last = k + 1 == count;
                 div()
                     .max_w_full()
                     .min_w(u(288.))
@@ -1635,30 +1670,51 @@ impl ChatView {
                     .border_1()
                     .border_color(t.border_strong)
                     .bg(t.ai_msg_bg)
-                    .rounded_tl(u(18.))
-                    .rounded_tr(u(18.))
-                    .rounded_br(u(18.))
-                    .rounded_bl(u(4.))
-                    .line_height(relative(1.65))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(u(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(u(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.accent_text_sel)
-                                    .child(title.to_uppercase()),
-                            )
-                            .child(copy),
-                    )
-                    .children(body),
-            )
-            .into_any_element();
+                    .rounded(u(18.))
+                    .when(last, |d| d.rounded_bl(u(4.)))
+                    .children(els)
+            });
+            div()
+                .group(group)
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(u(8.))
+                .line_height(relative(1.65))
+                .child(div().max_w_full().flex().items_center().gap(u(8.)).px(u(4.)).child(label).child(copy))
+                .children(note)
+                .children(boxes)
+                .into_any_element()
+        } else {
+            let mut body: Vec<AnyElement> = note.into_iter().collect();
+            body.extend(parts.into_iter().flatten());
+            body.extend(chips);
+            div()
+                .group(group)
+                .flex()
+                .child(
+                    div()
+                        .max_w_full()
+                        .min_w(u(288.))
+                        .flex()
+                        .flex_col()
+                        .gap(u(8.))
+                        .pt(u(10.))
+                        .px(u(16.))
+                        .pb(u(12.))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.ai_msg_bg)
+                        .rounded_tl(u(18.))
+                        .rounded_tr(u(18.))
+                        .rounded_br(u(18.))
+                        .rounded_bl(u(4.))
+                        .line_height(relative(1.65))
+                        .child(div().flex().items_center().gap(u(8.)).child(label.flex_1()).child(copy))
+                        .children(body),
+                )
+                .into_any_element()
+        };
         match &tools {
             Some(tools) => tools.card(card),
             None => card,
