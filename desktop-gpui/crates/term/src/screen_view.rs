@@ -161,6 +161,9 @@ impl ScreenView {
 pub enum ScreenCheck {
     View { title: String, tabs: Vec<String>, hints: Vec<Hint>, selected: Option<String> },
     Live(u64),
+    /// A numbered menu (the model picker's effort keys): the same question,
+    /// wherever its cursor is and whatever its effort line says.
+    Menu(crate::Choices),
 }
 
 impl ScreenCheck {
@@ -173,6 +176,7 @@ impl ScreenCheck {
         match (self, screen_view(screen)) {
             (ScreenCheck::View { title, tabs, hints, selected }, Some(v)) => &v.title == title && &v.tabs == tabs && &v.hints == hints && &v.selected_text() == selected,
             (ScreenCheck::Live(fp), None) => live_fingerprint(screen) == *fp,
+            (ScreenCheck::Menu(menu), _) => crate::screen_choices(screen).is_some_and(|c| c.same_question(menu)),
             _ => false,
         }
     }

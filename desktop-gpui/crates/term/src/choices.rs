@@ -18,6 +18,11 @@ pub struct Choices {
     pub plan: bool,
     /// The screen shows only a part of that plan.
     pub partial: bool,
+    /// The effort line under Claude Code's model picker ("◐ Medium effort
+    /// (default)", "Effort not supported for Haiku 5.5"), without its key hint.
+    pub effort: Option<String>,
+    /// That line takes ←/→ ("←/→ to adjust").
+    pub effort_adjusts: bool,
 }
 
 impl Choices {
@@ -121,6 +126,22 @@ fn is_hint(text: &str) -> bool {
         [one] => key(one) == (true, true),
         [first, rest @ ..] => key(first).0 && rest.iter().all(|p| key(p).0 || p.ends_with(".md")),
     }
+}
+
+/// The effort line among the lines under a menu (Claude Code's model
+/// picker, 2.1.352: "◐ Medium effort (default) ←/→ to adjust"), without its
+/// hint, and whether it takes ←/→.
+fn effort_line(rest: &[&str]) -> Option<(String, bool)> {
+    const ADJUST: &str = "←/→ to adjust";
+    rest.iter().find_map(|line| {
+        let text = strip_frame(line);
+        let lower = text.to_lowercase();
+        if !lower.contains("effort") {
+            return None;
+        }
+        let adjusts = lower.contains(ADJUST);
+        (adjusts || lower.contains("effort not supported")).then(|| (text.replace(ADJUST, "").trim().to_string(), adjusts))
+    })
 }
 
 /// Whether the menu above `rest` is what the program waits on: under it are
@@ -320,7 +341,8 @@ pub fn screen_choices(screen: &str) -> Option<Choices> {
         best = Some(run);
     }
     let run = best?;
-    let live = run.iter().filter(|o| o.marked).count() == 1 && ends_screen(&lines[run[run.len() - 1].end + 1..]);
+    let under = &lines[run[run.len() - 1].end + 1..];
+    let live = run.iter().filter(|o| o.marked).count() == 1 && ends_screen(under);
     // The last row: scrolled away from the rest of the dialog ("… ↓").
     if !live || run.iter().any(|o| is_checkbox(&o.label) || o.label.ends_with('↓')) {
         return None;
@@ -363,7 +385,8 @@ pub fn screen_choices(screen: &str) -> Option<Choices> {
     let selected = run.iter().position(|o| o.marked);
     // Columns a menu lines up (a name, then its note) read as one line.
     let options = run.into_iter().map(|o| o.label.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
-    Some(Choices { title, body, options, selected, typed, plan, partial })
+    let (effort, effort_adjusts) = effort_line(under).map_or((None, false), |(e, a)| (Some(e), a));
+    Some(Choices { title, body, options, selected, typed, plan, partial, effort, effort_adjusts })
 }
 
 #[cfg(test)]
@@ -474,6 +497,18 @@ mod tests {
         let screen = "▔▔▔▔▔▔▔▔\n  Select model\n  Your pick is the default for new sessions. For other models, use --model.\n\n    1.  Default (recommended)  Opus 5.5\n  ❯ 2.  Haiku 5.5 ✔            Fastest for quick answers\n    ▸   More models\n\n  ◐ Medium effort (default) ←/→ to adjust\n\n  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel\n";
         let c = screen_choices(screen).unwrap();
         assert_eq!((c.options.len(), c.selected), (2, Some(1)));
+        // Its effort line, which ←/→ adjust.
+        assert_eq!((c.effort.as_deref(), c.effort_adjusts), (Some("◐ Medium effort (default)"), true));
+        // Another level is the same question, another effort.
+        let high = screen_choices(&screen.replace("◐ Medium effort (default)", "● High effort")).unwrap();
+        assert!(high.same_question(&c) && high != c);
+        assert_eq!(high.effort.as_deref(), Some("● High effort"));
+        // A model without effort levels: said, nothing to adjust.
+        let none = screen_choices(&screen.replace("◐ Medium effort (default) ←/→ to adjust", "Effort not supported for Haiku 5.5")).unwrap();
+        assert_eq!((none.effort.as_deref(), none.effort_adjusts), (Some("Effort not supported for Haiku 5.5"), false));
+        // No effort line (an older picker, another menu): none.
+        let older = screen_choices(&screen.replace("  ◐ Medium effort (default) ←/→ to adjust\n\n", "")).unwrap();
+        assert_eq!((older.effort, older.effort_adjusts), (None, false));
     }
 
     #[test]
