@@ -150,7 +150,9 @@ termote start --web=false
   background commands (a build run in the background, a Monitor, a Workflow) are listed under Background tasks, the
   running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran. A task the
   agent gave no description is named by a summary of its command ("Run tests (cargo) · in tyd", "Wait: Fetch
-  127.0.0.1:7680"), the command itself, secrets masked, on hover.
+  127.0.0.1:7680"), the command itself, secrets masked, on hover. A quieter header line is specified, not built yet,
+  in [`docs/chat-header.md`](docs/chat-header.md): the agent's logo and status instead of its name, the threads icon
+  beside the subagents one, and "New subagent job" in place of "+".
 - Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer under
   the mouse or by the text selected in one, opens a panel beside the Chat where a second agent, which knows the
   conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows
