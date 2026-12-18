@@ -65,8 +65,9 @@ Left to right, sizes at 100% interface size (`ui::u`, so they scale with it):
   padding (12 px each side, 4 px top and bottom), its 32 px minimum height, its bottom border and 12 px text.
 - Inside items 2 and 3 the gap is 4 px. The spinner comes before the dot when both show.
 - The "+" badge: a filled circle 8 px across in `t.muted`, its centre on the glyph's bottom-right corner (5 px past the
-  14 px box to the right and below), with a 1.5 px ring in the bar's colour (`t.bg`; `t.raised` while the button is
-  hovered, through `group_hover`) so it reads as cut out of the glyph. The "+" in it is two bars 4 × 1 px in `t.bg`,
+  14 px box to the right and below), with a 1.5 px ring in the Chat's background (`t.chat_bg`, the header has none of its
+  own; `t.raised` while the button is hovered, through `group_hover`) so it reads as cut out of the glyph. The "+" in
+  it is two bars 4 × 1 px in `t.chat_bg`,
   drawn as divs (a 6 px Lucide `plus` would be too thin to see).
 
 ### Every state

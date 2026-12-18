@@ -332,7 +332,9 @@ impl ChatView {
         if self.agent.is_empty() || self.no_session {
             return None;
         }
-        let (ring, ring_hover, fill, mark) = (t.bg, t.raised, t.muted, t.bg);
+        // Cut out of the glyph: the Chat's background (the header has none
+        // of its own), the button's hover colour under the pointer.
+        let (ring, ring_hover, fill, mark) = (t.chat_bg, t.raised, t.muted, t.chat_bg);
         let bar = |w: f32, h: f32| div().absolute().w(u(w)).h(u(h)).bg(mark);
         let badge = div()
             .absolute()
