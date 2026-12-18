@@ -353,15 +353,20 @@ impl ChatView {
         true
     }
 
-    /// A message that did not go is back in the box, unless something was
-    /// typed there since; a shell's box never gets it.
+    /// A message that did not go is back in the box, after what was typed
+    /// there since (neither is lost); a shell's box never gets it.
     pub(super) fn put_back(&mut self, text: String, cx: &mut Context<Self>) {
         self.sync_typed(cx);
         if self.shell.typed == Typed::Shell {
             self.shell.kept = joined(&self.shell.kept, &text);
-        } else if self.composer.read(cx).text().trim().is_empty() {
-            self.composer.update(cx, |c, cx| c.set_text(text, cx));
+            return;
         }
+        let now = self.composer.read(cx).text();
+        if now.trim() == text.trim() {
+            return;
+        }
+        let back = if now.trim().is_empty() { text } else { joined(&now, &text) };
+        self.composer.update(cx, |c, cx| c.set_text(back, cx));
     }
 
     /// Over a shell's box: the agent's message kept out of it.

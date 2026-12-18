@@ -1011,9 +1011,6 @@ impl ChatView {
             cx.notify();
             return;
         }
-        // Images that went with a message sent before the Chat came back to
-        // the pane do not go again.
-        self.attach.forget(&self.drafts.take_went());
         if let Some(why) = self.attach.not_ready() {
             self.error = Some(why.into());
             cx.notify();
@@ -1088,21 +1085,18 @@ impl ChatView {
             } else {
                 client.agent_message_with_images(&pane, &message, &cursor, &ids, &at, replace_draft).await
             };
-            // The Chat shows another pane now, or is gone: the pane's draft
-            // has the images, and takes the message back.
-            let elsewhere = |ok: bool| {
-                if !to_box {
-                } else if ok {
-                    drafts.sent(&pane, &ids);
-                } else {
-                    drafts.put_back(&pane, text.clone());
-                }
-            };
             let ok = r.is_ok();
+            // Why it did not go, as the Chat says it.
+            let failed = r.as_ref().err().map(|e| send_notice::notice_for(e.code.as_deref(), &e.message, e.draft.as_deref(), &agent, starting));
             let moved = this.update(cx, |this, cx| {
                 // A newer message is being sent: it owns the flag.
                 if this.sends == send {
                     this.sending = false;
+                }
+                // The Chat shows another pane now, or left this one to a
+                // newer Chat (it goes): that one, or the draft, has the box.
+                if to_box && (this.pane != pane || !this.holds_pane(cx)) {
+                    return true;
                 }
                 if this.generation != generation {
                     if this.pane != pane {
@@ -1113,8 +1107,11 @@ impl ChatView {
                     if to_box && ok {
                         this.attach.forget(&ids);
                     } else if to_box {
+                        this.pending.retain(|p| p.text != text);
                         this.put_back(text.clone(), cx);
+                        this.notice = failed.clone();
                     }
+                    cx.notify();
                     return false;
                 }
                 if r.is_ok() {
@@ -1122,14 +1119,13 @@ impl ChatView {
                     this.attach.forget(&ids);
                     this.orch.images.forget(&ids);
                 }
-                if let Err(e) = r {
+                if let (Err(e), Some(notice)) = (&r, failed.clone()) {
                     this.pending.retain(|p| p.text != text);
-                    let notice = send_notice::notice_for(e.code.as_deref(), &e.message, e.draft.as_deref(), &agent, starting);
                     let why = notice.text.clone();
                     match restore {
                         Restore::Composer => {
-                            // Not over what the user typed since (an answer
-                            // that came after the wait ended).
+                            // After what the user typed since (an answer
+                            // that came after the wait ended), not over it.
                             this.put_back(text.clone(), cx);
                             this.notice = Some(notice);
                         }
@@ -1146,8 +1142,15 @@ impl ChatView {
                 cx.notify();
                 false
             });
-            if moved.unwrap_or(true) {
-                elsewhere(ok);
+            // The Chat shows another pane now, or is gone: the Chat that
+            // shows the pane now, else its draft, has the images, and takes
+            // the message back.
+            if moved.unwrap_or(true) && to_box {
+                let sent = match failed {
+                    None => Ok(ids.as_slice()),
+                    Some(notice) => Err((text.clone(), notice)),
+                };
+                drafts.ended(&pane, sent, cx);
             }
         })
         .detach();

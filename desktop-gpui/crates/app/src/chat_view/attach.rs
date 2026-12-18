@@ -77,6 +77,11 @@ impl Attachments {
         self.items.is_empty()
     }
 
+    /// Adds another list's images after these (two drafts of one pane).
+    pub(super) fn append(&mut self, other: Attachments) {
+        self.items.extend(other.items);
+    }
+
     /// Image `key`'s upload ended; false when it is not here.
     pub(super) fn settle(&mut self, key: u64, how: &Settled) -> bool {
         let Some(a) = self.items.iter_mut().find(|a| a.key == key) else { return false };
@@ -210,9 +215,10 @@ impl ChatView {
                 cx.notify();
                 true
             });
-            // The Chat left the pane, or is gone: its pane's draft has the chip.
+            // The Chat left the pane, or is gone: the Chat that shows the
+            // pane now, or its draft, has the chip.
             if target == Target::Composer && !here.unwrap_or(false) {
-                drafts.settle_image(key, &how);
+                drafts.settle_image(key, &how, r.as_ref().err().map(upload_error), cx);
             }
         })
         .detach();

@@ -303,9 +303,13 @@ Enter, that Enter only takes the message out.
 Each pane keeps its own box. What is typed there and not sent, with its pasted images, its caret and a message kept for
 an agent that left, stays with that pane while the user goes to another tab, another workspace or the Terminal view, and
 is back in the box when the pane's Chat shows again. Another pane's box never shows it, so it never goes to another
-pane's agent, and nothing is sent by itself. A message that fails to send after the user left its pane comes back to that
-pane's box. Drafts are kept in memory only: a pane that closes takes its draft with it, and so does closing the app. A
-restart does not bring them back, since a pane id can name another pane by then.
+pane's agent, and nothing is sent by itself. A send or an image upload that ends after the user left its pane ends in the
+box that shows the pane now, or in its draft: a message that did not go comes back after what was typed since, with why;
+an image that went is not attached again; an upload that ends late shows as ready (or failed) on its chip. A thread's tab
+hidden from the tabs keeps its draft. Drafts are kept in memory only: a pane that closes takes its draft with it, and so
+does closing the app. A restart does not bring them back, since a pane id can name another pane by then; for the same
+reason a pane id the server reuses at once (a multiplexer restarted between two reads) can show the old pane's draft,
+still never sent by itself.
 
 ## Performance
 

@@ -544,12 +544,18 @@ impl Workspace {
         self.sync_terminals(cx);
         self.sync_chat(cx);
         if changed {
-            // The drafts of panes that are gone go with them.
-            let panes: HashSet<String> =
-                self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();
-            self.drafts.retain(&panes);
+            // The drafts of panes that are gone go with them; a thread's tab
+            // hidden from the tabs is not gone.
+            self.drafts.retain(&self.live_panes());
             cx.notify();
         }
+    }
+
+    /// Every pane listed, hidden threads' included.
+    fn live_panes(&self) -> HashSet<String> {
+        let shown = self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs);
+        let hidden = self.hidden_threads().map(|(_, _, t)| t);
+        shown.chain(hidden).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect()
     }
 
     /// Marks the selection kept here as the active tab and pane.
