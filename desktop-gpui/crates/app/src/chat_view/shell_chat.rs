@@ -245,7 +245,7 @@ impl History {
 
 /// Whom the box's text was typed for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Typed {
+pub(super) enum Typed {
     Agent,
     /// Nothing is known of a pane at first: text typed then is not an
     /// agent's.
@@ -254,7 +254,7 @@ enum Typed {
 }
 
 /// Two texts, one after the other.
-fn joined(a: &str, b: &str) -> String {
+pub(super) fn joined(a: &str, b: &str) -> String {
     let (a, b) = (a.trim_end(), b.trim_end());
     if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a}\n\n{b}") }
 }
@@ -285,11 +285,11 @@ pub struct Shell {
     pane_text: bool,
     /// This device may type (not view-only).
     can_write: bool,
-    history: History,
+    pub(super) history: History,
     /// Whom the composer's text is for, and an agent's message kept out of it
-    /// while it runs commands.
-    typed: Typed,
-    kept: String,
+    /// while it runs commands; each pane's own (chat_view/drafts.rs).
+    pub(super) typed: Typed,
+    pub(super) kept: String,
     /// The run being read, and its reading.
     reading: Option<(String, u64)>,
     _poll: Option<Task<()>>,

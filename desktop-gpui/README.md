@@ -91,7 +91,9 @@ termote start --web=false
   its time: the agent's own working line when the server reads it, else "Codex is working… 12s" from when the
   transcript turned to working (Codex writes each step only once it is done, and a reply with no step before it
   arrives whole). The composer sends with Ctrl+Enter, or Enter when Settings says so (Enter or Shift+Enter adds
-  a line), asks again before a message starting with `!`, and has Stop while the agent works. A Codex with no
+  a line), asks again before a message starting with `!`, and has Stop while the agent works. What you type and do
+  not send stays with its pane, images included, while you switch tabs, workspaces or the Terminal view, until the
+  pane closes or the app does ([docs/chat-threads.md](docs/chat-threads.md)). A Codex with no
   conversation yet (Codex makes one only once it takes a first message) gets the first message as a starting one,
   text alone, as `termote agents send` does; the Chat then reads quickly again for 60 s until the conversation shows. A message that does not go says why over the
   composer until the next send, with Open terminal; when the terminal's input box already holds text it shows that

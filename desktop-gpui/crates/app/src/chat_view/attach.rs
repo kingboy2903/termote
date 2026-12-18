@@ -72,6 +72,26 @@ impl Attachments {
     pub(super) fn clear(&mut self) {
         self.items.clear();
     }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Image `key`'s upload ended; false when it is not here.
+    pub(super) fn settle(&mut self, key: u64, how: &Settled) -> bool {
+        let Some(a) = self.items.iter_mut().find(|a| a.key == key) else { return false };
+        a.state = match how {
+            Settled::Ready(id) => State::Ready(id.clone()),
+            Settled::Failed => State::Failed,
+        };
+        true
+    }
+}
+
+/// How an upload ended.
+pub(super) enum Settled {
+    Ready(String),
+    Failed,
 }
 
 /// What a pasted image uploads as: its bytes and type. A bitmap (what
@@ -167,24 +187,33 @@ impl ChatView {
         let thumb = Arc::new(Image::from_bytes(format, bytes.clone()));
         list.items.push(Attached { key, n, thumb, state: State::Uploading });
         input.update(cx, |a, cx| a.insert_image_token(n, cx));
-        let client = self.client.clone();
+        let (client, drafts) = (self.client.clone(), self.drafts.clone());
         cx.spawn(async move |this, cx| {
             let r = client.upload_image(bytes, mime).await;
-            let _ = this.update(cx, |this, cx| {
-                // Gone: removed, or the pane changed meanwhile
-                let Some(a) = this.attachments(target).items.iter_mut().find(|a| a.key == key) else { return };
-                match r {
-                    Ok(u) => a.state = State::Ready(u.id),
-                    Err(e) => {
-                        a.state = State::Failed;
-                        if e.unauthorized() {
-                            cx.emit(ChatEvent::Unauthorized);
-                        }
-                        this.attach_error(target, upload_error(&e));
+            let how = match &r {
+                Ok(u) => Settled::Ready(u.id.clone()),
+                Err(_) => Settled::Failed,
+            };
+            let here = this.update(cx, |this, cx| {
+                if let Err(e) = &r {
+                    if e.unauthorized() {
+                        cx.emit(ChatEvent::Unauthorized);
                     }
                 }
+                // Not here: removed, or kept in its pane's draft meanwhile
+                if !this.attachments(target).settle(key, &how) {
+                    return false;
+                }
+                if let Err(e) = &r {
+                    this.attach_error(target, upload_error(e));
+                }
                 cx.notify();
+                true
             });
+            // The Chat left the pane, or is gone: its pane's draft has the chip.
+            if target == Target::Composer && !here.unwrap_or(false) {
+                drafts.settle_image(key, &how);
+            }
         })
         .detach();
         cx.notify();
@@ -274,7 +303,7 @@ impl ChatView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -299,5 +328,21 @@ mod tests {
         assert!(l.not_ready().is_none());
         l.forget(&["u1".into()]);
         assert!(l.items.is_empty());
+    }
+
+    /// An image uploading, its upload key `key` (for chat_view/drafts.rs).
+    pub(in crate::chat_view) fn uploading(key: u64) -> Attachments {
+        let thumb = Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()));
+        Attachments { items: vec![Attached { key, n: 1, thumb, state: State::Uploading }] }
+    }
+
+    #[test]
+    fn an_upload_ends_on_its_own_chip() {
+        let mut l = uploading(7);
+        assert!(!l.settle(8, &Settled::Ready("u8".into())));
+        assert!(l.settle(7, &Settled::Ready("u7".into())));
+        assert_eq!(l.ready(), [(1, "u7".to_string())]);
+        assert!(l.settle(7, &Settled::Failed));
+        assert!(l.not_ready().is_some() && l.ready().is_empty() && !l.is_empty());
     }
 }

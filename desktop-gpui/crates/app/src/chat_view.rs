@@ -8,6 +8,7 @@
 mod attach;
 mod card;
 mod corrected;
+mod drafts;
 mod model;
 mod orchestra;
 mod prompt;
@@ -22,6 +23,7 @@ mod thread_chat;
 mod thread_list;
 mod thread_marks;
 mod update;
+pub use drafts::Drafts;
 pub use screen::is_update_choice;
 pub use thread_chat::FirstFailed;
 pub use thread_marks::{Mark, Marks, ThreadState};
@@ -394,6 +396,8 @@ pub struct ChatView {
     orch: orchestra::Orchestra,
     /// The images pasted into the composer, for its next message.
     attach: attach::Attachments,
+    /// What was typed in the other panes' boxes (chat_view/drafts.rs).
+    drafts: Drafts,
     /// Commands run from the Chat of a pane with no agent
     /// (chat_view/shell_chat.rs).
     shell: shell_chat::Shell,
@@ -442,8 +446,11 @@ impl Focusable for ChatView {
 }
 
 impl ChatView {
-    pub fn new(client: Client, pane: String, mono: SharedString, cx: &mut Context<Self>) -> Self {
+    /// drafts: the workspace's; the pane's own comes back in the box.
+    pub fn new(client: Client, pane: String, mono: SharedString, drafts: Drafts, cx: &mut Context<Self>) -> Self {
         let mut v = Self::build(client, pane, mono, None, cx);
+        v.drafts = drafts;
+        v.restore_draft(cx);
         v.start(cx);
         v
     }
@@ -544,6 +551,7 @@ impl ChatView {
             show_corrected: true,
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
+            drafts: Drafts::default(),
             shell: shell_chat::Shell::default(),
             slash: slash::Slash::default(),
             slash_now: None,
@@ -574,7 +582,11 @@ impl ChatView {
     /// Shows another pane's conversation.
     pub fn set_pane(&mut self, pane: String, cx: &mut Context<Self>) {
         if pane != self.pane {
+            // What was typed stays with its pane: this pane's box, not the
+            // next one's agent.
+            self.stash_draft(cx);
             self.pane = pane;
+            self.restore_draft(cx);
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.answered_at = None;
@@ -675,7 +687,6 @@ impl ChatView {
         // where the last one was scrolled to.
         self.reset_scroll();
         self.orch = orchestra::Orchestra::default();
-        self.attach.clear();
         self.stop_reveal();
         self.forget_thread_list();
         self._tasks.clear();
@@ -1000,6 +1011,9 @@ impl ChatView {
             cx.notify();
             return;
         }
+        // Images that went with a message sent before the Chat came back to
+        // the pane do not go again.
+        self.attach.forget(&self.drafts.take_went());
         if let Some(why) = self.attach.not_ready() {
             self.error = Some(why.into());
             cx.notify();
@@ -1066,6 +1080,7 @@ impl ChatView {
         })
         .detach();
         let agent = self.label().to_string();
+        let (drafts, to_box) = (self.drafts.clone(), matches!(restore, Restore::Composer));
         cx.spawn(async move |this, cx| {
             let (message, ids, at) = crate::image_tokens::message_with_images(&text, &images);
             let r = if starting {
@@ -1073,13 +1088,34 @@ impl ChatView {
             } else {
                 client.agent_message_with_images(&pane, &message, &cursor, &ids, &at, replace_draft).await
             };
-            let _ = this.update(cx, |this, cx| {
+            // The Chat shows another pane now, or is gone: the pane's draft
+            // has the images, and takes the message back.
+            let elsewhere = |ok: bool| {
+                if !to_box {
+                } else if ok {
+                    drafts.sent(&pane, &ids);
+                } else {
+                    drafts.put_back(&pane, text.clone());
+                }
+            };
+            let ok = r.is_ok();
+            let moved = this.update(cx, |this, cx| {
                 // A newer message is being sent: it owns the flag.
                 if this.sends == send {
                     this.sending = false;
                 }
                 if this.generation != generation {
-                    return;
+                    if this.pane != pane {
+                        return true;
+                    }
+                    // Its conversation was read anew (or the Chat came back
+                    // to the pane): the box is still the pane's.
+                    if to_box && ok {
+                        this.attach.forget(&ids);
+                    } else if to_box {
+                        this.put_back(text.clone(), cx);
+                    }
+                    return false;
                 }
                 if r.is_ok() {
                     // Sent: their chips go; a failed message keeps them.
@@ -1108,7 +1144,11 @@ impl ChatView {
                     }
                 }
                 cx.notify();
+                false
             });
+            if moved.unwrap_or(true) {
+                elsewhere(ok);
+            }
         })
         .detach();
         cx.notify();

@@ -236,6 +236,9 @@ pub struct Workspace {
     views: HashMap<String, View>,
     /// The current session's Chat, while it is shown (it polls).
     chats: HashMap<String, Entity<ChatView>>,
+    /// What was typed in each pane's Chat and not sent, while another pane
+    /// or no Chat shows (chat_view/drafts.rs).
+    drafts: crate::chat_view::Drafts,
     /// Dragging the sidebar's edge.
     resizing: bool,
     /// Dragging the Files or Git panel's edge (panel_resize).
@@ -409,6 +412,7 @@ impl Workspace {
             threads: Default::default(),
             views: HashMap::new(),
             chats: HashMap::new(),
+            drafts: Default::default(),
             titles: HashMap::new(),
             settings_page: settings_view::Page::Appearance,
             settings_menu: None,
@@ -540,6 +544,10 @@ impl Workspace {
         self.sync_terminals(cx);
         self.sync_chat(cx);
         if changed {
+            // The drafts of panes that are gone go with them.
+            let panes: HashSet<String> =
+                self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();
+            self.drafts.retain(&panes);
             cx.notify();
         }
     }
@@ -720,6 +728,10 @@ impl Workspace {
             (Some(g), Some(p)) if self.current_view() == View::Chat => Some((g.clone(), p)),
             _ => None,
         };
+        // A Chat that goes keeps what was typed in its pane's box.
+        for (_, c) in self.chats.iter().filter(|(g, _)| !want.as_ref().is_some_and(|(w, _)| w == *g)) {
+            c.update(cx, |c, cx| c.stash_draft(cx));
+        }
         self.chats.retain(|g, _| want.as_ref().is_some_and(|(w, _)| w == g));
         if let Some((gid, pane)) = want {
             self.show_chat(gid, pane, cx);
@@ -738,7 +750,8 @@ impl Workspace {
             return;
         }
         let client = self.client.clone();
-        let chat = cx.new(|cx| ChatView::new(client, pane, mono, cx));
+        let drafts = self.drafts.clone();
+        let chat = cx.new(|cx| ChatView::new(client, pane, mono, drafts, cx));
         self.push_chat_options(&chat, cx);
         self._subs.push(cx.subscribe(&chat, |this, chat, ev: &ChatEvent, cx| match ev {
             ChatEvent::Unauthorized => cx.emit(WorkspaceEvent::Unauthorized),
