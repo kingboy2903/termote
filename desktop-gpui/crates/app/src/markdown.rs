@@ -371,7 +371,7 @@ impl Builder<'_> {
                     .rounded(u(RADIUS_CONTROL))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.bg)
+                    .bg(t.code_bg)
                     .overflow_hidden()
                     .text_size(u(self.style.size - 2.))
                     .children(rows.into_iter().enumerate().map(|(i, (n, cells))| {
@@ -398,14 +398,14 @@ impl Builder<'_> {
             .rounded(u(RADIUS_CONTROL))
             .border_1()
             .border_color(t.border)
-            .bg(t.bg)
+            .bg(t.code_bg)
             .overflow_hidden()
             .when(!lang.is_empty(), |d| {
                 d.child(
                     div()
                         .px(u(12.))
                         .py(u(4.))
-                        .bg(t.surface)
+                        .bg(t.text.opacity(0.04))
                         .border_b_1()
                         .border_color(t.border)
                         .text_size(u(11.))

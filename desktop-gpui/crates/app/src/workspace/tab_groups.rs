@@ -680,7 +680,7 @@ impl Workspace {
                     .px(u(8.))
                     .rounded(u(6.))
                     .bg(fill)
-                    .text_color(gpui::white())
+                    .text_color(t.on_color)
                     .text_size(u(12.))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .cursor_pointer()
@@ -695,7 +695,7 @@ impl Workspace {
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .bg(gpui::white().opacity(0.25))
+                                .bg(t.on_color.opacity(0.25))
                                 .text_size(u(10.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(count.to_string()),
@@ -756,7 +756,7 @@ impl Workspace {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .cursor_pointer()
                     .map(|d| match (selected, fill) {
-                        (true, Some(f)) => d.bg(f).text_color(gpui::white()),
+                        (true, Some(f)) => d.bg(f).text_color(t.on_color),
                         (true, None) => d.bg(t.term_bg).text_color(t.text).shadow_sm(),
                         (false, _) => d.text_color(t.muted).hover(|s| s.bg(t.raised).text_color(t.text)),
                     })

@@ -8,7 +8,8 @@
 use super::{Workspace, WorkspaceEvent};
 use crate::app_name::APP_NAME;
 use crate::settings::{AFTER_CLOSE_TAB, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
-use crate::theme::{ACCENTS, RADIUS_CONTROL, Theme, color};
+use crate::text_input::TextInputEvent;
+use crate::theme::{self as theme, ACCENTS, AA_TEXT, Base, PARTS, RADIUS_CONTROL, THEMES, Theme, color};
 use crate::ui::{Kind, ago, button, icon, icon_btn, parse_time, u};
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
@@ -188,12 +189,97 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The theme or one of its colours changed: built once, every view
+    /// drawn again with it, and saved.
     fn set_theme(&mut self, cx: &mut Context<Self>) {
-        Theme::set(self.settings.dark, &self.settings.accent, cx);
-        for term in self.terminals.values() {
+        self.settings.dark = self.settings.theme_is_dark();
+        Theme::set(&self.settings, cx);
+        for term in self.terminals.values().cloned().chain(self.thread_terminals(cx)) {
             term.update(cx, |_, cx| cx.notify());
         }
         self.changed(cx);
+    }
+
+    /// Opens a part in the custom theme editor (or closes it), its colour
+    /// in the hex field.
+    fn open_theme_part(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.theme_error = None;
+        if self.theme_part == Some(id) {
+            self.theme_part = None;
+        } else {
+            self.theme_part = Some(id);
+            let current = theme::part(id).map(|p| theme::hex(p.get(cx.global::<Theme>()))).unwrap_or_default();
+            // Typing replaces it.
+            self.theme_hex.update(cx, |i, cx| {
+                i.set_text(current, cx);
+                i.select_all_text(cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Gives the open part `c`, unless the text could no longer be read.
+    fn set_theme_color(&mut self, c: u32, cx: &mut Context<Self>) {
+        let Some(p) = self.theme_part.and_then(theme::part) else { return };
+        if let Some(why) = theme::refusal(p, c, cx.global::<Theme>()) {
+            self.theme_error = Some(why);
+            cx.notify();
+            return;
+        }
+        self.theme_error = None;
+        self.settings.custom_theme.colors.insert(p.id.to_string(), theme::hex(c));
+        self.set_theme(cx);
+    }
+
+    /// The hex field: a whole #rrggbb shows at once; Enter takes #rgb too,
+    /// or says why the text is no colour.
+    pub(super) fn on_theme_hex(&mut self, ev: &TextInputEvent, cx: &mut Context<Self>) {
+        let text = self.theme_hex.read(cx).text();
+        let digits = text.trim().trim_start_matches('#');
+        match ev {
+            TextInputEvent::Changed if digits.len() == 6 => match theme::parse_hex(&text) {
+                Some(c) => self.set_theme_color(c, cx),
+                None => {
+                    self.theme_error = Some("Not a colour: use #rrggbb, digits 0-9 and a-f".into());
+                    cx.notify();
+                }
+            },
+            TextInputEvent::Changed => {
+                if self.theme_error.take().is_some() {
+                    cx.notify();
+                }
+            }
+            TextInputEvent::Submit => match theme::parse_hex(&text) {
+                Some(c) => {
+                    self.set_theme_color(c, cx);
+                    if self.theme_error.is_none() {
+                        self.theme_hex.update(cx, |i, cx| i.set_text(theme::hex(c), cx));
+                    }
+                }
+                None => {
+                    self.theme_error = Some("Not a colour: use #rrggbb or #rgb, digits 0-9 and a-f".into());
+                    cx.notify();
+                }
+            },
+            TextInputEvent::Cancel => self.close_dialog(cx),
+            _ => {}
+        }
+    }
+
+    /// Takes a part's own colour away (all of them with None).
+    fn reset_theme_colors(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
+        match id {
+            Some(id) => {
+                self.settings.custom_theme.colors.remove(id);
+            }
+            None => self.settings.custom_theme.colors.clear(),
+        }
+        self.theme_error = None;
+        self.set_theme(cx);
+        if let Some(p) = self.theme_part.and_then(theme::part) {
+            let current = theme::hex(p.get(cx.global::<Theme>()));
+            self.theme_hex.update(cx, |i, cx| i.set_text(current, cx));
+        }
     }
 
     // --- controls ----------------------------------------------------------------
@@ -310,7 +396,7 @@ impl Workspace {
                     .left(u(if on { 23. } else { 3. }))
                     .size(u(22.))
                     .rounded_full()
-                    .bg(gpui::white())
+                    .bg(t.on_color)
                     .shadow_sm(),
             )
             .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
@@ -496,13 +582,15 @@ impl Workspace {
 
     fn page_appearance(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let dark = self.settings.dark;
+        let soft = self.settings.theme == "soft-dark" || (self.settings.theme == "custom" && self.settings.custom_theme.base() == Base::SoftDark);
         let accent = self.settings.accent.clone();
         let swatches = div()
             .flex()
             .flex_col()
             .gap(u(6.))
             .child(div().flex().flex_wrap().gap(u(8.)).children(ACCENTS.iter().enumerate().map(|(i, (id, light, dark_c))| {
-                let c = color(if dark { dark_c[0] } else { light[0] });
+                // The colour the theme draws it with (Soft dark softens it).
+                let c = color(if soft { theme::soft_accent(id) } else if dark { dark_c[0] } else { light[0] });
                 let chosen = accent == *id;
                 div()
                     .id(("accent", i))
@@ -522,7 +610,7 @@ impl Workspace {
                     }))
             })))
             .child(div().text_size(u(12.)).text_color(t.muted).child(accent_name(&accent)));
-        vec![
+        let mut rows = vec![
             Self::row(
                 t,
                 "Accent color",
@@ -534,14 +622,16 @@ impl Workspace {
             Self::row(
                 t,
                 "Theme",
-                None,
+                Some("Soft dark: calm mid-dark grey surfaces, off-white text, muted colours; nothing bright or black. Custom: pick the colour of each part".into()),
                 true,
                 self.segmented(
                     "theme",
-                    vec![("Light".into(), !dark), ("Dark".into(), dark)],
+                    THEMES.iter().map(|(id, label)| (label.to_string(), self.settings.theme == *id)).collect(),
                     cx,
                     Rc::new(|this, i, _, cx| {
-                        this.settings.dark = i == 1;
+                        this.settings.theme = THEMES[i].0.to_string();
+                        this.theme_part = None;
+                        this.theme_error = None;
                         this.set_theme(cx);
                     }),
                 ),
@@ -571,7 +661,198 @@ impl Workspace {
                 self.font_control(true, cx),
             )
             .into_any_element(),
-        ]
+        ];
+        if self.settings.theme == "custom" {
+            // Under the theme's row.
+            let editor = self.custom_theme_editor(t, cx);
+            rows.splice(2..2, editor);
+        }
+        rows
+    }
+
+    /// Settings → Appearance's custom theme: the base, then each part with
+    /// its swatch and hex; the open part has the hex field, presets, its
+    /// contrast and a reset.
+    fn custom_theme_editor(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let custom = &self.settings.custom_theme;
+        let base = custom.base();
+        let mut out = vec![
+            Self::row(
+                t,
+                "Custom theme: start from",
+                Some("The colours a part keeps until you give it one of its own".into()),
+                true,
+                self.segmented(
+                    "theme-base",
+                    Base::ALL.iter().map(|b| (b.label().to_string(), *b == base)).collect(),
+                    cx,
+                    Rc::new(|this, i, _, cx| {
+                        this.settings.custom_theme.base = Base::ALL[i].id().to_string();
+                        this.set_theme(cx);
+                        if let Some(p) = this.theme_part.and_then(theme::part) {
+                            let current = theme::hex(p.get(cx.global::<Theme>()));
+                            this.theme_hex.update(cx, |i, cx| i.set_text(current, cx));
+                        }
+                    }),
+                ),
+            )
+            .into_any_element(),
+        ];
+        // The text's worst contrast, said once above the parts.
+        let (worst, on) = theme::worst_contrast(theme::to_u32(t.text), t);
+        let warn = worst < AA_TEXT;
+        let mut list: Vec<AnyElement> = vec![
+            div()
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .px(u(4.))
+                .pb(u(4.))
+                .text_size(u(12.))
+                .text_color(if warn { t.warn } else { t.muted })
+                .when(warn, |d| d.child(icon("circle-alert", 14., t.warn)))
+                .child(format!(
+                    "Text contrast: at least {worst:.1}:1 (lowest on {}){}",
+                    on.to_lowercase(),
+                    if warn { ", under the 4.5:1 body text needs" } else { "" }
+                ))
+                .into_any_element(),
+        ];
+        for (i, p) in PARTS.iter().enumerate() {
+            let value = p.get(t);
+            let own = custom.colors.contains_key(p.id);
+            let open = self.theme_part == Some(p.id);
+            let id = p.id;
+            list.push(
+                div()
+                    .id(("theme-part", i))
+                    .h(u(32.))
+                    .px(u(6.))
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .rounded(u(RADIUS_CONTROL - 2.))
+                    .cursor_pointer()
+                    .when(open, |d| d.bg(t.accent_soft))
+                    .when(!open, |d| d.hover(|s| s.bg(t.surface)))
+                    .child(div().size(u(20.)).flex_none().rounded(u(4.)).border_1().border_color(t.border_strong).bg(color(value)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(u(13.)).text_color(t.text).child(p.label))
+                    .child(
+                        div()
+                            .font_family(SharedString::from(self.settings.font_family.clone()))
+                            .text_size(u(12.))
+                            .text_color(if own { t.text } else { t.subtle })
+                            .child(if own { theme::hex(value) } else { format!("{} (base)", theme::hex(value)) }),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.open_theme_part(id, cx);
+                        if this.theme_part.is_some() {
+                            w.focus(&this.theme_hex.focus_handle(cx), cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+            if open {
+                list.push(self.theme_part_panel(p, own, t, cx).into_any_element());
+            }
+        }
+        list.push(
+            div()
+                .pt(u(6.))
+                .flex()
+                .child(
+                    button("theme-reset-all", "Reset all colours", Kind::Plain, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_theme_colors(None, cx))),
+                )
+                .into_any_element(),
+        );
+        out.push(
+            Self::row(
+                t,
+                "Colours",
+                Some("Click a part to change it: type a hex colour (#rrggbb) or pick one below. It shows at once and is saved".into()),
+                true,
+                div().w_full().flex().flex_col().gap(u(2.)).children(list),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    /// The open part: the hex field, its presets, its contrast or why a
+    /// colour was refused, and its reset.
+    fn theme_part_panel(&self, p: &'static theme::Part, own: bool, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let current = p.get(t);
+        let contrast = theme::part_contrast(p, t);
+        let presets = theme::presets(p.kind, t.dark);
+        div()
+            .ml(u(36.))
+            .mb(u(6.))
+            .flex()
+            .flex_col()
+            .gap(u(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(u(8.))
+                    .child(
+                        div()
+                            .w(u(120.))
+                            .h(u(32.))
+                            .px(u(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(u(RADIUS_CONTROL))
+                            .border_1()
+                            .border_color(if self.theme_error.is_some() { t.danger } else { t.border })
+                            .bg(t.bg)
+                            .text_size(u(13.))
+                            .font_family(SharedString::from(self.settings.font_family.clone()))
+                            .child(self.theme_hex.clone()),
+                    )
+                    .children(presets.iter().enumerate().map(|(i, &c)| {
+                        div()
+                            .id(("theme-preset", i))
+                            .size(u(22.))
+                            .rounded(u(4.))
+                            .border_1()
+                            .border_color(if c == current { t.text } else { t.border_strong })
+                            .bg(color(c))
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(t.text))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_theme_color(c, cx);
+                                if this.theme_error.is_none() {
+                                    this.theme_hex.update(cx, |i, cx| i.set_text(theme::hex(c), cx));
+                                }
+                            }))
+                    }))
+                    .when(own, |d| {
+                        let id = p.id;
+                        d.child(
+                            button("theme-reset-part", "Reset", Kind::Ghost, cx)
+                                .on_click(cx.listener(move |this, _, _, cx| this.reset_theme_colors(Some(id), cx))),
+                        )
+                    }),
+            )
+            .children(self.theme_error.clone().map(|e| {
+                div().flex().items_center().gap(u(6.)).text_size(u(12.)).text_color(t.danger).child(icon("circle-alert", 14., t.danger)).child(e)
+            }))
+            .when(self.theme_error.is_none(), |d| {
+                d.children(contrast.map(|(r, what)| {
+                    let low = r < AA_TEXT;
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(6.))
+                        .text_size(u(12.))
+                        .text_color(if low { t.warn } else { t.muted })
+                        .when(low, |d| d.child(icon("circle-alert", 14., t.warn)))
+                        .child(format!("Contrast {r:.1}:1 {what}{}", if low { ": low, body text needs 4.5:1" } else { "" }))
+                }))
+            })
     }
 
     fn page_layout(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {

@@ -1021,7 +1021,7 @@ impl Render for GitPanel {
             .relative()
             .size_full()
             .flex()
-            .bg(t.surface)
+            .bg(t.side_bg)
             .border_l_1()
             .border_color(t.border)
             .child(

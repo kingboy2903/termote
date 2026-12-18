@@ -253,6 +253,11 @@ pub struct Workspace {
     /// "Other…" picked for the terminal font [0] or the interface font [1]:
     /// its name field shows.
     font_other: [bool; 2],
+    /// Settings → Appearance's custom theme editor: the part opened, its hex
+    /// field, and why the colour typed there was refused.
+    theme_part: Option<&'static str>,
+    theme_hex: Entity<TextInput>,
+    theme_error: Option<String>,
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
@@ -328,6 +333,7 @@ impl Workspace {
     pub fn new(client: Client, settings: Settings, targets: Vec<Target>, cx: &mut Context<Self>) -> Workspace {
         let input = cx.new(|cx| TextInput::new(cx, "", false));
         let input2 = cx.new(|cx| TextInput::new(cx, "", false));
+        let theme_hex = cx.new(|cx| TextInput::new(cx, "#rrggbb", false));
         let new_tab_group = cx.new(|cx| TextInput::new(cx, "Group (optional)", false).with_tab_events());
         let new_tab_name = cx.new(|cx| TextInput::new(cx, "Tab name", false).with_tab_events());
         let first_message = cx.new(|cx| {
@@ -354,6 +360,7 @@ impl Workspace {
                 TextInputEvent::Cancel => this.close_dialog(cx),
                 TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
             }),
+            cx.subscribe(&theme_hex, |this, _, ev: &TextInputEvent, cx| this.on_theme_hex(ev, cx)),
             cx.subscribe(&new_tab_group, |this, _, ev: &TextInputEvent, cx| this.on_group_field(ev, cx)),
             cx.subscribe(&new_tab_name, |this, _, ev: &TextInputEvent, cx| this.on_name_field(ev, cx)),
         ];
@@ -415,6 +422,9 @@ impl Workspace {
             revoking: None,
             font_names: Vec::new(),
             font_other: [false; 2],
+            theme_part: None,
+            theme_hex,
+            theme_error: None,
             row_last_shown: HashMap::new(),
             tab_order: HashMap::new(),
             _subs: subs,
@@ -1456,7 +1466,7 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.45 })
+            .bg(t.overlay)
             .child(
                 div()
                     .id("dialog")

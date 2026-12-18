@@ -10,7 +10,15 @@ use termote_client::Target;
 pub struct Settings {
     /// The target's id (Target::id).
     pub target: String,
+    /// The theme's base is dark. Written for older builds, which read only
+    /// this; a file without `theme` takes Dark or Light from it.
     pub dark: bool,
+    /// The theme (theme::THEMES): light, dark, soft-dark or custom. Empty
+    /// when the file has none: `dark` then picks.
+    #[serde(default)]
+    pub theme: String,
+    /// The custom theme: its base and the parts given colours of their own.
+    pub custom_theme: crate::theme::CustomTheme,
     /// The accent colour, as the PWA names it (theme::ACCENTS).
     pub accent: String,
     /// The interface's font.
@@ -80,6 +88,8 @@ impl Default for Settings {
         Settings {
             target: String::new(),
             dark: true,
+            theme: "dark".into(),
+            custom_theme: Default::default(),
             accent: "orange".into(),
             ui_font: "Fira Code".into(),
             ui_scale: 80,
@@ -175,6 +185,12 @@ impl Settings {
         if s.ui_font.trim().is_empty() {
             s.ui_font = d.ui_font.clone();
         }
+        if !crate::theme::THEMES.iter().any(|t| t.0 == s.theme) {
+            // Saved before themes had names, or by a newer build.
+            s.theme = if s.dark { "dark" } else { "light" }.into();
+        }
+        s.custom_theme = s.custom_theme.checked();
+        s.dark = s.theme_is_dark();
         if !crate::theme::ACCENTS.iter().any(|a| a.0 == s.accent) {
             s.accent = d.accent.clone();
         }
@@ -200,6 +216,15 @@ impl Settings {
             s.after_close_tab = d.after_close_tab.clone();
         }
         s
+    }
+
+    /// The theme's base is dark (Dark, Soft dark, or Custom on either).
+    pub fn theme_is_dark(&self) -> bool {
+        match self.theme.as_str() {
+            "light" => false,
+            "custom" => self.custom_theme.base() != crate::theme::Base::Light,
+            _ => true,
+        }
     }
 
     /// Writes the settings now, on this thread (see [`writer`]).
@@ -301,6 +326,29 @@ mod tests {
         assert!(Settings::from_json(br#"{"tab_groups_sort":false}"#).sort_tabs);
         // A layout this version does not know: the default.
         assert_eq!(Settings::from_json(br#"{"tab_groups_layout":"grid"}"#).tab_groups_layout, "inline");
+    }
+
+    #[test]
+    fn theme_settings() {
+        // A file from before named themes keeps its Light or Dark.
+        assert_eq!(Settings::from_json(br#"{"dark":false}"#).theme, "light");
+        assert_eq!(Settings::from_json(br#"{"dark":true}"#).theme, "dark");
+        assert_eq!(Settings::default().theme, "dark");
+        let s = Settings::from_json(br#"{"dark":true,"theme":"soft-dark"}"#);
+        assert_eq!((s.theme.as_str(), s.dark), ("soft-dark", true));
+        // An unknown theme: Dark or Light from `dark`.
+        assert_eq!(Settings::from_json(br#"{"dark":false,"theme":"sepia"}"#).theme, "light");
+        // A custom theme on Light writes dark: false for older builds.
+        let s = Settings::from_json(br##"{"dark":true,"theme":"custom","custom_theme":{"base":"light","colors":{"chat":"#EEE","text":"x","nope":"#123456"}}}"##);
+        assert_eq!((s.theme.as_str(), s.dark, s.custom_theme.base.as_str()), ("custom", false, "light"));
+        assert_eq!(s.custom_theme.colors.len(), 1);
+        assert_eq!(s.custom_theme.colors["chat"], "#eeeeee");
+        // Saved and read back the same.
+        let mut s = Settings::default();
+        s.theme = "custom".into();
+        s.custom_theme.colors.insert("user_msg".into(), "#3a4048".into());
+        let back = Settings::from_json(&serde_json::to_vec(&s).unwrap());
+        assert_eq!((back.theme, back.custom_theme), (s.theme, s.custom_theme));
     }
 
     #[test]
