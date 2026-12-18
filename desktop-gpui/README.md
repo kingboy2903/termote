@@ -145,14 +145,14 @@ termote start --web=false
   (or that runs a command sent from the Chat), so a plain terminal tab opens on Chat when Settings names Chat for new
   tabs; where it can't, the dimmed Chat button's tooltip says why.
 - Orchestration on the Chat's header line: while the pane's agent has jobs it made or started (the job ledger) or
-  Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "+"
-  asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its
+  Claude Code subagents running, an icon with their count opens a list of each one's status, read every 4 s; "New
+  subagent job" asks the agent to start a new job for a task you type (as a Chat message, so the job is the agent's own). Its
   background commands (a build run in the background, a Monitor, a Workflow) are listed under Background tasks, the
   running ones (counted on the icon) then the last to end, each with its kind, state and how long it ran. A task the
   agent gave no description is named by a summary of its command ("Run tests (cargo) · in tyd", "Wait: Fetch
-  127.0.0.1:7680"), the command itself, secrets masked, on hover. A quieter header line is specified, not built yet,
-  in [`docs/chat-header.md`](docs/chat-header.md): the agent's logo and status instead of its name, the threads icon
-  beside the subagents one, and "New subagent job" in place of "+".
+  127.0.0.1:7680"), the command itself, secrets masked, on hover. The header line is quiet
+  ([`docs/chat-header.md`](docs/chat-header.md)): the agent's logo and status instead of its name (named by its
+  tooltip), the threads icon beside the subagents one, each list under its icon, and "New subagent job" at the right.
 - Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer under
   the mouse or by the text selected in one, opens a panel beside the Chat where a second agent, which knows the
   conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows

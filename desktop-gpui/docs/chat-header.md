@@ -1,6 +1,6 @@
 # Chat header icons
 
-Status: spec, approved design, not built. Scope: the GPUI desktop app only (`crates/app`); no server, PWA or Wails
+Status: built (approved design; the open questions are decided, see Decisions). Scope: the GPUI desktop app only (`crates/app`); no server, PWA or Wails
 change.
 
 ## Goal
@@ -51,15 +51,15 @@ the ones below.
 
 Left to right, sizes at 100% interface size (`ui::u`, so they scale with it):
 
-| # | Item               | Shown                                                                                                      | Size and look                                                                                                                                         |
-| - | ------------------ | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Agent identity     | Always                                                                                                     | 24 high, 6 px each side; status badge 12, then the logo 14, 4 apart. Not a button: no hover background, default cursor                                |
-| – | Separator          | When item 2 or 3 shows                                                                                     | 1 × 14 px, `t.border`, 4 px each side                                                                                                                 |
-| 2 | Subagents and jobs | While the count is above 0, as today                                                                       | As today's `orch-btn`: 24 high, 6 px each side, `workflow` 14, count; accent while one runs, else muted                                               |
-| 3 | Threads            | While the list has rows, as today                                                                          | As item 2: `messages-square` 14 and count, muted; then the spinner (12, `status_color("working")`) and the dot (`new_dot`, 6), each only in its state |
-| – | "Reconnecting…"    | As today                                                                                                   | As today, `t.warn`; it truncates first when room runs out (`min_w_0`)                                                                                 |
-| – | Spacer             | Always                                                                                                     | `flex_1`                                                                                                                                              |
-| 4 | New subagent job   | While the pane runs an agent with a session (as today's "+": `!self.agent.is_empty() && !self.no_session`) | 24 × 24, `workflow` 14 muted, with the "+" badge below                                                                                                |
+| # | Item               | Shown                                                                                                      | Size and look                                                                                                                                                                                                            |
+| - | ------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 | Agent identity     | Always                                                                                                     | 24 high, 6 px each side; status badge 12, then the logo 14, 4 apart. Not a button: no hover background, default cursor                                                                                                   |
+| – | Separator          | When item 2 or 3 shows                                                                                     | 1 × 14 px, `t.border`, 4 px each side                                                                                                                                                                                    |
+| 2 | Subagents and jobs | While the count is above 0, as today                                                                       | As today's `orch-btn`: 24 high, 6 px each side, `workflow` 14, count; accent while one runs, else muted                                                                                                                  |
+| 3 | Threads            | While the list has rows, as today                                                                          | As item 2: `messages-square` 14 and count, muted; then the spinner (12, `status_color("working")`) or, while one waits on you, a red `circle-alert` 12 in its place; then the dot (`new_dot`, 6), each only in its state |
+| – | "Reconnecting…"    | As today                                                                                                   | As today, `t.warn`; it truncates first when room runs out (`min_w_0`)                                                                                                                                                    |
+| – | Spacer             | Always                                                                                                     | `flex_1`                                                                                                                                                                                                                 |
+| 4 | New subagent job   | While the pane runs an agent with a session (as today's "+": `!self.agent.is_empty() && !self.no_session`) | 24 × 24, `workflow` 14 muted, with the "+" badge below                                                                                                                                                                   |
 
 - Gap between items 2, 3 and 4 and their neighbours: 2 px, as today's group (`orchestra_buttons`). The header keeps its
   padding (12 px each side, 4 px top and bottom), its 32 px minimum height, its bottom border and 12 px text.
@@ -93,6 +93,7 @@ start.
 | Neither 2 nor 3                                            | No separator: `[◌ ✻]` then the spacer and item 4                                                                                                                                  |
 | Shell mode                                                 | Item 1 only (and 2 or 3 if the pane still lists something), no item 4, as today's "+"                                                                                             |
 | A thread starts or works (`Starting`, `Working`)           | Item 3's spinner                                                                                                                                                                  |
+| A thread waits on you (`Asking`, `Failed`, `Unsure`)       | Item 3's red `circle-alert` in the spinner's place                                                                                                                                |
 | A thread has a reply its panel has not shown (`Mark::dot`) | Item 3's dot                                                                                                                                                                      |
 | The subagents list is open                                 | Item 2 has `t.raised` behind it, as today                                                                                                                                         |
 | The thread list is open                                    | Item 3 has `t.raised` behind it, as today                                                                                                                                         |
@@ -116,7 +117,8 @@ start.
    - `Threads · 2` with nothing working and nothing new;
    - `Threads · 2 (1 working)`;
    - `Threads · 2 (1 new reply)`, `Threads · 3 (2 new replies)`;
-   - `Threads · 3 (1 working, 1 new reply)` when both.
+   - `Threads · 3 (1 working, 1 new reply)` when both;
+   - `Threads · 3 (1 needs your answer, 1 working)` while a thread waits on you (`Asking`, `Failed`, `Unsure`), first.
 
    A click opens or closes the existing list (`thread_list_popover`), with the same rows, End buttons and `SAME_PRESS`
    rule, now anchored under the icon's left edge instead of the Chat's right.
@@ -167,20 +169,20 @@ panel is beside it, so this only happens in a very narrow window with the sideba
 
 ### Functions to add (no GPUI, unit-tested)
 
-| Function                                                                         | In                         | Returns                                                                                                                                 |
-| -------------------------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `identity_tip(label: &str, status: &str, shell: bool, updating: bool)`           | `chat_view.rs`             | `"Claude Code · working"` …, `"Shell · commands run in this pane"`                                                                      |
-| `state_word(status: &str)`                                                       | `chat_view.rs`             | `working`, `needs your answer` (blocked), `done`, `error`, `idle` (idle, empty, anything else)                                          |
-| `orchestra_tip(running: usize)`                                                  | `chat_view/orchestra.rs`   | `"Subagents and jobs · 1 running"`, `"Subagents and jobs · none running"`                                                               |
-| `threads_tip(n, working, unseen)`                                                | `chat_view/thread_list.rs` | The texts in Behaviour 3                                                                                                                |
-| `new_job_line(label: &str)`                                                      | `chat_view/orchestra.rs`   | The dialog's line                                                                                                                       |
-| `header_items(identity, subagents, threads, reconnecting, new_job) -> Vec<Item>` | `chat_view.rs`             | The order: `Identity`, `Separator` (only with 2 or 3), `Subagents`, `Threads`, `Reconnecting`, `Spacer`, `NewJob`, each only when shown |
+| Function                                                                     | In                         | Returns                                                                                                                                          |
+| ---------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `identity_tip(label: &str, status: &str, shell: bool, updating: bool)`       | `chat_view.rs`             | `"Claude Code · working"` …, `"Shell · commands run in this pane"`                                                                               |
+| `state_word(status: &str)`                                                   | `chat_view.rs`             | `working`, `needs your answer` (blocked), `done`, `error`, `idle` (idle, empty, anything else)                                                   |
+| `orchestra_tip(running: usize)`                                              | `chat_view/orchestra.rs`   | `"Subagents and jobs · 1 running"`, `"Subagents and jobs · none running"`                                                                        |
+| `threads_tip(n, working, asking, unseen)`                                    | `chat_view/thread_list.rs` | The texts in Behaviour 3                                                                                                                         |
+| `new_job_line(label: &str)`                                                  | `chat_view/orchestra.rs`   | The dialog's line                                                                                                                                |
+| `header_items(subagents, threads, reconnecting, new_job) -> Vec<HeaderItem>` | `chat_view.rs`             | The order: `Identity` (always), `Separator` (only with 2 or 3), `Subagents`, `Threads`, `Reconnecting`, `Spacer`, `NewJob`, each only when shown |
 
 ### Where the work happens
 
-- `ThreadList` gains `working: usize` and `unseen: usize`, counted in `list_threads` when the threads or the
-  conversation change (`Starting | Working`, and `Mark::dot`), next to `rows`. Drawing reads them; it never walks the
-  rows.
+- `ThreadList` gains `working`, `asking` and `unseen` (`usize`), counted in `list_threads` (by `counts`) when the
+  threads or the conversation change (`Starting | Working`; `Asking | Failed | Unsure`; `Mark::dot`), next to `rows`.
+  Drawing reads them; it never walks the rows.
 - `orchestra_buttons` splits in two: `subagents_button` (item 2) and `new_job_button` (item 4); `thread_list_button`
   becomes item 3. `ChatView::header` lays out the items in `header_items`' order.
 - The identity's label and status come from `label()` and `agent_status()`, already on `ChatView`.
@@ -232,28 +234,28 @@ Acceptance a unit test can check (beside the existing tests in `orchestra.rs` an
   `needs your answer`; `""` gives `idle`; `updating` gives `Codex · updating`; shell gives
   `Shell · commands run in this pane`.
 - `orchestra_tip(1) == "Subagents and jobs · 1 running"`, `orchestra_tip(0) == "Subagents and jobs · none running"`.
-- `threads_tip(2, 1, 0) == "Threads · 2 (1 working)"`, `threads_tip(2, 0, 1) == "Threads · 2 (1 new reply)"`,
-  `threads_tip(3, 0, 2) == "Threads · 3 (2 new replies)"`, `threads_tip(3, 1, 1) == "Threads · 3 (1 working, 1 new reply)"`,
-  `threads_tip(2, 0, 0) == "Threads · 2"`.
-- `list_threads` counts: a `Working` and a `Starting` mark give `working == 2`; an unseen `Idle` mark gives
-  `unseen == 1`; an unseen `Working` mark gives `unseen == 0`.
+- `threads_tip(2, 1, 0, 0) == "Threads · 2 (1 working)"`, `threads_tip(2, 0, 0, 1) == "Threads · 2 (1 new reply)"`,
+  `threads_tip(3, 0, 0, 2) == "Threads · 3 (2 new replies)"`,
+  `threads_tip(3, 1, 0, 1) == "Threads · 3 (1 working, 1 new reply)"`, `threads_tip(2, 0, 0, 0) == "Threads · 2"`,
+  `threads_tip(3, 1, 1, 0) == "Threads · 3 (1 needs your answer, 1 working)"`.
+- `list_threads` counts (its `counts`): a `Working` and a `Starting` mark give `working == 2`; an unseen `Idle` mark
+  gives `unseen == 1`; an unseen `Working` mark gives `unseen == 0`; `Asking` and `Unsure` marks give `asking == 2`.
 - `new_job_line("Claude Code") == "Claude Code starts a new job (a new agent) for this task and tracks it with the others."`
 - The existing `new_agent_text` test passes unchanged (what is sent did not change).
-- In the app crate's sources: no user-facing `"New agent"` string, and no `icon("plus"` in `orchestra.rs`.
+- In the app crate's sources: no user-facing `"New agent"` string (code lines; a comment may still use the old name),
+  and no `icon("plus"` in `orchestra.rs`.
 
 By hand, on Windows against a throwaway server: the four tooltips; a working thread's spinner while the main Chat is
 scrolled to the top; a reply in another thread gives the dot; both lists open under their icons and close each other;
 the dialog's texts and a job started from it; a split tab switches the header with the selected pane; a window narrowed
 to 320 px Chat width shows every icon whole.
 
-## Open questions
+## Decisions
 
-1. **Hover on the identity.** The mockup gives it a hover background like the buttons. Recommended: none, since a
-   click does nothing; the tooltip still shows.
-2. **A thread waiting on you.** The approved tooltip names working threads and new replies. Recommended: also
-   `(1 needs your answer)` and a red `circle-alert` 12 in place of the spinner for an `Asking`, `Failed` or `Unsure`
-   thread, since that is the state most worth not missing.
-3. **Item 2's name.** It also counts running background tasks (builds, Monitors, Workflows). Keep
-   `Subagents and jobs`, as approved, or say `Subagents, jobs and tasks`?
-4. **Shell mode's tooltip.** `Shell · commands run in this pane` is proposed here; the approved design did not name
-   one.
+The open questions of the approved design, as decided:
+
+1. **Hover on the identity.** None: a click does nothing. The tooltip still shows.
+2. **A thread waiting on you.** An `Asking`, `Failed` or `Unsure` thread adds `(1 needs your answer)` to the threads
+   tooltip, first, and a red `circle-alert` 12 in place of the spinner.
+3. **Item 2's name.** `Subagents and jobs · N running`, as approved.
+4. **Shell mode's tooltip.** `Shell · commands run in this pane`.

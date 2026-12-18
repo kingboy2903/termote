@@ -33,10 +33,10 @@ use crate::markdown;
 use crate::selectable_text::{ChatSelection, CopySelection, SelectAllText, SelectableText};
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::theme::{RADIUS_CONTROL, Theme};
-use crate::ui::{Kind, button, icon, parse_time, status_badge, u};
+use crate::ui::{Kind, agent_logo, button, icon, parse_time, status_badge, tip_text, u};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ScrollHandle, SharedString, Task,
-    Window, div, prelude::*, px, relative,
+    Window, anchored, deferred, div, prelude::*, px, relative,
 };
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -95,6 +95,74 @@ pub fn agent_label(agent: &str) -> Option<&'static str> {
         "opencode" => Some("OpenCode"),
         _ => None,
     }
+}
+
+/// A status in words, for the header's tooltip.
+pub(crate) fn state_word(status: &str) -> &'static str {
+    match status {
+        "working" => "working",
+        "blocked" => "needs your answer",
+        "done" => "done",
+        "error" => "error",
+        _ => "idle",
+    }
+}
+
+/// The tooltip of the header's agent icon: "Claude Code · working".
+pub(crate) fn identity_tip(label: &str, status: &str, shell: bool, updating: bool) -> String {
+    if shell {
+        "Shell · commands run in this pane".into()
+    } else if updating {
+        format!("{label} · updating")
+    } else {
+        format!("{label} · {}", state_word(status))
+    }
+}
+
+/// An item of the Chat's header line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum HeaderItem {
+    Identity,
+    Separator,
+    Subagents,
+    Threads,
+    Reconnecting,
+    Spacer,
+    NewJob,
+}
+
+/// The header's items, left to right, each only while it shows.
+pub(crate) fn header_items(subagents: bool, threads: bool, reconnecting: bool, new_job: bool) -> Vec<HeaderItem> {
+    use HeaderItem::*;
+    [
+        (Identity, true),
+        (Separator, subagents || threads),
+        (Subagents, subagents),
+        (Threads, threads),
+        (Reconnecting, reconnecting),
+        (Spacer, true),
+        (NewJob, new_job),
+    ]
+    .into_iter()
+    .filter_map(|(item, shown)| shown.then_some(item))
+    .collect()
+}
+
+/// A list that hangs under its icon in the header: 4 px under the header,
+/// at the icon's left edge, kept inside the window. Layout places it.
+fn under_icon(button: AnyElement, list: Option<AnyElement>) -> AnyElement {
+    div()
+        .relative()
+        .flex_none()
+        .child(button)
+        .children(list.map(|list| {
+            div()
+                .absolute()
+                .top_full()
+                .left_0()
+                .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().mt(u(9.)).child(list))).with_priority(1))
+        }))
+        .into_any_element()
 }
 
 /// Whether a pane offers the Chat (app-views.ts chatAvailable): an agent
@@ -1300,24 +1368,65 @@ impl ChatView {
         if self.status.is_empty() { &self.pane_agent.1 } else { &self.status }
     }
 
-    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The header line (docs/chat-header.md): the agent's icon, then what
+    /// works for it and its threads, and the new job button at the right.
+    /// list_max: the widest a list under an icon may be.
+    fn header(&self, t: &Theme, list_max: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut reconnecting = self.error.as_ref().filter(|e| e.as_str() == "Reconnecting…").cloned();
+        let mut subagents = self.subagents_button(t, list_max, cx);
+        let mut threads = self.thread_list_button(t, list_max, cx);
+        let mut new_job = self.new_job_button(t, cx);
+        let items = header_items(subagents.is_some(), threads.is_some(), reconnecting.is_some(), new_job.is_some());
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(u(8.))
+            .gap(u(2.))
             .px(u(12.))
             .py(u(4.))
             .min_h(u(32.))
+            .overflow_hidden()
             .border_b_1()
             .border_color(t.border)
             .text_size(u(12.))
-            .when(!self.status.is_empty(), |d| d.child(status_badge(&self.status, 14., t)))
-            .child(div().font_weight(FontWeight::MEDIUM).truncate().child(if self.agent.is_empty() { "Chat".to_string() } else { self.label() }))
-            .child(self.orchestra_buttons(t, cx))
-            .children(self.error.as_ref().filter(|e| e.as_str() == "Reconnecting…").map(|e| div().text_color(t.warn).child(e.clone())))
-            .child(div().flex_1())
-            .children(self.thread_list_button(t, cx))
+            .children(items.into_iter().filter_map(|item| match item {
+                HeaderItem::Identity => Some(self.identity(t).into_any_element()),
+                HeaderItem::Separator => Some(div().flex_none().w(u(1.)).h(u(14.)).mx(u(2.)).bg(t.border).into_any_element()),
+                HeaderItem::Subagents => subagents.take(),
+                HeaderItem::Threads => threads.take(),
+                HeaderItem::Reconnecting => {
+                    reconnecting.take().map(|e| div().min_w_0().ml(u(6.)).truncate().text_color(t.warn).child(e).into_any_element())
+                }
+                HeaderItem::Spacer => Some(div().flex_1().into_any_element()),
+                HeaderItem::NewJob => new_job.take(),
+            }))
+    }
+
+    /// The pane's agent: its status badge and logo, named by the tooltip;
+    /// in shell mode a terminal icon.
+    fn identity(&self, t: &Theme) -> impl IntoElement {
+        let agent = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
+        let shell = agent.is_empty();
+        let updating = self.updating();
+        let status = if updating { "working" } else { self.agent_status() };
+        div()
+            .id("chat-identity")
+            .h(u(24.))
+            .px(u(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(4.))
+            .tooltip(tip_text(identity_tip(&self.label(), self.agent_status(), shell, updating)))
+            .map(|d| {
+                if shell {
+                    return d.child(icon("square-terminal", 14., t.muted));
+                }
+                d.child(status_badge(status, 12., t)).map(|d| match agent_logo(agent, 14.) {
+                    Some(logo) => d.child(logo),
+                    None => d.child(icon("bot", 14., t.muted)),
+                })
+            })
     }
 
     fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -2013,8 +2122,6 @@ impl Render for ChatView {
             max_width: column_max(&self.width),
             look: rows::mix_str(self.text_size.to_bits() as u64, &self.mono),
         };
-        let popover = self.orchestra_popover(&t, cx);
-        let threads = self.thread_list_popover(&t, cx);
         let modal = self.new_agent_modal(&t, cx);
         div()
             .track_focus(&self.focus)
@@ -2067,7 +2174,7 @@ impl Render for ChatView {
                     cx.stop_propagation();
                 }
             }))
-            .when(self.thread.is_none(), |d| d.child(self.header(&t, cx)))
+            .when(self.thread.is_none(), |d| d.child(self.header(&t, window.viewport_size().width * 0.95, cx)))
             .child(
                 div()
                     .relative()
@@ -2117,8 +2224,6 @@ impl Render for ChatView {
                 }))
             })
             .children(self.copied_toast(&t))
-            .children(popover)
-            .children(threads)
             .children(modal)
     }
 }
@@ -2447,5 +2552,57 @@ mod tests {
     fn unsafe_chars_are_shown() {
         assert_eq!(visible_unsafe("a\u{202e}b\u{1b}c\nd"), "a⟨U+202E⟩b⟨U+001B⟩c↵d");
         assert_eq!(duration(74), "1m 14s");
+    }
+
+    #[test]
+    fn header_items_in_order() {
+        use HeaderItem::*;
+        assert_eq!(header_items(true, true, false, true), [Identity, Separator, Subagents, Threads, Spacer, NewJob]);
+        assert_eq!(header_items(false, false, false, true), [Identity, Spacer, NewJob]);
+        assert_eq!(header_items(false, true, false, true), [Identity, Separator, Threads, Spacer, NewJob]);
+        // Shell mode: no new job.
+        assert_eq!(header_items(true, false, false, false), [Identity, Separator, Subagents, Spacer]);
+        assert_eq!(header_items(true, true, true, true), [Identity, Separator, Subagents, Threads, Reconnecting, Spacer, NewJob]);
+        assert_eq!(header_items(false, false, true, true), [Identity, Reconnecting, Spacer, NewJob]);
+    }
+
+    #[test]
+    fn identity_tips() {
+        assert_eq!(identity_tip("Claude Code", "working", false, false), "Claude Code · working");
+        assert_eq!(identity_tip("Claude Code", "blocked", false, false), "Claude Code · needs your answer");
+        assert_eq!(identity_tip("Claude Code", "", false, false), "Claude Code · idle");
+        assert_eq!(identity_tip("Claude Code", "idle", false, false), "Claude Code · idle");
+        assert_eq!(identity_tip("Codex", "done", false, false), "Codex · done");
+        assert_eq!(identity_tip("Codex", "error", false, false), "Codex · error");
+        assert_eq!(identity_tip("Codex", "idle", false, true), "Codex · updating");
+        assert_eq!(identity_tip("", "", true, false), "Shell · commands run in this pane");
+        assert_eq!(state_word("something else"), "idle");
+    }
+
+    /// The dialog is "New subagent job" now: its old name is gone from the
+    /// app's texts, and so is the "+" glyph of its button.
+    #[test]
+    fn no_new_agent_text_left() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    sources(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push((p.clone(), std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        assert!(files.len() > 10);
+        let old = ["\"New", " agent\""].concat();
+        // Code only: a comment may still name the dialog by its old name.
+        let code = |text: &str| text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for (p, text) in &files {
+            assert!(!code(text).contains(&old), "{} still says {old}", p.display());
+        }
+        let (_, orchestra) = files.iter().find(|(p, _)| p.ends_with("chat_view/orchestra.rs")).unwrap();
+        assert!(!orchestra.contains(&["icon(\"", "plus\""].concat()));
     }
 }
