@@ -816,6 +816,14 @@ impl Workspace {
                 let sent = shown && this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, check, cx)));
                 chat.update(cx, |c, cx| c.slash_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
             }
+            // The model picker card's effort keys: to this pane's terminal,
+            // while the Chat and the screen still show that picker.
+            ChatEvent::PickerKey { key, check } => {
+                let key = *key;
+                let shown = chat.read(cx).effort_shown();
+                let sent = shown && this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, check, cx)));
+                chat.update(cx, |c, cx| c.effort_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
+            }
             ChatEvent::ScreenRow(target) => {
                 let Some(term) = this.screen_terminal(&chat, cx) else {
                     chat.update(cx, |c, cx| c.slash_pressed(Err(SCREEN_CHANGED.into()), cx));

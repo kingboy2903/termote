@@ -114,9 +114,11 @@ termote start --web=false
   ←, →, Enter, Tab) send one key each; what a command prints (`/context`, `/agents`) as an entry under it. A chip
   under the composer shows the model in use (Claude Code's last "Set model to …", typed in the terminal or picked here,
   until the next answer, then that answer's model; read from the conversation, so it stays after the terminal, another
-  tab or a restart, and "Model" when neither is known); for Claude Code it opens a small dropdown over it: All models… (Claude Code's
-  own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
-  Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, beside your draft. A Claude Code switch
+  tab or a restart, and "Model" when neither is known); for Claude Code it opens a small dropdown over it: All models
+  and effort… (Claude Code's own picker, the models your account has, shown as a card to click, with its effort line
+  and ← / → to change the level before you pick a model; a model without effort levels says so), quick picks by full
+  model ID (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias,
+  beside your draft. A Claude Code switch
   is for this session only: the app opens Claude Code's picker and presses `s` on the model's row, since `/model <name>`
   would also save it as your default for new sessions. Meanwhile the chip says "Switching to <model>…" and no card shows,
   until the picker leaves; the picker's card appears only when the model is not on it (or Claude Code asks to confirm

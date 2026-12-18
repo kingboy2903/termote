@@ -494,6 +494,50 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The card shows Claude Code's model picker with an effort line ←/→
+    /// adjust ("◐ Medium effort (default)"), and no pick went yet.
+    pub fn effort_shown(&self) -> bool {
+        self.session_only_picker() && !self.screen_sent() && !self.auto_picking() && self.screen.menu.as_ref().is_some_and(|c| c.effort_adjusts)
+    }
+
+    /// ← or → on the effort line: the key goes to the pane's terminal while
+    /// it still shows the same picker; the row picked next ("s") takes the
+    /// model with that effort, as in the terminal.
+    fn effort_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let Some(menu) = self.screen.menu.clone().filter(|_| self.effort_shown()) else { return };
+        self.screen.notice = None;
+        let check = termote_term::ScreenCheck::Menu(menu);
+        if !self.is_thread() {
+            cx.emit(ChatEvent::PickerKey { key, check });
+            cx.notify();
+            return;
+        }
+        let (client, pane, generation) = (self.client.clone(), self.pane.clone(), self.generation);
+        cx.spawn(async move |this, cx| {
+            let r = async {
+                let text = client.pane_text(&pane, SCREEN_LINES).await.map_err(|e| format!("Not sent: {}", e.message))?;
+                let still = this.read_with(cx, |this, _| this.generation == generation && this.effort_shown()).unwrap_or(false);
+                if !still || !check.matches(&text.text) {
+                    return Err(SCREEN_CHANGED.to_string());
+                }
+                let bytes = termote_term::key_bytes(&termote_term::Key { key, ..Default::default() }, false).ok_or_else(|| SCREEN_CHANGED.to_string())?;
+                client.send_keys(&pane, &String::from_utf8_lossy(&bytes)).await.map_err(send_failed)
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| this.effort_pressed(r.map_err(Into::into), cx));
+        })
+        .detach();
+    }
+
+    /// How an effort key went: Err says why it did not. The new level shows
+    /// once the screen is read again.
+    pub fn effort_pressed(&mut self, r: Result<(), SharedString>, cx: &mut Context<Self>) {
+        if let Err(why) = r {
+            self.screen.notice = Some(why);
+            cx.notify();
+        }
+    }
+
     fn screen_cancel(&mut self, cx: &mut Context<Self>) {
         if self.screen_sent() {
             return;
@@ -581,10 +625,37 @@ impl ChatView {
             middle.push(div().text_size(u(12.)).text_color(t.warn).child("Only a part of the plan is on the screen. Open the terminal to read the rest.").into_any_element());
         }
         middle.push(div().flex().flex_col().gap(u(6.)).children(rows).into_any_element());
+        if let Some(effort) = c.effort.as_deref().filter(|_| self.session_only_picker()) {
+            middle.push(self.effort_row(effort, t, cx));
+        }
         if let Some(why) = self.screen.notice.clone() {
             middle.push(div().text_size(u(12.)).text_color(t.danger).child(why).into_any_element());
         }
         Some(self.card_frame("screen-card", max_h, vec![header], middle, actions.into_any_element(), t, cx))
+    }
+}
+
+impl ChatView {
+    /// The model picker's effort line under its rows: the level as Claude
+    /// Code shows it, with ← and → while it takes them.
+    fn effort_row(&self, effort: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.effort_shown();
+        let key = |id: &'static str, label: &'static str, key: &'static str, cx: &mut Context<Self>| {
+            button(id, label, Kind::Ghost, cx).when(!on, |d| d.opacity(0.6)).when(on, |d| d.on_click(cx.listener(move |this, _, _, cx| this.effort_key(key, cx))))
+        };
+        let adjusts = self.screen.menu.as_ref().is_some_and(|c| c.effort_adjusts);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .child(div().text_color(t.muted).child("Effort"))
+            .when(adjusts, |d| d.child(key("screen-effort-less", "←", "left", cx)))
+            .child(div().text_color(t.text).child(visible_unsafe(effort)))
+            .when(adjusts, |d| d.child(key("screen-effort-more", "→", "right", cx)))
+            .when(adjusts, |d| d.child(div().text_size(u(12.)).text_color(t.muted).child("Then pick a model: it takes this effort")))
+            .into_any_element()
     }
 }
 
@@ -632,6 +703,29 @@ mod tests {
         assert!(!is_claude_model_picker(&confirm));
         // Its rows are picked with "s", the default left alone.
         assert_eq!(crate::terminal_view::SESSION_ONLY_KEY, b"s");
+    }
+
+    /// Claude Code 2.1.352's picker with its effort line, after a model
+    /// switch: the current row ticked.
+    const PICKER_2_1_352: &str = "▔▔▔▔▔▔▔▔\n  Select model\n  Your pick is the default for new sessions. For other models, use --model.\n\n    1.  Default (recommended)  Opus 5.5\n  ❯ 2.  Haiku 5.5 ✔            Fastest for quick answers\n    3.  Sonnet 5.5             Most efficient for simpler tasks\n\n  ◐ Medium effort (default) ←/→ to adjust\n\n  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel\n";
+
+    #[test]
+    fn effort_keys_go_while_the_picker_shows() {
+        let c = termote_term::screen_choices(PICKER_2_1_352).unwrap();
+        assert!(is_claude_model_picker(&c));
+        assert_eq!((c.effort.as_deref(), c.effort_adjusts), (Some("◐ Medium effort (default)"), true));
+        let check = termote_term::ScreenCheck::Menu(c.clone());
+        // A key went: another level, the cursor elsewhere, still the picker.
+        let high = PICKER_2_1_352.replace("◐ Medium effort (default)", "● High effort");
+        assert!(check.matches(PICKER_2_1_352) && check.matches(&high));
+        assert!(check.matches(&high.replace("❯ 2.", "  2.").replace("  3.  Sonnet", "❯ 3.  Sonnet")));
+        // The picker gone, or another question: no key.
+        assert!(!check.matches("● Set model to Haiku 5.5\n\n❯ \n"));
+        assert!(!check.matches(PLAN));
+        // The level picked is kept by the row's "s": the same question.
+        let after = termote_term::screen_choices(&high).unwrap();
+        assert_eq!(press_keys(&high, &c, Press::PickForSession(1)), Some(Keys::Last(b"s")));
+        assert!(after.same_question(&c) && after.effort.as_deref() == Some("● High effort"));
     }
 
     #[test]

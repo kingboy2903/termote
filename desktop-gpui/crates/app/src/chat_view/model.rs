@@ -679,13 +679,14 @@ impl ChatView {
     }
 
     /// Claude Code's models in a small dropdown, the current one checked:
-    /// All models… (its own picker), the quick picks, Custom….
+    /// All models and effort… (its own picker, with its effort line), the
+    /// quick picks, Custom….
     fn model_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.model_menu || self.model_agent() != "claude" {
             return None;
         }
         let current = self.checked_pick();
-        let all = self.model_row(("model-all", 0), "All models…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
+        let all = self.model_row(("model-all", 0), "All models and effort…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
             this.switch_model(None, cx);
             window.focus(&this.composer.focus_handle(cx), cx);
         }));
