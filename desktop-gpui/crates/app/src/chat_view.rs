@@ -19,6 +19,7 @@ mod scroll;
 mod send_notice;
 mod shell_chat;
 mod slash;
+mod slash_screen;
 mod thread_chat;
 mod thread_list;
 mod thread_marks;
@@ -71,6 +72,13 @@ pub enum ChatEvent {
     ScreenChooseSessionOnly(usize),
     /// Leave the menu on the pane's terminal screen (Esc).
     ScreenCancel,
+    /// A key button of the slash card (chat_view/slash_screen.rs): `key`
+    /// to the pane's terminal while it still shows the view titled `title`
+    /// (any screen, for a live copy).
+    ScreenKey { key: &'static str, check: termote_term::ScreenCheck },
+    /// A row of the view on the pane's terminal screen: the pointer to it,
+    /// then Enter.
+    ScreenRow(termote_term::RowTarget),
     /// Reply in thread on a block without one (chat_view/thread_marks.rs).
     NewThread { agent: String, session: String, anchor: crate::threads::Anchor, answer: String },
     /// A block's thread, its chip, or its row in the header's list.
@@ -499,6 +507,9 @@ pub struct ChatView {
     /// The numbered menu on the pane's terminal screen, while the agent
     /// asks a question the server reads no dialog of (chat_view/screen.rs).
     screen: screen::ScreenMenu,
+    /// What a slash command shows in the terminal: its view, a live copy,
+    /// its output (chat_view/slash_screen.rs).
+    sv: slash_screen::SlashScreen,
     /// The session read, and the agent's update after its own menu
     /// (chat_view/update.rs).
     update: update::Update,
@@ -654,6 +665,7 @@ impl ChatView {
             mono,
             ask: prompt::Ask::default(),
             screen: screen::ScreenMenu::default(),
+            sv: slash_screen::SlashScreen::default(),
             update: update::Update::default(),
             text_size: 16.,
             starting: None,
@@ -795,6 +807,7 @@ impl ChatView {
         self.ask = prompt::Ask::default();
         self.sel.update(cx, |s, _| s.clear());
         self.pending.clear();
+        self.sv = slash_screen::SlashScreen::default();
         self.notice = None;
         self.open_runs.clear();
         self.open_steps.clear();
@@ -1154,6 +1167,9 @@ impl ChatView {
     }
 
     fn deliver_with(&mut self, text: String, images: Vec<(u32, String)>, restore: Restore, replace_draft: bool, cx: &mut Context<Self>) {
+        if images.is_empty() {
+            self.watch_slash(&text, cx);
+        }
         self.sending = true;
         self.sends += 1;
         let send = self.sends;
@@ -1233,6 +1249,11 @@ impl ChatView {
                     // Sent: their chips go; a failed message keeps them.
                     this.attach.forget(&ids);
                     this.orch.images.forget(&ids);
+                    // Submitted: what the screen prints for a slash command
+                    // from now on is its output.
+                    this.slash_submitted(&text);
+                } else {
+                    this.slash_not_sent(&text);
                 }
                 if let (Err(e), Some(notice)) = (&r, failed.clone()) {
                     this.pending.retain(|p| p.text != text);
@@ -1781,7 +1802,22 @@ impl ChatView {
         let (mut step, mut run) = (0, None);
         let n = items.len();
         let mut out = Vec::with_capacity(n + 8);
+        // Command outputs read off the screen, each before the entry it goes before.
+        let mut outputs = self.output_places();
+        outputs.sort();
+        let mut outputs = outputs.into_iter().peekable();
+        let output_plan = |k: usize, this: &Self| {
+            let o = &this.sv.outputs[k];
+            Plan { key: rows::mix_str(3, &o.id.to_string()), hash: rows::mix(seed, o.text.len() as u64), what: What::Output(k), find: false }
+        };
         for (ii, item) in items.into_iter().enumerate() {
+            let start = match item {
+                Item::Run(from, _) => from,
+                Item::Entry(i) => i,
+            };
+            while let Some((_, k)) = outputs.next_if(|(place, _)| *place <= start) {
+                out.push(output_plan(k, self));
+            }
             match item {
                 Item::Run(from, to) => {
                     let live = self.status == "working" && ii + 1 == n;
@@ -1838,6 +1874,7 @@ impl ChatView {
                 }
             }
         }
+        out.extend(outputs.map(|(_, k)| output_plan(k, self)));
         out
     }
 
@@ -1855,6 +1892,7 @@ impl ChatView {
             What::Run { from, to, live } => return self.run_row(*from, *to, *live, cx),
             What::Entry { i, step, run } => (*i, *step, *run),
             What::Made { .. } => return div().into_any_element(),
+            What::Output(k) => return self.output_row(*k, t),
         };
         let Some(e) = self.entries.get(i) else { return div().into_any_element() };
         match side(e) {
@@ -2315,6 +2353,7 @@ impl Render for ChatView {
                     .children(self.jump_button(&t, cx)),
             )
             .children(self.screen_card(card_max, &t, cx).map(|c| self.column(c)))
+            .children(self.slash_card(card_max, &t, cx).map(|c| self.column(c)))
             .children(self.update_card(&t, cx).map(|c| self.column(c)))
             .children((!self.screen_shown() && !self.updating()).then(|| self.waiting_card(&t, cx)).flatten().map(|c| self.column(c)))
             .when(self.foot_shown(), |d| {

@@ -185,6 +185,16 @@ enum MenuItem {
     Current,
 }
 
+/// A read of a terminal's screen, kept while it shows the same (see
+/// Workspace::screen_cache).
+pub(crate) struct ScreenCache {
+    pub terminal: gpui::EntityId,
+    pub changes: u64,
+    pub palette: termote_term::Palette,
+    pub read: crate::terminal_view::ScreenRead,
+    pub menu: Option<termote_term::Choices>,
+}
+
 /// An open context menu: where, its items, the row the keys or the
 /// pointer are on, and the submenu open beside one row (menu.rs).
 #[derive(Clone)]
@@ -286,6 +296,10 @@ pub struct Workspace {
     /// (the menu on its screen goes to the Chat), and the terminal watched.
     asking_sub: Option<Subscription>,
     asking_watch: Option<gpui::EntityId>,
+    /// The last read of the screen the Chat reads, and its menu: read again
+    /// only when the terminal (by its changes), the palette or the pane is
+    /// another.
+    screen_cache: Option<ScreenCache>,
     stay_chat: HashSet<String>,
     /// The pane whose agent asks only in the terminal, and since when; and
     /// the one-shot timer that renders again when the wait is over
@@ -403,6 +417,7 @@ impl Workspace {
             asking_in_terminal: None,
             asking_sub: None,
             asking_watch: None,
+            screen_cache: None,
             stay_chat: HashSet::new(),
             asking_since: None,
             asking_wake: None,
@@ -790,6 +805,29 @@ impl Workspace {
             ChatEvent::ScreenChooseSessionOnly(i) => {
                 let i = *i;
                 this.press_screen(&chat, None, cx, |t, menu, cx| t.choose(i, menu, SESSION_ONLY_KEY, cx));
+            }
+            // The slash card's key buttons and rows: to this pane's terminal only.
+            ChatEvent::ScreenKey { key, check } => {
+                let key = *key;
+                // Still the card's, as the Chat shows it now (no card of the
+                // server's came, no answer went meanwhile), and the screen
+                // still shows what it showed.
+                let shown = chat.read(cx).slash_shown();
+                let sent = shown && this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, check, cx)));
+                chat.update(cx, |c, cx| c.slash_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
+            }
+            ChatEvent::ScreenRow(target) => {
+                let Some(term) = this.screen_terminal(&chat, cx) else {
+                    chat.update(cx, |c, cx| c.slash_pressed(Err(SCREEN_CHANGED.into()), cx));
+                    return;
+                };
+                let task = term.update(cx, |term, cx| term.step_to_row(target.clone(), cx));
+                let chat = chat.clone();
+                cx.spawn(async move |_, cx| {
+                    let r = task.await;
+                    let _ = chat.update(cx, |c, cx| c.slash_pressed(r.map_err(Into::into), cx));
+                })
+                .detach();
             }
             ChatEvent::ScreenCancel => {
                 this.press_screen(&chat, None, cx, |t, menu, cx| gpui::Task::ready(if t.cancel_menu(menu, cx) { Ok(()) } else { Err(SCREEN_CHANGED) }));

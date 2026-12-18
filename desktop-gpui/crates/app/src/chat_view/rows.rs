@@ -40,6 +40,8 @@ pub(super) enum What {
     /// Built for this frame. `always`: drawn off the screen too, for what it
     /// keeps from frame to frame (its own scrolling).
     Made { el: Option<AnyElement>, always: bool },
+    /// A slash command's output read off the screen (slash_screen.rs).
+    Output(usize),
 }
 
 /// A row of this frame.

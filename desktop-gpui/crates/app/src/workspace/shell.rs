@@ -1044,8 +1044,27 @@ impl Render for Workspace {
             self.asking_watch = watching;
         }
         if let Some(c) = chat.as_ref() {
-            let menu = screen_term.as_ref().and_then(|t| t.read(cx).choices());
-            c.update(cx, |c, cx| c.set_screen_menu(menu, cx));
+            // One read of the screen: its menu, and what the slash card
+            // shows of it (a view, a live copy, a command's output). Read
+            // and parsed again only once the terminal changed: this runs at
+            // every draw of the workspace.
+            match screen_term.as_ref() {
+                Some(term) => {
+                    let (id, changes) = (term.entity_id(), term.read(cx).screen_changes());
+                    let same = self.screen_cache.as_ref().is_some_and(|k| k.terminal == id && k.changes == changes && k.palette == t.term);
+                    if !same {
+                        let read = term.read(cx).screen_read(&t.term);
+                        let menu = termote_term::screen_choices(&read.text);
+                        self.screen_cache = Some(crate::workspace::ScreenCache { terminal: id, changes, palette: t.term.clone(), read, menu });
+                    }
+                }
+                None => self.screen_cache = None,
+            }
+            let cache = self.screen_cache.as_ref();
+            c.update(cx, |c, cx| {
+                c.set_screen_menu(cache.and_then(|k| k.menu.clone()), cx);
+                c.slash_screen_read(cache.map(|k| &k.read), cx);
+            });
         }
         let asking = asking.filter(|_| !chat.as_ref().is_some_and(|c| c.read(cx).screen_shown()));
         self.stay_chat.retain(|p| asking.as_ref().is_some_and(|(a, _)| a == p));

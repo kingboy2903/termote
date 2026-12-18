@@ -1,0 +1,25 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage   Stats
+
+  Version:           2.1.352
+  Session name:      /rename to add a name
+  Session ID:        00000000-0000-4000-8000-000000000000
+  Session kind:      interactive
+  Peer address:      uds:/run/user/1000/cc-socks/12345.sock
+  cwd:               /tmp/sample-project
+  Login method:      Claude Team account
+  Organization:      Example Org
+  Email:             user@example.com
+
+  Model:             haiku (claude-haiku-5-5) · claude-sonnet-5-5 in plan mode
+  MCP servers:       11 connected, 15 need auth · /mcp
+  Setting sources:   User settings
+                     Your organization may apply global configuration to Claude Code. These settings are centrally
+                     managed by your IT administrator.
+  Auto mode server:  Enabled
+
+  ←/→ to switch · esc to close

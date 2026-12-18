@@ -1,0 +1,47 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage   Stats
+
+  Current session
+  ██████████████▍                 ┃                  29% used
+  Resets 6:20am (UTC) · 3h 15m of 5h
+
+  Current week (all models)
+  ██████████████████████████████████▌   ┃            69% used
+  Resets Dec 19, 6pm (UTC) · day 6 of 7
+
+  Current week (Fable)
+  ██▌                                   ┃            5% used
+  Resets Dec 19, 6pm (UTC)
+
+  What's contributing to your usage?
+  Approximate · sessions on this computer only
+
+  Last 24h · shares overlap
+
+  59%  Start fresh when you switch tasks · run /clear
+  35%  Check which model "general-purpose" subagents use
+  30%  Run fewer sessions at once · up to 6 at once
+  23%  Review sessions active over many hours · whole sessions with requests in 8
+       or more separate hours
+  15%  Turn off skills you don't use · 17k tokens per request
+
+  Skills                  % of usage
+  /sample-review                 2%
+  /sample-check                  1%
+
+  Subagents               % of usage
+  general-purpose                35%
+  fork                           16%
+
+  Loops                                      every  runs  tokens  per run last run
+  Scheduled sample check. Run every fe…          5m   105   54.5m   519.2k   4m ago
+  Scheduled weekday 17:00 sample job: …weekdays …     1  509.1k   509.1k  17h ago
+
+  Session
+  Estimated cost:         $0.0104
+  Total duration (API):   0s
+  Total duration (wall):  6m 26s                                                                                       ↓

@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use termote_client::Client;
 use termote_client::stream::{self, StreamEvent, StreamInput};
-use termote_term::{Choices, CursorView, Frame, Key, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices};
+use termote_term::{Choices, CursorView, Frame, Key, Palette, RowTarget, ScreenCheck, Step, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices, screen_view, view_step};
 
 /// What a terminal tells its workspace.
 pub enum TerminalEvent {
@@ -107,6 +107,64 @@ pub fn arrows_to(c: &Choices, index: usize, app_cursor: bool) -> Option<Vec<u8>>
     let name = if index > from { "down" } else { "up" };
     let key = key_bytes(&Key { key: name, ..Default::default() }, app_cursor)?;
     Some(key.repeat(index.abs_diff(from)))
+}
+
+/// A run of one look in a line of the Chat's live copy of the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveRun {
+    pub text: String,
+    pub fg: u32,
+    pub bg: Option<u32>,
+    pub bold: bool,
+}
+
+/// The screen as the Chat reads it: its text, and its lines in colour.
+#[derive(Clone, Debug, Default)]
+pub struct ScreenRead {
+    pub text: String,
+    pub rows: Vec<Vec<LiveRun>>,
+    /// The terminal is scrolled back: this is not what the program draws now.
+    pub scrolled: bool,
+    /// Which screen this is: a read with the same number shows the same.
+    pub rev: u64,
+}
+
+/// The keys the Chat's key buttons send, by the names key_bytes takes.
+pub const SCREEN_KEYS: [&str; 7] = ["up", "down", "left", "right", "enter", "escape", "tab"];
+
+/// How many arrows a click on a view's row may take.
+const STEP_LIMIT: usize = 120;
+
+/// The text and the coloured runs of a frame's rows.
+pub fn read_frame(frame: &Frame) -> ScreenRead {
+    let mut text = Vec::with_capacity(frame.rows.len());
+    let mut rows = Vec::with_capacity(frame.rows.len());
+    for row in &frame.rows {
+        let mut runs: Vec<LiveRun> = Vec::new();
+        let mut line = String::new();
+        for c in row.iter().filter(|c| !c.spacer) {
+            line.push(c.c);
+            match runs.last_mut() {
+                Some(r) if r.fg == c.fg && r.bg == c.bg && r.bold == c.bold => r.text.push(c.c),
+                _ => runs.push(LiveRun { text: c.c.to_string(), fg: c.fg, bg: c.bg, bold: c.bold }),
+            }
+        }
+        // Trailing blanks on the terminal's own background are dropped.
+        while let Some(r) = runs.last_mut() {
+            if r.bg.is_some() {
+                break;
+            }
+            let kept = r.text.trim_end().len();
+            r.text.truncate(kept);
+            if !r.text.is_empty() {
+                break;
+            }
+            runs.pop();
+        }
+        text.push(line.trim_end().to_string());
+        rows.push(runs);
+    }
+    ScreenRead { text: text.join("\n"), rows, scrolled: frame.scrolled, rev: 0 }
 }
 
 impl TerminalView {
@@ -365,6 +423,96 @@ impl TerminalView {
     /// The numbered menu on screen, if any (an agent's question).
     pub fn choices(&self) -> Option<Choices> {
         screen_choices(&self.term.screen_text())
+    }
+
+    /// The screen for the Chat: its text and its lines in the theme's
+    /// terminal colours.
+    pub fn screen_read(&self, palette: &Palette) -> ScreenRead {
+        ScreenRead { rev: self.term.changes(), ..read_frame(&self.term.frame(palette)) }
+    }
+
+    /// Changes whenever what the screen shows may have (screen_read's rev).
+    pub fn screen_changes(&self) -> u64 {
+        self.term.changes()
+    }
+
+    /// One key from the Chat's key buttons, while the screen still shows
+    /// what the card showed (`check`: the same view with the pointer on the
+    /// same row, or the same lines). false when it did not go.
+    pub fn press_screen_key(&mut self, key: &str, check: &ScreenCheck, cx: &mut Context<Self>) -> bool {
+        if self.input.is_none() || !SCREEN_KEYS.contains(&key) || !check.matches(&self.term.screen_text()) {
+            return false;
+        }
+        let Some(b) = key_bytes(&Key { key, ..Default::default() }, self.term.app_cursor()) else { return false };
+        self.type_bytes(b, cx);
+        true
+    }
+
+    /// The row of a view the pointer is on, as (line, text), and the step
+    /// towards `want`.
+    fn view_now(&self, want: &RowTarget) -> (Step, Option<(usize, String)>) {
+        if self.input.is_none() {
+            return (Step::Lost, None);
+        }
+        match screen_view(&self.term.screen_text()) {
+            Some(v) => {
+                let at = v.selected.map(|i| (i, v.lines[i].text()));
+                (view_step(&v, want), at)
+            }
+            None => (Step::Lost, None),
+        }
+    }
+
+    /// Brings the pointer of the view on screen to the row `want`, one
+    /// arrow at a time, each only once the screen shows the one before
+    /// moved it, then Enter once the row is the one marked. Nothing more
+    /// goes once the view or the row is gone, the pointer does not move, or
+    /// it passes the row (a group's name, which it skips).
+    pub fn step_to_row(&mut self, want: RowTarget, cx: &mut Context<Self>) -> Task<Result<(), &'static str>> {
+        let (pane, generation) = (self.pane_id.clone(), self.generation);
+        cx.spawn(async move |this, cx| {
+            let mut last: Option<Step> = None;
+            for _ in 0..STEP_LIMIT {
+                let read = this.update(cx, |t, _| (t.pane_id == pane && t.generation == generation).then(|| t.view_now(&want)));
+                let Ok(Some((step, at))) = read else { return Err(SCREEN_CHANGED) };
+                let key = match step {
+                    Step::Lost => return Err(SCREEN_CHANGED),
+                    Step::Arrived => {
+                        let _ = this.update(cx, |t, cx| t.type_bytes(PICK_KEY.to_vec(), cx));
+                        return Ok(());
+                    }
+                    _ if last.is_some_and(|l| l != step) => return Err(NOT_MOVED),
+                    Step::Up => "up",
+                    Step::Down => "down",
+                };
+                last = Some(step);
+                let sent = this.update(cx, |t, cx| match key_bytes(&Key { key, ..Default::default() }, t.term.app_cursor()) {
+                    Some(b) if t.input.is_some() => {
+                        t.type_bytes(b, cx);
+                        true
+                    }
+                    _ => false,
+                });
+                if !matches!(sent, Ok(true)) {
+                    return Err(SCREEN_CHANGED);
+                }
+                // The pointer moves before the next arrow goes.
+                let until = Instant::now() + MOVE_WAIT;
+                loop {
+                    if Instant::now() >= until {
+                        return Err(NOT_MOVED);
+                    }
+                    cx.background_executor().timer(MOVE_TICK).await;
+                    let now = this.update(cx, |t, _| (t.pane_id == pane && t.generation == generation).then(|| t.view_now(&want).1));
+                    match now {
+                        Ok(Some(now)) if now != at => break,
+                        Ok(Some(_)) => {}
+                        _ => return Err(SCREEN_CHANGED),
+                    }
+                }
+            }
+            Err(NOT_MOVED)
+        })
     }
 
     /// `menu`, as the screen shows it now, while its keys can go.
@@ -971,6 +1119,20 @@ impl EntityInputHandler for TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_read_for_the_chat() {
+        let mut term = Terminal::new(20, 3);
+        term.feed(b"\x1b[31mred\x1b[0m plain\r\n\x1b[1mbold\x1b[0m");
+        let palette = Palette { fg: 0xffffff, bg: 0, cursor: 0, ansi: [0x111111; 16] };
+        let read = read_frame(&term.frame(&palette));
+        assert_eq!(read.text, "red plain\nbold\n");
+        assert_eq!(read.rows[0].len(), 2);
+        assert_eq!(read.rows[0][0].text, "red");
+        assert_eq!(read.rows[0][1].text, " plain");
+        assert!(read.rows[1][0].bold && read.rows[2].is_empty());
+        assert!(!read.scrolled);
+    }
 
     #[test]
     fn a_menus_keys_start_at_its_cursor() {

@@ -169,12 +169,24 @@ fn screen_lets_edit(c: &Choices, title: Option<&str>, i: usize) -> bool {
 impl ChatView {
     /// The menu on the pane's terminal screen, or None when it shows none.
     pub fn set_screen_menu(&mut self, menu: Option<Choices>, cx: &mut Context<Self>) {
-        // While only a model picker is expected, any other menu is none.
-        let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || (self.picker_waited() && is_model_picker(c))) };
+        // While only a model picker is expected, any other menu is none;
+        // after a slash command (Codex's /permissions) any menu is taken,
+        // and kept until it leaves the screen: unless the server has a card
+        // for it, which comes first (a permission the command's turn asks).
+        let held = (self.slash_watching() || self.sv.menu_held) && !self.answerable_card();
+        let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || held || (self.picker_waited() && is_model_picker(c))) };
         let menu = self.not_answered(menu);
+        if menu.is_none() && !self.screen.pressing && !self.screen.sent {
+            self.sv.menu_held = false;
+        }
+        if menu.is_some() && self.slash_watching() && !self.needs_terminal() && !self.answerable_card() {
+            self.sv.menu_held = true;
+        }
         // A model picker, even while the status says the agent asks (the
         // server may read it as a dialog): its rows take "s".
-        let picker = menu.as_ref().is_some_and(|c| !self.needs_terminal() || (self.model_agent() == "claude" && is_claude_model_picker(c)));
+        let picker = menu.as_ref().is_some_and(|c| {
+            (!self.needs_terminal() && (self.screen.picker || (self.picker_waited() && is_model_picker(c)))) || (self.model_agent() == "claude" && is_claude_model_picker(c))
+        });
         if picker && !self.screen.picker {
             self.screen.picker = true;
             self.screen.picker_until = None;
@@ -297,6 +309,7 @@ impl ChatView {
 
     /// The pane is read no more: what its screen showed is not known now.
     pub(super) fn forget_screen(&mut self) {
+        self.forget_slash();
         let s = std::mem::take(&mut self.screen);
         self.screen = ScreenMenu { pressing: s.pressing, switching: s.switching, answered: s.answered, old: s.old, ..ScreenMenu::default() };
     }
@@ -368,6 +381,7 @@ impl ChatView {
             return;
         }
         self.set_screen_menu(text.and_then(termote_term::screen_choices), cx);
+        self.slash_text_read(text, cx);
     }
 
     fn picker_waited(&self) -> bool {
@@ -378,18 +392,23 @@ impl ChatView {
     /// something only the terminal shows, or a model picker is expected or
     /// shown.
     pub fn wants_screen_menu(&self) -> bool {
-        self.needs_terminal() || self.screen.picker || self.picker_waited()
+        self.needs_terminal() || self.screen.picker || self.picker_waited() || self.wants_slash_screen()
     }
 
     /// The screen's menu is offered as a card.
     fn screen_asks(&self) -> bool {
-        self.needs_terminal() || self.screen.picker
+        self.needs_terminal() || self.screen.picker || (self.sv.menu_held && !self.answerable_card())
     }
 
-    /// The agent waits on a question only the terminal shows, and its
-    /// screen holds a menu the Chat can offer.
-    pub fn screen_shown(&self) -> bool {
+    /// The card of the screen's numbered menu is drawn.
+    pub(super) fn menu_shown(&self) -> bool {
         self.screen_asks() && self.screen.menu.is_some()
+    }
+
+    /// A card read off the screen takes the composer's place: the menu's,
+    /// or the slash card (a view, a live copy; chat_view/slash_screen.rs).
+    pub fn screen_shown(&self) -> bool {
+        self.menu_shown() || self.slash_shown()
     }
 
     /// Answered: once the grace is over, the card goes unless the screen

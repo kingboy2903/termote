@@ -1,0 +1,11 @@
+❯ hello
+
+● Hello! What would you like to work on?
+
+❯ /diff
+  ⎿  The diff panel shows git changes — the current directory isn't in a git repository
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent
