@@ -171,14 +171,15 @@ impl ChatView {
     pub fn set_screen_menu(&mut self, menu: Option<Choices>, cx: &mut Context<Self>) {
         // While only a model picker is expected, any other menu is none;
         // after a slash command (Codex's /permissions) any menu is taken,
-        // and kept until it leaves the screen.
-        let held = self.slash_watching() || self.sv.menu_held;
+        // and kept until it leaves the screen: unless the server has a card
+        // for it, which comes first (a permission the command's turn asks).
+        let held = (self.slash_watching() || self.sv.menu_held) && !self.answerable_card();
         let menu = if self.needs_terminal() { menu } else { menu.filter(|c| self.screen.picker || held || (self.picker_waited() && is_model_picker(c))) };
         let menu = self.not_answered(menu);
         if menu.is_none() && !self.screen.pressing && !self.screen.sent {
             self.sv.menu_held = false;
         }
-        if menu.is_some() && self.slash_watching() && !self.needs_terminal() {
+        if menu.is_some() && self.slash_watching() && !self.needs_terminal() && !self.answerable_card() {
             self.sv.menu_held = true;
         }
         // A model picker, even while the status says the agent asks (the
@@ -396,7 +397,7 @@ impl ChatView {
 
     /// The screen's menu is offered as a card.
     fn screen_asks(&self) -> bool {
-        self.needs_terminal() || self.screen.picker || self.sv.menu_held
+        self.needs_terminal() || self.screen.picker || (self.sv.menu_held && !self.answerable_card())
     }
 
     /// The card of the screen's numbered menu is drawn.

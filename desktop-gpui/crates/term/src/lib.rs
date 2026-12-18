@@ -4,7 +4,7 @@
 mod choices;
 pub use choices::{Choices, screen_choices};
 mod screen_view;
-pub use screen_view::{Hint, LineKind, RowTarget, ScreenView, Step, ViewLine, command_output, footer_hints, live_lines, panel_footer, screen_view, view_step};
+pub use screen_view::{Hint, LIVE_MAX, LineKind, RowTarget, ScreenCheck, ScreenView, Step, ViewLine, command_echoes, command_output, footer_hints, live_fingerprint, live_lines, panel_footer, screen_view, view_step};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 pub type Rgb24 = u32;
 
 /// The colours the terminal draws with.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub fg: Rgb24,
     pub bg: Rgb24,
@@ -140,6 +140,16 @@ pub struct Terminal {
     parser: Processor,
     listener: Listener,
     size: Size,
+    /// Counts what changes the screen: output, a resize, scrolling.
+    changes: u64,
+}
+
+/// Where every terminal's changes are counted from: a number is never two
+/// screens, of one terminal or of two.
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_change() -> u64 {
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Terminal {
@@ -147,7 +157,7 @@ impl Terminal {
         let size = Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize };
         let listener = Listener::default();
         let config = Config { scrolling_history: 5000, ..Config::default() };
-        Terminal { term: Term::new(config, &size, listener.clone()), parser: Processor::new(), listener, size }
+        Terminal { term: Term::new(config, &size, listener.clone()), parser: Processor::new(), listener, size, changes: next_change() }
     }
 
     pub fn cols(&self) -> u16 {
@@ -161,6 +171,13 @@ impl Terminal {
     /// Feeds the stream's output.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.parser.advance(&mut self.term, bytes);
+        self.changes = next_change();
+    }
+
+    /// A number that changes whenever what the screen shows may have: what
+    /// was read of it at the same number is still what it shows.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The bytes the terminal answers with (device status, colours), to
@@ -185,6 +202,7 @@ impl Terminal {
         }
         self.size = size;
         self.term.resize(size);
+        self.changes = next_change();
         true
     }
 
@@ -220,10 +238,12 @@ impl Terminal {
     /// Scrolls the local history by lines (positive: back).
     pub fn scroll(&mut self, lines: i32) {
         self.term.scroll_display(Scroll::Delta(lines));
+        self.changes = next_change();
     }
 
     pub fn scroll_to_bottom(&mut self) {
         self.term.scroll_display(Scroll::Bottom);
+        self.changes = next_change();
     }
 
     fn point(&self, col: usize, row: usize) -> Point {
@@ -522,6 +542,27 @@ mod tests {
 
     fn k(key: &str) -> Key<'_> {
         Key { key, ..Default::default() }
+    }
+
+    #[test]
+    fn changes_count_what_the_screen_shows() {
+        let mut a = Terminal::new(20, 4);
+        let b = Terminal::new(20, 4);
+        // Two terminals never share a number.
+        assert_ne!(a.changes(), b.changes());
+        let first = a.changes();
+        a.feed(b"hi");
+        let fed = a.changes();
+        assert_ne!(fed, first);
+        // Nothing new: the same number, what was read of it still holds.
+        assert_eq!(a.changes(), fed);
+        assert!(a.resize(30, 4));
+        assert_ne!(a.changes(), fed);
+        let sized = a.changes();
+        assert!(!a.resize(30, 4));
+        assert_eq!(a.changes(), sized);
+        a.scroll(1);
+        assert_ne!(a.changes(), sized);
     }
 
     #[test]

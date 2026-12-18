@@ -75,7 +75,7 @@ pub enum ChatEvent {
     /// A key button of the slash card (chat_view/slash_screen.rs): `key`
     /// to the pane's terminal while it still shows the view titled `title`
     /// (any screen, for a live copy).
-    ScreenKey { key: &'static str, title: Option<String> },
+    ScreenKey { key: &'static str, check: termote_term::ScreenCheck },
     /// A row of the view on the pane's terminal screen: the pointer to it,
     /// then Enter.
     ScreenRow(termote_term::RowTarget),

@@ -103,23 +103,35 @@ impl ScreenView {
     }
 
     /// A click on the row at line `i` moves the pointer there and presses
-    /// Enter: only where Enter shows something (Claude Code's "enter to
-    /// view") or, where it selects, a row that only shows or goes back
-    /// ("View tools", "Back"). A row that changes a setting, signs out or
-    /// ticks a box is not clicked from the Chat.
+    /// Enter: only in the views known to only show something there, never
+    /// on a row whose text someone wrote and Enter acts on (a session to
+    /// resume, a point to rewind to). Where Enter views (Claude Code's
+    /// "enter to view"): the MCP servers' list, a server's tools and the
+    /// hooks. Where it selects: a server's page, and there only its rows
+    /// "View tools" and "Back", as they are written. A row that changes a
+    /// setting, signs out or ticks a box is not clicked from the Chat.
     pub fn opens(&self, i: usize) -> bool {
         let Some(line) = self.lines.get(i).filter(|l| l.kind == LineKind::Row && !l.checkbox) else { return false };
         if self.selected.is_none() {
             return false;
         }
         match self.action("enter") {
-            Some(a) if a == "view" || a == "view details" || a == "expand" => true,
-            Some("select") => {
-                let t = line.text().to_lowercase();
-                t.starts_with("view ") || t.starts_with("show ") || t == "back" || t.starts_with("back ")
-            }
+            Some("view" | "view details" | "expand") => self.views_only(),
+            Some("select") => self.mcp_server_page() && line.mark.is_none() && matches!(line.text().as_str(), "View tools" | "Back"),
             _ => false,
         }
+    }
+
+    /// A view where Enter only shows what a row is: Claude Code's MCP
+    /// servers, a server's tools, its hooks.
+    fn views_only(&self) -> bool {
+        self.title == "MCP servers" || self.title.starts_with("Tools for ") || self.title == "Hooks"
+    }
+
+    /// An MCP server's page: "MCP server" under its name, then its status.
+    fn mcp_server_page(&self) -> bool {
+        let mut text = self.lines.iter().filter(|l| l.kind == LineKind::Text);
+        text.next().is_some_and(|l| l.text() == "MCP server") && self.lines.iter().any(|l| l.kind == LineKind::Text && l.cells.first().is_some_and(|c| c == "Status:"))
     }
 
     /// The target of a click on the row at line `i`.
@@ -133,6 +145,36 @@ impl ScreenView {
     /// The same view: what moving the pointer changes is not looked at.
     pub fn same_view(&self, other: &ScreenView) -> bool {
         self.title == other.title && self.tabs == other.tabs && self.hints == other.hints
+    }
+
+    /// The text of the row the pointer is on.
+    pub fn selected_text(&self) -> Option<String> {
+        self.selected.and_then(|i| self.lines.get(i)).map(row_key)
+    }
+}
+
+/// What a key button's key needs the screen to still show when it goes:
+/// the same view (its title, tabs and footer) with the pointer on the same
+/// row, or, for a live copy, the same lines. Anything else and the key is
+/// not sent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScreenCheck {
+    View { title: String, tabs: Vec<String>, hints: Vec<Hint>, selected: Option<String> },
+    Live(u64),
+}
+
+impl ScreenCheck {
+    pub fn of_view(v: &ScreenView) -> ScreenCheck {
+        ScreenCheck::View { title: v.title.clone(), tabs: v.tabs.clone(), hints: v.hints.clone(), selected: v.selected_text() }
+    }
+
+    /// The screen still shows what the card showed.
+    pub fn matches(&self, screen: &str) -> bool {
+        match (self, screen_view(screen)) {
+            (ScreenCheck::View { title, tabs, hints, selected }, Some(v)) => &v.title == title && &v.tabs == tabs && &v.hints == hints && &v.selected_text() == selected,
+            (ScreenCheck::Live(fp), None) => live_fingerprint(screen) == *fp,
+            _ => false,
+        }
     }
 }
 
@@ -356,6 +398,19 @@ pub fn screen_view(screen: &str) -> Option<ScreenView> {
     Some(view)
 }
 
+/// A line that is `command` as Claude Code shows it sent ("❯ /context").
+fn is_echo(line: &str, command: &str) -> bool {
+    let l = line.trim_end();
+    l.strip_prefix(POINTER).map(|r| r.trim_start_matches([' ', '\u{a0}'])) == Some(command)
+}
+
+/// How many lines on the screen are `command` as sent: an earlier run's
+/// still there, before a new one is drawn.
+pub fn command_echoes(screen: &str, command: &str) -> usize {
+    let command = command.trim();
+    screen.lines().filter(|l| is_echo(l, command)).count()
+}
+
 /// The output Claude Code printed under the last line that is `command` as
 /// sent ("❯ /context", then "⎿  Context usage" and the lines under it), once
 /// all of it is on the screen and it is the conversation's last: the input
@@ -367,11 +422,7 @@ pub fn command_output(screen: &str, command: &str) -> Option<String> {
         return None;
     }
     let lines: Vec<&str> = screen.lines().collect();
-    let echo = |l: &str| {
-        let l = l.trim_end();
-        l.strip_prefix(POINTER).map(|r| r.trim_start_matches([' ', '\u{a0}'])) == Some(command)
-    };
-    let at = lines.iter().rposition(|l| echo(l))?;
+    let at = lines.iter().rposition(|l| is_echo(l, command))?;
     let first = lines.get(at + 1)?.strip_prefix("  ⎿")?;
     let mut out = vec![first.trim_start_matches([' ', '\u{a0}']).trim_end().to_string()];
     let mut ended = false;
@@ -404,6 +455,19 @@ pub fn panel_footer(screen: &str) -> bool {
     let composer = lines.iter().rev().take(8).any(|l| l.trim_start().starts_with("› ") || l.trim() == "›");
     hints && !composer
 }
+
+/// The lines of a live copy, as one number: a key button's key goes only
+/// while the screen still shows them (ScreenCheck::Live).
+pub fn live_fingerprint(screen: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let lines: Vec<String> = screen.lines().map(|l| l.trim_end().to_string()).collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lines[live_lines(&lines, LIVE_MAX)].hash(&mut h);
+    h.finish()
+}
+
+/// The most lines a live copy shows.
+pub const LIVE_MAX: usize = 40;
 
 /// The lines a live copy of the screen shows: from Claude Code's frame
 /// down, else the last `max` lines, without blank ones at either end.
@@ -580,6 +644,81 @@ mod tests {
         assert!(footer_hints("Press enter to continue").is_none());
         assert!(footer_hints("Bought milk · esc to close").is_none());
         assert!(footer_hints("enter to view").is_none());
+    }
+
+    /// A list Claude Code draws under its frame: `title`, rows the user
+    /// wrote, and `footer`.
+    fn list(title: &str, rows: &[&str], footer: &str) -> String {
+        let mut s = format!("● Done.\n\n{}\n  {title}\n\n", "▔".repeat(40));
+        for (i, r) in rows.iter().enumerate() {
+            s.push_str(&format!("  {} {r}\n", if i == 0 { '❯' } else { ' ' }));
+        }
+        s.push_str(&format!("\n  {footer}\n"));
+        s
+    }
+
+    #[test]
+    fn rows_someone_wrote_are_never_clicked() {
+        // Sessions to resume, points to rewind to: Enter acts on them,
+        // whatever their text says.
+        for footer in ["↑/↓ to navigate · enter to select · esc to cancel", "↑/↓ to navigate · enter to view · esc to close"] {
+            for title in ["Resume Session", "Rewind", "Background tasks", "Tools", "MCP server"] {
+                let v = screen_view(&list(title, &["Show me the failing tests", "View the logs again", "Back", "View tools"], footer)).unwrap();
+                assert_eq!(v.rows().len(), 4, "{title}");
+                assert!(v.rows().iter().all(|&r| !v.opens(r)), "{title} / {footer}");
+            }
+        }
+        // The known views stay clickable.
+        assert!(screen_view(&list("MCP servers", &["✔ a  3 tools", "✔ b  2 tools"], "↑/↓ to navigate · enter to view · esc to close")).is_some_and(|v| v.rows().iter().all(|&r| v.opens(r))));
+        // A server's page: only "View tools" and "Back", as written.
+        let page = fixture("mcp-server.txt").replace("View tools", "View tools now").replace("    Back", "    Back to the list");
+        let v = screen_view(&page).unwrap();
+        assert!(v.rows().iter().all(|&r| !v.opens(r)));
+        // Its "Back" on a page that is no server's: not clicked.
+        let other = fixture("mcp-server.txt").replace("  MCP server\n", "  A session\n");
+        let v = screen_view(&other).unwrap();
+        assert!(v.rows().iter().all(|&r| !v.opens(r)));
+    }
+
+    #[test]
+    fn a_key_goes_only_to_the_screen_the_card_shows() {
+        let mcp = fixture("mcp.txt");
+        let v = screen_view(&mcp).unwrap();
+        let check = ScreenCheck::of_view(&v);
+        assert!(check.matches(&mcp));
+        // The pointer moved meanwhile: the key would act on another row.
+        let rows = v.rows();
+        let second = v.lines[rows[1]].cells[0].clone();
+        let mut lines: Vec<String> = mcp.replacen("  ❯ ✔", "    ✔", 1).lines().map(String::from).collect();
+        let row = lines.iter().position(|l| l.contains(&second)).unwrap();
+        lines[row] = lines[row].replacen("    ✔", "  ❯ ✔", 1);
+        assert!(!check.matches(&lines.join("\n")));
+        // Another view with the same title (/status's and /config's are
+        // both "Settings"): its tabs or footer differ.
+        let status = fixture("status.txt");
+        let config = fixture("config.txt");
+        let (sv, cv) = (screen_view(&status).unwrap(), screen_view(&config).unwrap());
+        assert_eq!(sv.title, cv.title);
+        assert!(!ScreenCheck::of_view(&sv).matches(&config));
+        assert!(!ScreenCheck::of_view(&cv).matches(&status));
+        // The view closed.
+        assert!(!check.matches(&fixture("out-context.txt")));
+        // A live copy: the same lines only, and no view.
+        let usage = fixture("usage.txt");
+        let live = ScreenCheck::Live(live_fingerprint(&usage));
+        assert!(live.matches(&usage));
+        assert!(!live.matches(&format!("{usage}\n● Working…")));
+        assert!(!live.matches(&mcp));
+        assert!(!ScreenCheck::Live(live_fingerprint(&mcp)).matches(&mcp), "a view is checked as a view");
+    }
+
+    #[test]
+    fn echoes_of_a_command() {
+        let s = fixture("out-color.txt");
+        assert_eq!(command_echoes(&s, "/color"), 1);
+        assert_eq!(command_echoes(&format!("{s}\n❯ /color\n"), " /color "), 2);
+        assert_eq!(command_echoes(&s, "/context"), 0);
+        assert_eq!(command_echoes("❯ please run /color\n", "/color"), 0);
     }
 
     #[test]

@@ -17,11 +17,20 @@ output never showed either.
 ## What the Chat does now
 
 `ChatView::watch_slash` starts when a message that is a slash command goes to Claude Code or Codex: for 12 s (one
-timer, which ends the wait) the pane's screen is read for what the command opens or prints. Once the server says the
-command was submitted, output under its line is taken as its own. While the agent is `blocked` with no answerable card,
-the screen is read as before. Nothing is read otherwise: the workspace reads the pane's terminal only while
-`wants_screen_menu` says so (a thread reads its pane's text the same way), and the read is done when the terminal
-changes, not per frame.
+timer, which ends the wait) the pane's screen is read for what the command opens or prints. `/model` is not watched:
+its picker has its own card and Claude Code's "Set model to …" is in the conversation already. Once the server says the
+command was submitted, output under its line is taken as its own, but only output the screen did not show when the
+command was sent: a line "❯ /cmd" more than then, or other text under the last one (so `/context` sent again does not
+take the run before's output, still on screen). While the agent is `blocked` with no answerable card, the screen is
+read as before. Nothing is read otherwise: the workspace reads the pane's terminal only while `wants_screen_menu` says
+so (a thread reads its pane's text the same way). The workspace keeps its last read and the menu parsed from it while
+the terminal's change counter (`Terminal::changes`: output, a resize, scrolling) and the palette stay the same, and the
+Chat parses a screen once per such change (its rev), so a draw of the workspace reads nothing again.
+
+The server's card always comes first: while the server sends a card the Chat can answer (a permission, a plan, a
+question raised by the command's own turn), no menu is held for the command, and no view or live copy shows. Nor do
+they right after an answer, while the agent's status and screen still lag it (`answer_pending`, a pick being sent): the
+answered dialog's last frame is not offered again. A new slash command ends that hold.
 
 What the screen shows decides the card, in the composer's place:
 
@@ -29,7 +38,8 @@ What the screen shows decides the card, in the composer's place:
    (`chat_view/screen.rs`). After a slash command any such menu is taken, and kept until it leaves the screen.
 2. A view (`term::screen_view`): the slash card shows its title, its tabs, its lines in their columns, group names, and
    its rows with their state marks (✔, ⚠, →) and counts, the pointer's row highlighted. It updates as the screen
-   changes (into a server, back out) and goes when the view closes.
+   changes (into a server, back out) and goes when the view closes: once a screen without it is followed by another,
+   or after 400 ms on the same one, so a half-drawn frame does not make the card flash.
 3. Anything else the agent waits on there (a view taller than the pane, whose footer is off the screen; a trust
    screen without numbers; Codex's `/status` panel after a command): a live copy of the screen's last lines (from
    Claude Code's frame down, at most 40), in the terminal's colours, read only.
@@ -52,10 +62,12 @@ carry marks, a line at that column without one is a group's name ("claude.ai", "
 
 ### Clicks and keys
 
-A row is clickable only where Enter only shows something: the footer says "enter to view" (`/mcp`'s list and a
-server's tools, `/hooks`), or it says "enter to select" and the row is "View …", "Show …" or "Back". A row that
-changes something ("Clear authentication", "Disable in this project", a setting, a box to tick, a theme, a session to
-resume) is not clicked from the Chat.
+A row is clickable only in a view known to only show something on Enter, never because of what a row says: a row
+whose text the user wrote (a session to resume, a point to rewind to, a task) is never clicked, whatever it starts
+with. Where the footer says "enter to view": `/mcp`'s list ("MCP servers"), a server's tools ("Tools for …") and
+`/hooks` ("Hooks"). Where it says "enter to select": a server's page ("MCP server" under its name, then its status),
+and there only "View tools" and "Back", written exactly so. A row that changes something ("Clear authentication",
+"Disable in this project", a setting, a box to tick, a theme, a session to resume) is not clicked from the Chat.
 
 A click brings the pointer there one arrow at a time: each arrow goes only after the screen showed the one before
 move the pointer, Enter only once the row is the one marked on the same view (same title). Nothing more goes when the
@@ -64,9 +76,12 @@ skips). The main Chat steps through the pane's terminal (`TerminalView::step_to_
 and `keys` (`slash_screen::thread_step`).
 
 The card's buttons send exactly one key each to this pane: the footer's Esc ("Close", "Back" or "Cancel"), ↑, ↓, ←,
-→, Enter and Tab; each press is the user's own choice, as in the terminal. A key goes only while the screen still
-shows the view by its title (any screen for a live copy, while the agent still waits there); another key waits until
-the last one went. "Open terminal" is there for anything typed (a search box, a new rule) or not understood.
+→, Enter and Tab; each press is the user's own choice, as in the terminal. A key goes only while the Chat still shows
+the card (no card of the server's came, no answer went) and the screen still shows what the card shows
+(`term::ScreenCheck`): the same view, by its title, tabs and footer, with the pointer on the same row; for a live copy,
+the same lines and no view. Otherwise nothing is sent and the card says the screen changed. Once a key went, the
+buttons wait until the screen changes, or 1.2 s, so a double click is one key, never a second one on the screen the
+first left. "Open terminal" is there for anything typed (a search box, a new rule) or not understood.
 
 ## Commands
 
@@ -120,4 +135,8 @@ arguments stay in the composer as text; whatever they print or open is read the 
 with sample values of the same shape), at normal and narrow width. `crates/term/src/screen_view.rs` tests the views,
 their rows, groups and clickable rows, steps to a row, outputs, Codex's panel and negatives: output, a footer with
 something under it, no frame or an indented one, a footer without Esc or with prose, a view whose footer is off the
-screen, an output under a later message.
+screen, an output under a later message, rows the user wrote ("Show me…", "Back") in lists where Enter acts, and a key
+checked against a moved pointer, another view with the same title, a closed view and changed live lines.
+`chat_view/slash_screen.rs` tests that `/model` is not watched, that a repeated command waits for its own output and
+that a view missing from one screen does not flash; `term/src/lib.rs` that the change counter moves with output, a
+resize and scrolling, and that no two terminals share a number.

@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 use termote_client::Client;
 use termote_client::stream::{self, StreamEvent, StreamInput};
-use termote_term::{Choices, CursorView, Frame, Key, Palette, RowTarget, Step, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices, screen_view, view_step};
+use termote_term::{Choices, CursorView, Frame, Key, Palette, RowTarget, ScreenCheck, Step, Terminal, key_bytes, mouse_report, paste_bytes, screen_choices, screen_view, view_step};
 
 /// What a terminal tells its workspace.
 pub enum TerminalEvent {
@@ -125,6 +125,8 @@ pub struct ScreenRead {
     pub rows: Vec<Vec<LiveRun>>,
     /// The terminal is scrolled back: this is not what the program draws now.
     pub scrolled: bool,
+    /// Which screen this is: a read with the same number shows the same.
+    pub rev: u64,
 }
 
 /// The keys the Chat's key buttons send, by the names key_bytes takes.
@@ -162,7 +164,7 @@ pub fn read_frame(frame: &Frame) -> ScreenRead {
         text.push(line.trim_end().to_string());
         rows.push(runs);
     }
-    ScreenRead { text: text.join("\n"), rows, scrolled: frame.scrolled }
+    ScreenRead { text: text.join("\n"), rows, scrolled: frame.scrolled, rev: 0 }
 }
 
 impl TerminalView {
@@ -426,20 +428,20 @@ impl TerminalView {
     /// The screen for the Chat: its text and its lines in the theme's
     /// terminal colours.
     pub fn screen_read(&self, palette: &Palette) -> ScreenRead {
-        read_frame(&self.term.frame(palette))
+        ScreenRead { rev: self.term.changes(), ..read_frame(&self.term.frame(palette)) }
+    }
+
+    /// Changes whenever what the screen shows may have (screen_read's rev).
+    pub fn screen_changes(&self) -> u64 {
+        self.term.changes()
     }
 
     /// One key from the Chat's key buttons, while the screen still shows
-    /// the view titled `title` (any screen, for a live copy). false when it
-    /// did not go.
-    pub fn press_screen_key(&mut self, key: &str, title: Option<&str>, cx: &mut Context<Self>) -> bool {
-        if self.input.is_none() || !SCREEN_KEYS.contains(&key) {
+    /// what the card showed (`check`: the same view with the pointer on the
+    /// same row, or the same lines). false when it did not go.
+    pub fn press_screen_key(&mut self, key: &str, check: &ScreenCheck, cx: &mut Context<Self>) -> bool {
+        if self.input.is_none() || !SCREEN_KEYS.contains(&key) || !check.matches(&self.term.screen_text()) {
             return false;
-        }
-        if let Some(title) = title {
-            if !screen_view(&self.term.screen_text()).is_some_and(|v| v.title == title) {
-                return false;
-            }
         }
         let Some(b) = key_bytes(&Key { key, ..Default::default() }, self.term.app_cursor()) else { return false };
         self.type_bytes(b, cx);

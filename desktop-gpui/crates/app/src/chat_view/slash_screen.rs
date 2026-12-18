@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::terminal_view::{LiveRun, NOT_MOVED, SCREEN_CHANGED, ScreenRead};
-use termote_term::{LineKind, RowTarget, ScreenView, Step, ViewLine, command_output, live_lines, panel_footer, screen_view, view_step};
+use termote_term::{LIVE_MAX, LineKind, RowTarget, ScreenCheck, ScreenView, Step, ViewLine, command_echoes, command_output, live_fingerprint, live_lines, panel_footer, screen_view, view_step};
 
 /// How long the screen is read after a slash command was sent, for what it
 /// opens or prints.
@@ -24,8 +24,13 @@ const WATCH: Duration = Duration::from_secs(12);
 /// prints then (/skills' "No changes").
 const AFTER_VIEW: Duration = Duration::from_secs(3);
 
-/// The most lines a live copy shows.
-const LIVE_LINES: usize = 40;
+/// A view no longer read on screen: it stays this long, or until another
+/// screen still shows none, so a half-drawn frame does not make it flash.
+const VIEW_GONE: Duration = Duration::from_millis(400);
+
+/// A key button's key went: the buttons wait until the screen changes, or
+/// this long, so a double click sends one key.
+const KEY_SETTLE: Duration = Duration::from_millis(1200);
 
 /// How long a thread's agent has to move its pointer, and between reads.
 const STEP_WAIT: Duration = Duration::from_secs(3);
@@ -61,11 +66,53 @@ pub(super) struct SlashScreen {
     live: Vec<Vec<LiveRun>>,
     /// The screen is another agent's panel (Codex's /status).
     panel: bool,
-    /// A key or a click's keys are on their way.
+    /// A key or a click's keys are on their way, or went and the screen
+    /// has not changed since.
     pressing: bool,
+    /// The screen read when the last key went (its rev): another frees the
+    /// buttons.
+    pressed_rev: Option<u64>,
+    /// Counts the keys sent: a settle timer frees only its own.
+    press_no: u64,
+    /// The screen when the command was sent: how many lines were the
+    /// command already, and the output under the last of them. Output is
+    /// this run's only when the screen shows more of them, or other output.
+    baseline: Option<(usize, Option<String>)>,
+    /// The last screen parsed (its rev) and what was read of it.
+    parsed_rev: Option<u64>,
+    parsed: Parsed,
+    /// The live copy's lines, as one number (ScreenCheck::Live).
+    live_fp: u64,
+    /// The view was first missing at this screen, then.
+    missing: Option<(u64, Instant)>,
     notice: Option<SharedString>,
     pub outputs: Vec<SlashOutput>,
     next_id: u64,
+}
+
+/// What one screen shows, parsed once.
+#[derive(Default)]
+struct Parsed {
+    view: Option<ScreenView>,
+    panel: bool,
+    live: Vec<Vec<LiveRun>>,
+    live_fp: u64,
+}
+
+impl Parsed {
+    fn of(read: &ScreenRead) -> Parsed {
+        let lines: Vec<String> = read.text.lines().map(str::to_string).collect();
+        let r = live_lines(&lines, LIVE_MAX);
+        Parsed { view: screen_view(&read.text), panel: panel_footer(&read.text), live: read.rows.get(r).map(<[_]>::to_vec).unwrap_or_default(), live_fp: live_fingerprint(&read.text) }
+    }
+}
+
+/// A thread's pane text, as a screen's rev.
+fn text_rev(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 /// The rows of plain text, in the theme's terminal colours.
@@ -82,15 +129,16 @@ impl ChatView {
     /// A message was sent: a slash command's screen and output are read
     /// for a while. One timer ends the wait (and draws once more).
     pub(super) fn watch_slash(&mut self, text: &str, cx: &mut Context<Self>) {
-        let command = text.trim();
-        if !command.starts_with('/') || command.contains('\n') || !matches!(self.model_agent().as_str(), "claude" | "codex") {
-            return;
-        }
+        let Some(command) = watched_command(text).filter(|_| matches!(self.model_agent().as_str(), "claude" | "codex")) else { return };
         self.sv.command = Some(command.to_string());
         self.sv.after = said_ids(&self.entries).pop();
         self.sv.until = Some(Instant::now() + WATCH);
         self.sv.submitted = false;
+        self.sv.baseline = None;
         self.sv.notice = None;
+        // A new message: an answer sent before is not what the agent shows
+        // next.
+        self.answered_at = None;
         self.slash_timer(WATCH, cx);
     }
 
@@ -134,36 +182,45 @@ impl ChatView {
     /// The screen is read for the slash card: a command's wait, or a view
     /// or menu it opened, still open.
     pub(super) fn wants_slash_screen(&self) -> bool {
-        self.slash_watching() || self.sv.view_held || self.sv.menu_held
+        self.slash_watching() || self.sv.view_held || self.sv.menu_held || self.sv.panel
     }
 
     /// The card shows the view read off the screen.
     fn slash_view_shown(&self) -> bool {
-        self.sv.view.is_some() && (self.sv.view_held || self.needs_terminal()) && !self.answerable_card()
+        self.sv.view.is_some() && (self.sv.view_held || self.needs_terminal()) && self.slash_may_show()
     }
 
     /// The server has a card for what the agent asks: it comes first.
-    fn answerable_card(&self) -> bool {
+    pub(super) fn answerable_card(&self) -> bool {
         self.open_prompt().is_some_and(|q| !super::read_only(q))
+    }
+
+    /// Nothing else holds the composer's place: no card of the server's,
+    /// and no answer just sent, which the agent's status and screen lag.
+    fn slash_may_show(&self) -> bool {
+        !self.answerable_card() && !self.answer_pending() && !self.screen_sent()
     }
 
     /// The card shows a live copy: the agent waits on something only its
     /// terminal shows and nothing else reads it, or a panel opened after a
     /// command.
     fn slash_live_shown(&self) -> bool {
-        !self.sv.live.is_empty() && self.sv.view.is_none() && (self.needs_terminal() || self.sv.panel) && !self.answerable_card()
+        !self.sv.live.is_empty() && self.sv.view.is_none() && (self.needs_terminal() || self.sv.panel) && self.slash_may_show()
     }
 
     /// The slash card is drawn, in the composer's place.
-    pub(super) fn slash_shown(&self) -> bool {
+    pub fn slash_shown(&self) -> bool {
         !self.menu_shown() && !self.picker_quiet() && !self.updating() && (self.slash_view_shown() || self.slash_live_shown())
     }
 
     /// The pane's screen was read (the workspace's terminal; a thread's
-    /// pane text, with no colours), or it is read no more (None).
+    /// pane text, with no colours), or it is read no more (None). A screen
+    /// read again with the same rev is not parsed again.
     pub fn slash_screen_read(&mut self, read: Option<&ScreenRead>, cx: &mut Context<Self>) {
         // Scrolled back, the terminal shows what was, not what is.
         let Some(read) = read.filter(|r| !r.scrolled) else {
+            self.sv.parsed_rev = None;
+            self.sv.missing = None;
             if self.sv.view.is_some() || !self.sv.live.is_empty() {
                 self.sv.view = None;
                 self.sv.view_held = false;
@@ -173,9 +230,36 @@ impl ChatView {
             }
             return;
         };
-        let view = screen_view(&read.text);
+        let fresh = self.sv.parsed_rev != Some(read.rev);
+        if fresh {
+            self.sv.parsed_rev = Some(read.rev);
+            self.sv.parsed = Parsed::of(read);
+            // The key that went shows: the buttons are free again.
+            if self.sv.pressing && self.sv.pressed_rev.is_some_and(|r| r != read.rev) {
+                self.sv.pressing = false;
+                self.sv.pressed_rev = None;
+                cx.notify();
+            }
+        }
+        // What the screen showed of the command before it ran.
+        if let Some(cmd) = self.sv.command.as_deref().filter(|_| self.sv.baseline.is_none() && !self.sv.submitted) {
+            self.sv.baseline = Some((command_echoes(&read.text, cmd), command_output(&read.text, cmd)));
+        }
+        let mut view = self.sv.parsed.view.clone();
+        // A view gone from one screen only (half drawn) stays: it goes once
+        // another screen shows none either, or after a moment.
+        let kept = view.is_none() && self.sv.view.is_some() && view_kept(self.sv.missing, read.rev, Instant::now());
+        if kept && self.sv.missing.is_none() {
+            self.sv.missing = Some((read.rev, Instant::now()));
+            self.view_gone_timer(cx);
+        }
+        if kept {
+            view = self.sv.view.clone();
+        } else {
+            self.sv.missing = None;
+        }
         let watching = self.slash_watching();
-        if view.is_some() && (watching || self.needs_terminal()) {
+        if view.is_some() && (watching || self.needs_terminal()) && self.slash_may_show() {
             self.sv.view_held = true;
             // The command ran: its pending bubble is the view now.
             self.slash_ran(cx);
@@ -189,7 +273,8 @@ impl ChatView {
             }
         }
         if let Some(cmd) = self.sv.command.clone().filter(|_| watching && self.sv.submitted && view.is_none()) {
-            if let Some(text) = command_output(&read.text, &cmd) {
+            let text = command_output(&read.text, &cmd).filter(|text| output_is_new(self.sv.baseline.as_ref(), command_echoes(&read.text, &cmd), text));
+            if let Some(text) = text {
                 self.sv.next_id += 1;
                 let id = self.sv.next_id;
                 let after = self.sv.after.clone();
@@ -202,13 +287,8 @@ impl ChatView {
                 self.scroll.scroll_to_bottom();
             }
         }
-        let panel = (watching || self.sv.panel) && self.model_agent() == "codex" && panel_footer(&read.text);
-        let live = if view.is_none() && (self.needs_terminal() || panel) {
-            let r = live_lines(&read.text.lines().map(str::to_string).collect::<Vec<_>>(), LIVE_LINES);
-            read.rows.get(r).map(<[_]>::to_vec).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let panel = (watching || self.sv.panel) && self.model_agent() == "codex" && self.sv.parsed.panel;
+        let (live, live_fp) = if view.is_none() && (self.needs_terminal() || panel) { (self.sv.parsed.live.clone(), self.sv.parsed.live_fp) } else { (Vec::new(), 0) };
         if view != self.sv.view || live != self.sv.live || panel != self.sv.panel {
             if !view.as_ref().zip(self.sv.view.as_ref()).is_some_and(|(a, b)| a.same_view(b)) && !self.sv.pressing {
                 self.sv.notice = None;
@@ -218,6 +298,31 @@ impl ChatView {
             self.sv.panel = panel;
             cx.notify();
         }
+        self.sv.live_fp = live_fp;
+    }
+
+    /// A view first missing from the screen: in a moment it goes, unless a
+    /// screen read since showed it again (a thread's pane text may not be
+    /// read again by then: nothing else would close it).
+    fn view_gone_timer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(VIEW_GONE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sv.missing.take().is_none() {
+                    return;
+                }
+                this.sv.view = None;
+                if this.sv.view_held {
+                    this.sv.view_held = false;
+                    if this.sv.command.is_some() {
+                        this.sv.until = Some(Instant::now() + AFTER_VIEW);
+                        this.slash_timer(AFTER_VIEW, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The slash command sent shows on the screen: its bubble, which the
@@ -235,7 +340,7 @@ impl ChatView {
     /// A thread's pane text was read: what the slash card reads of it.
     pub(super) fn slash_text_read(&mut self, text: Option<&str>, cx: &mut Context<Self>) {
         let fg = cx.global::<Theme>().term.fg;
-        let read = text.map(|t| ScreenRead { text: t.to_string(), rows: plain_rows(t, fg), scrolled: false });
+        let read = text.map(|t| ScreenRead { text: t.to_string(), rows: plain_rows(t, fg), scrolled: false, rev: text_rev(t) });
         self.slash_screen_read(read.as_ref(), cx);
     }
 
@@ -248,18 +353,22 @@ impl ChatView {
 
     // --- keys ------------------------------------------------------------------
 
-    /// A key button: the key goes to this pane's terminal while the screen
-    /// still shows the view (by its title) or, for a live copy, the agent
-    /// still waits there.
+    /// A key button: the key goes to this pane's terminal while the Chat
+    /// still shows the card and the screen still shows what it shows (the
+    /// same view with the pointer on the same row; for a live copy, the
+    /// same lines).
     fn slash_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
         if self.sv.pressing || !self.slash_shown() {
             return;
         }
-        let title = self.sv.view.as_ref().filter(|_| self.slash_view_shown()).map(|v| v.title.clone());
+        let check = match self.sv.view.as_ref().filter(|_| self.slash_view_shown()) {
+            Some(v) => ScreenCheck::of_view(v),
+            None => ScreenCheck::Live(self.sv.live_fp),
+        };
         self.sv.pressing = true;
         self.sv.notice = None;
         if !self.is_thread() {
-            cx.emit(ChatEvent::ScreenKey { key, title });
+            cx.emit(ChatEvent::ScreenKey { key, check });
             cx.notify();
             return;
         }
@@ -270,11 +379,7 @@ impl ChatView {
                 let still = this
                     .read_with(cx, |this, _| this.generation == generation && this.slash_shown())
                     .unwrap_or(false);
-                let same = match &title {
-                    Some(t) => screen_view(&text.text).is_some_and(|v| &v.title == t),
-                    None => screen_view(&text.text).is_none(),
-                };
-                if !still || !same {
+                if !still || !check.matches(&text.text) {
                     return Err(SCREEN_CHANGED.to_string());
                 }
                 let bytes = termote_term::key_bytes(&termote_term::Key { key, ..Default::default() }, false).ok_or_else(|| SCREEN_CHANGED.to_string())?;
@@ -309,10 +414,34 @@ impl ChatView {
         cx.notify();
     }
 
-    /// How a key or a click went: Err says why nothing (more) went.
+    /// How a key or a click went: Err says why nothing (more) went. Once
+    /// it went, the buttons wait for the screen to change (or a moment), so
+    /// a second click is not a second key on the screen the first left.
     pub fn slash_pressed(&mut self, r: Result<(), SharedString>, cx: &mut Context<Self>) {
-        self.sv.pressing = false;
-        self.sv.notice = r.err();
+        self.sv.press_no += 1;
+        match r {
+            Ok(()) => {
+                self.sv.pressed_rev = self.sv.parsed_rev;
+                self.sv.notice = None;
+                let no = self.sv.press_no;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(KEY_SETTLE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.sv.press_no == no && this.sv.pressing {
+                            this.sv.pressing = false;
+                            this.sv.pressed_rev = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            Err(why) => {
+                self.sv.pressing = false;
+                self.sv.pressed_rev = None;
+                self.sv.notice = Some(why);
+            }
+        }
         cx.notify();
     }
 
@@ -515,6 +644,35 @@ impl ChatView {
     }
 }
 
+/// The slash command a message is, when its screen and output are read
+/// for: not "/model" (the chip's, or one typed): its picker has its own
+/// card, and what it prints (Claude Code's "Set model to …") is in the
+/// conversation already.
+fn watched_command(text: &str) -> Option<&str> {
+    let command = text.trim();
+    (command.starts_with('/') && !command.contains('\n') && command.split_whitespace().next() != Some("/model")).then_some(command)
+}
+
+/// Output read under the command's line is this run's: the screen shows
+/// more lines that are the command than when it was sent, or other output
+/// under the last of them. (Before a read when it was sent, any is.)
+fn output_is_new(baseline: Option<&(usize, Option<String>)>, echoes: usize, text: &str) -> bool {
+    match baseline {
+        Some((before, old)) => echoes > *before || old.as_deref() != Some(text),
+        None => true,
+    }
+}
+
+/// A view missing from the screen read now (`rev`) stays drawn: the first
+/// time (`missing` None), or while it is the same screen as then and only
+/// moments later.
+fn view_kept(missing: Option<(u64, Instant)>, rev: u64, now: Instant) -> bool {
+    match missing {
+        None => true,
+        Some((first, at)) => first == rev && now.saturating_duration_since(at) < VIEW_GONE,
+    }
+}
+
 /// Where an output goes among `entries` (see output_places).
 fn output_place(entries: &[Entry], after: Option<&str>, command: &str) -> Option<usize> {
     let start = match after {
@@ -588,6 +746,45 @@ mod tests {
         // Another conversation: not shown.
         assert_eq!(output_place(&entries, Some("gone"), "/agents"), None);
         assert_eq!(output_place(&[], None, "/agents"), Some(0));
+    }
+
+    #[test]
+    fn model_is_not_watched() {
+        assert_eq!(watched_command(" /context \n".trim_end()), Some("/context"));
+        assert_eq!(watched_command("/mcp"), Some("/mcp"));
+        // The chip's "/model" and one typed with a model: their own card and
+        // note, no output entry.
+        assert_eq!(watched_command("/model"), None);
+        assert_eq!(watched_command("/model sonnet"), None);
+        assert_eq!(watched_command("/models"), Some("/models"));
+        assert_eq!(watched_command("hello /context"), None);
+        assert_eq!(watched_command("/context\nmore"), None);
+    }
+
+    #[test]
+    fn a_repeated_command_waits_for_its_own_output() {
+        let old = "Context usage\n 40% used".to_string();
+        let before = (1, Some(old.clone()));
+        // Sent again: the earlier run's output, still the last, is not taken.
+        assert!(!output_is_new(Some(&before), 1, &old));
+        // Its own line drawn under the old one, or other output: it is.
+        assert!(output_is_new(Some(&before), 2, &old));
+        assert!(output_is_new(Some(&before), 1, "Context usage\n 41% used"));
+        // Nothing of it on screen when sent: what comes is its own.
+        assert!(output_is_new(Some(&(0, None)), 1, &old));
+        assert!(output_is_new(None, 1, &old));
+    }
+
+    #[test]
+    fn a_view_missing_once_does_not_flash() {
+        let t = Instant::now();
+        // First missing: kept.
+        assert!(view_kept(None, 7, t));
+        // The same screen, moments later: still kept; later, gone.
+        assert!(view_kept(Some((7, t)), 7, t + Duration::from_millis(100)));
+        assert!(!view_kept(Some((7, t)), 7, t + VIEW_GONE));
+        // Another screen still without it: gone.
+        assert!(!view_kept(Some((7, t)), 8, t + Duration::from_millis(10)));
     }
 
     #[test]
