@@ -101,7 +101,7 @@ impl ChatView {
                     .rounded(u(RADIUS_CONTROL))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.bg)
+                    .bg(t.code_bg)
                     .when(mono, |d| d.font_family(self.mono.clone()).text_size(u(12.)))
                     .when(!mono, |d| d.text_size(u(13.)))
                     .text_color(t.text)

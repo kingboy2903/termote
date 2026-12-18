@@ -246,7 +246,7 @@ impl ChatView {
                         .rounded(px(3.))
                         .bg(gpui::black().opacity(0.6))
                         .text_size(u(10.))
-                        .text_color(gpui::white())
+                        .text_color(t.on_color)
                         .child(format!("#{} {}", a.n, if state == "ready" { "" } else { state }).trim_end().to_string()),
                 )
                 .child(
@@ -262,7 +262,7 @@ impl ChatView {
                         .rounded_full()
                         .bg(gpui::black().opacity(0.6))
                         .text_size(u(12.))
-                        .text_color(gpui::white())
+                        .text_color(t.on_color)
                         .cursor_pointer()
                         .child("×")
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
