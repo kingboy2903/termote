@@ -263,6 +263,9 @@ pub struct Part {
     /// A result whose call came in an earlier read.
     pub orphan: bool,
     pub detail: Option<ToolDetail>,
+    /// An image part's signed reference for agent_image; "" when the server
+    /// cannot serve the image (an agent's own image, an older server).
+    pub image: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

@@ -9,6 +9,7 @@ mod attach;
 mod card;
 mod corrected;
 mod drafts;
+mod images;
 mod model;
 mod orchestra;
 mod prompt;
@@ -43,6 +44,7 @@ use gpui::{
     Window, anchored, deferred, div, prelude::*, px, relative,
 };
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use termote_client::types::{AgentPrompt, Entry, Part, Prompt};
 use termote_client::{ApiError, Client};
@@ -520,6 +522,10 @@ pub struct ChatView {
     orch: orchestra::Orchestra,
     /// The images pasted into the composer, for its next message.
     attach: attach::Attachments,
+    /// The conversation's images read, by reference (chat_view/images.rs).
+    pics: std::cell::RefCell<images::Store<images::Shown>>,
+    /// A message's images full window.
+    viewer: Option<images::Viewer>,
     /// What was typed in the other panes' boxes (chat_view/drafts.rs).
     drafts: Drafts,
     /// Commands run from the Chat of a pane with no agent
@@ -679,6 +685,8 @@ impl ChatView {
             reply_parts: reply_parts::Cache::default(),
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
+            pics: Default::default(),
+            viewer: None,
             drafts: Drafts::default(),
             shell: shell_chat::Shell::default(),
             slash: slash::Slash::default(),
@@ -716,6 +724,8 @@ impl ChatView {
             self.stash_draft(cx);
             self.pane = pane;
             self.restore_draft(cx);
+            // Its images are another conversation's.
+            self.viewer = None;
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.answered_at = None;
@@ -1178,7 +1188,9 @@ impl ChatView {
         self.sends += 1;
         let send = self.sends;
         let after = said_ids(&self.entries).pop();
-        self.pending.push(Pending { text: text.clone(), after });
+        // The images go with their message until the transcript has it.
+        let pics = self.attach.shown(&images);
+        self.pending.push(Pending { text: text.clone(), after, pics });
         self.stick = true;
         self.scroll.scroll_to_bottom();
         let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
@@ -1556,6 +1568,77 @@ impl ChatView {
     }
 
     fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let body = vec![self.text(format!("{id}-t"), text.clone()).into_any_element()];
+        self.user_bubble_with(id, text, body, pending, t, cx)
+    }
+
+    /// A user's message with images: each at its "[Image #n]" token, the
+    /// others after the text (chat-message.tsx's userRuns).
+    fn user_bubble_images(&self, id: SharedString, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::image_tokens::{UserRun, image_numbers, user_runs};
+        let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+        let numbers = image_numbers(&e.parts);
+        let group = Rc::new(images::Group { pics: e.parts.iter().filter(|p| p.kind == "image").map(images::Pic::of).collect() });
+        // Part index -> its place among the images.
+        let image_index: Vec<usize> = e.parts.iter().enumerate().filter(|(_, p)| p.kind == "image").map(|(i, _)| i).collect();
+        let nth = |pi: usize| image_index.iter().position(|&i| i == pi).unwrap_or(0);
+        let numbers_by_image: Vec<Option<u32>> = image_index.iter().map(|&i| numbers[i]).collect();
+        // A thread's first message shows only its question: the images after it.
+        let shown = self.bubble_text(e, text.clone());
+        let runs = if shown == text {
+            user_runs(&e.parts, &numbers)
+        } else {
+            let mut runs = vec![UserRun::Text(shown)];
+            runs.push(UserRun::Images(image_index.clone()));
+            runs
+        };
+        let mut body = Vec::with_capacity(runs.len());
+        for (k, run) in runs.into_iter().enumerate() {
+            match run {
+                UserRun::Text(s) => body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s).into_any_element()),
+                UserRun::Images(list) => {
+                    let list: Vec<usize> = list.into_iter().map(nth).collect();
+                    body.push(self.thumb_run(&id, &list, &numbers_by_image, &group, t, cx));
+                }
+            }
+        }
+        self.user_bubble_with(id, text, body, false, t, cx)
+    }
+
+    /// A message being sent with images pasted here, placed as the
+    /// transcript will place them.
+    fn pending_bubble(&self, id: SharedString, p: &Pending, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::image_tokens::{Segment, image_segments};
+        let group = Rc::new(images::Group { pics: p.pics.iter().map(|(_, s)| images::Pic::Local(s.clone())).collect() });
+        let numbers: Vec<Option<u32>> = p.pics.iter().map(|(n, _)| Some(*n)).collect();
+        let of = |n: u32| p.pics.iter().position(|(m, _)| *m == n);
+        let mut placed = Vec::new();
+        let mut body = Vec::new();
+        let mut run: Vec<usize> = Vec::new();
+        let segs = image_segments(&p.text, |n| of(n).is_some());
+        for (k, seg) in segs.into_iter().enumerate() {
+            match seg {
+                Segment::Image(n) => {
+                    let i = of(n).unwrap_or(0);
+                    placed.push(i);
+                    run.push(i);
+                }
+                Segment::Text(s) => {
+                    if !run.is_empty() {
+                        body.push(self.thumb_run(&id, &std::mem::take(&mut run), &numbers, &group, t, cx));
+                    }
+                    body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s.to_string()).into_any_element());
+                }
+            }
+        }
+        run.extend((0..p.pics.len()).filter(|i| !placed.contains(i)));
+        if !run.is_empty() {
+            body.push(self.thumb_run(&id, &run, &numbers, &group, t, cx));
+        }
+        self.user_bubble_with(id, p.text.clone(), body, true, t, cx)
+    }
+
+    fn user_bubble_with(&self, id: SharedString, text: String, body: Vec<AnyElement>, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let border = t.accent.opacity(0.45);
         let group = SharedString::from(format!("msg-{id}"));
         let copy = self.copy_button(id.clone(), group.clone(), text.clone(), t, cx);
@@ -1583,7 +1666,10 @@ impl ChatView {
                     .rounded_bl(u(14.))
                     .rounded_br(u(4.))
                     .text_color(t.text)
-                    .child(self.text(format!("{id}-t"), text)),
+                    .flex()
+                    .flex_col()
+                    .gap(u(8.))
+                    .children(body),
             )
             .into_any_element()
     }
@@ -1607,6 +1693,9 @@ impl ChatView {
         let mut note: Option<corrected::Corrected<'_>> = None;
         let mut parts: Vec<Vec<AnyElement>> = Vec::new();
         let mut cut = false;
+        let numbers = crate::image_tokens::image_numbers(&e.parts);
+        let group = Rc::new(images::Group { pics: e.parts.iter().filter(|p| p.kind == "image").map(images::Pic::of).collect() });
+        let mut image_i = 0;
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
                 "text" => {
@@ -1628,7 +1717,8 @@ impl ChatView {
                     }
                 }
                 "image" => {
-                    let el = div().text_color(t.muted).child("[image]").into_any_element();
+                    let el = self.thumb(&at, image_i, numbers[pi], &group, t, cx);
+                    image_i += 1;
                     match parts.last_mut() {
                         Some(last) => last.push(el),
                         None => parts.push(vec![el]),
@@ -1897,6 +1987,9 @@ impl ChatView {
                     let e = &self.entries[i];
                     let what = What::Entry { i, step: step + 1, run };
                     let mut hash = e.parts.iter().fold(seed, |h, p| rows::mix(rows::mix(h, p.text.len() as u64), p.kind.len() as u64));
+                    if e.parts.iter().any(|p| p.kind == "image") {
+                        hash = self.images_hash(hash, &e.parts);
+                    }
                     match side(e) {
                         Side::User => {
                             (step, run) = (0, None);
@@ -1954,6 +2047,9 @@ impl ChatView {
         match side(e) {
             Side::User => {
                 let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
+                if e.parts.iter().any(|p| p.kind == "image") {
+                    return self.user_bubble_images(SharedString::from(id), e, t, cx);
+                }
                 self.user_bubble(SharedString::from(id), self.user_text(e), false, t, cx)
             }
             Side::Agent => {
@@ -2275,7 +2371,13 @@ impl Render for ChatView {
         // A bare "/model" opens the agent's picker: the chip, or the picker's
         // card, stands for it meanwhile, and the note its line once it is done.
         for (pi, p) in self.pending.iter().enumerate().filter(|(_, p)| p.text.trim() != "/model") {
-            last.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
+            let id = SharedString::from(format!("pending{pi}"));
+            let el = if p.pics.is_empty() {
+                self.user_bubble(id, p.text.clone(), true, &t, cx)
+            } else {
+                self.pending_bubble(id, p, &t, cx)
+            };
+            last.push(el);
         }
         if let Some(line) = self.running_line(&t).filter(|_| !unread) {
             last.push(line);
@@ -2425,6 +2527,7 @@ impl Render for ChatView {
             })
             .children(self.copied_toast(&t))
             .children(modal)
+            .children(self.image_viewer(window, &t, cx))
     }
 }
 
@@ -2521,6 +2624,8 @@ pub(super) fn read_only(q: &Prompt) -> bool {
 struct Pending {
     text: String,
     after: Option<String>,
+    /// Its images pasted here, by token number.
+    pics: Vec<(u32, images::Shown)>,
 }
 
 /// The ids of the user's own messages, in order (a user entry of tool
@@ -2674,7 +2779,7 @@ mod tests {
 
     #[test]
     fn pending_matches_by_position() {
-        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string) };
+        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string), pics: Vec::new() };
         let said: Vec<String> = ["u1", "u2"].iter().map(|s| s.to_string()).collect();
         // /new sent after u1 comes back as "/clear" (u2): it has arrived.
         assert_eq!(arrived(&[p("/new", Some("u1"))], &said), [true]);
