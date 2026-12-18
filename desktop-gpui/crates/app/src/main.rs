@@ -35,7 +35,7 @@ fn main() {
         if let Err(e) = cx.text_system().add_fonts(fonts) {
             eprintln!("{} could not load its fonts: {e}", app_name::APP_NAME);
         }
-        theme::Theme::set(settings.dark, &settings.accent, cx);
+        theme::Theme::set(&settings, cx);
         actions::bind_keys(cx);
         text_input::bind_keys(cx);
         text_area::bind_keys(cx);

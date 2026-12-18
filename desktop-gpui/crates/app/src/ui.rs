@@ -190,7 +190,7 @@ pub fn avatar(name: &str, t: &Theme) -> Div {
         .size(u(20.))
         .rounded(u(5.))
         .bg(t.avatar(name))
-        .text_color(gpui::white())
+        .text_color(t.on_color)
         .text_size(u(11.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(letter)

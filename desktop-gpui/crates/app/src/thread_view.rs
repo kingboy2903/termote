@@ -561,7 +561,7 @@ impl Render for ThreadView {
             .min_w_0()
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .bg(t.chat_bg)
             .text_color(t.text)
             .when(!self.alone, |d| d.border_l_1().border_color(t.border))
             .child(self.header(&t, cx))

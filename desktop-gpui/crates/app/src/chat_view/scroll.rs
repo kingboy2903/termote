@@ -185,7 +185,7 @@ impl ChatView {
                 .hover(|s| s.bg(t.surface))
                 .child(icon("arrow-down", 16., t.text))
                 .when(self.list_scroll.unseen, |d| {
-                    d.child(div().absolute().top(u(-1.)).right(u(-1.)).size(u(9.)).rounded_full().bg(t.accent).border_1().border_color(t.bg))
+                    d.child(div().absolute().top(u(-1.)).right(u(-1.)).size(u(9.)).rounded_full().bg(t.accent).border_1().border_color(t.chat_bg))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx)))
                 .into_any_element(),

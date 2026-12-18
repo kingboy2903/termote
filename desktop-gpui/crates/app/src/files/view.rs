@@ -534,7 +534,7 @@ impl Render for FilesView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .bg(t.side_bg)
             .text_color(t.text)
             .child(header)
             .child(

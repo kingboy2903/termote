@@ -130,7 +130,7 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(t.surface)
+            .bg(t.sidebar_bg)
             .border_r_1()
             .border_color(t.border)
             .child(
@@ -428,6 +428,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
+            .bg(t.agents_bg)
             .border_t_1()
             .border_color(t.border)
             .when(open, |d| d.h(u(240.)))
@@ -655,7 +656,7 @@ impl Workspace {
             .min_h(u(44.))
             .px(u(8.))
             .gap(u(8.))
-            .bg(t.surface)
+            .bg(t.tab_bar_bg)
             // The groups on a line of their own, the header's whole width.
             .when(group_row.is_some(), |d| d.flex_wrap())
             .children(group_row)
@@ -923,7 +924,7 @@ impl Workspace {
             .items_center()
             .py(u(6.))
             .gap(u(4.))
-            .bg(t.surface)
+            .bg(t.rail_bg)
             .border_l_1()
             .border_color(t.border)
             .child(
@@ -932,7 +933,7 @@ impl Workspace {
                     .rounded(u(RADIUS_CONTROL))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.surface)
+                    .bg(t.rail_bg)
                     .flex()
                     .flex_col()
                     .gap(u(2.))
@@ -1189,8 +1190,8 @@ impl Render for Workspace {
                     .child(self.header(cx))
                     .children(self.pane_strip(cx))
                     .child(div().flex_1().min_h_0().w_full().bg(t.term_bg).map(|d| match (chat, terminal) {
-                        _ if thread_alone.is_some() => d.bg(t.bg).children(thread_alone),
-                        (Some(chat), _) => d.bg(t.bg).child(chat),
+                        _ if thread_alone.is_some() => d.bg(t.chat_bg).children(thread_alone),
+                        (Some(chat), _) => d.bg(t.chat_bg).child(chat),
                         (None, Some(term)) => match asking.clone() {
                             Some((pane, agent)) => d.flex().flex_col().child(
                                 div()
