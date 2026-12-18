@@ -78,13 +78,19 @@ Left to right, sizes at 100% interface size (`ui::u`, so they scale with it):
 | Agent idle, or no status yet                 | `circle-dot` + logo                                                         | `Claude Code · idle`                    |
 | Agent `done` / `error`                       | Its badge + logo                                                            | `Codex · done`, `Codex · error`         |
 | Codex updating itself                        | Spinning badge + logo                                                       | `Codex · updating`                      |
-| Agent with no session yet (starting)         | The snapshot's status and agent (`agent_status()`, `label()`): badge + logo | `Claude Code · working` (or its status) |
+| Agent with no session yet                    | The snapshot's status and agent (`agent_status()`, `label()`): badge + logo | `Claude Code · working` (or its status) |
+| This app starting it, snapshot naming none   | Spinning badge + the starting kind's logo                                   | `Claude Code · starting`                |
 | Agent without a bundled logo (OpenCode)      | Badge + `bot` 14 muted                                                      | `OpenCode · working`                    |
 | Shell mode (no agent; the box runs commands) | `square-terminal` 14 muted, no badge                                        | `Shell · commands run in this pane`     |
 
 Today the header says "Chat" with no badge until the agent's session is read. The identity uses the snapshot's agent
 and status meanwhile (the same values `agent_name()` already gives the workspace's bar), so the logo shows from the
 start.
+
+Which agent the identity names (`header_agent`), in order: the agent away updating (the workspace's `Updating.agent`,
+passed with `set_update_note`; it has left the pane meanwhile, so it comes before the shell); the transcript's agent,
+only while the transcript reads a session (after a 404 it is a stale name: the agent exited); the snapshot's agent;
+the kind this app is starting in the pane (`set_starting`); else shell mode.
 
 | State of the other items                                   | What shows                                                                                                                                                                        |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,9 +142,10 @@ start.
 5. **One list at a time.** Opening item 2's list closes item 3's and the reverse. Opening the dialog closes both, as it
    closes item 2's today. Esc closes either list (unchanged), and a press outside closes it (unchanged).
 6. **Lists' placement.** Each list hangs under its icon: top edge 4 px under the header's bottom, left edge at the icon's
-   left edge, 380 wide (95% of the window at most), kept 8 px inside the window. Recommended: draw it as the model
-   chip's menu is drawn, `deferred(anchored().snap_to_window_with_margin(px(8.)))` from a `relative` wrapper around
-   the icon, so layout places it and nothing is measured.
+   left edge, 380 wide (95% of the window at most), kept 8 px inside the window. Drawn with
+   `deferred(anchored().snap_to_window())` from a `relative` wrapper around the icon, so layout places it and nothing
+   is measured; the list carries 8 px of padding to its right and below, since gpui's snap margin
+   (`snap_to_window_with_margin`) applies only once a list runs past the window's edge.
 
 ### Keyboard, tooltips and accessibility
 
@@ -169,14 +176,15 @@ panel is beside it, so this only happens in a very narrow window with the sideba
 
 ### Functions to add (no GPUI, unit-tested)
 
-| Function                                                                     | In                         | Returns                                                                                                                                          |
-| ---------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `identity_tip(label: &str, status: &str, shell: bool, updating: bool)`       | `chat_view.rs`             | `"Claude Code · working"` …, `"Shell · commands run in this pane"`                                                                               |
-| `state_word(status: &str)`                                                   | `chat_view.rs`             | `working`, `needs your answer` (blocked), `done`, `error`, `idle` (idle, empty, anything else)                                                   |
-| `orchestra_tip(running: usize)`                                              | `chat_view/orchestra.rs`   | `"Subagents and jobs · 1 running"`, `"Subagents and jobs · none running"`                                                                        |
-| `threads_tip(n, working, asking, unseen)`                                    | `chat_view/thread_list.rs` | The texts in Behaviour 3                                                                                                                         |
-| `new_job_line(label: &str)`                                                  | `chat_view/orchestra.rs`   | The dialog's line                                                                                                                                |
-| `header_items(subagents, threads, reconnecting, new_job) -> Vec<HeaderItem>` | `chat_view.rs`             | The order: `Identity` (always), `Separator` (only with 2 or 3), `Subagents`, `Threads`, `Reconnecting`, `Spacer`, `NewJob`, each only when shown |
+| Function                                                                        | In                         | Returns                                                                                                                                          |
+| ------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `header_agent(transcript, no_session, pane, update, starting) -> (&str, Phase)` | `chat_view.rs`             | The agent the identity names and its `Phase` (`Shell`, `Updating`, `Starting`, `Runs`), in the order above                                       |
+| `identity_tip(label: &str, status: &str, phase: Phase)`                         | `chat_view.rs`             | `"Claude Code · working"` …, `"Codex · updating"`, `"Codex · starting"`, `"Shell · commands run in this pane"`                                   |
+| `state_word(status: &str)`                                                      | `chat_view.rs`             | `working`, `needs your answer` (blocked), `done`, `error`, `idle` (idle, empty, anything else)                                                   |
+| `orchestra_tip(running: usize)`                                                 | `chat_view/orchestra.rs`   | `"Subagents and jobs · 1 running"`, `"Subagents and jobs · none running"`                                                                        |
+| `threads_tip(n, working, asking, unseen)`                                       | `chat_view/thread_list.rs` | The texts in Behaviour 3                                                                                                                         |
+| `new_job_line(label: &str)`                                                     | `chat_view/orchestra.rs`   | The dialog's line                                                                                                                                |
+| `header_items(subagents, threads, reconnecting, new_job) -> Vec<HeaderItem>`    | `chat_view.rs`             | The order: `Identity` (always), `Separator` (only with 2 or 3), `Subagents`, `Threads`, `Reconnecting`, `Spacer`, `NewJob`, each only when shown |
 
 ### Where the work happens
 
@@ -211,6 +219,7 @@ panel is beside it, so this only happens in a very narrow window with the sideba
 | Case                                                          | What happens                                                                                         |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | The pane's agent exits while a list is open                   | Shell mode: item 4 goes; a list whose icon went closes (its count reached 0, as today for threads)   |
+| The agent exits, another agent starts in the same pane        | Its logo and name from the snapshot at once, not the exited agent's (the transcript's 404)           |
 | A thread works and has a new reply from an earlier turn       | Spinner and dot both show; the dot only once that thread is idle again (`Mark::dot`), so usually one |
 | Subagents end while their list is open                        | The icon hides when its count reaches 0, and its list closes with it (today it stays open, empty)    |
 | Interface size 125%, window 1280 px                           | Everything scales with `u`; nothing truncates but "Reconnecting…"                                    |
@@ -230,9 +239,12 @@ Acceptance a unit test can check (beside the existing tests in `orchestra.rs` an
 - `header_items`: an agent with jobs and threads gives `Identity, Separator, Subagents, Threads, Spacer, NewJob`;
   with neither, `Identity, Spacer, NewJob` (no separator); shell mode gives no `NewJob`; `Reconnecting` comes after
   `Threads` and before `Spacer`.
-- `identity_tip("Claude Code", "working", false, false) == "Claude Code · working"`; `blocked` gives
-  `needs your answer`; `""` gives `idle`; `updating` gives `Codex · updating`; shell gives
-  `Shell · commands run in this pane`.
+- `identity_tip("Claude Code", "working", Phase::Runs) == "Claude Code · working"`; `blocked` gives
+  `needs your answer`; `""` gives `idle`; `Updating` gives `Codex · updating`; `Starting` gives `Codex · starting`;
+  `Shell` gives `Shell · commands run in this pane`.
+- `header_agent`: a session's agent; the snapshot's without one; after a 404 the transcript's agent no longer counts
+  (shell, or the next agent the snapshot names); an update names its agent before anything, also with no agent in the
+  pane; a start names its kind while nothing else names one.
 - `orchestra_tip(1) == "Subagents and jobs · 1 running"`, `orchestra_tip(0) == "Subagents and jobs · none running"`.
 - `threads_tip(2, 1, 0, 0) == "Threads · 2 (1 working)"`, `threads_tip(2, 0, 0, 1) == "Threads · 2 (1 new reply)"`,
   `threads_tip(3, 0, 0, 2) == "Threads · 3 (2 new replies)"`,

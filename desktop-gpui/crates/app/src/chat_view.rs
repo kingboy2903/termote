@@ -108,14 +108,52 @@ pub(crate) fn state_word(status: &str) -> &'static str {
     }
 }
 
-/// The tooltip of the header's agent icon: "Claude Code · working".
-pub(crate) fn identity_tip(label: &str, status: &str, shell: bool, updating: bool) -> String {
-    if shell {
-        "Shell · commands run in this pane".into()
-    } else if updating {
-        format!("{label} · updating")
+/// What the header's identity shows the pane running.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Phase {
+    /// No agent: the box runs commands.
+    Shell,
+    /// The agent updates itself (it has left the pane meanwhile).
+    Updating,
+    /// This app starts the agent; the snapshot does not name it yet.
+    Starting,
+    /// The agent runs, with its status.
+    Runs,
+}
+
+/// The agent the header names (its kind: claude, codex...) and its phase.
+/// transcript: the agent the transcript names, which no_session (the
+/// transcript reads none, 404) makes stale; pane: the snapshot's; update:
+/// the agent away updating; starting: the kind this app starts in the pane.
+/// An update comes first (the agent has left the pane), then a session's
+/// agent, the snapshot's, the one starting; else the shell.
+pub(crate) fn header_agent<'a>(
+    transcript: &'a str,
+    no_session: bool,
+    pane: &'a str,
+    update: Option<&'a str>,
+    starting: Option<&'a str>,
+) -> (&'a str, Phase) {
+    if let Some(a) = update {
+        (a, Phase::Updating)
+    } else if !no_session && !transcript.is_empty() {
+        (transcript, Phase::Runs)
+    } else if !pane.is_empty() {
+        (pane, Phase::Runs)
+    } else if let Some(k) = starting.filter(|k| !k.is_empty()) {
+        (k, Phase::Starting)
     } else {
-        format!("{label} · {}", state_word(status))
+        ("", Phase::Shell)
+    }
+}
+
+/// The tooltip of the header's agent icon: "Claude Code · working".
+pub(crate) fn identity_tip(label: &str, status: &str, phase: Phase) -> String {
+    match phase {
+        Phase::Shell => "Shell · commands run in this pane".into(),
+        Phase::Updating => format!("{label} · updating"),
+        Phase::Starting => format!("{label} · starting"),
+        Phase::Runs => format!("{label} · {}", state_word(status)),
     }
 }
 
@@ -149,7 +187,10 @@ pub(crate) fn header_items(subagents: bool, threads: bool, reconnecting: bool, n
 }
 
 /// A list that hangs under its icon in the header: 4 px under the header,
-/// at the icon's left edge, kept inside the window. Layout places it.
+/// at the icon's left edge, kept 8 px inside the window. Layout places it.
+/// The 8 px are padding the list carries to its right and below: gpui's
+/// snap margin applies only once a list runs past the window's edge, so a
+/// list ending 4 px from it would stay there.
 fn under_icon(button: AnyElement, list: Option<AnyElement>) -> AnyElement {
     div()
         .relative()
@@ -160,7 +201,7 @@ fn under_icon(button: AnyElement, list: Option<AnyElement>) -> AnyElement {
                 .absolute()
                 .top_full()
                 .left_0()
-                .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().mt(u(9.)).child(list))).with_priority(1))
+                .child(deferred(anchored().snap_to_window().child(div().pt(u(9.)).pr(px(8.)).pb(px(8.)).child(list))).with_priority(1))
         }))
         .into_any_element()
 }
@@ -442,7 +483,8 @@ pub struct ChatView {
     focus: FocusHandle,
     mono: SharedString,
     text_size: f32,
-    /// The agent being started in this pane, shown while no session reads.
+    /// The agent being started in this pane (its kind), shown while no
+    /// session reads.
     starting: Option<String>,
     width: String,
     enter_sends: bool,
@@ -664,8 +706,6 @@ impl ChatView {
         }
     }
 
-    /// The agent this app is starting in the pane (its label), or None once
-    /// the start is over: the conversation is read again at once.
     /// The pane's agent (claude, codex...) and status from the snapshot.
     pub fn set_pane_agent(&mut self, name: String, status: String, cx: &mut Context<Self>) {
         if self.pane_agent != (name.clone(), status.clone()) {
@@ -676,12 +716,15 @@ impl ChatView {
         }
     }
 
-    pub fn set_starting(&mut self, label: Option<String>, cx: &mut Context<Self>) {
-        if self.starting == label {
+    /// The agent this app is starting in the pane (its kind: claude,
+    /// codex...), or None once the start is over: the conversation is read
+    /// again at once.
+    pub fn set_starting(&mut self, kind: Option<String>, cx: &mut Context<Self>) {
+        if self.starting == kind {
             return;
         }
         let was = self.starting.take();
-        self.starting = label;
+        self.starting = kind;
         if was.is_some() && self.starting.is_none() {
             self.start(cx);
         }
@@ -1312,9 +1355,20 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// The agent the header names and its phase (header_agent).
+    fn header_agent(&self) -> (&str, Phase) {
+        header_agent(&self.agent, self.no_session, &self.pane_agent.0, self.update_agent(), self.starting.as_deref())
+    }
+
     fn label(&self) -> String {
-        let agent = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
-        agent_label(agent).map(str::to_string).unwrap_or_else(|| visible_unsafe(agent))
+        let agent = self.header_agent().0;
+        agent_label(&agent.to_ascii_lowercase()).map(str::to_string).unwrap_or_else(|| visible_unsafe(agent))
+    }
+
+    /// The agent being started, by its name: "Starting Codex…".
+    fn starting_label(&self) -> String {
+        let kind = self.starting.as_deref().unwrap_or_default();
+        agent_label(kind).map(str::to_string).unwrap_or_else(|| visible_unsafe(kind))
     }
 
     /// The agent waits on a question the Chat has no card for (no session
@@ -1405,10 +1459,10 @@ impl ChatView {
     /// The pane's agent: its status badge and logo, named by the tooltip;
     /// in shell mode a terminal icon.
     fn identity(&self, t: &Theme) -> impl IntoElement {
-        let agent = if self.agent.is_empty() { &self.pane_agent.0 } else { &self.agent };
-        let shell = agent.is_empty();
-        let updating = self.updating();
-        let status = if updating { "working" } else { self.agent_status() };
+        let (agent, phase) = self.header_agent();
+        let shell = phase == Phase::Shell;
+        // Updating or starting: the agent is on its way, a spinning badge.
+        let status = if matches!(phase, Phase::Updating | Phase::Starting) { "working" } else { self.agent_status() };
         div()
             .id("chat-identity")
             .h(u(24.))
@@ -1417,7 +1471,7 @@ impl ChatView {
             .flex_none()
             .items_center()
             .gap(u(4.))
-            .tooltip(tip_text(identity_tip(&self.label(), self.agent_status(), shell, updating)))
+            .tooltip(tip_text(identity_tip(&self.label(), self.agent_status(), phase)))
             .map(|d| {
                 if shell {
                     return d.child(icon("square-terminal", 14., t.muted));
@@ -2090,8 +2144,8 @@ impl Render for ChatView {
             Some(format!("{} shows this thread again after your next message.", self.label()).into())
         } else if let Some(n) = self.update_empty_note().filter(|_| self.entries.is_empty()) {
             Some(n)
-        } else if let Some(k) = self.starting.as_ref().filter(|_| self.entries.is_empty()) {
-            Some(format!("Starting {k}…").into())
+        } else if self.starting.is_some() && self.entries.is_empty() {
+            Some(format!("Starting {}…", self.starting_label()).into())
         } else if self.no_session && agent_label(&self.pane_agent.0).is_some() {
             // The agent runs but has no conversation yet: a first message
             // starts one, or it waits on a question in the terminal.
@@ -2568,15 +2622,47 @@ mod tests {
 
     #[test]
     fn identity_tips() {
-        assert_eq!(identity_tip("Claude Code", "working", false, false), "Claude Code · working");
-        assert_eq!(identity_tip("Claude Code", "blocked", false, false), "Claude Code · needs your answer");
-        assert_eq!(identity_tip("Claude Code", "", false, false), "Claude Code · idle");
-        assert_eq!(identity_tip("Claude Code", "idle", false, false), "Claude Code · idle");
-        assert_eq!(identity_tip("Codex", "done", false, false), "Codex · done");
-        assert_eq!(identity_tip("Codex", "error", false, false), "Codex · error");
-        assert_eq!(identity_tip("Codex", "idle", false, true), "Codex · updating");
-        assert_eq!(identity_tip("", "", true, false), "Shell · commands run in this pane");
+        use Phase::*;
+        assert_eq!(identity_tip("Claude Code", "working", Runs), "Claude Code · working");
+        assert_eq!(identity_tip("Claude Code", "blocked", Runs), "Claude Code · needs your answer");
+        assert_eq!(identity_tip("Claude Code", "", Runs), "Claude Code · idle");
+        assert_eq!(identity_tip("Claude Code", "idle", Runs), "Claude Code · idle");
+        assert_eq!(identity_tip("Codex", "done", Runs), "Codex · done");
+        assert_eq!(identity_tip("Codex", "error", Runs), "Codex · error");
+        assert_eq!(identity_tip("Codex", "idle", Updating), "Codex · updating");
+        assert_eq!(identity_tip("Codex", "", Starting), "Codex · starting");
+        assert_eq!(identity_tip("", "", Shell), "Shell · commands run in this pane");
         assert_eq!(state_word("something else"), "idle");
+    }
+
+    /// The agent the header names: the transcript's only while it reads a
+    /// session, an update before anything, a start while nothing else
+    /// names one.
+    #[test]
+    fn header_agents() {
+        use Phase::*;
+        // A session: the transcript's agent.
+        assert_eq!(header_agent("claude", false, "claude", None, None), ("claude", Runs));
+        // No session read yet: the snapshot's.
+        assert_eq!(header_agent("", false, "codex", None, None), ("codex", Runs));
+        // 1. Claude exited (404): the old transcript's agent no longer counts.
+        assert_eq!(header_agent("claude", true, "", None, None), ("", Shell));
+        assert_eq!(identity_tip("", "", header_agent("claude", true, "", None, None).1), "Shell · commands run in this pane");
+        // ... and Codex started next in the pane, before its first session.
+        assert_eq!(header_agent("claude", true, "codex", None, None), ("codex", Runs));
+        // 2. Codex away updating: the update names it, not the shell.
+        assert_eq!(header_agent("", true, "", Some("codex"), None), ("codex", Updating));
+        assert_eq!(header_agent("codex", false, "codex", Some("codex"), None), ("codex", Updating));
+        // 3. Starting, the snapshot naming no agent yet: not the shell.
+        assert_eq!(header_agent("", false, "", None, Some("claude")), ("claude", Starting));
+        assert_eq!(header_agent("claude", true, "", None, Some("codex")), ("codex", Starting));
+        // Once the snapshot names it, its status shows.
+        assert_eq!(header_agent("", true, "codex", None, Some("codex")), ("codex", Runs));
+        // An update still comes first.
+        assert_eq!(header_agent("", true, "", Some("codex"), Some("claude")), ("codex", Updating));
+        // Nothing: the shell.
+        assert_eq!(header_agent("", false, "", None, None), ("", Shell));
+        assert_eq!(header_agent("", false, "", None, Some("")), ("", Shell));
     }
 
     /// The dialog is "New subagent job" now: its old name is gone from the

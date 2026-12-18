@@ -651,11 +651,11 @@ impl Workspace {
     /// Tells the Chat showing `pane` whether its agent is starting.
     fn push_starting(&mut self, pane: &str, cx: &mut Context<Self>) {
         self.sync_chat(cx);
-        let label = self.starting.get(pane).map(|k| kind_label(k).to_string());
+        let kind = self.starting.get(pane).cloned();
         for c in self.chats.values() {
             if c.read(cx).pane() == pane {
-                let label = label.clone();
-                c.update(cx, |c, cx| c.set_starting(label, cx));
+                let kind = kind.clone();
+                c.update(cx, |c, cx| c.set_starting(kind, cx));
             }
         }
     }
