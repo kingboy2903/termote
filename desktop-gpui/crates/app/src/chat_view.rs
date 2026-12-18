@@ -532,6 +532,8 @@ pub struct ChatView {
     /// A switch picked from the chip, for this session only: the chip shows
     /// its model until the agent reports one (chat_view/model.rs).
     model_switch: Option<model::Switch>,
+    /// What Claude Code's picker last said Default is ("Opus 5.5").
+    model_default: Option<String>,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -674,6 +676,7 @@ impl ChatView {
             model_custom_on: false,
             model_custom_err: None,
             model_switch: None,
+            model_default: None,
             sel,
             copied: None,
             threads: Default::default(),
@@ -705,6 +708,7 @@ impl ChatView {
             self.model_menu = false;
             self.model_custom_on = false;
             self.model_switch = None;
+            self.model_default = None;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -1805,7 +1809,9 @@ impl ChatView {
                         Side::User => {
                             (step, run) = (0, None);
                             let said = |p: &Part| p.kind == "image" || (p.kind == "text" && !p.text.trim().is_empty());
-                            if !e.parts.iter().any(said) {
+                            // "/model" that Claude Code's note answers: the
+                            // note's line tells the switch by itself.
+                            if !e.parts.iter().any(said) || model::model_command_answered(&self.entries, i) {
                                 continue;
                             }
                             // A thread's first message shows only a part.
@@ -2172,7 +2178,9 @@ impl Render for ChatView {
         }
         let mut plans = if unread { Vec::new() } else { self.plan_entries() };
         let mut last: Vec<AnyElement> = Vec::new();
-        for (pi, p) in self.pending.iter().enumerate() {
+        // A bare "/model" opens the agent's picker: the chip, or the picker's
+        // card, stands for it meanwhile, and the note its line once it is done.
+        for (pi, p) in self.pending.iter().enumerate().filter(|(_, p)| p.text.trim() != "/model") {
             last.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
         }
         if let Some(line) = self.running_line(&t).filter(|_| !unread) {
