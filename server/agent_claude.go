@@ -219,10 +219,15 @@ type claudeRow struct {
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
 	// ToolDenialKind: why the row's tool call did not run (user-rejected,
 	// permission-rule, automode-blocked, ...), written since 2.1.3xx
-	ToolDenialKind string            `json:"toolDenialKind"`
-	Cwd            string            `json:"cwd"`
-	Message        *claudeMessage    `json:"message"`
-	Attachment     *claudeAttachment `json:"attachment"`
+	ToolDenialKind string `json:"toolDenialKind"`
+	// Subtype and CommandRun: a system row's kind and the command a
+	// local_command row is the output of (agent_claude_command.go, which
+	// reads its content)
+	Subtype    string            `json:"subtype"`
+	CommandRun *claudeCommandRun `json:"commandRun"`
+	Cwd        string            `json:"cwd"`
+	Message    *claudeMessage    `json:"message"`
+	Attachment *claudeAttachment `json:"attachment"`
 }
 
 type claudeMessage struct {
@@ -330,7 +335,7 @@ func parseClaudeLines(r io.Reader, start int64, sidechain bool) ([]TranscriptEnt
 		off += int64(len(line))
 		// Most rows are bookkeeping; skip those without decoding them.
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) &&
-			!bytes.Contains(line, []byte(`"queued_command"`)) {
+			!bytes.Contains(line, []byte(`"queued_command"`)) && !bytes.Contains(line, []byte(`"local_command"`)) {
 			continue
 		}
 		if e, ok := parseClaudeRowAs(line, lineStart, sidechain); ok {
@@ -412,6 +417,9 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		// What the terminal shows as the user's message mid-turn
 		row.Type, row.Message = "user", &claudeMessage{Content: prompt}
 	}
+	if row.Type == "system" {
+		return parseClaudeCommandRow(row, line, off, sidechain)
+	}
 	if row.Message == nil {
 		return TranscriptEntry{}, false
 	}
@@ -431,7 +439,8 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		content = []any{map[string]any{"type": "text", "text": s}}
 	}
 	if c, ok := content.([]any); ok {
-		var blockRole string
+		var blockRole, cmdOutput string
+		cmdOutputs := 0
 		images, typed := 0, false
 		toolResults := 0
 		for _, item := range c {
@@ -450,8 +459,13 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 				if row.Type == "user" {
 					// Only the user role carries Claude Code's envelopes;
 					// the model's own words are shown as written.
-					if tag := claudeEnvelope(strings.TrimLeft(t, " \t\r\n")); tag == "command-name" || tag == "command-message" {
+					lead := strings.TrimLeft(t, " \t\r\n")
+					if tag := claudeEnvelope(lead); tag == "command-name" || tag == "command-message" {
 						e.command = true
+						e.cmdName, e.cmdArgs = xmlInner(lead, "command-name"), xmlInner(lead, "command-args")
+					} else if isCommandOutputEnvelope(lead) {
+						cmdOutput = joinOutputs(lead, "local-command-stdout", "local-command-stderr")
+						cmdOutputs++
 					}
 					role, s, ok := classifyClaudeUserText(t)
 					if !ok {
@@ -512,6 +526,14 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		// not the user's speech.
 		if blockRole != "" && len(e.Parts) == 1 && e.Parts[0].Kind == "text" {
 			e.Role = blockRole
+			// A slash command's output alone in its row: a note with its
+			// command, named once linked to the row it follows
+			if e.Role == "note" && cmdOutputs == 1 {
+				if c := newTranscriptCommand("", "", cmdOutput); c.Output != "" {
+					e.Command = c
+					e.Parts = []TranscriptPart{commandNotePart(c, false)}
+				}
+			}
 		}
 	}
 	if len(e.Parts) == 0 {
@@ -557,6 +579,9 @@ func claudeMetaImages(typ, parent string, content any, off int64) (TranscriptEnt
 // none yet; otherwise they are dropped, as every meta row is.
 func addClaudeEntry(entries []TranscriptEntry, e TranscriptEntry) []TranscriptEntry {
 	if e.Role != "meta" {
+		if n := len(entries); n > 0 && e.Command != nil {
+			linkCommandOutput(&entries[n-1], &e)
+		}
 		return append(entries, e)
 	}
 	if n := len(entries); n > 0 {

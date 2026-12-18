@@ -257,6 +257,24 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   goes with the request and the machine applies its own rule: a machine running a release from
   before this rule still gives a view client the tool results it did not mark sensitive (not
   covered).
+  A slash command's output (`server/agent_claude_command.go`): Claude Code 2.1.35x writes most of
+  it as a `system` row of subtype `local_command` holding a `<local-command-stdout>` /
+  `<local-command-stderr>` envelope and a `commandRun` `{command, args}` record (the row before it,
+  `<command-name>`, gives nothing); older releases and some commands (`/compact`, `/effort`) keep both
+  as user rows. Either becomes a `note` entry with a `command` object (`name` only when it matches
+  `commandNameRe`, a command name, prefixed with `/`; `args`; `output`; `clipped`), from the row's own
+  text alone: the name of a user-row output comes only from the command row right before it that
+  is its parent. The output loses ANSI codes and every control character but line breaks and tabs,
+  and is cut at `claudeMaxCommandOutput` (16 KiB, `clipped`; its text part ends in `…`), the
+  arguments at 1 KiB; no HTML is made of it (clients show it as plain text, as every note). It is
+  only what the transcript the client already reads holds. Any other `system` row (`informational`,
+  `compact_boundary`, `turn_duration`, ...), an `isMeta` or sidechain one, a row whose content is not
+  one of the two envelopes from its start, or an empty output gives nothing
+  (`TestClaudeCommandOutputNegatives`). Being a note, it is no user message: `endsWithQuestion`,
+  `lastTurn`, the questions a user answered in the pane (`askHints`), the overview's last text and
+  status detection read it as before, and a view-only client never gets it (`viewTranscript` drops
+  every note; `caps.commandOutput`, which says the server sends it, is never set for that role)
+  (`TestClaudeCommandOutputKeepsTurnAndView`, `TestSnapshotCapsCommandOutput`).
   `agent/commands` (the composer's `/` suggestions; Codex: its skills, see Codex chat; OpenCode:
   its service's lists, see OpenCode chat) returns
   only names, descriptions, sources and kinds of `.claude/commands`/`.claude/skills` under the
