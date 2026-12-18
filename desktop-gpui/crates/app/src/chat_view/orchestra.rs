@@ -1,15 +1,16 @@
-//! What the pane's agent has working for it, on the Chat's header line: one
-//! icon with a count while anything runs, opening a list of the jobs this
-//! pane made or started (the ledger's owners, as the PWA's
-//! orchestratorsByPane counts them) and the running subagents of its Claude
-//! Code session (chat-subagents.tsx). Beside it, "+" asks the agent for a
-//! new job.
+//! What the pane's agent has working for it, on the Chat's header line
+//! (docs/chat-header.md): one icon with a count while anything runs, opening
+//! a list under it of the jobs this pane made or started (the ledger's
+//! owners, as the PWA's orchestratorsByPane counts them) and the running
+//! subagents of its Claude Code session (chat-subagents.tsx). At the line's
+//! right end, the new subagent job button asks the agent for a new job.
 //!
 //! A new job is asked of the orchestrator as a Chat message: the server
 //! records which pane owns a job only when the pane's own CLI makes it (the
 //! local socket); one made over HTTP is the PWA's, and this list would not
 //! show it.
 
+use super::thread_list::SAME_PRESS;
 use super::*;
 use crate::ui::{agent_logo, ago, status_badge, tip_text};
 use gpui::{MouseButton, Subscription};
@@ -33,12 +34,13 @@ pub(super) struct Orchestra {
     /// Each command's row title (task_title), made when the list changes.
     task_titles: Vec<TaskTitle>,
     pub(super) open: bool,
+    closed_at: Option<Instant>,
     pub(super) modal: Option<NewAgent>,
     /// The panes of this server's snapshot: a job's row opens its pane only
     /// when it is one of them.
     pub(super) known_panes: HashSet<String>,
-    /// The images pasted into the "New agent" dialog: kept while a task that
-    /// did not go reopens it, dropped when the dialog is closed.
+    /// The images pasted into the new subagent job dialog: kept while a task
+    /// that did not go reopens it, dropped when the dialog is closed.
     pub(super) images: super::attach::Attachments,
 }
 
@@ -110,6 +112,16 @@ fn task_facts(c: &BgCommand, now: i64) -> String {
     [Some(kind.to_string()), Some(state.to_string()), took].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// The new subagent job dialog's line under its title.
+pub(super) fn new_job_line(label: &str) -> String {
+    format!("{label} starts a new job (a new agent) for this task and tracks it with the others.")
+}
+
+/// The tooltip of the subagents and jobs icon.
+pub(super) fn orchestra_tip(running: usize) -> String {
+    if running == 0 { "Subagents and jobs · none running".into() } else { format!("Subagents and jobs · {running} running") }
+}
+
 /// What the agent is sent for a new job.
 pub(super) fn new_agent_message(task: &str) -> String {
     format!("Start a new job (a new agent) for this task, and track it as you track the others:\n\n{}", task.trim())
@@ -149,6 +161,7 @@ impl ChatView {
                         this.orch.kept_through = l.kept_through;
                         if mine != this.orch.jobs {
                             this.orch.jobs = mine;
+                            this.orch.open &= this.orch_counts().1 > 0;
                             cx.notify();
                         }
                     }
@@ -187,6 +200,7 @@ impl ChatView {
                                 this.orch.task_titles = commands.iter().map(|c| task_title(&c.title)).collect();
                             }
                             this.orch.commands = commands;
+                            this.orch.open &= this.orch_counts().1 > 0;
                             cx.notify();
                         }
                     });
@@ -196,11 +210,12 @@ impl ChatView {
         }));
     }
 
-    pub(super) fn close_orchestra(&mut self, cx: &mut Context<Self>) {
-        if self.orch.open {
-            self.orch.open = false;
+    pub(super) fn close_orchestra(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = std::mem::take(&mut self.orch.open);
+        if was {
             cx.notify();
         }
+        was
     }
 
     fn open_new_agent(&mut self, text: &str, error: Option<String>, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -223,11 +238,12 @@ impl ChatView {
             window.focus(&input.focus_handle(cx), cx);
         }
         self.orch.open = false;
+        self.threads.list.open = false;
         self.orch.modal = Some(NewAgent { input, error, _sub: sub });
         cx.notify();
     }
 
-    /// Closes the "New agent" dialog, with the images pasted into it.
+    /// Closes the new subagent job dialog, with the images pasted into it.
     fn close_new_agent(&mut self, cx: &mut Context<Self>) {
         self.orch.modal = None;
         self.orch.images.clear();
@@ -266,57 +282,98 @@ impl ChatView {
         self.open_new_agent(&task, Some(error), None, cx);
     }
 
-    /// The icon and count (while anything runs) and "+" (while the pane runs
-    /// an agent), for the header line.
-    pub(super) fn orchestra_buttons(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What runs and how much is listed: the icon's count.
+    fn orch_counts(&self) -> (usize, usize) {
         // Ended commands are listed but not counted: they come and go with
         // the server's last-ended list.
         let commands = self.orch.commands.iter().filter(|c| task_running(c)).count();
         let total = self.orch.jobs.len() + self.orch.subagents.len() + commands;
         let running = self.orch.jobs.iter().filter(|j| job_running(j)).count() + self.orch.subagents.len() + commands;
-        let can_add = !self.agent.is_empty() && !self.no_session;
+        (running, total)
+    }
+
+    /// The icon and count, while anything runs, with its list under it.
+    pub(super) fn subagents_button(&self, t: &Theme, list_max: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (running, total) = self.orch_counts();
+        if total == 0 {
+            return None;
+        }
         let open = self.orch.open;
-        div()
+        let button = div()
+            .id("orch-btn")
+            .h(u(24.))
+            .px(u(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(4.))
+            .rounded(u(RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(if running > 0 { t.accent_text_sel } else { t.muted })
+            .when(open, |d| d.bg(t.raised))
+            .hover(|s| s.bg(t.raised))
+            .tooltip(tip_text(orchestra_tip(running)))
+            .child(icon("workflow", 14., if running > 0 { t.accent } else { t.muted }))
+            .child(div().font_weight(FontWeight::MEDIUM).child(count_text(running, total)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                // A press that closed the list is also this click.
+                this.orch.open = !this.orch.open && this.orch.closed_at.take().is_none_or(|at| at.elapsed() > SAME_PRESS);
+                if this.orch.open {
+                    this.threads.list.open = false;
+                }
+                cx.notify();
+            }));
+        Some(super::under_icon(button.into_any_element(), self.orchestra_popover(t, list_max, cx)))
+    }
+
+    /// The new subagent job button (while the pane runs an agent): the
+    /// workflow icon with a "+" badge cut out of its corner.
+    pub(super) fn new_job_button(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.agent.is_empty() || self.no_session {
+            return None;
+        }
+        // Cut out of the glyph: the Chat's background (the header has none
+        // of its own), the button's hover colour under the pointer.
+        let (ring, ring_hover, fill, mark) = (t.chat_bg, t.raised, t.muted, t.chat_bg);
+        let bar = |w: f32, h: f32| div().absolute().w(u(w)).h(u(h)).bg(mark);
+        let badge = div()
+            .absolute()
+            .right(u(-5.5))
+            .bottom(u(-5.5))
+            .size(u(11.))
             .flex()
             .items_center()
-            .gap(u(2.))
-            .when(total > 0, |d| {
-                d.child(
-                    div()
-                        .id("orch-btn")
-                        .h(u(24.))
-                        .px(u(6.))
-                        .flex()
-                        .items_center()
-                        .gap(u(4.))
-                        .rounded(u(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .text_color(if running > 0 { t.accent_text_sel } else { t.muted })
-                        .when(open, |d| d.bg(t.raised))
-                        .hover(|s| s.bg(t.raised))
-                        .child(icon("workflow", 14., if running > 0 { t.accent } else { t.muted }))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(count_text(running, total)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.orch.open = !this.orch.open;
-                            cx.notify();
-                        })),
-                )
-            })
-            .when(can_add, |d| {
-                d.child(
-                    div()
-                        .id("orch-add")
-                        .size(u(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(u(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t.raised))
-                        .child(icon("plus", 14., t.muted))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_new_agent("", None, Some(window), cx))),
-                )
-            })
+            .justify_center()
+            .rounded_full()
+            .bg(ring)
+            .group_hover("orch-add", move |s| s.bg(ring_hover))
+            .child(
+                div()
+                    .size(u(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(fill)
+                    .child(div().relative().size(u(4.)).child(bar(4., 1.).top(u(1.5))).child(bar(1., 4.).left(u(1.5)))),
+            );
+        Some(
+            div()
+                .id("orch-add")
+                .group("orch-add")
+                .size(u(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(u(RADIUS_CONTROL))
+                .cursor_pointer()
+                .hover(|s| s.bg(t.raised))
+                .tooltip(tip_text("New subagent job"))
+                .child(div().relative().size(u(14.)).child(icon("workflow", 14., t.muted)).child(badge))
+                .on_click(cx.listener(|this, _, window, cx| this.open_new_agent("", None, Some(window), cx)))
+                .into_any_element(),
+        )
     }
 
     fn orchestra_row(&self, id: SharedString, logo: Option<&str>, bot: bool, title: String, sub: String, badge: &str, when: Option<i64>, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -340,7 +397,7 @@ impl ChatView {
     }
 
     /// The list under the icon.
-    pub(super) fn orchestra_popover(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn orchestra_popover(&self, t: &Theme, list_max: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.orch.open {
             return None;
         }
@@ -402,10 +459,8 @@ impl ChatView {
         Some(
             div()
                 .id("orch-pop")
-                .absolute()
-                .top(u(34.))
-                .left(u(12.))
                 .w(u(380.))
+                .max_w(list_max)
                 .max_h(u(360.))
                 .overflow_y_scroll()
                 .pb(u(6.))
@@ -416,12 +471,16 @@ impl ChatView {
                 .shadow_lg()
                 .occlude()
                 .children(rows)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_orchestra(cx)))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    if this.close_orchestra(cx) {
+                        this.orch.closed_at = Some(Instant::now());
+                    }
+                }))
                 .into_any_element(),
         )
     }
 
-    /// The "New agent" dialog over the Chat.
+    /// The new subagent job dialog over the Chat.
     pub(super) fn new_agent_modal(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.orch.modal.as_ref()?;
         let empty = m.input.read(cx).text().trim().is_empty();
@@ -455,11 +514,8 @@ impl ChatView {
                         .bg(t.raised)
                         .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child("New agent"))
-                        .child(div().text_size(u(13.)).text_color(t.muted).child(format!(
-                            "{} gets the task and starts a new agent for it, tracked under the icon.",
-                            self.label()
-                        )))
+                        .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).child("New subagent job"))
+                        .child(div().text_size(u(13.)).text_color(t.muted).child(new_job_line(&self.label())))
                         .child(
                             div()
                                 .id("new-agent-text")
@@ -487,7 +543,7 @@ impl ChatView {
                                 .child(button("new-agent-cancel", "Cancel", Kind::Ghost, cx)
                                     .on_click(cx.listener(|this, _, _, cx| this.close_new_agent(cx))))
                                 .child(
-                                    button("new-agent-start", "Start", Kind::Primary, cx)
+                                    button("new-agent-start", "Start job", Kind::Primary, cx)
                                         .when(!ok, |d| d.opacity(0.5))
                                         .on_click(cx.listener(|this, _, _, cx| this.submit_new_agent(cx))),
                                 ),
@@ -530,6 +586,13 @@ mod tests {
         assert_eq!(task_facts(&c("error", "2026-12-15T03:30:00Z"), 0), "shell · failed · 2 h");
         assert_eq!(task_facts(&c("stopped", ""), 0), "shell · stopped");
         assert!(task_running(&c("", "")) && !task_running(&c("done", "")));
+    }
+
+    #[test]
+    fn header_texts() {
+        assert_eq!(orchestra_tip(1), "Subagents and jobs · 1 running");
+        assert_eq!(orchestra_tip(0), "Subagents and jobs · none running");
+        assert_eq!(new_job_line("Claude Code"), "Claude Code starts a new job (a new agent) for this task and tracks it with the others.");
     }
 
     #[test]

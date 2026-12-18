@@ -22,6 +22,8 @@ pub(super) struct Update {
     /// update.
     pub(super) session: String,
     note: Option<UpdateNote>,
+    /// The agent away updating (codex), while note is Some.
+    agent: String,
     /// The agent was just updated and started again: its empty Chat says
     /// so until a conversation shows.
     pub(super) updated: bool,
@@ -45,10 +47,11 @@ pub(crate) fn elapsed_label(secs: u64) -> String {
 }
 
 impl ChatView {
-    /// The agent's kind as the transcript or, without a session, the
-    /// snapshot names it (codex, claude, ...).
+    /// The agent's kind as the header names it (header_agent): the
+    /// transcript's or, without a session, the snapshot's (codex, claude,
+    /// ...). A transcript read before the agent exited does not count.
     pub fn agent_kind(&self) -> String {
-        if self.agent.is_empty() { self.pane_agent.0.clone() } else { self.agent.to_ascii_lowercase() }
+        self.header_agent().0.to_ascii_lowercase()
     }
 
     /// The session the agent runs now, when the transcript reads one.
@@ -56,11 +59,22 @@ impl ChatView {
         (!self.no_session && !self.update.session.is_empty()).then(|| self.update.session.clone())
     }
 
-    pub fn set_update_note(&mut self, note: Option<UpdateNote>, cx: &mut Context<Self>) {
-        if self.update.note != note {
+    /// The pane's agent update: the agent updating (codex) and where it is.
+    pub fn set_update_note(&mut self, note: Option<(String, UpdateNote)>, cx: &mut Context<Self>) {
+        let (agent, note) = match note {
+            Some((agent, note)) => (agent, Some(note)),
+            None => (String::new(), None),
+        };
+        if self.update.note != note || self.update.agent != agent {
             self.update.note = note;
+            self.update.agent = agent;
             cx.notify();
         }
+    }
+
+    /// The agent away updating, while an update runs.
+    pub(super) fn update_agent(&self) -> Option<&str> {
+        self.update.note.as_ref().map(|_| self.update.agent.as_str())
     }
 
     /// The update is over and the agent runs again: the empty Chat says

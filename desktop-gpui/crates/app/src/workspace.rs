@@ -1244,7 +1244,7 @@ impl Workspace {
         let panes: HashSet<String> =
             self.snapshot.iter().flat_map(|s| &s.groups).flat_map(|g| &g.tabs).flat_map(|t| &t.panes).map(|p| p.id.clone()).collect();
         chat.update(cx, |c, cx| c.set_known_panes(panes, cx));
-        let starting = self.starting.get(chat.read(cx).pane()).map(|k| new_tab::kind_label(k).to_string());
+        let starting = self.starting.get(chat.read(cx).pane()).cloned();
         chat.update(cx, |c, cx| c.set_starting(starting, cx));
         let pane = chat.read(cx).pane().to_string();
         let (name, status) = self

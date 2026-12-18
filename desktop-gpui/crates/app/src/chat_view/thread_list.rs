@@ -1,20 +1,28 @@
 //! The list of a conversation's threads, on the Chat's header line
-//! (docs/chat-threads.md): a button with their count, and under it each one's
-//! quote, state and last reply, with End for those running. What it lists is
-//! worked out with the chips (place_threads), never while drawing.
+//! (docs/chat-threads.md, docs/chat-header.md): a button beside the
+//! subagents one with their count, a spinner while one works (an alert while
+//! one waits on the user) and a dot for a new reply, and under it each one's
+//! quote, state and last reply, with End for those running. What it lists
+//! and counts is worked out with the chips (place_threads), never while
+//! drawing.
 
 use super::thread_marks::{Mark, Marks, ThreadState, chip_text, new_dot};
 use super::*;
-use crate::ui::{ago, tip};
+use crate::ui::{ago, spin, status_color, tip, tip_text};
 
 /// A press that closed the list is also the button's click: it does not open
 /// it again.
-const SAME_PRESS: Duration = Duration::from_millis(400);
+pub(super) const SAME_PRESS: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub(super) struct ThreadList {
     rows: Vec<Mark>,
-    open: bool,
+    /// Of the rows: those starting or working, those waiting on the user,
+    /// those with a reply not shown yet (Mark::dot).
+    working: usize,
+    asking: usize,
+    unseen: usize,
+    pub(super) open: bool,
     closed_at: Option<Instant>,
 }
 
@@ -28,6 +36,30 @@ fn listed(marks: &Marks, session: &str, pane: &str) -> Vec<Mark> {
         .collect();
     rows.sort_by(|a, b| (b.created_at, &b.thread).cmp(&(a.created_at, &a.thread)));
     rows
+}
+
+/// How many rows work, wait on the user, and have a new reply.
+fn counts(rows: &[Mark]) -> (usize, usize, usize) {
+    let working = rows.iter().filter(|m| matches!(m.state, ThreadState::Starting | ThreadState::Working)).count();
+    let asking = rows.iter().filter(|m| matches!(m.state, ThreadState::Asking | ThreadState::Failed | ThreadState::Unsure)).count();
+    (working, asking, rows.iter().filter(|m| m.dot()).count())
+}
+
+/// The threads button's tooltip: "Threads · 3 (1 working, 1 new reply)".
+pub(super) fn threads_tip(n: usize, working: usize, asking: usize, unseen: usize) -> String {
+    let mut parts = Vec::new();
+    if asking > 0 {
+        parts.push(format!("{asking} needs your answer"));
+    }
+    if working > 0 {
+        parts.push(format!("{working} working"));
+    }
+    match unseen {
+        0 => {}
+        1 => parts.push("1 new reply".into()),
+        u => parts.push(format!("{u} new replies")),
+    }
+    if parts.is_empty() { format!("Threads · {n}") } else { format!("Threads · {n} ({})", parts.join(", ")) }
 }
 
 /// A row's second line: the chip's text, and when the last reply came where
@@ -45,8 +77,10 @@ impl ChatView {
     pub(super) fn list_threads(&mut self) {
         // The session is this pane's only once it was read.
         let read = !self.cursor.is_empty() && self.thread.is_none();
-        self.threads.list.rows = if read { listed(&self.threads.marks, &self.update.session, &self.pane) } else { Vec::new() };
-        self.threads.list.open &= !self.threads.list.rows.is_empty();
+        let list = &mut self.threads.list;
+        list.rows = if read { listed(&self.threads.marks, &self.update.session, &self.pane) } else { Vec::new() };
+        (list.working, list.asking, list.unseen) = counts(&list.rows);
+        list.open &= !list.rows.is_empty();
     }
 
     /// Another pane's conversation is read: no list until it was.
@@ -62,41 +96,46 @@ impl ChatView {
         was
     }
 
-    /// The button at the header's right end, while there are threads.
-    pub(super) fn thread_list_button(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The button beside the subagents one, while there are threads, with
+    /// its list under it.
+    pub(super) fn thread_list_button(&self, t: &Theme, list_max: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = &self.threads.list;
         if list.rows.is_empty() {
             return None;
         }
-        Some(
-            div()
-                .id("threads-btn")
-                .h(u(24.))
-                .px(u(6.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(u(4.))
-                .rounded(u(RADIUS_CONTROL))
-                .cursor_pointer()
-                .text_color(t.muted)
-                .when(list.open, |d| d.bg(t.raised))
-                .hover(|s| s.bg(t.raised))
-                .tooltip(tip("Threads"))
-                .child(icon("messages-square", 14., t.muted))
-                .child(list.rows.len().to_string())
-                .when(list.rows.iter().any(Mark::dot), |d| d.child(new_dot(t)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let list = &mut this.threads.list;
-                    list.open = !list.open && list.closed_at.take().is_none_or(|at| at.elapsed() > SAME_PRESS);
-                    cx.notify();
-                }))
-                .into_any_element(),
-        )
+        let button = div()
+            .id("threads-btn")
+            .h(u(24.))
+            .px(u(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(4.))
+            .rounded(u(RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(t.muted)
+            .when(list.open, |d| d.bg(t.raised))
+            .hover(|s| s.bg(t.raised))
+            .tooltip(tip_text(threads_tip(list.rows.len(), list.working, list.asking, list.unseen)))
+            .child(icon("messages-square", 14., t.muted))
+            .child(list.rows.len().to_string())
+            // One waiting on the user shows in the spinner's place.
+            .when(list.asking > 0, |d| d.child(icon("circle-alert", 12., t.danger)))
+            .when(list.asking == 0 && list.working > 0, |d| d.child(spin(icon("loader-circle", 12., status_color("working", t)))))
+            .when(list.unseen > 0, |d| d.child(new_dot(t)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let list = &mut this.threads.list;
+                list.open = !list.open && list.closed_at.take().is_none_or(|at| at.elapsed() > SAME_PRESS);
+                if list.open {
+                    this.orch.open = false;
+                }
+                cx.notify();
+            }));
+        Some(super::under_icon(button.into_any_element(), self.thread_list_popover(t, list_max, cx)))
     }
 
     /// The list under the button.
-    pub(super) fn thread_list_popover(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn thread_list_popover(&self, t: &Theme, list_max: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.threads.list.open {
             return None;
         }
@@ -156,11 +195,8 @@ impl ChatView {
         Some(
             div()
                 .id("threads-pop")
-                .absolute()
-                .top(u(34.))
-                .right(u(12.))
                 .w(u(380.))
-                .max_w(relative(0.95))
+                .max_w(list_max)
                 .max_h(u(360.))
                 .overflow_y_scroll()
                 .py(u(4.))
@@ -209,6 +245,25 @@ mod tests {
         assert_eq!(ids("now", "p1"), ["b", "c", "a"]);
         assert_eq!(ids("now", "p9"), ["b", "a"]);
         assert!(ids("other", "p9").is_empty());
+    }
+
+    #[test]
+    fn counts_working_asking_and_new_replies() {
+        let with = |state: ThreadState, unseen: bool| Mark { state, unseen, ..mark("a", 1, true) };
+        assert_eq!(counts(&[with(ThreadState::Working, false), with(ThreadState::Starting, false)]).0, 2);
+        assert_eq!(counts(&[with(ThreadState::Idle, true)]).2, 1);
+        assert_eq!(counts(&[with(ThreadState::Working, true)]).2, 0);
+        assert_eq!(counts(&[with(ThreadState::Asking, false), with(ThreadState::Unsure, false), with(ThreadState::Ended, true)]), (0, 2, 1));
+    }
+
+    #[test]
+    fn threads_tips() {
+        assert_eq!(threads_tip(2, 1, 0, 0), "Threads · 2 (1 working)");
+        assert_eq!(threads_tip(2, 0, 0, 1), "Threads · 2 (1 new reply)");
+        assert_eq!(threads_tip(3, 0, 0, 2), "Threads · 3 (2 new replies)");
+        assert_eq!(threads_tip(3, 1, 0, 1), "Threads · 3 (1 working, 1 new reply)");
+        assert_eq!(threads_tip(2, 0, 0, 0), "Threads · 2");
+        assert_eq!(threads_tip(3, 1, 1, 0), "Threads · 3 (1 needs your answer, 1 working)");
     }
 
     #[test]

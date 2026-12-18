@@ -129,10 +129,14 @@ impl Workspace {
     }
 
     /// The note a Chat on `pane` shows.
-    pub(super) fn update_note(&self, pane: &str) -> Option<UpdateNote> {
-        self.updating.get(pane).map(|u| match u.phase {
-            Phase::Updating => UpdateNote::Updating { secs: u.since.elapsed().as_secs(), line: u.line.clone() },
-            Phase::Asking | Phase::Started(_) => UpdateNote::Starting,
+    /// With the agent updating (codex), which the Chat names meanwhile.
+    pub(super) fn update_note(&self, pane: &str) -> Option<(String, UpdateNote)> {
+        self.updating.get(pane).map(|u| {
+            let note = match u.phase {
+                Phase::Updating => UpdateNote::Updating { secs: u.since.elapsed().as_secs(), line: u.line.clone() },
+                Phase::Asking | Phase::Started(_) => UpdateNote::Starting,
+            };
+            (u.agent.clone(), note)
         })
     }
 
