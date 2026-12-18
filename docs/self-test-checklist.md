@@ -665,6 +665,9 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
       the browser's network panel)
 - [ ] `/clear` or `/resume` in the terminal: the chat switches to the new transcript within 2 seconds,
       without mixing the two
+- [ ] `/context` and `/agents` typed in the terminal (Claude Code 2.1.35x): each output shows as a note
+      after its command, whole and without colour codes, also after reopening the Chat; a view-only
+      device shows neither
 - [ ] Claude Code running 2-3 background subagents: a strip above the composer says
       `3 subagents running` and lists each with its type, description, last tool, time (counting up
       each second) and `↓ 30k tokens` close to the terminal's count; one folds the strip on a tap and

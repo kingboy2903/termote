@@ -118,6 +118,12 @@ type Caps struct {
 	// AgentChat: the backend can tell which agent session a pane runs, so
 	// the agent routes (/api/mux/panes/{id}/agent/*) work.
 	AgentChat bool `json:"agentChat"`
+	// CommandOutput: a Claude Code transcript's slash command output comes
+	// as a note entry with a command field (agent_claude_command.go), so a
+	// client need not read it off the screen. With AgentChat, never to a
+	// view-only client (its transcript has no note). Set by the snapshot
+	// route.
+	CommandOutput bool `json:"commandOutput,omitempty"`
 	// Files: the backend reports a pane's working directory, so the files
 	// routes (/api/mux/panes/{id}/files/*) work.
 	Files bool `json:"files"`
@@ -601,6 +607,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 			snap.SettingsProposal = agent.settings.ref()
 		}
 		snap.Caps.HTMLPreview = snap.Caps.Files
+		snap.Caps.CommandOutput = snap.Caps.AgentChat && !isViewOnly(r)
 		snap.Caps.WorktreeSetup = agent.setup != nil && agent.wm != nil && snap.Caps.Worktrees && !isViewOnly(r)
 		if snap.Caps.WorktreeSetup && !isBridge(r.Context()) {
 			snap.WorktreeSetupProposal = agent.setupProposals.ref()
