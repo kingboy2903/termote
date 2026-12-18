@@ -173,7 +173,7 @@ impl FilesView {
                     .child(crate::text_input::clearable("files-filter-clear", &self.filter, cx)),
             )
             .child(if empty {
-                div().p(u(12.)).text_size(u(12.)).text_color(t.muted).child("No loaded name matches. Ctrl+P searches every file.").into_any_element()
+                div().p(u(12.)).text_size(u(12.)).text_color(t.muted).child(crate::actions::key_label("No loaded name matches. Mod+P searches every file.")).into_any_element()
             } else {
                 uniform_list("files-tree-list", self.rows.len(), cx.processor(|this, range, _, cx| this.tree_rows(range, cx)))
                     .track_scroll(&self.tree_scroll)
@@ -249,7 +249,7 @@ impl FilesView {
                 .justify_center()
                 .text_size(u(13.))
                 .text_color(t.muted)
-                .child("Pick a file to view it. Ctrl+P finds one by name.")
+                .child(crate::actions::key_label("Pick a file to view it. Mod+P finds one by name."))
                 .into_any_element();
         };
         let path = file.path.clone();

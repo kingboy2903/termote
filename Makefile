@@ -1,7 +1,7 @@
 # Termote Makefile
 # Usage: make <target>
 
-.PHONY: help build build-pwa build-api build-desktop build-desktop-pwa build-desktop-windows perf desktop-syso test test-desktop test-go test-hc test-cli test-install test-homebrew-formula test-termote-plugins test-entrypoints test-herdr-plugin test-git-hooks test-site-installs start container-up container-down uninstall health clean release release-dry fmt fmt-check brand-assets llms claude-chat-tags codex-chat-items
+.PHONY: help build build-pwa build-api build-desktop build-desktop-pwa build-desktop-windows build-gpui-mac perf desktop-syso test test-desktop test-go test-hc test-cli test-install test-homebrew-formula test-termote-plugins test-entrypoints test-herdr-plugin test-git-hooks test-site-installs start container-up container-down uninstall health clean release release-dry fmt fmt-check brand-assets llms claude-chat-tags codex-chat-items
 
 # Default target
 help:
@@ -13,6 +13,7 @@ help:
 	@echo "  make build-api      Build server (embeds the PWA)"
 	@echo "  make build-desktop  Build the desktop app (embeds the PWA's desktop build; see desktop/README.md)"
 	@echo "  make desktop-syso   Regenerate the desktop app's Windows resources (icon, manifest)"
+	@echo "  make build-gpui-mac Build the GPUI desktop app for macOS (desktop-gpui/dist/Termote.app; GPUI_MAC_ARGS)"
 	@echo ""
 	@echo "Run:"
 	@echo "  make start          Start the server as a service (native)"
@@ -88,6 +89,11 @@ build-desktop-pwa:
 # measurement's TERMOTE_DESKTOP_DEVTOOLS_PORT needs), from WSL: no cgo
 build-desktop-windows: build-desktop-pwa
 	cd desktop && CGO_ENABLED=0 GOOS=windows GOARCH=$$(go env GOARCH) go build -ldflags="-s -w -H windowsgui" -o termote-desktop.exe .
+
+# The GPUI (Rust) desktop app for macOS, on a Mac: desktop-gpui/dist/Termote.app.
+# GPUI_MAC_ARGS takes build-macos.sh's options (--universal, --out <dir>, --keep-build).
+build-gpui-mac:
+	./desktop-gpui/build-macos.sh $(GPUI_MAC_ARGS)
 
 # RAM and CPU before a release (docs/performance-measurement.md): from WSL on
 # Windows, against the fixed demo server unless PERF_ARGS has --real

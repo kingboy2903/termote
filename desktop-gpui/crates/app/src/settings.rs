@@ -1,5 +1,6 @@
 //! The app's own settings and where it keeps them: %APPDATA%\Termote GPUI
-//! on Windows, $XDG_CONFIG_HOME/termote-gpui elsewhere.
+//! on Windows, ~/Library/Application Support/Termote GPUI on macOS,
+//! $XDG_CONFIG_HOME/termote-gpui elsewhere.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -144,6 +145,8 @@ pub const AFTER_CLOSE_TAB: &[&str] = &["next", "previous"];
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Termote GPUI"))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Termote GPUI"))
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)

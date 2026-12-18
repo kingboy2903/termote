@@ -571,9 +571,28 @@ impl TerminalView {
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
+        // macOS Terminal's habits: Cmd+C copies, Cmd+V pastes, and every
+        // Ctrl key goes to the program.
+        if cfg!(target_os = "macos") && m.platform && !m.control && !m.alt && !m.shift {
+            match ks.key.as_str() {
+                "c" => {
+                    self.copy_selection(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "v" => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        self.paste_text(&text, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         // Windows Terminal's habits: Ctrl+C copies when there is a
         // selection, Ctrl+V and Ctrl+Shift+V paste, Ctrl+Shift+C copies.
-        if m.control && !m.alt {
+        if !cfg!(target_os = "macos") && m.control && !m.alt {
             match (ks.key.as_str(), m.shift) {
                 ("c", true) => {
                     self.copy_selection(cx);
@@ -616,7 +635,7 @@ impl TerminalView {
             }
         }
         if m.platform {
-            return; // the Windows key belongs to the system
+            return; // the Windows key (Cmd on macOS) belongs to the system and the app
         }
         let key = Key {
             key: &ks.key,

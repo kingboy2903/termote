@@ -1082,7 +1082,7 @@ impl Workspace {
             Self::row(
                 t,
                 "Copy on select",
-                Some("Copy the text you select with the mouse in Chat as soon as you release the button. Ctrl+C copies too".into()),
+                Some(crate::actions::key_label("Copy the text you select with the mouse in Chat as soon as you release the button. Mod+C copies too").into()),
                 false,
                 self.switch("chat-copy-on-select", self.settings.chat_copy_on_select, cx, |this, cx| {
                     this.settings.chat_copy_on_select = !this.settings.chat_copy_on_select;
@@ -1147,7 +1147,7 @@ impl Workspace {
             Self::row(
                 t,
                 "Terminal font size",
-                Some("At 100% interface size; Ctrl+= and Ctrl+- change it too, Ctrl+0 puts it back".into()),
+                Some(crate::actions::key_label("At 100% interface size; Mod+= and Mod+- change it too, Mod+0 puts it back").into()),
                 false,
                 stepper,
             )
@@ -1198,26 +1198,39 @@ impl Workspace {
     }
 
     fn page_shortcuts(&self, t: &Theme) -> Vec<AnyElement> {
+        // "Mod+" is the app's modifier: Ctrl, or Cmd on macOS (actions::key_label).
         const KEYS: &[(&str, &[&str])] = &[
-            ("New tab", &["Ctrl+Shift+T"]),
-            ("Close tab", &["Ctrl+Shift+W"]),
+            ("New tab", &["Mod+Shift+T"]),
+            ("Close tab", &["Mod+Shift+W"]),
             ("Next tab", &["Ctrl+Tab"]),
             ("Previous tab", &["Ctrl+Shift+Tab"]),
-            ("Split right", &["Ctrl+Shift+D"]),
-            ("Split down", &["Ctrl+Shift+E"]),
-            ("Zoom the pane", &["Ctrl+Shift+Z"]),
-            ("Close the pane", &["Ctrl+Shift+X"]),
-            ("Show or hide the sidebar", &["Ctrl+Shift+B"]),
-            ("Settings", &["Ctrl+,"]),
-            ("Terminal font bigger, smaller, back", &["Ctrl+=", "Ctrl+-", "Ctrl+0"]),
-            ("Reconnect the terminal", &["Ctrl+Shift+R"]),
-            ("Copy, paste in the terminal", &["Ctrl+Shift+C", "Ctrl+Shift+V"]),
+            ("Split right", &["Mod+Shift+D"]),
+            ("Split down", &["Mod+Shift+E"]),
+            ("Zoom the pane", &["Mod+Shift+Z"]),
+            ("Close the pane", &["Mod+Shift+X"]),
+            ("Show or hide the sidebar", &["Mod+Shift+B"]),
+            ("Settings", &["Mod+,"]),
+            ("Terminal font bigger, smaller, back", &["Mod+=", "Mod+-", "Mod+0"]),
+            ("Reconnect the terminal", &["Mod+Shift+R"]),
+            (
+                "Copy, paste in the terminal",
+                if cfg!(target_os = "macos") { &["Cmd+C", "Cmd+V"] } else { &["Ctrl+Shift+C", "Ctrl+Shift+V"] },
+            ),
             ("Scroll the terminal", &["Shift+PgUp", "Shift+PgDn"]),
             ("Refresh", &["F5"]),
         ];
+        // The Mac's own keys (actions::bind_keys).
+        const MAC: &[(&str, &[&str])] = &[
+            ("New tab", &["Cmd+T"]),
+            ("Close tab", &["Cmd+W"]),
+            ("Next, previous tab", &["Cmd+Shift+]", "Cmd+Shift+["]),
+            ("Quit", &["Cmd+Q"]),
+        ];
+        let mac: &[(&str, &[&str])] = if cfg!(target_os = "macos") { MAC } else { &[] };
         // Ctrl+W is listed only while it closes the tab.
         let ctrl_w: &[(&str, &[&str])] = if self.settings.ctrl_w_closes_tab { &[("Close tab", &["Ctrl+W"])] } else { &[] };
         KEYS.iter()
+            .chain(mac)
             .chain(ctrl_w)
             .map(|(name, keys)| {
                 div()
@@ -1240,7 +1253,7 @@ impl Workspace {
                             .bg(t.surface)
                             .text_size(u(12.))
                             .text_color(t.muted)
-                            .child(*k)
+                            .child(crate::actions::key_label(k))
                     }))
                     .into_any_element()
             })

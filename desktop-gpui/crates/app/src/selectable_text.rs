@@ -8,6 +8,7 @@
 //! rows on screen (chat_view/rows.rs) hands over the text of all its rows, so
 //! a selection runs on over rows that are not drawn.
 
+use crate::actions::sec;
 use crate::theme::Theme;
 use gpui::{
     App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity, FocusHandle, GlobalElementId, HighlightStyle,
@@ -27,9 +28,9 @@ actions!(chat_select, [CopySelection, SelectAllText]);
 pub fn bind_keys(cx: &mut App) {
     let c = Some("ChatView");
     cx.bind_keys([
-        KeyBinding::new("ctrl-c", CopySelection, c),
+        KeyBinding::new(sec!("c"), CopySelection, c),
         KeyBinding::new("ctrl-insert", CopySelection, c),
-        KeyBinding::new("ctrl-a", SelectAllText, c),
+        KeyBinding::new(sec!("a"), SelectAllText, c),
     ]);
 }
 

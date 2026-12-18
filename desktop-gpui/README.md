@@ -1,6 +1,6 @@
 # Termote desktop app (GPUI)
 
-An experimental second desktop app for Windows. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
+An experimental second desktop app for Windows and macOS. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
 framework, instead of showing the PWA in a webview as the Wails app in [`../desktop`](../desktop/README.md) does.
 It stands apart from the rest of the repository: its own Cargo workspace, no file of `server/`, `pwa/` or
 `desktop/` changed, no CI job, not in the pnpm workspace.
@@ -239,11 +239,11 @@ not exist yet:
 
 ## Layout
 
-| Crate           | What                                                                           | Tests                    |
-| --------------- | ------------------------------------------------------------------------------ | ------------------------ |
-| `crates/client` | The link, HTTP over its streams, cookies, the server's API and terminal stream | `cargo test`, smoke test |
-| `crates/term`   | The terminal model (alacritty), what to draw, key, mouse and paste encoding    | `cargo test`             |
-| `crates/app`    | The GPUI app (Windows): screens, terminal view, text fields, theme             | builds for Windows only  |
+| Crate           | What                                                                           | Tests                                |
+| --------------- | ------------------------------------------------------------------------------ | ------------------------------------ |
+| `crates/client` | The link, HTTP over its streams, cookies, the server's API and terminal stream | `cargo test`, smoke test             |
+| `crates/term`   | The terminal model (alacritty), what to draw, key, mouse and paste encoding    | `cargo test`                         |
+| `crates/app`    | The GPUI app (Windows, macOS): screens, terminal view, text fields, theme      | `cargo test`; runs on Windows, macOS |
 
 `client` and `term` have no GPUI and build and test on Linux. `crates/client/examples/smoke.rs` runs the link,
 pairing, the snapshot, a tab, its stream (an echo round trip), the pane text, a split and closing against a running
@@ -279,14 +279,51 @@ incremental cache. The newest build of each crate stays, so the next build takes
 
 `gpui` is pinned to an exact version (`=0.3.0`): it is before 1.0 and breaks between releases.
 
+## Build for macOS
+
+On a Mac, from a clone, one command:
+
+```sh
+./desktop-gpui/build-macos.sh        # or: make build-gpui-mac
+open desktop-gpui/dist/Termote.app
+```
+
+It needs the Xcode Command Line Tools (`xcode-select --install`) and Rust (<https://rustup.rs>); it names the
+install command and stops when one is missing. Full Xcode is not needed: GPUI's `runtime_shaders` feature has
+Metal compile the shaders when the app starts, instead of Xcode's `metal` compiler at build time.
+
+It builds a release for this Mac's architecture and packages `dist/Termote.app` (Info.plist with the bundle id
+`app.ohnice.termote.gpui`, the version of `crates/app/Cargo.toml`, macOS 11 or later, the icon
+`crates/app/assets/app-icon.icns` that `scripts/make-app-icon.mjs` makes), signs it ad hoc (`codesign -s -`, fine on
+the Mac that built it), then deletes `target/`, since a Rust build takes several GB and the app is all that is
+needed. Options (`make build-gpui-mac GPUI_MAC_ARGS="..."` passes them):
+
+- `--universal`: one app for Apple silicon and Intel (both targets, joined with `lipo`).
+- `--out <dir>`: also copy the app there, for example `--out /Applications`.
+- `--keep-build`: keep `target/`, so the next build is quick.
+
+The app reaches the Termote installed on the Mac (2.38.0 or later), which the script looks for and warns when it is
+missing:
+
+```sh
+brew install lamngockhuong/tap/termote
+termote start --web=false
+```
+
+Started from Finder, the app has no shell `PATH`, so it looks for `termote` on `PATH`, then in `~/.local/bin`, the
+installer's `~/.local/share/termote/current/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. On macOS the app's
+shortcuts use Cmd where they use Ctrl on Windows (Cmd+Shift+T, Cmd+, ...), plus Cmd+T, Cmd+W, Cmd+Shift+] and [,
+and Cmd+Q; every Ctrl key goes to the terminal, and Cmd+C and Cmd+V copy and paste in it. Settings and threads are
+kept in `~/Library/Application Support/Termote GPUI`.
+
 ## Bundled assets
 
 `crates/app/assets`, built into the exe: [Lucide](https://lucide.dev) icons (ISC, `icons/LICENSE-lucide`), made from
 the `lucide-react` the PWA uses; the agent logos the PWA draws (lobe-icons, MIT); and
 [Fira Code](https://github.com/tonsky/FiraCode) 6.2 (OFL, `fonts/LICENSE-fira-code.txt`), the interface font.
 
-The app's icon, `app-icon.svg` and `app-icon.ico`, is Termote's owl inside a rust-coloured cog: a plain gear, not
-the Rust project's logo. `node scripts/make-app-icon.mjs [preview-dir]` makes both again (with sharp, from the
+The app's icon, `app-icon.svg`, `app-icon.ico` and `app-icon.icns` (macOS), is Termote's owl inside a rust-coloured cog: a plain gear, not
+the Rust project's logo. `node scripts/make-app-icon.mjs [preview-dir]` makes all three again (with sharp, from the
 repository's `node_modules`); the sizes up to 32 px use broader teeth and a bigger owl. On Windows `crates/app/build.rs`
 compiles it into the exe as icon 1, with its version, using the windres `build-windows.sh` names in
 `RC_x86_64_pc_windows_gnullvm`; GPUI loads that same icon for its windows, so Explorer, the taskbar and the title

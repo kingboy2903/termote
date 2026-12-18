@@ -1,7 +1,7 @@
 // Makes the GPUI app's icon: Termote's owl inside a rust-coloured cog, for
 // the Rust (GPUI) build. Writes crates/app/assets/app-icon.svg and the
 // Windows icon app-icon.ico (16 to 256 px, PNG entries), which build.rs puts
-// into the exe. The cog is a plain gear, not the Rust project's logo.
+// into the exe, and the macOS icon app-icon.icns (16 to 1024 px). The cog is a plain gear, not the Rust project's logo.
 //
 //   node desktop-gpui/scripts/make-app-icon.mjs [preview-dir]
 //
@@ -83,6 +83,27 @@ sizes.forEach((n, i) => {
 })
 writeFileSync(join(assets, 'app-icon.ico'), Buffer.concat([head, ...pngs]))
 
+// ICNS, the macOS app's icon (build-macos.sh puts it in Termote.app): a header
+// ('icns', the file's length) then each entry, its type, its length with this
+// 8-byte head and a PNG. The 16 and 32 px entries use the small drawing.
+const icns = [
+  ['icp4', 16], ['ic11', 32], ['icp5', 32], ['ic12', 64], ['ic07', 128],
+  ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024],
+]
+const entries = await Promise.all(
+  icns.map(async ([type, n]) => {
+    const png = await sharp(Buffer.from(n <= 32 ? small : svg), { density: Math.max(72, ((72 * n) / 512) * 4) }).resize(n, n).png().toBuffer()
+    const h = Buffer.alloc(8)
+    h.write(type, 0, 'ascii')
+    h.writeUInt32BE(png.length + 8, 4)
+    return Buffer.concat([h, png])
+  }),
+)
+const icnsHead = Buffer.alloc(8)
+icnsHead.write('icns', 0, 'ascii')
+icnsHead.writeUInt32BE(8 + entries.reduce((a, e) => a + e.length, 0), 4)
+writeFileSync(join(assets, 'app-icon.icns'), Buffer.concat([icnsHead, ...entries]))
+
 const preview = process.argv[2]
 if (preview) {
   mkdirSync(preview, { recursive: true })
@@ -92,4 +113,4 @@ if (preview) {
   // 16 px blown up, to judge it
   await sharp(pngs[0]).resize(128, 128, { kernel: 'nearest' }).toFile(join(preview, 'app-icon-16-x8.png'))
 }
-console.log('wrote app-icon.svg and app-icon.ico')
+console.log('wrote app-icon.svg, app-icon.ico and app-icon.icns')
