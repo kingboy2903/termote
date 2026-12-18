@@ -2,7 +2,7 @@
 //! reached through `termote desktop-link` (no web port), and their terminals.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod actions;
 mod app_name;
@@ -25,7 +25,7 @@ mod threads;
 mod ui;
 mod workspace;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn main() {
     use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
@@ -42,6 +42,8 @@ fn main() {
         selectable_text::bind_keys(cx);
         files::bind_keys(cx);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        #[cfg(target_os = "macos")]
+        actions::set_menus(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(
             WindowOptions {
@@ -76,9 +78,9 @@ fn main() {
     });
 }
 
-/// The app runs on Windows; elsewhere this crate only builds (cargo check).
-#[cfg(not(windows))]
+/// The app runs on Windows and macOS; elsewhere this crate only builds (cargo check).
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
-    eprintln!("termote-gpui runs on Windows: build it with desktop-gpui/build-windows.sh");
+    eprintln!("termote-gpui runs on Windows and macOS: build it with desktop-gpui/build-windows.sh or build-macos.sh");
     std::process::exit(2);
 }

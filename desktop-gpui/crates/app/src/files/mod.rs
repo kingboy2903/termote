@@ -14,6 +14,7 @@ mod text;
 mod tree;
 mod view;
 
+use crate::actions::sec;
 use crate::markdown;
 use crate::selectable_text::ChatSelection;
 use crate::text_input::{TextInput, TextInputEvent};
@@ -45,11 +46,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", TreeOpen, Some("FilesTree")),
         KeyBinding::new("up", TreeUp, Some("QuickOpen")),
         KeyBinding::new("down", TreeDown, Some("QuickOpen")),
-        KeyBinding::new("ctrl-p", QuickOpen, Some("FilesView")),
-        KeyBinding::new("ctrl-f", FindInFile, Some("FilesView")),
+        KeyBinding::new(sec!("p"), QuickOpen, Some("FilesView")),
+        KeyBinding::new(sec!("f"), FindInFile, Some("FilesView")),
         KeyBinding::new("shift-enter", FindPrev, Some("FindBar")),
-        KeyBinding::new("ctrl-c", CopyText, Some("FileText")),
-        KeyBinding::new("ctrl-a", SelectAllText, Some("FileText")),
+        KeyBinding::new(sec!("c"), CopyText, Some("FileText")),
+        KeyBinding::new(sec!("a"), SelectAllText, Some("FileText")),
     ]);
 }
 

@@ -20,3 +20,9 @@ unicode-segmentation = "1.14.0"
 
 [target."cfg(windows)".dependencies]
 gpui_platform = "=0.3.0"
+
+# font-kit: macOS's text system (without it GPUI draws no text).
+# runtime_shaders: Metal compiles GPUI's shaders when the app starts, so the
+# build needs only the Xcode Command Line Tools, not Xcode's `metal` compiler.
+[target."cfg(target_os = \"macos\")".dependencies]
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }

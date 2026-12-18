@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use crate::actions::sec;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
@@ -53,16 +54,22 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, c),
         KeyBinding::new("shift-up", SelectUp, c),
         KeyBinding::new("shift-down", SelectDown, c),
-        KeyBinding::new("ctrl-a", SelectAll, c),
-        KeyBinding::new("ctrl-v", Paste, c),
+        KeyBinding::new(sec!("a"), SelectAll, c),
+        KeyBinding::new(sec!("v"), Paste, c),
         KeyBinding::new("shift-insert", Paste, c),
-        KeyBinding::new("ctrl-c", Copy, c),
-        KeyBinding::new("ctrl-x", Cut, c),
+        KeyBinding::new(sec!("c"), Copy, c),
+        KeyBinding::new(sec!("x"), Cut, c),
         KeyBinding::new("home", Home, c),
         KeyBinding::new("end", End, c),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-left", Home, c),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-right", End, c),
         KeyBinding::new("enter", Newline, c),
         KeyBinding::new("shift-enter", LineBreak, c),
         KeyBinding::new("ctrl-enter", Submit, c),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-enter", Submit, c),
         KeyBinding::new("escape", Cancel, c),
         KeyBinding::new("tab", Tab, c),
     ]);
