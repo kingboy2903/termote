@@ -415,7 +415,7 @@ impl Root {
                         .child(button("pair-code", "Pair", Kind::Primary, cx).on_click(cx.listener(|this, _, _, cx| this.submit_code(cx))))
                         .child(div().h(px(1.)).bg(t.border))
                         .child(field("Username", self.username.clone(), cx))
-                        .child(field("Password (termote show-password)", self.password.clone(), cx))
+                        .child(field("Password (Termote keeps no copy; set one: termote restart --password-stdin)", self.password.clone(), cx))
                         .child(
                             button("login", "Sign in", Kind::Plain, cx)
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_password(cx))),

@@ -191,6 +191,9 @@ impl Client {
                 429 => SigninResult::Busy,
                 409 => SigninResult::Conflict,
                 501 => SigninResult::Unavailable,
+                // The server checks at most a few password hashes at once and
+                // answers 503 past that; the password may be right.
+                503 => SigninResult::Failed("The server is busy checking passwords: try again in a moment.".into()),
                 s => SigninResult::Failed(format!("HTTP {s}")),
             },
             Err(e) => SigninResult::Failed(e.to_string()),

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // startOptions are the flags of start after merging the saved config.
@@ -30,11 +32,14 @@ type startOptions struct {
 	noAuth    bool
 	// noWeb: --web=false, no TCP port; the server serves its local
 	// sockets only.
-	noWeb       bool
-	fresh       bool
-	herdrNoAuth bool
-	hcNoAuth    bool
-	maxTabs     int
+	noWeb bool
+	fresh bool
+	// passwordStdin: --password-stdin, the new password is the first line
+	// of stdin (never argv); it implies fresh.
+	passwordStdin bool
+	herdrNoAuth   bool
+	hcNoAuth      bool
+	maxTabs       int
 	// hcBin is hc's absolute path (--mux hc), found by findHc; hcEnv the
 	// core's session, from the shell, else as saved.
 	hcBin       string
@@ -85,6 +90,7 @@ func (c *cli) parseOptionArgs(cmd string, args []string) (startOptions, map[stri
 	fs.BoolVar(&web, "web", true, "")
 	fs.BoolVar(&o.noAuth, "no-auth", false, "")
 	fs.BoolVar(&o.fresh, "fresh", false, "")
+	fs.BoolVar(&o.passwordStdin, "password-stdin", false, "")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "")
 	fs.BoolVar(&o.jsonOut, "json", false, "")
 	fs.BoolVar(&o.herdrNoAuth, "allow-herdr-no-auth", false, "")
@@ -115,6 +121,9 @@ func (c *cli) parseOptionArgs(cmd string, args []string) (startOptions, map[stri
 		return o, nil, usageError("--json goes with --dry-run")
 	}
 	o.noWeb = !web
+	if o.passwordStdin {
+		o.fresh = true
+	}
 	if set["tailscale"] && o.noTailscale {
 		return o, nil, usageError("--tailscale and --no-tailscale cannot be combined")
 	}
@@ -463,10 +472,10 @@ func (c *cli) preflight(mux string) error {
 // settled before anything stops: the options to save and run with, the
 // password, and the server running now.
 type startPlan struct {
-	o      startOptions
-	saved  *savedConfig
-	pass   string
-	reused bool
+	o     startOptions
+	saved *savedConfig
+	// auth is the password to run with (setupAuth).
+	auth authResult
 	// running are the supervisors with the server registered now.
 	running []supervisor
 	// prevTS, prevPort and prevNoWeb are the running server's (saved)
@@ -502,12 +511,15 @@ func (c *cli) planStart(o startOptions, set map[string]bool, restart, dryRun boo
 		if saved == nil || c.installedSupervisor() == nil {
 			return nil, errNotSetUp
 		}
-		if saved.PasswordUnreadable || saved.Container != nil && saved.Container.PasswordUnreadable {
+		if saved.passwordUnreadable() {
 			// Saving again would drop the password that cannot be read.
 			return nil, errors.New("the saved password cannot be read; change the options with: termote start <options> (it sets a new password)")
 		}
 	}
 	mergeSaved(&o, set, saved)
+	if o.passwordStdin && o.noAuth {
+		return nil, errors.New("--password-stdin sets a password, but sign-in is off (--no-auth); turn it on with --no-auth=false")
+	}
 	if err := c.validateStart(&o); err != nil {
 		return nil, err
 	}
@@ -545,7 +557,7 @@ func (c *cli) planStart(o startOptions, set map[string]bool, restart, dryRun boo
 	if restart {
 		p.cmd = "restart"
 	}
-	if p.pass, p.reused, err = c.setupAuth(o, nativeAuth(saved)); err != nil {
+	if p.auth, err = c.setupAuth(o, nativeAuth(saved)); err != nil {
 		return nil, err
 	}
 	if saved != nil {
@@ -554,7 +566,9 @@ func (c *cli) planStart(o startOptions, set map[string]bool, restart, dryRun boo
 		if saved.Port != 0 {
 			p.prevPort = saved.Port
 		}
-		p.devicesWillSignOut = !o.noAuth && (p.pass != "" && !p.reused || o.user != saved.authUser())
+		// A password saved before hashes is hashed now, and the devices
+		// paired with it sign out too: once, without a warning.
+		p.devicesWillSignOut = !o.noAuth && (p.auth.newPass() || o.user != saved.authUser())
 	}
 	if o.lan {
 		p.bind = "0.0.0.0"
@@ -570,6 +584,13 @@ func (c *cli) planStart(o startOptions, set map[string]bool, restart, dryRun boo
 	if !o.noWeb && (len(p.running) == 0 || o.port != p.prevPort || p.prevNoWeb) {
 		if err := portFree(p.bind, o.port); err != nil {
 			return nil, p.portErr(err)
+		}
+	}
+	// With sign-in on the CLI reaches the server over its local socket only,
+	// so the server does not start without it.
+	if !o.noAuth {
+		if err := checkSocketPath(c.localSocketDir(), strconv.Itoa(o.port)); err != nil {
+			return nil, fmt.Errorf("the CLI could not reach the server: %v%s", err, socketPathHint(err))
 		}
 	}
 	if o.tailscale != "" {
@@ -638,7 +659,8 @@ func (c *cli) stopAndSave(p *startPlan) error {
 		ClaudeConfigDir:   cmp.Or(c.shellAgentDir("CLAUDE_CONFIG_DIR"), savedAgentDir(saved, true)),
 		CodexHome:         cmp.Or(c.shellAgentDir("CODEX_HOME"), savedAgentDir(saved, false)),
 		User:              o.user,
-		Password:          keptPassword(p.pass, nativeAuth(saved).pass),
+		PasswordHash:      p.auth.hash,
+		legacyPassword:    p.auth.legacy,
 		Container:         c.savedContainer(saved),
 	}); err != nil {
 		return fmt.Errorf("save config: %w", err)
@@ -649,8 +671,8 @@ func (c *cli) stopAndSave(p *startPlan) error {
 		// logins: whoever had the old one gave it.
 		c.revokePlanLimits()
 	}
-	if p.pass != "" && !p.reused {
-		c.pruneDevices(o.user, p.pass)
+	if p.auth.newPass() {
+		c.pruneDevices(o.user, hashVerifier(p.auth.hash).genSecret())
 	}
 	return nil
 }
@@ -662,7 +684,7 @@ func (c *cli) reportStarted(p *startPlan, sup supervisor) {
 		c.warnf("No service manager found: the server will not start again after a reboot or crash; run 'termote start' then")
 	}
 	c.lanLingerWarning(o.lan, o.port, sup)
-	c.showAccessInfo(o, p.pass, p.reused)
+	c.showAccessInfo(o, p.auth)
 	if o.noWeb && saved != nil && !p.prevNoWeb {
 		c.infof("Port %d is off now: stop any tunnel or reverse proxy you run that points at it (cloudflared, ngrok, a web server)", o.port)
 	}
@@ -704,7 +726,7 @@ func (c *cli) cmdStart(args []string) error {
 	if err := sup.Start(); err != nil {
 		return err
 	}
-	if err := c.waitForServer(p.o.port, p.o.user, p.pass, c.version, serverStartWait, c.detachedExited); err != nil {
+	if err := c.waitForServer(p.o.port, c.version, serverStartWait, c.detachedExited); err != nil {
 		return fmt.Errorf("%v; last log lines:\n%s", err, tailFile(c.serverLog(), 15))
 	}
 	c.infof("Server running under %s (backend: %s)", sup.Name(), p.o.mux)
@@ -734,7 +756,7 @@ func (c *cli) restartWithOptions(o startOptions, set map[string]bool) error {
 	if err := sup.Start(); err != nil {
 		return err
 	}
-	if err := c.waitForServer(p.o.port, p.o.user, p.pass, c.version, serverStartWait, c.detachedExited); err != nil {
+	if err := c.waitForServer(p.o.port, c.version, serverStartWait, c.detachedExited); err != nil {
 		return fmt.Errorf("%v; last log lines:\n%s", err, tailFile(c.serverLog(), 15))
 	}
 	c.infof("Termote restarted (%s, backend: %s)", sup.Name(), p.o.mux)
@@ -909,12 +931,22 @@ func (c *cli) registeredOtherExe(exe string) string {
 // container, as setupAuth reads it. Each has its own: code running in the
 // container could sign in to the native server with the native password.
 type authSide struct {
-	container  bool
-	pass       string
-	unreadable bool
-	// other is the other server's saved password, which this one never
-	// takes.
-	other string
+	container bool
+	// hash is the saved password's hash; legacy the password of a config
+	// saved before hashes, until it is saved again.
+	hash, legacy string
+	unreadable   bool
+	// otherHash and otherLegacy are the other server's, which this one
+	// never takes.
+	otherHash, otherLegacy string
+}
+
+// isOther reports whether p is the other server's saved password.
+func (a authSide) isOther(p string) bool {
+	if a.otherHash != "" {
+		return verifyPassword(a.otherHash, p)
+	}
+	return a.otherLegacy != "" && p == a.otherLegacy
 }
 
 // nativeAuth is the native server's side of saved.
@@ -922,9 +954,9 @@ func nativeAuth(saved *savedConfig) authSide {
 	if saved == nil {
 		return authSide{}
 	}
-	a := authSide{pass: saved.Password, unreadable: saved.PasswordUnreadable}
-	if saved.Container != nil {
-		a.other = saved.Container.Password
+	a := authSide{hash: saved.PasswordHash, legacy: saved.legacyPassword, unreadable: saved.PasswordUnreadable}
+	if cc := saved.Container; cc != nil {
+		a.otherHash, a.otherLegacy = cc.PasswordHash, cc.legacyPassword
 	}
 	return a
 }
@@ -935,9 +967,9 @@ func containerAuth(saved *savedConfig) authSide {
 	if saved == nil {
 		return a
 	}
-	a.other = saved.Password
+	a.otherHash, a.otherLegacy = saved.PasswordHash, saved.legacyPassword
 	if cc := saved.Container; cc != nil {
-		a.pass, a.unreadable = cc.Password, cc.PasswordUnreadable
+		a.hash, a.legacy, a.unreadable = cc.PasswordHash, cc.legacyPassword, cc.PasswordUnreadable
 	}
 	return a
 }
@@ -948,11 +980,11 @@ func containerAuth(saved *savedConfig) authSide {
 // and that no container up has run since. Read from the saved config alone: the
 // container may have been taken down since.
 func sharesNativePassword(saved *savedConfig) bool {
-	if saved == nil || saved.Password == "" {
+	if !saved.hasPassword() {
 		return false
 	}
 	cc := saved.Container
-	return cc != nil && !cc.NoAuth && cc.Password == "" && !cc.PasswordUnreadable
+	return cc != nil && !cc.NoAuth && !cc.hasPassword() && !cc.PasswordUnreadable
 }
 
 // warnSharedPassword warns, while sharesNativePassword, how to give the
@@ -973,10 +1005,33 @@ func freshCommand(container bool) string {
 	return "termote start --fresh"
 }
 
-// setupAuth returns the password to run with; empty means auth is off.
-func (c *cli) setupAuth(o startOptions, side authSide) (pass string, reused bool, err error) {
+// authResult is the password a server runs with, as setupAuth settles it.
+// The password itself is known only when it is new (pass), and is never
+// saved: hash is.
+type authResult struct {
+	// pass is a new password, "" when the saved one is kept or sign-in is
+	// off.
+	pass string
+	// hash is the password's hash: the new one's, or the saved one's;
+	// "" with sign-in off, when the saved one is kept as it is.
+	hash string
+	// legacy is the saved password of a config saved before hashes, kept as
+	// it is while sign-in is off (saveConfig hashes it).
+	legacy string
+	// fromStdin: pass was read with --password-stdin, never printed back.
+	fromStdin bool
+}
+
+// newPass reports whether the server gets a new password.
+func (a authResult) newPass() bool { return a.pass != "" }
+
+// setupAuth settles the password one side runs with: with sign-in off, the
+// saved one is kept as it is (for when it is turned on again); else the saved
+// one unless --fresh, or a new one, read with --password-stdin, typed at the
+// terminal or generated. A password saved before hashes is hashed here.
+func (c *cli) setupAuth(o startOptions, side authSide) (authResult, error) {
 	if o.noAuth {
-		return "", false, nil
+		return authResult{hash: side.hash, legacy: side.legacy}, nil
 	}
 	whose, fresh := "", freshCommand(side.container)
 	if side.container {
@@ -984,18 +1039,45 @@ func (c *cli) setupAuth(o startOptions, side authSide) (pass string, reused bool
 	}
 	if !o.fresh {
 		switch {
-		case side.pass != "":
-			return side.pass, true, nil
+		case side.hash != "":
+			return authResult{hash: side.hash}, nil
+		case side.legacy != "":
+			h, err := hashPassword(side.legacy)
+			return authResult{hash: h}, err
 		case side.unreadable:
-			c.warnf("Saved %spassword cannot be decrypted (%s missing or changed); setting a new one", whose, c.secretFile())
+			c.warnf("Saved %spassword cannot be used (an edited hash, or %s missing or changed); setting a new one", whose, c.secretFile())
 		}
+	}
+	p, stdin, err := c.newPassword(o, side, whose, fresh)
+	if err != nil {
+		return authResult{}, err
+	}
+	h, err := hashPassword(p)
+	if err != nil {
+		return authResult{}, err
+	}
+	return authResult{pass: p, hash: h, fromStdin: stdin}, nil
+}
+
+// newPassword is a new password for side: --password-stdin's, one typed at
+// the terminal, or a generated one; never the other server's.
+func (c *cli) newPassword(o startOptions, side authSide, whose, fresh string) (p string, stdin bool, err error) {
+	if o.passwordStdin && !o.dryRun {
+		p, err := c.readStdinPassword()
+		if err != nil {
+			return "", false, err
+		}
+		if side.isOther(p) {
+			return "", false, errors.New("that is the other server's password (native and container each have their own): choose another")
+		}
+		return p, true, nil
 	}
 	if c.interactive {
 		fmt.Fprintf(c.out, "Enter the %spassword for admin (Enter = auto-generate): ", whose)
 		p, err := c.readPassword()
 		switch {
 		case err != nil || p == "":
-		case side.other != "" && p == side.other:
+		case side.isOther(p):
 			// One password for both would let code in the container sign
 			// in to the native server.
 			c.warnf("That is the other server's password (native and container each have their own); using a generated one (set another with: %s)", fresh)
@@ -1003,15 +1085,61 @@ func (c *cli) setupAuth(o startOptions, side authSide) (pass string, reused bool
 			return p, false, nil
 		}
 	}
+	// A generated password is never the other one: 62^12 to one.
+	p, err = generatePassword()
+	return p, false, err
+}
+
+// The length a password read with --password-stdin may have: at least
+// stdinPasswordMin characters, at most stdinPasswordMax bytes.
+const (
+	stdinPasswordMin = 8
+	stdinPasswordMax = 256
+)
+
+// readStdinPassword reads --password-stdin's password: the first line of
+// stdin, without its line ending. It reads at most stdinPasswordMax bytes
+// and the line ending (CRLF), refusing a longer line as soon as it is seen,
+// so a producer that never ends the line cannot hold the lifecycle lock
+// while its input grows. It refuses an empty one, one shorter than
+// stdinPasswordMin, and one holding a control character. The password itself
+// never goes into the error.
+func (c *cli) readStdinPassword() (string, error) {
+	var line []byte
 	for {
-		p, err := generatePassword()
+		b, err := c.in.ReadByte()
+		if errors.Is(err, io.EOF) {
+			break
+		}
 		if err != nil {
-			return "", false, err
+			return "", fmt.Errorf("--password-stdin: cannot read stdin: %w", err)
 		}
-		if p != side.other {
-			return p, false, nil
+		if b == '\n' {
+			break
 		}
+		if len(line) == stdinPasswordMax+1 {
+			return "", fmt.Errorf("--password-stdin: the password is longer than %d bytes", stdinPasswordMax)
+		}
+		line = append(line, b)
 	}
+	p := strings.TrimSuffix(string(line), "\r")
+	return p, checkNewPassword(p)
+}
+
+// checkNewPassword is the rule of a password the user chose without a
+// terminal (--password-stdin).
+func checkNewPassword(p string) error {
+	switch {
+	case p == "":
+		return errors.New("--password-stdin: no password on stdin")
+	case utf8.RuneCountInString(p) < stdinPasswordMin:
+		return fmt.Errorf("--password-stdin: the password is shorter than %d characters", stdinPasswordMin)
+	case len(p) > stdinPasswordMax:
+		return fmt.Errorf("--password-stdin: the password is longer than %d bytes", stdinPasswordMax)
+	case !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl):
+		return errors.New("--password-stdin: the password holds a control character")
+	}
+	return nil
 }
 
 // serverHealth is /api/mux/health.
@@ -1026,29 +1154,29 @@ type serverHealth struct {
 
 // How the CLI reached the server.
 const (
-	transportSocket = "socket" // the local socket, without the password
-	transportTCP    = "tcp"    // 127.0.0.1:port, with the password
+	transportSocket = "socket" // the local socket
+	transportTCP    = "tcp"    // 127.0.0.1:port, without a password
 )
 
-// fetchHealth asks the server on port for its health over TCP (see
-// authedRequest). The device commands use it without the password, to tell a
-// stopped native server on Windows from one whose pipe did not answer.
-func fetchHealth(port int, user, pass string) (serverHealth, int) {
-	resp, code := authedRequest(port, user, pass, http.MethodGet, "/api/mux/health", nil)
+// fetchHealthTCP asks the server on port for its health over TCP, without a
+// password (see tcpRequest): it tells a stopped server from one whose local
+// socket did not answer.
+func fetchHealthTCP(port int) (serverHealth, int) {
+	resp, code := checkedRequest(port, http.MethodGet, "/api/mux/health", nil)
 	return decodeHealth(resp, code), code
 }
 
 // fetchHealth asks the native server on port for its health, over the local
 // socket when it can (see localRequest).
-func (c *cli) fetchHealth(port int, user, pass string) (serverHealth, int) {
-	h, code, _ := c.fetchHealthVia(port, user, pass)
+func (c *cli) fetchHealth(port int) (serverHealth, int) {
+	h, code, _ := c.fetchHealthVia(port)
 	return h, code
 }
 
 // fetchHealthVia is fetchHealth that also says how the server was reached
 // (transportSocket or transportTCP).
-func (c *cli) fetchHealthVia(port int, user, pass string) (serverHealth, int, string) {
-	resp, code, via := c.localRequest(port, user, pass, http.MethodGet, "/api/mux/health", nil)
+func (c *cli) fetchHealthVia(port int) (serverHealth, int, string) {
+	resp, code, via := c.localRequest(port, http.MethodGet, "/api/mux/health", nil)
 	return decodeHealth(resp, code), code, via
 }
 
@@ -1067,14 +1195,14 @@ func decodeHealth(resp *http.Response, code int) serverHealth {
 
 // localRequest sends method path to the native server on port: over its
 // local socket when one answers and its server end belongs to this user or
-// root, without the password; else over TCP with it (authedRequest), for a
-// server from before the socket. via says which; with web off (socketOnly)
-// there is no TCP fallback, and code is 0 when the socket did not answer. A
-// write that may have reached the server over the socket is never sent again
-// over TCP: code is socketNoAnswer then. On Windows the native server's password never goes
-// over TCP (pipeOnly): the request goes without it, still only to a trusted
-// listener, and a server that asks for it there gives healthPipeOnly.
-func (c *cli) localRequest(port int, user, pass, method, path string, body []byte) (resp *http.Response, code int, via string) {
+// root, else over TCP without a password (tcpRequest), which reaches a
+// server without sign-in. via says which; with web off (socketOnly) there is
+// no TCP fallback, and code is 0 when the socket did not answer. A write
+// that may have reached the server over the socket is never sent again over
+// TCP: code is socketNoAnswer then. The CLI sends no password anywhere: the
+// server keeps only its hash, and with sign-in on it does not run without
+// its local socket.
+func (c *cli) localRequest(port int, method, path string, body []byte) (resp *http.Response, code int, via string) {
 	switch resp, out := c.socketRequest(port, method, path, body); out {
 	case socketAnswered:
 		return resp, resp.StatusCode, transportSocket
@@ -1086,56 +1214,29 @@ func (c *cli) localRequest(port int, user, pass, method, path string, body []byt
 	if c.socketOnly(port) {
 		return nil, 0, transportSocket
 	}
-	resp, code = c.tcpRequest(port, user, pass, method, path, body)
+	resp, code = tcpRequest(port, method, path, body)
 	return resp, code, transportTCP
 }
 
-// tcpRequest is authedRequest, except that on the native server's port on
-// Windows (pipeOnly) the request goes without the password, still only to a
-// trusted listener, and a server that asks for it gives healthPipeOnly.
-func (c *cli) tcpRequest(port int, user, pass, method, path string, body []byte) (resp *http.Response, code int) {
-	if pass != "" && c.pipeOnly(port) {
-		resp, code = checkedRequest(port, user, "", method, path, body, true)
-		if code == http.StatusUnauthorized {
-			resp.Body.Close()
-			resp, code = nil, healthPipeOnly
-		}
-		return resp, code
+// tcpRequest sends method path to 127.0.0.1:port without a password, to a
+// trusted listener only (checkedRequest). A server that asks for one gives
+// healthNoSocket: it runs with sign-in on, and its local socket did not
+// answer.
+func tcpRequest(port int, method, path string, body []byte) (resp *http.Response, code int) {
+	resp, code = checkedRequest(port, method, path, body)
+	if code == http.StatusUnauthorized {
+		resp.Body.Close()
+		resp, code = nil, healthNoSocket
 	}
-	return authedRequest(port, user, pass, method, path, body)
+	return resp, code
 }
 
-// pipeOnly says the saved password goes to the native server on port over
-// its local socket only, never over TCP: on Windows the owner of a TCP
-// listener is read from the PID the TCP table names, and Microsoft does not
-// document which process that is for a socket handed from one process to
-// another. The saved container's port is not the native server's: the
-// container's server, which has no pipe for this user, still gets the
-// password over TCP. When both are saved on one port, the port is the
-// container's only while no native server is registered or running and the
-// runtime reports the container running: a lookup that fails (schtasks,
-// podman, docker) keeps the password home.
-func (c *cli) pipeOnly(port int) bool {
-	if c.goos != "windows" {
-		return false
-	}
-	saved, _ := c.loadConfig()
-	if saved == nil || saved.Container == nil || saved.Container.Port != port {
-		return true
-	}
-	if port != c.savedPort(saved) {
-		return false
-	}
-	return c.installedSupervisor() != nil || !c.containerRunning()
-}
+// healthNoSocket is tcpRequest's code when the server asks for a password
+// over TCP: its local socket did not answer.
+const healthNoSocket = -4
 
-// healthPipeOnly is tcpRequest's code when the native server did not
-// answer over the local socket and asks for the password over TCP, where
-// pipeOnly keeps it from going.
-const healthPipeOnly = -4
-
-// pipeOnlyMsg explains healthPipeOnly.
-const pipeOnlyMsg = "the server did not answer over the local pipe, and on Windows the saved password goes over nothing else; the saved password was not sent"
+// noSocketMsg explains healthNoSocket.
+const noSocketMsg = "the server runs with sign-in on, but did not answer over its local socket, and the CLI sends no password; see: termote logs"
 
 // socketOutcome is how a request over the local socket went.
 type socketOutcome int
@@ -1212,37 +1313,27 @@ func (c *cli) socketRequestWithin(port int, method, path string, body []byte, ti
 	return nil, socketUnused
 }
 
-// authedRequest sends method path to the server on 127.0.0.1:port, logging
-// in as user with pass (none when pass is empty), with body as JSON when not
-// nil. code is the HTTP status (0 when nothing answers) and resp, whose body
-// the caller closes, is nil without an answer. The password goes only to a
-// listener of the current user (or root); otherwise code is healthUntrusted
-// or healthUnverified. With a password, the owner is checked once the
-// connection is made, and the request goes over that connection: a listener
-// that takes the port after the check never gets it.
-func authedRequest(port int, user, pass, method, path string, body []byte) (resp *http.Response, code int) {
-	return checkedRequest(port, user, pass, method, path, body, pass != "")
-}
-
-// checkedRequest is authedRequest that checks the listener's owner when
-// check is set, a password or not: an answer pipeOnly asked for without the
-// password is believed only from a listener authedRequest would send it to.
-func checkedRequest(port int, user, pass, method, path string, body []byte, check bool) (resp *http.Response, code int) {
+// checkedRequest sends method path to the server on 127.0.0.1:port, with
+// body as JSON when not nil, and no password. code is the HTTP status (0 when
+// nothing answers) and resp, whose body the caller closes, is nil without an
+// answer. An answer is believed only from a listener of the current user (or
+// root); otherwise code is healthUntrusted or healthUnverified. The owner is
+// checked once the connection is made, and the request goes over that
+// connection.
+func checkedRequest(port int, method, path string, body []byte) (resp *http.Response, code int) {
 	var refused atomic.Int32
 	tr := &http.Transport{DisableKeepAlives: true}
-	if check {
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			if code := untrustedConn(port, conn); code != 0 {
-				conn.Close()
-				refused.Store(int32(code))
-				return nil, errors.New(untrustedListenerMsg)
-			}
-			return conn, nil
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
 		}
+		if code := untrustedConn(port, conn); code != 0 {
+			conn.Close()
+			refused.Store(int32(code))
+			return nil, errors.New(untrustedListenerMsg)
+		}
+		return conn, nil
 	}
 	var rd io.Reader
 	if body != nil {
@@ -1256,11 +1347,8 @@ func checkedRequest(port int, user, pass, method, path string, body []byte, chec
 	if body != nil || isWriteMethod(method) {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if pass != "" {
-		req.SetBasicAuth(user, pass)
-	}
-	// A redirect is never followed: it would send the password again,
-	// and as a GET.
+	// A redirect is never followed: it would send the request again, as a
+	// GET.
 	client := &http.Client{Timeout: 2 * time.Second, Transport: tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err = client.Do(req)
@@ -1292,13 +1380,13 @@ func degradedBackendMsg(backend string) string {
 // passes. A server of that version still degraded degradedGrace (at most
 // half the timeout) after it first said so runs: it connects to its backend
 // once that answers, so this warns instead of failing.
-func (c *cli) waitForServer(port int, user, pass, version string, timeout time.Duration, exited <-chan struct{}) error {
+func (c *cli) waitForServer(port int, version string, timeout time.Duration, exited <-chan struct{}) error {
 	deadline := time.Now().Add(timeout)
 	last := "no answer"
 	grace := min(degradedGrace, timeout/2)
 	var degradedSince time.Time
 	for time.Now().Before(deadline) {
-		h, code := c.fetchHealth(port, user, pass)
+		h, code := c.fetchHealth(port)
 		answered := code == http.StatusOK && (version == "" || h.Version == version)
 		switch {
 		case answered && h.Status == "ok":
@@ -1321,8 +1409,8 @@ func (c *cli) waitForServer(port int, user, pass, version string, timeout time.D
 			last = untrustedListenerMsg
 		case code == healthUnverified:
 			last = unverifiedListenerMsg
-		case code == healthPipeOnly:
-			last = pipeOnlyMsg
+		case code == healthNoSocket:
+			last = noSocketMsg
 		case code != 0:
 			last = fmt.Sprintf("HTTP %d, status %q", code, h.Status)
 		}
@@ -1412,7 +1500,7 @@ func (c *cli) cmdRestart(args []string) error {
 	}
 	port := c.savedPort(saved)
 	wasOff := saved.webOff()
-	if setWeb && (saved.PasswordUnreadable || saved.Container != nil && saved.Container.PasswordUnreadable) {
+	if setWeb && saved.passwordUnreadable() {
 		// Saving again would drop the password that cannot be read.
 		return errors.New("the saved password cannot be read; change web access with: termote start --web or --web=false")
 	}
@@ -1449,11 +1537,17 @@ func (c *cli) cmdRestart(args []string) error {
 			return fmt.Errorf("save config: %w", err)
 		}
 		c.auditToServerLog(auditLine("start_options", "command", "restart", "changed", []string{"web"}, "by", "cli"))
+	} else if saved.hasLegacyPassword() && !saved.passwordUnreadable() {
+		// Passwords saved before hashes are saved as hashes now: the user
+		// runs this version on purpose.
+		if err := c.saveConfig(*saved); err != nil {
+			c.warnf("Could not save the passwords as hashes now (%v); the server does once it has run a while", err)
+		}
 	}
 	if err := sup.Start(); err != nil {
 		return err
 	}
-	if err := c.waitForServer(port, saved.authUser(), saved.passwordFor(port), c.version, serverStartWait, c.detachedExited); err != nil {
+	if err := c.waitForServer(port, c.version, serverStartWait, c.detachedExited); err != nil {
 		return fmt.Errorf("%v; last log lines:\n%s", err, tailFile(c.serverLog(), 15))
 	}
 	c.infof("Termote restarted (%s)", sup.Name())
@@ -1497,27 +1591,24 @@ func (c *cli) cmdStatus(args []string) error {
 	if port == 0 {
 		port = c.savedPort(saved)
 	}
-	// The container's password on its port, never the native one there.
-	pass := saved.passwordFor(port)
 	c.heading("Termote Status")
-	h, code, via := c.fetchHealthVia(port, saved.authUser(), pass)
+	resp, code, via := c.serverRequest(saved, port, http.MethodGet, "/api/mux/health", nil)
+	h := decodeHealth(resp, code)
 	running := code == http.StatusOK
 	switch {
 	case running:
 		fmt.Fprintf(c.out, "  %s server :%d - %s\n", c.paint(ansiGreen, "[OK]"), port, h.Status)
 		fmt.Fprintf(c.out, "  Version: v%s\n  Backend: %s\n  PID: %d\n", h.Version, h.Backend, h.PID)
-		if line := hostSummary(c.fetchSystem(port, saved.authUser(), pass)); line != "" {
+		if line := hostSummary(c.fetchSystem(saved, port)); line != "" {
 			fmt.Fprintf(c.out, "  Host: %s\n", line)
 		}
-	case code == http.StatusUnauthorized:
+	case code == http.StatusUnauthorized, code == healthNoSocket, code == healthOldContainer:
 		running = true
-		fmt.Fprintf(c.out, "  %s server :%d - running (the saved password was not accepted)\n", c.paint(ansiYellow, "[OK]"), port)
+		fmt.Fprintf(c.out, "  %s server :%d - running, but %s\n", c.paint(ansiYellow, "[OK]"), port, describeCode(code))
 	case code == healthUntrusted:
 		fmt.Fprintf(c.out, "  %s server :%d - %s\n", c.paint(ansiRed, "[--]"), port, untrustedListenerMsg)
 	case code == healthUnverified:
 		fmt.Fprintf(c.out, "  %s server :%d - %s\n", c.paint(ansiYellow, "[??]"), port, unverifiedListenerMsg)
-	case code == healthPipeOnly:
-		fmt.Fprintf(c.out, "  %s server :%d - %s\n", c.paint(ansiYellow, "[??]"), port, pipeOnlyMsg)
 	case code != 0:
 		fmt.Fprintf(c.out, "  %s server :%d - HTTP %d\n", c.paint(ansiRed, "[--]"), port, code)
 	default:
@@ -1526,8 +1617,10 @@ func (c *cli) cmdStatus(args []string) error {
 	switch {
 	case code != 0 && via == transportSocket:
 		fmt.Fprintf(c.out, "  Via: socket (no password sent)\n")
+	case code != 0 && via == transportExec:
+		fmt.Fprintf(c.out, "  Via: the container's runtime (exec, no password sent)\n")
 	case code != 0:
-		fmt.Fprintf(c.out, "  Via: TCP\n")
+		fmt.Fprintf(c.out, "  Via: TCP (no password sent)\n")
 	}
 	if saved != nil {
 		bind, auth := "127.0.0.1 (this machine only)", "on"
@@ -1726,7 +1819,7 @@ func (c *cli) showLocalUsers(o startOptions) {
 	fmt.Fprintf(c.out, "%s\n", c.paint(ansiDim, "  (connections from this machine by any other user are refused; a reverse proxy running as one: termote start --allow-local-user <name>)"))
 }
 
-func (c *cli) showAccessInfo(o startOptions, pass string, reused bool) {
+func (c *cli) showAccessInfo(o startOptions, auth authResult) {
 	c.heading("Access Info")
 	if o.tailscale != "" {
 		host, port := splitTailscale(o.tailscale)
@@ -1767,22 +1860,41 @@ func (c *cli) showAccessInfo(o startOptions, pass string, reused bool) {
 	fmt.Fprintf(c.out, "Allowed paths: %s\n", paths)
 	fmt.Fprintf(c.out, "%s\n", c.paint(ansiDim, "  (add a folder to Files: termote start --allow-path <dir>)"))
 	c.warnExposure(o)
-	if pass == "" {
+	if o.noAuth {
 		return
 	}
 	// The username is no secret, so it is shown even when the password is not.
-	if reused {
-		c.infof("Username: %s, with the saved password (show it with: termote show-password; new one: %s)", o.user, freshCommand(o.container))
+	switch {
+	case !auth.newPass():
+		c.infof("Username: %s, with the saved password (forgot it? set a new one in your own terminal: %s)", o.user, restartFreshCommand(o.container))
+		return
+	case auth.fromStdin:
+		// The caller's own: never printed back, even to a terminal.
+		c.infof("Username: %s, with the password read from stdin", o.user)
 		return
 	}
-	// A new password is printed only to a terminal: a Herdr plugin action's
-	// output is kept in Herdr's plugin log, and output that is not a terminal
-	// (a coding agent, a pipe, a log file) can end up in a transcript.
+	// A new password is printed only to a terminal, and only now: Termote
+	// keeps its hash alone. A Herdr plugin action's output is kept in
+	// Herdr's plugin log, and output that is not a terminal (a coding agent,
+	// a pipe, a log file) can end up in a transcript.
 	if c.getenv("HERDR_PLUGIN_ID") != "" || !c.outTTY {
-		c.infof("Username: %s, with a new password; show it with: termote show-password", o.user)
+		set := "'termote restart --password-stdin' to set a password of your own"
+		if o.container {
+			set = "'termote container up --fresh' to get a new one shown there"
+		}
+		c.infof("Username: %s, with a new password, not shown since this command does not run in a terminal. Run in your own terminal, not through an agent: %s, or 'termote url --open' to sign in", o.user, set)
 		return
 	}
-	c.showCredentials(o.user, pass)
+	c.showCredentials(o.user, auth.pass)
+}
+
+// restartFreshCommand is the command that runs the native server or the
+// container again with a new password.
+func restartFreshCommand(container bool) string {
+	if container {
+		return "termote container up --fresh"
+	}
+	return "termote restart --fresh"
 }
 
 func (c *cli) showCredentials(user, pass string) {
@@ -1790,7 +1902,7 @@ func (c *cli) showCredentials(user, pass string) {
 	fmt.Fprintf(c.out, "\n%s\n  %s\n  Username: %s\n  Password: %s\n%s\n%s\n", line,
 		c.paint(ansiGreen, "TERMOTE CREDENTIALS"),
 		c.paint(ansiCyan, user), c.paint(ansiCyan, pass),
-		c.paint(ansiDim, "  (view it again with: termote show-password)"), line)
+		c.paint(ansiDim, "  (shown only now: Termote keeps no copy of it, write it down)"), line)
 }
 
 // portFree reports an error when bind:port cannot be listened on.
