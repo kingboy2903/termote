@@ -25,6 +25,8 @@ overrides:
   nanoid@<3.3.18: ^6.0.0
   nanoid@>=4.0.0 <5.1.16: ^6.0.0
   postcss-selector-parser@<6.1.5: ^7.0.0
+  semver@>=6.0.0 <6.3.2: ^6.3.2
+  semver@>=7.0.0 <7.8.6: ^7.8.6
 
 # picomatch has no patched release for this ReDoS. In production dependencies it
 # is reached only through the website's static build (Astro, unstorage), with
