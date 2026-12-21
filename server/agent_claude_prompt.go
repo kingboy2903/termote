@@ -1250,8 +1250,10 @@ var vimFooterRe = regexp.MustCompile(`^-- [A-Z]+ -- · (?:Enter to select|↑/�
 
 // lowerHintRe is one hint of a footer Claude Code 2.1.341 draws in lower
 // case ("↑/↓ to navigate", "enter to select", "esc to cancel"); from 2.1.345 a
-// key may be a chord ("ctrl+x r to report unwanted prompt").
-var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: [^\sA-Z])? to [a-z]+(?: [a-z]+)*$`)
+// key may be a chord ("ctrl+x r to report unwanted prompt"), from 2.1.353 of
+// two modified keys pressed twice ("ctrl+x ctrl+k twice to stop background
+// agents").
+var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: (?:[^\sA-Z]|[a-z]+\+[^\sA-Z]+))*(?: twice)? to [a-z]+(?: [a-z]+)*$`)
 
 // editorHintRe is the hint of the free-text option for the user's editor, named
 // as it writes itself ("ctrl+g to edit in VS Code", 2.1.351).

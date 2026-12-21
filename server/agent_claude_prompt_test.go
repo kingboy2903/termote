@@ -1986,3 +1986,40 @@ func TestFullscreenPlanAnswers(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code 2.1.353: a file to create taller than the pane, its footer a
+// hint of two modified keys pressed twice, and "↑ 97 more lines" between the
+// options and the footer.
+func TestReadClaudeScreenScrolledCreateDialog(t *testing.T) {
+	sc := readScreen(t, "2.1.353-permission-create-scrolled")
+	p := sc.prompt
+	if p == nil {
+		t.Fatal("no dialog")
+	}
+	var opts []string
+	for _, o := range p.Options {
+		opts = append(opts, strconv.Itoa(o.Index)+". "+o.Label+o.Detail)
+	}
+	if p.Kind != "permission" || p.Title != "Do you want to create review-notes.md?" || strings.Join(opts, " | ") != "1. Yes | 2. No" {
+		t.Errorf("prompt = %s %q %v", p.Kind, p.Title, opts)
+	}
+	// The card says its start is cut with a "…" row (findCutDialog).
+	if !strings.HasPrefix(p.Body, "…") || !strings.Contains(p.Body, "Should the default change?") {
+		t.Errorf("body = %q", p.Body)
+	}
+}
+
+func TestIsLowerFooterHints(t *testing.T) {
+	for footer, want := range map[string]bool{
+		"tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel": true,
+		"tab to amend · ctrl+x r to report unwanted prompt · esc to cancel":            true,
+		"enter to confirm · esc to cancel":                                             true,
+		"ctrl+x ctrl+k thrice to stop background agents · esc to cancel":               false,
+		"see the docs for more to read · esc to cancel":                                false,
+		"tab to amend · ctrl+x ctrl+k twice to stop background agents":                 false,
+	} {
+		if got := isLowerFooter(footer); got != want {
+			t.Errorf("isLowerFooter(%q) = %v, want %v", footer, got, want)
+		}
+	}
+}
