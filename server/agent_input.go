@@ -799,11 +799,13 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	// (paste_not_confirmed), sent again. It is submitted as it is rather
 	// than refused as the user's draft or pasted twice.
 	resend := false
-	switch sc.input {
+	// A draft taller than the screen (overflowBox) is a draft too
+	input, draft := shownDraft(sc)
+	switch input {
 	case inputEmpty:
 	case inputDraft:
 		switch {
-		case len(paths) == 0 && draftIsText(sc.draft, text):
+		case len(paths) == 0 && (draftIsText(sc.draft, text) || sc.boxWhole && overflowShows(sc, text)):
 			resend = true
 		case replace:
 			if err := a.clearDraft(ctx, wr, paneID, s); err != nil {
@@ -811,7 +813,7 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 			}
 		default:
 			f := fail(http.StatusConflict, "input_has_draft", "the input box already holds a draft")
-			f.draft = draftPreview(sc.draft)
+			f.draft = draftPreview(draft)
 			return f
 		}
 	default:
@@ -956,7 +958,9 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	shows := func(sc agentScreen) bool {
 		shown = sc
 		if n == 0 {
-			return sc.input == inputDraft && draftShows(sc.draft, text)
+			// A long text can wrap into a box taller than the pane, whose
+			// top the screen no longer shows
+			return sc.input == inputDraft && draftShows(sc.draft, text) || overflowShows(sc, text)
 		}
 		return sc.input == inputDraft && draftShowsParts(sc.draft, final)
 	}
@@ -996,7 +1000,7 @@ func (a *agentAPI) sendMessage(ctx context.Context, wr agentWriter, paneID, sess
 	// submit: Enter can take a completion instead (Codex's `@` mention popup
 	// turns "@a" into a file or plugin name and keeps the text in the
 	// composer).
-	if !pollScreen(ctx, wr, s.Agent, s.Target, func(sc agentScreen) bool { return sc.input != inputDraft }) &&
+	if !pollScreen(ctx, wr, s.Agent, s.Target, func(sc agentScreen) bool { return sc.input != inputDraft && sc.boxTail == "" }) &&
 		!agentLeft(ctx, wr, paneID, s) {
 		return fail(http.StatusBadGateway, "delivered_not_submitted", "the text was pasted but not submitted")
 	}
@@ -1118,7 +1122,7 @@ func (a *agentAPI) clearDraft(ctx context.Context, wr agentWriter, paneID string
 	switch sc := readAgentScreen(s.Agent, screen); {
 	case sc.input == inputEmpty:
 		return nil
-	case sc.input != inputDraft:
+	case sc.input != inputDraft && sc.boxTail == "":
 		return fail(http.StatusConflict, "input_not_ready", "the screen is not the input box")
 	case sc.working:
 		return fail(http.StatusConflict, "input_not_ready", "the agent is working")
