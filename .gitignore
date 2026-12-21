@@ -9,7 +9,6 @@ pwa/node_modules/
 # Build output
 pwa/dist/
 pwa/dist-demo/
-pwa/dist-desktop/
 website/dist/
 
 # OS
@@ -42,10 +41,6 @@ server/termote-windows-*
 # PWA build copied in before `go build` (server/webui embeds it)
 server/webui/dist/*
 !server/webui/dist/.gitkeep
-desktop/frontend/pwa/*
-!desktop/frontend/pwa/.gitkeep
-desktop/termote-desktop
-desktop/termote-desktop.exe
 
 # Claude Code
 .claude/settings.local.json
@@ -68,6 +63,4 @@ plans/
 
 # Journals (generated, local only)
 docs/journals/
-docs/records/*
-# Except the RAM and CPU measurements, committed with each release
-!docs/records/perf/
+docs/records/

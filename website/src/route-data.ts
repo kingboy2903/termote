@@ -36,7 +36,6 @@ const homeGraph = {
       license: `${REPO}/blob/main/LICENSE`,
       isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-      downloadUrl: `${SITE}/download/`,
       image: `${SITE}/og-image.png`,
       author: { "@id": `${SITE}/#author` },
       sameAs: [REPO, "https://hub.docker.com/r/lamngockhuong/termote"],

@@ -1,7 +1,7 @@
 //! The link to a Termote server: one long-lived `termote desktop-link`
 //! process whose stdio, after a greeting line, carries a yamux session. Each
 //! connection the app makes is a stream on it, which the link joins to the
-//! server's desktop socket. Mirrors desktop/internal/core/transport.go.
+//! server's desktop socket (server/cli_desktop_link.go).
 
 use crate::target::Target;
 use async_process::{Child, ChildStdin, ChildStdout, Stdio};

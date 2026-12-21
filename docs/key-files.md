@@ -99,37 +99,17 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/terminal-webgl.ts`                 | WebGL renderer: load, DOM fallback, CPU renderers, 8 per page       |
 | `pwa/src/utils/spare-stream-token.ts`             | A stream token fetched ahead (full role, or no sign-in)             |
 | `pwa/src/utils/term-transport.ts`                 | Terminal stream: a WebSocket, or a Wails Stream (desktop app)       |
-| `pwa/src/utils/desktop.ts`                        | Desktop build (`build:desktop`): `isDesktop()`, Wails runtime       |
+| `pwa/src/utils/desktop.ts`                        | Desktop build (`--mode desktop`): `isDesktop()`, Wails runtime      |
 | `pwa/src/utils/desktop-net.ts`                    | Desktop: proxy token on every request, links to the browser         |
 | `pwa/src/desktop-init.ts`                         | main.tsx's first import: installs desktop-net.ts in that build      |
 | `pwa/src/utils/desktop-save.ts`                   | Desktop: downloads saved through the app's save dialog              |
 | `pwa/src/utils/desktop-windows.ts`                | Desktop: Open in new / main window through the app's Go side        |
-| `desktop/main.go`                                 | Desktop app: Wails window, menu, dialogs, notifications             |
-| `desktop/windows.go`                              | Desktop: windows Go opens for the page, titles, file drops          |
-| `desktop/internal/core/windows.go`                | Desktop: window and title routes, link grammar, title filter        |
-| `desktop/internal/core/runtime_filter.go`         | Desktop: the Wails runtime calls the page may make                  |
-| `desktop/internal/core/proxy.go`                  | Desktop: token and Origin checks, `/api/*` to the server            |
-| `desktop/internal/core/html_frame.go`             | Desktop: an HTML preview's frame by one-time key, no token          |
-| `desktop/internal/core/opgate.go`                 | Desktop: one change per target (web, update, server)                |
-| `desktop/internal/core/update_page.go`            | Desktop: update routes, its page, the status the PWA reads          |
-| `desktop/internal/core/self_update.go`            | Desktop: the app's own update: download, ready, restart, quit       |
 | `pwa/src/components/update-progress-bar.tsx`      | Desktop: the update's bar in the sidebar or the header              |
-| `desktop/internal/core/server_control.go`         | Desktop: Start, Stop, Restart through the target's CLI              |
-| `desktop/internal/core/server_page.go`            | Desktop: `/desktop/server*` routes, offline Start, its page         |
-| `desktop/internal/core/userpath.go`               | Desktop: the user's shell PATH read before the first start          |
 | `pwa/src/components/server-section.tsx`           | Settings > Termote on this computer (desktop app only)              |
-| `desktop/internal/core/machines.go`               | Desktop: add and remove machines through the target's CLI           |
-| `desktop/internal/core/logs.go`                   | Desktop: the target's logs read from their end, emptied             |
-| `desktop/internal/core/skills.go`                 | Desktop: the orchestrator skill installed per agent                 |
-| `desktop/internal/core/tools_page.go`             | Desktop: `/desktop/machines*`, `/logs*`, `/skills` routes           |
 | `pwa/src/components/machines-section.tsx`         | Settings > Machines: the add, step by step (desktop only)           |
 | `pwa/src/components/logs-section.tsx`             | Settings > Termote on this computer > Logs (desktop app only)       |
 | `pwa/src/components/skills-section.tsx`           | Settings > Skills: install for Claude Code, Codex (desktop)         |
 | `server/cli_machine_consent.go`                   | `machine add` without a terminal: scan, pinned key, user-key        |
-| `desktop/internal/core/transport.go`              | Desktop: the `termote desktop-link` process and its yamux           |
-| `desktop/internal/core/streams.go`                | Desktop: the terminal over Wails Streams                            |
-| `scripts/package-desktop.sh`                      | Desktop: build and package one platform as a release ships it       |
-| `.github/workflows/desktop.yml`                   | Desktop: packages for every platform (CI and release)               |
 | `pwa/src/utils/terminal-probe.ts`                 | E2E only: a terminal's rows read from its buffer                    |
 | `pwa/src/components/chat-view.tsx`                | Chat view of a pane running Claude Code (lazy-loaded)               |
 | `pwa/src/components/chat-composer.tsx`            | Chat view message box                                               |
@@ -663,11 +643,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/demo/state.ts`                           | Demo state in memory, from `pwa/src/demo/fixtures/`                 |
 | `pwa/src/demo/fake-stream.ts`                     | Demo terminal: recorded Claude Code screens replayed                |
 | `pwa/demo-csp.json`                               | Demo page's meta CSP: the server's, a Go test keeps it equal        |
-| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, app, GitHub)        |
-| `website/src/pages/download.astro`                | `/download/` (`vi/` too): the desktop app's download page           |
-| `website/src/components/DesktopDownload.astro`    | Its buttons per system and table of every file                      |
-| `website/src/desktop-release.mjs`                 | Its links: each file from the newest release that has it            |
-| `website/src/detect-platform.mjs`                 | Its first choice: the visitor's system and architecture             |
+| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, GitHub)             |
 | `website/src/download-commands.mjs`               | Its commands (a Go test holds the release key to install.sh)        |
 | `Dockerfile`                                      | Docker mode container                                               |
 | `entrypoint.sh`                                   | Container entrypoint                                                |

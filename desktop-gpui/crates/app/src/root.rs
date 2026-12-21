@@ -173,8 +173,8 @@ impl Root {
                     Ok(_) => this.open_main(cx),
                     Err(e) if e.unauthorized() => {
                         this.screen = Screen::SignIn;
-                        // First run against this target: pair on our own, as
-                        // the Wails app does. After a sign-out, wait for a press.
+                        // First run against this target: pair on our own.
+                        // After a sign-out, wait for a press.
                         if !had_cookies {
                             this.auto_pair(cx);
                         }

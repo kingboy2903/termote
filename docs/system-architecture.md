@@ -63,7 +63,7 @@ React SPA with:
 - **Pane Menu**: Header menu (`pane-layout-menu.tsx`) and palette category `Panes` to split, zoom, swap, resize and close the pane shown, and to pick the previous or next pane (no default key); hidden on a view-only device and without `caps.paneLayout` (the palette keeps the commands, disabled with the reason); with `caps.paneStream` (Herdr, whose stream is one pane) it offers split and close alone in the pane strip, since zoom, swap and resize would change only the desktop, and all of them in the layout view; zoom, swap and resize also need `caps.paneArrange` where the backend sends it (herdr-core: only in its own layout). While the tab is zoomed, Zoom ends the zoom on the zoomed pane
 - **Herdr layout view** (`terminal-stack.tsx`, `utils/layout-view.ts`): on a desktop with full rights, a Herdr tab of 2 to 4 panes (`MAX_LAYOUT_PANES`) shows as the desktop arranges them, from the snapshot's `tab.layout` (`{cols, rows, zoomed, zoomedPaneId?, panes:[{id,x,y,cols,rows}]}`, cells from the top left of the tab's area): a terminal per pane, each its own `observe` stream, placed at its rect, all at the font the area fits at (measured from the terminal font's cell, rows rounded up as xterm.js draws them). Picking a pane (a click, the strip, the palette) changes only the page's pane, never Herdr's focus. No pane drives the size, except on herdr-core in Termote's own layout, where each pane is driven to its box (`drivePanes`) and the page that last had a key, a focus or a click takes the driving back. A zoom on the desktop shows the zoomed pane alone and the page works on it. The pane strip stays in use on a phone, view-only, with more than 4 panes (a toast says so once per tab and page load, also on opening a tab already past it, and again after the tab has been back under the limit, a snapshot without its layout aside; `layoutPanesOverLimit`), without `caps.paneLayout`/`caps.paneStream`, with the setting off (`herdrLayoutView`, on by default), or when the font would fall below `MIN_FONT_SIZE` (it comes back a pixel above it). Strip and layout are one React tree, so picking a pane, a zoom, or switching between them opens no stream for the active pane
 - **Agent Status Badge**: Per-pane coding-agent status (idle/working/blocked/done) shown next to the pane. Herdr and hc report it; tmux and Zellij read it from the agent's session file (`claudeStatus`, Codex) as idle, working or blocked, and the activity tracker shows a turn no one saw as done (see Agent notifications)
-- **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium). In the desktop app the page posts the count to `/desktop/badge` instead (see Desktop app)
+- **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium).
 - **Keyboard Toolbar**: Virtual keys, Ctrl combos, scroll controls (respects default expanded setting)
 - **More Menu**: Font size (mobile), Settings, Help (Help & gestures on a phone), About, Copy link, Clear cache & reload
 - **Interface Styles**: Neutral, Terminal, Native; semantic tokens in `pwa/src/index.css`, selected by `data-ui-style` on `<html>` (see [design-guidelines.md](design-guidelines.md))
@@ -1608,8 +1608,7 @@ the markdown (rehype-raw) and only a GitHub-like allow list of tags and attribut
 `safeUrl`), React building the elements (the Chat view keeps raw HTML as text,
 `utils/markdown-safety.ts`); a relative image is read through `files/raw` near the screen
 (`hooks/use-markdown-image.ts`, three at a time) and shown from a `blob:` or `data:` URL, an
-external one stays a link (in the desktop app, once the user asks for that file's, an https one
-is read by the app through `GET /desktop/image`, `desktop/internal/core/remote_image.go`); fenced code goes through the same worker, and relative links are resolved client side by
+external one stays a link; fenced code goes through the same worker, and relative links are resolved client side by
 `utils/markdown-links.ts` against the file's directory (a leading `/` is the root); a path that
 would leave the root is never built, so never requested. A `mermaid` block is drawn by Pele in
 a worker (`utils/mermaid-worker.ts`) that a hidden `<iframe sandbox="allow-scripts">` of
@@ -2078,53 +2077,9 @@ Every invariant: [`security-invariants/access.md`](security-invariants/access.md
 
 ## Desktop app
 
-The app (`desktop/`, its own Go module on Wails v3) shows the PWA's desktop build (`pnpm build:desktop`,
-embedded) in the system webview: WebView2 on Windows, WKWebView on macOS, WebKitGTK 6.0 on Linux. It never
-opens a TCP port and runs no server of its own; it signs in as a paired full device.
-
-```
-webview (wails://localhost, the embedded PWA)
-   │ fetch /api/* + X-Termote-Desktop (per-launch token, main frame only)
-   ▼
-asset middleware (internal/core/proxy.go) ── checks the token, Origin, Sec-Fetch-Site
-   │ Host termote.desktop, the device cookie the app keeps; page cookies removed
-   │                                    terminal: Wails Streams (internal/core/streams.go)
-   │                                       └─► WebSocket /api/mux/stream over the same link
-   ▼
-yamux stream ──► termote desktop-link (natively, or through wsl.exe -d <distro> in a login shell)
-                     └─► <port>.desktop.sock ──► the server, as in "Desktop socket" above
-Go side alone: GET /api/mux/desktop/events ──► native notifications (internal/core/notify.go)
-```
-
-- **Icon badge** (`internal/core/badge.go`, `desktop/badge.go`): the webview has no Badging API, so the
-  page posts its count (`applyBadge` in `pwa/src/utils/app-badge.ts`, only when it changes) to
-  `POST /desktop/badge` (token, `{"count": 0..9999}`). Go shows it through Wails' dock service, started by
-  hand and never bound to the page: the dock's badge on macOS, an overlay on the taskbar button on Windows
-  (`99+` past 99; applied again when a window of the app gets the focus, since the overlay goes to the window
-  Windows last focused), and on Linux a Unity LauncherEntry signal on the session bus for `termote-desktop.desktop`,
-  which the docks of KDE Plasma and Ubuntu show (others ignore it). 0 clears it, and so does the offline page
-  (no page counts there); after a target switch the new page sends its own count.
-
-- **Windows** (`windows.go`, `internal/core/windows.go`): the webview opens no window itself; "Open in new
-  window" asks Go (`POST /desktop/window`), which opens a Wails window on a link of the app, built from the
-  same options as the main one (device permissions, shortcuts, token). Each window's title follows its
-  page's `document.title` (`POST /desktop/title`), with Go's own " — Termote" after it. Changing the
-  target, the offline page and closing the main window close them. The proxy lets the page call only the
-  Wails runtime's clipboard and browser-open methods (`internal/core/runtime_filter.go`).
-- **Targets** (`internal/core/targets*.go`): "This computer" and, on Windows, each WSL distro; the choice
-  and each target's device cookie are saved apart in the app's config dir (0600).
-- **Web access** (`internal/core/webtoggle.go`): the menu runs the target's `termote restart --web[=false]`
-  after a confirmation (restart keeps the registered service and the `PATH` start gave it; a Termote without
-  it is told to update), and restarts in the previous mode when health fails after it. Off while LAN, Tailscale,
-  Cloudflare or a proxy header is saved, it lists them with their addresses, then turns them off together through
-  the start options (`StartOptions.PreviewFrom`/`Apply`, `WebOffChange`).
-- **Packaging** (`scripts/package-desktop.sh`, `.github/workflows/desktop.yml`): a Linux AppImage (GTK and
-  WebKitGTK from the system), a macOS zip of `Termote.app` (signed ad hoc), a Windows zip; CI builds them on
-  pull requests that touch the app, the release signs them into `checksums.txt`. Not code signed or
-  notarized yet.
-
-Every invariant: [`security-invariants/desktop.md`](security-invariants/desktop.md) and, for the release,
-[`security-invariants/release.md`](security-invariants/release.md) (Desktop app release).
+The desktop app is [`desktop-gpui/`](../desktop-gpui/README.md) (Rust and GPUI, its own Cargo workspace): it draws
+its own interface instead of showing the PWA, never opens a TCP port, runs no server of its own, and reaches the
+server through `termote desktop-link` as in "Desktop socket" above, signed in as a paired full device.
 
 ## Paired devices and the view-only role
 

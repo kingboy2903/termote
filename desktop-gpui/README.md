@@ -1,11 +1,10 @@
 # Termote desktop app (GPUI)
 
-An experimental second desktop app for Windows and macOS. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
-framework, instead of showing the PWA in a webview as the Wails app in [`../desktop`](../desktop/README.md) does.
-It stands apart from the rest of the repository: its own Cargo workspace, no file of `server/`, `pwa/` or
-`desktop/` changed, no CI job, not in the pnpm workspace.
+The desktop app for Windows and macOS. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
+framework, instead of showing the PWA in a webview. It stands apart from the rest of the repository: its own Cargo
+workspace, no file of `server/` or `pwa/` changed, no CI job, not in the pnpm workspace.
 
-It reaches the server the same way as the Wails app, with no web port: it runs `termote desktop-link` (natively, or
+It reaches the server with no web port: it runs `termote desktop-link` (natively, or
 through `wsl.exe` for a Termote inside WSL) and speaks HTTP and WebSocket over the yamux session on its stdio. The
 server needs no change; run it as usual, best without a TCP port:
 
@@ -17,7 +16,7 @@ termote start --web=false
 
 - Picks the Termote to reach: this computer, or a WSL distro. On a first run with no Termote on Windows, it tries
   the first WSL distro.
-- Signs in like the Wails app: on the first run it pairs itself as a full device (`termote pair --json --role=full
+- Signs in on its own: on the first run it pairs itself as a full device (`termote pair --json --role=full
   --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
   password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
@@ -77,7 +76,7 @@ termote start --web=false
 - Sessions: new (name and folder), rename, close.
 - Reconnects a lost stream with backoff. It stops when another window took the session (4001) or the device was
   signed out.
-- Settings, laid out as the PWA's and the Wails app's (pages in a rail, rows with their hints): Appearance (accent;
+- Settings, laid out as the PWA's (pages in a rail, rows with their hints): Appearance (accent;
   theme: Light, Dark, Soft dark (calm mid-dark grey surfaces, off-white text, muted colours, nothing bright or black)
   or Custom (from Dark, Soft dark or Light, a colour of your own for each part: the workspaces and agents panels, the
   tab bar, the Chat, your and the agent's messages, the typing area, code blocks, the right rail, the side panels,
@@ -235,7 +234,7 @@ not exist yet:
   The sidebar's search, the overview and the list of hidden workspaces are drawn dimmed.
 - Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
   to the window.
-- The Wails app's tray, badge, notifications and global shortcuts. Notifications are left out on purpose.
+- A tray, an icon badge, notifications and global shortcuts. Notifications are left out on purpose.
 
 ## Layout
 

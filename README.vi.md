@@ -81,7 +81,6 @@
 - **PWA**: cài được ra màn hình chính, dùng được cả khi offline
 - **Phiên bền vững**: tmux giữ các phiên luôn chạy
 - **Sidebar thu gọn được**: giao diện desktop có sidebar phiên bật/tắt được
-- **Ứng dụng desktop** (Windows, macOS, Linux; chưa ký mã): Termote trong một cửa sổ riêng, không cần cổng web (`termote start --web=false`), có thông báo của hệ điều hành, và trên Windows còn chọn được Termote trong WSL làm đích — xem [Ứng dụng desktop](https://termote.ohnice.app/vi/installation/desktop/)
 - **Chế độ toàn màn hình**: terminal chiếm trọn màn hình
 - **Chạy như một service**: `termote start` đăng ký một service cấp người dùng (systemd, launchd, Scheduled Task), tự chạy khi bạn đăng nhập
 - **Lưu cấu hình**: `termote start` lưu các tùy chọn, còn mật khẩu được lưu ở dạng mã hóa
@@ -263,17 +262,6 @@ docker run -d --name termote -p 7680:7680 \
 | `TERMOTE_PASS`  | Mật khẩu basic auth (mặc định: tự sinh, lưu ở `/home/termote/.config/termote/password`) |
 | `NO_AUTH`       | Đặt `true` để tắt xác thực                                                              |
 
-### Ứng dụng desktop
-
-Ứng dụng desktop (Windows, macOS, Linux) được tải riêng từ [trang phát hành](https://github.com/lamngockhuong/termote/releases): trình cài đặt và `termote update` không bao giờ cài hay cập nhật nó. Ứng dụng cần server native trên cùng máy và kết nối tới server qua `termote desktop-link` chứ không qua mạng, nên bạn có thể tắt hẳn cổng web:
-
-```bash
-termote start --web=false                  # No TCP port: only the CLI and the desktop app reach the server
-termote pair --role full --expires never   # A code for the app's sign-in page (it names the device after the computer)
-```
-
-Ứng dụng chưa được ký mã, nên lần đầu mở, macOS Gatekeeper và Windows SmartScreen sẽ cảnh báo: hãy đối chiếu file với `.sha256` của nó trước, rồi bấm `Open Anyway` trong `System Settings → Privacy & Security`, hoặc `More info` → `Run anyway`. Trên Windows, ứng dụng còn kết nối được tới Termote chạy trong một bản phân phối WSL (`Termote → Target → WSL: <distro>`). Chi tiết xem ở trang [Ứng dụng desktop](https://termote.ohnice.app/vi/installation/desktop/).
-
 ### Build từ mã nguồn
 
 ```bash
@@ -384,7 +372,6 @@ termote/
 ├── entrypoint.sh           # Container entrypoint
 ├── docs/                   # Documentation
 │   └── images/screenshots/ # App screenshots
-├── desktop/                # Desktop app (Wails v3), reaches the server through `termote desktop-link`
 ├── pwa/                    # React PWA
 │   └── src/
 │       ├── components/
@@ -412,8 +399,7 @@ termote/
 │   ├── install.ps1         # Windows online installer (irm | iex)
 │   ├── termote.sh          # Unix shim: builds and runs a checkout
 │   ├── termote.ps1         # Windows PowerShell shim: builds and runs a checkout
-│   ├── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
-│   └── package-desktop.sh  # Builds and packages the desktop app for one platform
+│   └── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
 ├── tests/                  # Test suite
 │   ├── test-termote.sh     # Unix shim tests
 │   ├── test-termote.ps1    # Windows shim tests
@@ -433,8 +419,6 @@ make build          # Build the PWA and embed it in server/termote
 make test           # Run all tests
 make health         # Check service health
 make clean          # Stop containers
-make build-desktop  # The desktop app (needs the system libraries in desktop/README.md)
-make test-desktop   # Its tests (not part of make test, same libraries)
 
 # E2E tests (requires running server)
 ./scripts/termote.sh start           # Start server first
