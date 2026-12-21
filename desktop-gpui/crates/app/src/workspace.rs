@@ -271,6 +271,12 @@ pub struct Workspace {
     theme_error: Option<String>,
     /// What else a colour changed (another part's colour, so text reads).
     theme_note: Option<String>,
+    /// Settings → Shortcuts: the shortcut whose new key is being pressed
+    /// (the keys go to it, not to the app, until one is taken or Esc), and
+    /// the note under a shortcut: why a key was refused (true), or what a
+    /// key taken costs.
+    shortcut_recording: Option<&'static str>,
+    shortcut_note: Option<(&'static str, String, bool)>,
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
@@ -444,11 +450,23 @@ impl Workspace {
             theme_hex,
             theme_error: None,
             theme_note: None,
+            shortcut_recording: None,
+            shortcut_note: None,
             row_last_shown: HashMap::new(),
             tab_order: HashMap::new(),
             _subs: subs,
             _tasks: Vec::new(),
         };
+        // Before any binding: a shortcut being recorded in Settings takes
+        // the key (shortcuts.rs), so Ctrl+Shift+T is recorded, not run.
+        let me = cx.weak_entity();
+        let intercept = cx.intercept_keystrokes(move |ev, window, cx| {
+            let taken = me.update(cx, |this, cx| this.record_shortcut(&ev.keystroke, window, cx)).unwrap_or(false);
+            if taken {
+                cx.stop_propagation();
+            }
+        });
+        ws._subs.push(intercept);
         ws.load_threads(cx);
         ws.refresh(cx);
         ws.follow_events(cx);
@@ -990,6 +1008,11 @@ impl Workspace {
     }
 
     fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // Not under an open dialog: its keys stay with it (the dialog's
+        // own close sets `dialog` to None first, then calls this).
+        if self.dialog.is_some() {
+            return;
+        }
         if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
             window.focus(&t.focus_handle(cx), cx);
         }
@@ -1101,6 +1124,8 @@ impl Workspace {
                 | Dialog::TabGroupName(_)
         );
         if matches!(d, Dialog::Settings) {
+            self.shortcut_recording = None;
+            self.shortcut_note = None;
             self.settings_menu = None;
             self.revoking = None;
             self.load_devices(cx);
@@ -1375,17 +1400,6 @@ impl Workspace {
         if let Some(t) = self.current_tab().cloned() {
             self.open_dialog(Dialog::CloseTab(t), window, cx);
         }
-    }
-    /// Ctrl+W: off in Settings, it goes on to the terminal (^W). On, it
-    /// closes the tab on screen as Ctrl+Shift+W does, after the same
-    /// question (which then shows the tab beside it).
-    fn on_ctrl_w(&mut self, _: &CloseTabCtrlW, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings.ctrl_w_closes_tab {
-            cx.propagate();
-            return;
-        }
-        let Some(t) = self.current_tab().cloned() else { return };
-        self.open_dialog(Dialog::CloseTab(t), window, cx);
     }
     fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.step_tab(1, window, cx);

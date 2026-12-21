@@ -16,7 +16,7 @@ use super::*;
 use crate::threads::Anchor;
 use crate::ui::{ago, tip};
 use crate::selectable_text::ChatSelection;
-use gpui::{App, AvailableSpace, Bounds, DispatchPhase, ElementId, GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, Size, Window, fill, point, size};
+use gpui::{App, AvailableSpace, Bounds, DispatchPhase, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, Size, Window, fill, point, size};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -278,7 +278,11 @@ fn reveal_offset(top: f32, view_top: f32, view_h: f32, offset: f32, max: f32) ->
 
 impl gpui::Element for Block {
     type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
+    /// The button (prepainted while the mouse is in the block's area) and
+    /// the area's hitbox: whether the block is really under the mouse is
+    /// read from it at paint, so a modal over the Chat (Settings, a
+    /// dialog, the image viewer) covers it as it covers everything else.
+    type PrepaintState = (Option<AnyElement>, Option<Hitbox>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -291,7 +295,7 @@ impl gpui::Element for Block {
         (self.child.request_layout(window, cx), ())
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
         self.child.prepaint(window, cx);
         if let Some((scroll, done)) = self.scroll.take() {
             let (view, max) = (scroll.bounds(), f32::from(scroll.max_offset().y));
@@ -300,40 +304,47 @@ impl gpui::Element for Block {
             done.set(true);
             window.request_animation_frame();
         }
-        let make = self.button.as_ref()?;
+        let Some(make) = self.button.as_ref() else { return (None, None) };
         let rem = window.rem_size();
         let area = hot(bounds, window.content_mask().bounds, rem);
-        if !area.contains(&window.mouse_position()) {
-            return None;
-        }
-        let mut button = make(cx);
-        let side = button.layout_as_root(AvailableSpace::min_size(), window, cx);
-        // Centred on the block's line, at the top of a taller one.
-        let room = bounds.size.height.min(rem * 2.5) - side.height;
-        button.prepaint_at(point(area.right() - side.width, (bounds.top() + room / 2.).max(area.top())), window, cx);
-        Some(button)
+        let button = area.contains(&window.mouse_position()).then(|| {
+            let mut button = make(cx);
+            let side = button.layout_as_root(AvailableSpace::min_size(), window, cx);
+            // Centred on the block's line, at the top of a taller one.
+            let room = bounds.size.height.min(rem * 2.5) - side.height;
+            button.prepaint_at(point(area.right() - side.width, (bounds.top() + room / 2.).max(area.top())), window, cx);
+            button
+        });
+        // After the button: a Normal hitbox over it blocks nothing, so the
+        // block stays under the mouse while the mouse is on its button.
+        (button, Some(window.insert_hitbox(area, HitboxBehavior::Normal)))
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), button: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        let (button, hitbox) = state;
         if let Some(color) = self.lit {
             window.paint_quad(fill(bounds, color));
         }
+        // Under the mouse with nothing over it. should_handle_scroll, not
+        // is_hovered: the same hit test, without forgetting the block the
+        // moment a key is typed.
+        let over = |h: &Hitbox, window: &Window| h.should_handle_scroll(window);
+        let shown = button.is_some() && hitbox.as_ref().is_some_and(|h| over(h, window));
         // The block the button is for.
-        if button.is_some() {
+        if shown {
             let area = hot(bounds, window.content_mask().bounds, window.rem_size());
             let left = (area.left() - window.rem_size() * (LEAD / 16.)).max(window.content_mask().bounds.left());
             let block = Bounds::from_corners(point(left, area.top()), area.bottom_right());
             window.paint_quad(fill(block, cx.global::<Theme>().accent_soft).corner_radii(px(4.)));
         }
         self.child.paint(window, cx);
-        if let Some(b) = button.as_mut() {
+        if let Some(b) = button.as_mut().filter(|_| shown) {
             b.paint(window, cx);
         }
-        if self.button.is_some() {
-            let area = hot(bounds, window.content_mask().bounds, window.rem_size());
-            let (shown, view) = (button.is_some(), window.current_view());
-            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && area.contains(&ev.position) != shown {
+        if let Some(hitbox) = hitbox.clone() {
+            let view = window.current_view();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && (hitbox.bounds.contains(&ev.position) && over(&hitbox, window)) != shown {
                     cx.notify(view);
                 }
             });

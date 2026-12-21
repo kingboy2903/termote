@@ -209,6 +209,10 @@ impl Root {
             WorkspaceEvent::LinkLost => this.connect(cx),
             WorkspaceEvent::SwitchTarget(t) => this.switch_target(t.clone(), cx),
             WorkspaceEvent::SettingsChanged(s) => {
+                // A shortcut changed in Settings: the keymap is built again.
+                if this.settings.shortcuts != s.shortcuts {
+                    crate::shortcuts::bind_all(cx, &s.shortcuts);
+                }
                 this.settings = s.clone();
                 // Written off the UI thread: a slow disk never stalls a frame.
                 s.save_later();

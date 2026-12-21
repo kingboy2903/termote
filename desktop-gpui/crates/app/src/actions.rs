@@ -1,8 +1,9 @@
-//! The app's actions and their keys. Only Ctrl+Shift combinations, Ctrl+Tab,
-//! the font keys and Ctrl+W once Settings turns it on: the rest of the
-//! keyboard belongs to the terminal. On macOS the app's keys use Cmd instead
-//! of Ctrl (Cmd+Shift+T, Cmd+,), so every Ctrl key goes to the terminal, and
-//! the Mac's own Cmd+T, Cmd+W and Cmd+Q are added.
+//! The app's actions. Their keys are in shortcuts.rs, where Settings can
+//! change them: by default only Ctrl+Shift combinations, Ctrl+Tab and the
+//! font keys, as the rest of the keyboard belongs to the terminal. On macOS
+//! the app's keys use Cmd instead of Ctrl (Cmd+Shift+T, Cmd+,), so every
+//! Ctrl key goes to the terminal, and the Mac's own Cmd+T, Cmd+W and Cmd+Q
+//! are added.
 
 use gpui::{App, KeyBinding, actions};
 
@@ -37,7 +38,6 @@ actions!(
         Quit,
         NewTab,
         CloseTab,
-        CloseTabCtrlW,
         NextTab,
         PrevTab,
         SplitRight,
@@ -52,45 +52,16 @@ actions!(
         Refresh,
         Reconnect,
         Dismiss,
+        TerminalCopy,
+        TerminalPaste,
+        ScrollPageUp,
+        ScrollPageDown,
     ]
 );
 
-pub fn bind_keys(cx: &mut App) {
-    #[allow(unused_mut)]
-    let mut keys = vec![
-        KeyBinding::new(sec!("shift-t"), NewTab, Some("Workspace")),
-        KeyBinding::new(sec!("shift-w"), CloseTab, Some("Workspace")),
-        // Only while Settings turns it on: off, the workspace propagates it
-        // and the terminal's key handler sends ^W (Workspace::on_ctrl_w).
-        KeyBinding::new("ctrl-w", CloseTabCtrlW, Some("Workspace")),
-        KeyBinding::new("ctrl-tab", NextTab, Some("Workspace")),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, Some("Workspace")),
-        KeyBinding::new(sec!("shift-d"), SplitRight, Some("Workspace")),
-        KeyBinding::new(sec!("shift-e"), SplitDown, Some("Workspace")),
-        KeyBinding::new(sec!("shift-z"), ToggleZoom, Some("Workspace")),
-        KeyBinding::new(sec!("shift-x"), ClosePane, Some("Workspace")),
-        KeyBinding::new(sec!("shift-b"), ToggleSidebar, Some("Workspace")),
-        KeyBinding::new(sec!(","), OpenSettings, Some("Workspace")),
-        KeyBinding::new(sec!("="), FontBigger, Some("Workspace")),
-        KeyBinding::new(sec!("shift-="), FontBigger, Some("Workspace")),
-        KeyBinding::new(sec!("-"), FontSmaller, Some("Workspace")),
-        KeyBinding::new(sec!("0"), FontReset, Some("Workspace")),
-        KeyBinding::new("f5", Refresh, Some("Workspace && !Terminal")),
-        KeyBinding::new(sec!("shift-r"), Reconnect, Some("Workspace")),
-        KeyBinding::new("escape", Dismiss, Some("Workspace && !Terminal")),
-        KeyBinding::new("alt-f4", Quit, None),
-    ];
-    // The Mac's own: Cmd+W never reaches the terminal, so it always closes
-    // the tab (after the same question as its ✕).
-    #[cfg(target_os = "macos")]
-    keys.extend([
-        KeyBinding::new("cmd-t", NewTab, Some("Workspace")),
-        KeyBinding::new("cmd-w", CloseTab, Some("Workspace")),
-        KeyBinding::new("cmd-shift-]", NextTab, Some("Workspace")),
-        KeyBinding::new("cmd-shift-[", PrevTab, Some("Workspace")),
-        KeyBinding::new("cmd-q", Quit, None),
-    ]);
-    cx.bind_keys(keys);
+/// The keys Settings does not list: Esc closes what is open.
+pub fn bind_fixed_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("Workspace && !Terminal"))]);
 }
 
 /// macOS's menu bar: the app menu, with Settings and Quit (Cmd+Q).

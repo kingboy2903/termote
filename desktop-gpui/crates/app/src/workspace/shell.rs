@@ -986,12 +986,34 @@ impl Workspace {
 
 use gpui::SharedString;
 
+impl Workspace {
+    /// A dialog (Settings included) is modal: while one is open the keys
+    /// never go to what is under it. Whatever moved the focus there (an
+    /// agent starting to ask in its terminal, a thread panel opening) is
+    /// undone, and the workspace, whose key context the dialog's keys
+    /// (Esc, Enter, a shortcut being recorded) go through, has it again.
+    fn keep_dialog_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_none() {
+            return;
+        }
+        use gpui::Focusable;
+        let behind = self.terminals.values().any(|t| t.focus_handle(cx).contains_focused(window, cx))
+            || self.chats.values().any(|c| c.focus_handle(cx).contains_focused(window, cx))
+            || self.thread_terminals(cx).iter().any(|t| t.focus_handle(cx).contains_focused(window, cx))
+            || self.thread_has_focus(window, cx);
+        if behind {
+            window.focus(&self.focus, cx);
+        }
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_name_focus(window, cx);
         self.apply_thread_focus(window, cx);
         self.menu_focus_step(window, cx);
-        // The tab beside one Ctrl+W closed, if it is still there.
+        self.keep_dialog_focus(window, cx);
+        // The tab beside one just closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
             if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.id == id)) {
                 self.select(gid, id, window, cx);
@@ -1163,7 +1185,6 @@ impl Render for Workspace {
             .text_color(t.text)
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
-            .on_action(cx.listener(Self::on_ctrl_w))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_prev_tab))
             .on_action(cx.listener(Self::on_split_right))
