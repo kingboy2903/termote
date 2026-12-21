@@ -1276,6 +1276,11 @@ impl ChatView {
                 }
                 if let (Err(e), Some(notice)) = (&r, failed.clone()) {
                     this.pending.retain(|p| p.text != text);
+                    // The screen is not the input box: it may wait for
+                    // Enter only, which the Chat can offer.
+                    if e.code.as_deref() == Some("input_not_ready") {
+                        this.watch_confirm(slash_screen::REFUSED_WATCH, cx);
+                    }
                     let why = notice.text.clone();
                     match restore {
                         Restore::Composer => {

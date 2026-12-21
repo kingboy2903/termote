@@ -164,6 +164,8 @@ pub enum ScreenCheck {
     /// A numbered menu (the model picker's effort keys): the same question,
     /// wherever its cursor is and whatever its effort line says.
     Menu(crate::Choices),
+    /// A screen waiting for Enter only: the same lines.
+    Confirm(crate::Confirm),
 }
 
 impl ScreenCheck {
@@ -177,6 +179,7 @@ impl ScreenCheck {
             (ScreenCheck::View { title, tabs, hints, selected }, Some(v)) => &v.title == title && &v.tabs == tabs && &v.hints == hints && &v.selected_text() == selected,
             (ScreenCheck::Live(fp), None) => live_fingerprint(screen) == *fp,
             (ScreenCheck::Menu(menu), _) => crate::screen_choices(screen).is_some_and(|c| c.same_question(menu)),
+            (ScreenCheck::Confirm(c), _) => crate::confirm_screen(screen).as_ref() == Some(c),
             _ => false,
         }
     }
