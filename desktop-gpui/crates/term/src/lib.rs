@@ -3,6 +3,8 @@
 
 mod choices;
 pub use choices::{Choices, screen_choices};
+mod confirm;
+pub use confirm::{Confirm, confirm_screen};
 mod screen_view;
 pub use screen_view::{Hint, LIVE_MAX, LineKind, RowTarget, ScreenCheck, ScreenView, Step, ViewLine, command_echoes, command_output, footer_hints, live_fingerprint, live_lines, panel_footer, screen_view, view_step};
 use alacritty_terminal::event::{Event, EventListener};

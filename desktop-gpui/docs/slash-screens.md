@@ -49,6 +49,21 @@ follows them) shows as an entry: "Claude Code printed for /context" over the tex
 after the command's own message when the transcript has it, else before the next message, else at the end; the pending
 bubble of a command the transcript never shows goes once the screen shows it ran.
 
+### A screen that waits for Enter
+
+Claude Code's `/login` ends on "✓ Login successful. Press Enter to continue" under a "Login" dialog. That screen has no
+input box and no dialog the server reads, so every message is refused (409 `input_not_ready`, "the screen is not the
+input box"), and while the session file says `waiting` the Chat had only the live copy or the terminal in its place.
+`term::confirm_screen` takes a screen whose last line asks for Enter ("Press Enter to continue", alone or after a
+sentence of its own) and that is no numbered menu (Codex's trust screen also ends so; its menu card picks an option).
+The card shows the dialog's lines from the rule above it and one button, "Continue (Enter)", which sends Enter only
+while the screen still shows the same lines (`ScreenCheck::Confirm`); "Open terminal" stays. It comes before the live
+copy. The screen is read for it while the agent asks, for 10 minutes after `/login` (signing in in a browser takes a
+while, and the agent's status may not say it asks), and for 2 minutes after a message was refused with
+`input_not_ready`, whose notice keeps saying the screen may show something the Chat can't read, with "Open terminal".
+The earlier steps of `/login` (the sign-in method menu, "Paste code here if prompted >", "Login reached its time
+limit") are the menu card, the live copy and the terminal as before.
+
 ### A view is strict
 
 `screen_view` takes a screen only when all of this holds, so output in the conversation is never read as a view:
