@@ -9,6 +9,7 @@ use std::borrow::Cow;
 macro_rules! files { ($($p:literal),* $(,)?) => { &[$(($p, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/", $p)) as &[u8])),*] } }
 
 static FILES: &[(&str, &[u8])] = files![
+    "app-icon.svg",
     "icons/arrow-down.svg",
     "icons/arrow-up.svg",
     "icons/bot.svg",
@@ -93,6 +94,10 @@ impl AssetSource for Assets {
         Ok(FILES.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)).collect())
     }
 }
+
+/// The app's own icon: the owl in a rust-coloured cog (scripts/make-app-icon.mjs),
+/// drawn in its colours with img(), not tinted as svg() would.
+pub const APP_ICON: &str = "app-icon.svg";
 
 /// The path of a Lucide icon by its name (assets/icons).
 pub fn icon(name: &str) -> SharedString {
