@@ -293,6 +293,11 @@ impl Workspace {
         self.threads.list.iter_mut().find(|t| t.id == id)
     }
 
+    /// The focus is in one of the thread panels.
+    pub(super) fn thread_has_focus(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
+        self.threads.views.values().any(|o| o.view.focus_handle(cx).contains_focused(window, cx))
+    }
+
     fn thread_view(&self, id: &str) -> Option<Entity<ThreadView>> {
         self.threads.views.get(id).map(|o| o.view.clone())
     }

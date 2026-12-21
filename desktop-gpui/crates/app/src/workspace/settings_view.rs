@@ -7,6 +7,7 @@
 
 use super::{Workspace, WorkspaceEvent};
 use crate::app_name::APP_NAME;
+use crate::shortcuts;
 use crate::settings::{AFTER_CLOSE_TAB, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
 use crate::text_input::TextInputEvent;
 use crate::theme::{self as theme, ACCENTS, AA_TEXT, Base, PARTS, PartKind, RADIUS_CONTROL, THEMES, Theme, Verdict, color};
@@ -1147,7 +1148,12 @@ impl Workspace {
             Self::row(
                 t,
                 "Terminal font size",
-                Some(crate::actions::key_label("At 100% interface size; Mod+= and Mod+- change it too, Mod+0 puts it back").into()),
+                Some(format!(
+                    "At 100% interface size; {} and {} change it too, {} puts it back",
+                    shortcuts::labels_of("font_bigger", &self.settings.shortcuts),
+                    shortcuts::labels_of("font_smaller", &self.settings.shortcuts),
+                    shortcuts::labels_of("font_reset", &self.settings.shortcuts),
+                )),
                 false,
                 stepper,
             )
@@ -1155,84 +1161,123 @@ impl Workspace {
         ]
     }
 
-    /// Keys that can be turned on: Ctrl+W, and where it goes after closing.
+    /// Where the app goes after a tab is closed.
     fn page_shortcut_options(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let on = self.settings.ctrl_w_closes_tab;
-        let mut rows = vec![Self::row(
+        let next = self.settings.after_close_tab != "previous";
+        vec![Self::row(
             t,
-            "Ctrl+W closes the tab",
-            Some(if on {
-                "Ctrl+W closes the tab on screen, after the same question as its ✕".into()
-            } else {
-                "Off: Ctrl+W goes to the terminal (delete the word before the cursor)".into()
-            }),
+            "After closing a tab, go to",
+            Some("The tab beside it; with none on that side, the one on the other side".into()),
             false,
-            self.switch("ctrl-w", on, cx, |this, cx| {
-                this.settings.ctrl_w_closes_tab = !this.settings.ctrl_w_closes_tab;
-                this.changed(cx);
-            }),
+            self.segmented(
+                "after-close-tab",
+                vec![("Next tab".into(), next), ("Previous tab".into(), !next)],
+                cx,
+                Rc::new(|this, i, _, cx| {
+                    this.settings.after_close_tab = AFTER_CLOSE_TAB[i].to_string();
+                    this.changed(cx);
+                }),
+            ),
         )
-        .into_any_element()];
-        if on {
-            let next = self.settings.after_close_tab != "previous";
-            rows.push(
-                Self::row(
-                    t,
-                    "After closing a tab, go to",
-                    Some("The tab beside it; with none on that side, the one on the other side".into()),
-                    false,
-                    self.segmented(
-                        "after-close-tab",
-                        vec![("Next tab".into(), next), ("Previous tab".into(), !next)],
-                        cx,
-                        Rc::new(|this, i, _, cx| {
-                            this.settings.after_close_tab = AFTER_CLOSE_TAB[i].to_string();
-                            this.changed(cx);
-                        }),
-                    ),
-                )
-                .into_any_element(),
-            );
-        }
-        rows
+        .into_any_element()]
     }
 
-    fn page_shortcuts(&self, t: &Theme) -> Vec<AnyElement> {
-        // "Mod+" is the app's modifier: Ctrl, or Cmd on macOS (actions::key_label).
-        const KEYS: &[(&str, &[&str])] = &[
-            ("New tab", &["Mod+Shift+T"]),
-            ("Close tab", &["Mod+Shift+W"]),
-            ("Next tab", &["Ctrl+Tab"]),
-            ("Previous tab", &["Ctrl+Shift+Tab"]),
-            ("Split right", &["Mod+Shift+D"]),
-            ("Split down", &["Mod+Shift+E"]),
-            ("Zoom the pane", &["Mod+Shift+Z"]),
-            ("Close the pane", &["Mod+Shift+X"]),
-            ("Show or hide the sidebar", &["Mod+Shift+B"]),
-            ("Settings", &["Mod+,"]),
-            ("Terminal font bigger, smaller, back", &["Mod+=", "Mod+-", "Mod+0"]),
-            ("Reconnect the terminal", &["Mod+Shift+R"]),
-            (
-                "Copy, paste in the terminal",
-                if cfg!(target_os = "macos") { &["Cmd+C", "Cmd+V"] } else { &["Ctrl+Shift+C", "Ctrl+Shift+V"] },
-            ),
-            ("Scroll the terminal", &["Shift+PgUp", "Shift+PgDn"]),
-            ("Refresh", &["F5"]),
-        ];
-        // The Mac's own keys (actions::bind_keys).
-        const MAC: &[(&str, &[&str])] = &[
-            ("New tab", &["Cmd+T"]),
-            ("Close tab", &["Cmd+W"]),
-            ("Next, previous tab", &["Cmd+Shift+]", "Cmd+Shift+["]),
-            ("Quit", &["Cmd+Q"]),
-        ];
-        let mac: &[(&str, &[&str])] = if cfg!(target_os = "macos") { MAC } else { &[] };
-        // Ctrl+W is listed only while it closes the tab.
-        let ctrl_w: &[(&str, &[&str])] = if self.settings.ctrl_w_closes_tab { &[("Close tab", &["Ctrl+W"])] } else { &[] };
-        KEYS.iter()
-            .chain(mac)
-            .chain(ctrl_w)
-            .map(|(name, keys)| {
+    /// A key press while a shortcut is being recorded: taken (true), so no
+    /// binding runs it. Esc gives up; a key refused leaves the recording on
+    /// with why under the shortcut.
+    pub(super) fn record_shortcut(&mut self, ks: &gpui::Keystroke, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.shortcut_recording else { return false };
+        if !matches!(self.dialog, Some(super::Dialog::Settings)) || self.settings_page != Page::Shortcuts {
+            self.shortcut_recording = None;
+            return false;
+        }
+        // A modifier alone: still waiting for the key.
+        let Some(key) = shortcuts::from_keystroke(ks) else { return true };
+        if key == "escape" {
+            self.shortcut_recording = None;
+            self.shortcut_note = None;
+            cx.notify();
+            return true;
+        }
+        match shortcuts::check(id, &key, &self.settings.shortcuts) {
+            Err(why) => self.shortcut_note = Some((id, why, true)),
+            Ok(warning) => {
+                let default = shortcuts::find(id).is_some_and(|s| s.defaults == [key.as_str()]);
+                if default {
+                    self.settings.shortcuts.remove(id);
+                } else {
+                    self.settings.shortcuts.insert(id.to_string(), key);
+                }
+                self.shortcut_recording = None;
+                self.shortcut_note = warning.map(|w| (id, w, false));
+                self.changed(cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn page_shortcuts(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let custom = &self.settings.shortcuts;
+        let chip = |text: String, accent: bool| {
+            div()
+                .px(u(6.))
+                .h(u(24.))
+                .flex()
+                .items_center()
+                .rounded(u(5.))
+                .border_1()
+                .border_color(if accent { t.accent } else { t.border_strong })
+                .bg(t.surface)
+                .text_size(u(12.))
+                .text_color(if accent { t.text } else { t.muted })
+                .child(text)
+        };
+        let mut rows = vec![div()
+            .px(u(16.))
+            .py(u(10.))
+            .text_size(u(12.))
+            .text_color(t.muted)
+            .child(
+                "Click a shortcut, then press its new keys (Esc keeps the old ones). A key the terminal would get, such as Ctrl+W, \
+                 no longer reaches the program in it.",
+            )
+            .into_any_element()];
+        for sc in shortcuts::all() {
+            let id = sc.id;
+            let recording = self.shortcut_recording == Some(id);
+            let picked = custom.contains_key(id);
+            let note = self.shortcut_note.as_ref().filter(|n| n.0 == id).map(|n| (n.1.clone(), n.2));
+            let hint = match id {
+                "copy" if !cfg!(target_os = "macos") => Some("Ctrl+C copies too while text is selected"),
+                "paste" if !cfg!(target_os = "macos") => Some("Ctrl+V pastes too"),
+                _ => None,
+            };
+            let keys: Vec<AnyElement> = if recording {
+                vec![chip("Press the keys…".into(), true).into_any_element()]
+            } else {
+                shortcuts::keys_of(&sc, custom).iter().map(|k| chip(shortcuts::label(k), false).into_any_element()).collect()
+            };
+            let name = div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(u(2.))
+                .child(div().text_size(u(14.)).child(sc.name))
+                .when_some(hint, |d, h| d.child(div().text_size(u(12.)).text_color(t.muted).child(h)))
+                .when_some(note, |d, (text, error)| d.child(div().text_size(u(12.)).text_color(if error { t.danger } else { t.warn }).child(text)));
+            let reset = picked.then(|| {
+                icon_btn(SharedString::from(format!("shortcut-reset-{id}")), "undo-2", 24., 14., cx)
+                    .tooltip(crate::ui::tip("Back to the default"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.settings.shortcuts.remove(id);
+                        this.shortcut_recording = None;
+                        this.shortcut_note = None;
+                        this.changed(cx);
+                    }))
+            });
+            rows.push(
                 div()
                     .flex()
                     .items_center()
@@ -1240,24 +1285,33 @@ impl Workspace {
                     .min_h(u(44.))
                     .px(u(16.))
                     .py(u(6.))
-                    .child(div().flex_1().text_size(u(14.)).child(*name))
-                    .children(keys.iter().map(|k| {
+                    .child(name)
+                    .child(
                         div()
-                            .px(u(6.))
-                            .h(u(24.))
+                            .id(SharedString::from(format!("shortcut-{id}")))
                             .flex()
-                            .items_center()
-                            .rounded(u(5.))
-                            .border_1()
-                            .border_color(t.border_strong)
-                            .bg(t.surface)
-                            .text_size(u(12.))
-                            .text_color(t.muted)
-                            .child(crate::actions::key_label(k))
-                    }))
-                    .into_any_element()
-            })
-            .collect()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap(u(6.))
+                            .p(u(2.))
+                            .rounded(u(6.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.hover))
+                            .tooltip(crate::ui::tip(if recording { "Press the new keys; Esc keeps the old ones" } else { "Change" }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.settings_menu = None;
+                                this.shortcut_note = None;
+                                this.shortcut_recording = if this.shortcut_recording == Some(id) { None } else { Some(id) };
+                                cx.notify();
+                            }))
+                            .children(keys),
+                    )
+                    .children(reset)
+                    .into_any_element(),
+            );
+        }
+        rows
     }
 
     fn page_server(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1522,7 +1576,7 @@ impl Workspace {
                 .flex_col()
                 .gap(u(16.))
                 .child(Self::card(&t, self.page_shortcut_options(&t, cx)))
-                .child(Self::card(&t, self.page_shortcuts(&t)))
+                .child(Self::card(&t, self.page_shortcuts(&t, cx)))
                 .into_any_element(),
             Page::Server => Self::card(&t, self.page_server(&t, cx)).into_any_element(),
             Page::Devices => div().children(self.page_devices(&t, cx)).into_any_element(),

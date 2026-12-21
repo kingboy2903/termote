@@ -16,6 +16,7 @@ mod panel_resize;
 mod root;
 mod selectable_text;
 mod settings;
+mod shortcuts;
 mod terminal_view;
 mod text_area;
 mod text_input;
@@ -36,11 +37,7 @@ fn main() {
             eprintln!("{} could not load its fonts: {e}", app_name::APP_NAME);
         }
         theme::Theme::set(&settings, cx);
-        actions::bind_keys(cx);
-        text_input::bind_keys(cx);
-        text_area::bind_keys(cx);
-        selectable_text::bind_keys(cx);
-        files::bind_keys(cx);
+        shortcuts::bind_all(cx, &settings.shortcuts);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]
         actions::set_menus(cx);

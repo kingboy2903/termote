@@ -69,7 +69,7 @@ termote start --web=false
   own "+" after its last tab for a new tab in it; the "+" at the end of the line then opens a tab in no group (in the
   row layout it is the picked group's, after its tabs). The header and Ctrl+Tab use this order, and so does closing
   the tab on screen
-  (by its ×, its menu, Ctrl+W, or its program ending): the next tab of its group shows (the previous one when it was
+  (by its ×, its menu, its shortcut, or its program ending): the next tab of its group shows (the previous one when it was
   the group's last, or with "Previous tab" in Settings), and after a group's only tab, the first tab of the next
   group, else of the previous one.
   "Sort tabs by name" in Settings (on by default) turns it off, for the order the tabs were made in.
@@ -84,8 +84,10 @@ termote start --web=false
   menus, text, borders, the terminal; a hex field and presets, the contrast shown, the text kept readable (a background
   brings a readable text colour along, a refusal names a step that works, the terminal's colours swap in one step);
   [docs/themes.md](docs/themes.md)); interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
-  host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (Ctrl+W
-  closes the tab, off by default, and whether the next or the previous tab shows then), Termote on
+  host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (every key
+  below can be changed: click it, press the new keys, Esc keeps the old ones, a reset button brings the default back;
+  a key another shortcut has is refused, one the terminal would get, such as Ctrl+W, is taken with a warning; saved
+  in the settings file as `shortcuts`; and whether the next or the previous tab shows after a close), Termote on
   this computer (the Termote to reach), Devices & sign-in (paired devices, revoke, log out) and About.
 
 - Chat, for a pane running Claude Code, Codex or OpenCode when the server reads agent sessions
@@ -202,20 +204,25 @@ termote start --web=false
 - The Files and Git panels are resized by dragging their left edge (double-click resets it); the width is kept in
   the settings, one while the panel shows its tree or list and one while it shows a file or a diff.
 
-| Keys           | Action                                                  |
-| -------------- | ------------------------------------------------------- |
-| Ctrl+Shift+T   | New tab                                                 |
-| Ctrl+Shift+W   | Close tab                                               |
-| Ctrl+W         | Close tab, then the one beside it (when on in Settings) |
-| Ctrl+Tab       | Next tab (Shift: back)                                  |
-| Ctrl+Shift+D/E | Split right / down                                      |
-| Ctrl+Shift+Z   | Zoom the pane                                           |
-| Ctrl+Shift+X   | Close the pane                                          |
-| Ctrl+Shift+B   | Show or hide sidebar                                    |
-| Ctrl+,         | Settings                                                |
-| Ctrl+= / - / 0 | Font bigger / smaller                                   |
-| Ctrl+Shift+R   | Reconnect the terminal                                  |
-| Shift+PgUp/Dn  | Scroll the local screen                                 |
+The default keys (Cmd instead of Ctrl on macOS, with Cmd+T, Cmd+W, Cmd+Shift+] and [ and Cmd+Q too), each changeable
+in Settings → Shortcuts:
+
+| Keys             | Action                                            |
+| ---------------- | ------------------------------------------------- |
+| Ctrl+Shift+T     | New tab                                           |
+| Ctrl+Shift+W     | Close tab                                         |
+| Ctrl+Tab         | Next tab (Shift: back)                            |
+| Ctrl+Shift+D/E   | Split right / down                                |
+| Ctrl+Shift+Z     | Zoom the pane                                     |
+| Ctrl+Shift+X     | Close the pane                                    |
+| Ctrl+Shift+B     | Show or hide sidebar                              |
+| Ctrl+,           | Settings                                          |
+| Ctrl+= / - / 0   | Font bigger / smaller / back                      |
+| Ctrl+Shift+R     | Reconnect the terminal                            |
+| F5               | Refresh                                           |
+| Ctrl+Shift+C / V | Copy / paste in the terminal (and Ctrl+C, Ctrl+V) |
+| Shift+PgUp/Dn    | Scroll the local screen                           |
+| Alt+F4           | Quit                                              |
 
 ## Not done yet
 
