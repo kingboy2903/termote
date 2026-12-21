@@ -255,8 +255,6 @@ pub struct Workspace {
     panel_drag: Option<crate::panel_resize::PanelDrag>,
     /// The terminals' grids are frozen while a divider is dragged.
     terms_frozen: bool,
-    /// Each session's terminal title, for the window's.
-    titles: HashMap<String, String>,
     /// The Settings dialog's page, its open dropdown, the device asked to
     /// be revoked, and the fonts installed here (read when it opens).
     settings_page: settings_view::Page,
@@ -437,7 +435,6 @@ impl Workspace {
             views: HashMap::new(),
             chats: HashMap::new(),
             drafts: Default::default(),
-            titles: HashMap::new(),
             settings_page: settings_view::Page::Appearance,
             settings_menu: None,
             revoking: None,
@@ -972,16 +969,11 @@ impl Workspace {
         let client = self.client.clone();
         let (family, size) = (SharedString::from(self.settings.font_family.clone()), self.term_font_size());
         let term = cx.new(|cx| TerminalView::new(client, pane, family, size, cx));
-        let gid3 = gid.clone();
-        let sub = cx.subscribe(&term, move |this, _, ev: &TerminalEvent, cx| match ev {
-            TerminalEvent::Title(title) => {
-                this.titles.insert(gid3.clone(), title.clone());
-                cx.notify();
-            }
-            TerminalEvent::Ended(msg) => {
-                if msg.starts_with("Signed out") {
-                    cx.emit(WorkspaceEvent::Unauthorized);
-                }
+        let sub = cx.subscribe(&term, |_, _, ev: &TerminalEvent, cx| {
+            if let TerminalEvent::Ended(msg) = ev
+                && msg.starts_with("Signed out")
+            {
+                cx.emit(WorkspaceEvent::Unauthorized);
             }
         });
         self._subs.push(sub);

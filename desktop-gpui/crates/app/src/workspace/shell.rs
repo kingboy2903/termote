@@ -4,11 +4,10 @@
 
 use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
-use crate::app_name::APP_NAME;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge, status_rank, tip, u};
 use gpui::{
-    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, img, prelude::*, px, relative,
+    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative,
 };
 use termote_client::types::{Account, Group, Tab, UsageWindow};
 
@@ -134,57 +133,49 @@ impl Workspace {
             .border_r_1()
             .border_color(t.border)
             .child(
-                // The app's icon, centred on the panel's whole width by a layer
-                // under the row (drawn first, so the collapse button stays on top).
+                // New workspace, when it can be made, beside the collapse
+                // button on the header row; the button takes the row's width
+                // left (its label cut short if the panel is too narrow).
                 div()
-                    .relative()
                     .h(u(48.))
+                    .pl(u(12.))
                     .pr(u(6.))
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_end()
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(img(crate::assets::APP_ICON).size(u(24.)).flex_none()),
-                    )
+                    .gap(u(6.))
+                    .when(can_new, |d| {
+                        d.child(
+                            div()
+                                .id("new-group")
+                                .flex_1()
+                                .min_w_0()
+                                .h(u(32.))
+                                .px(u(10.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(u(6.))
+                                .rounded(u(RADIUS_CONTROL))
+                                .border_1()
+                                .border_color(t.border)
+                                .bg(t.surface)
+                                .text_color(t.text)
+                                .text_size(u(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.raised).border_color(t.border_strong))
+                                .child(icon("folder-plus", 14., t.text))
+                                .child(div().min_w_0().truncate().child("New workspace"))
+                                .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::NewGroup, w, cx))),
+                        )
+                    })
                     .child(
                         icon_btn("collapse", "panel-left-close", 40., 18., cx)
                             .on_click(cx.listener(|this, _, w, cx| this.on_toggle_sidebar(&ToggleSidebar, w, cx))),
                     ),
             )
-            .when(can_new, |d| {
-                d.child(
-                    div().px(u(12.)).pb(u(8.)).flex_none().child(
-                        div()
-                            .id("new-group")
-                            .w_full()
-                            .h(u(32.))
-                            .px(u(10.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(u(6.))
-                            .rounded(u(RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(t.border)
-                            .bg(t.surface)
-                            .text_color(t.text)
-                            .text_size(u(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.raised).border_color(t.border_strong))
-                            .child(icon("folder-plus", 14., t.text))
-                            .child("New workspace")
-                            .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::NewGroup, w, cx))),
-                    ),
-                )
-            })
             .child(
                 div()
                     .id("groups")
@@ -1123,18 +1114,6 @@ impl Render for Workspace {
         let menu = self.menu.clone();
         let loading = self.snapshot.is_none();
         let can_new = self.can_write();
-        let pane_title = self.current_tab().and_then(|t| t.active_pane()).map(|p| p.title.clone());
-        let title = match self
-            .current_group
-            .as_ref()
-            .and_then(|g| self.titles.get(g).cloned())
-            .or(pane_title)
-            .filter(|t| !t.trim().is_empty())
-        {
-            Some(t) => format!("{t} — {APP_NAME} ({})", self.client.target.label()),
-            None => format!("{APP_NAME} ({})", self.client.target.label()),
-        };
-        window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
         let files_max = self.files_maximized();
         let (thread_beside, thread_alone) = match self.thread_panel(window, cx) {

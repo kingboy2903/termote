@@ -18,8 +18,6 @@ use termote_term::{Choices, CursorView, Frame, Key, Palette, RowTarget, ScreenCh
 
 /// What a terminal tells its workspace.
 pub enum TerminalEvent {
-    /// The program set the title.
-    Title(String),
     /// The stream ended for good: another window took it, or this device
     /// was signed out.
     Ended(String),
@@ -335,9 +333,6 @@ impl TerminalView {
         let writes = self.term.take_writes();
         if !writes.is_empty() {
             self.send(writes);
-        }
-        if let Some(title) = self.term.take_title() {
-            cx.emit(TerminalEvent::Title(title));
         }
         cx.notify();
         live
