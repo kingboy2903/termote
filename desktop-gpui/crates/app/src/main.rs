@@ -48,7 +48,8 @@ fn main() {
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some(app_name::APP_NAME.into()), ..Default::default() }),
+                // No title: the title bar shows only the app icon.
+                titlebar: Some(TitlebarOptions { title: None, ..Default::default() }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 ..Default::default()
             },
