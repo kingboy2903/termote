@@ -22,8 +22,8 @@ A PWA for remotely controlling CLI tools (Claude Code, GitHub Copilot, any termi
 ## Project Structure
 
 pnpm workspace: `pwa/` (React PWA), `server/` (Go server + CLI, one binary embedding the built PWA from
-`server/webui/`), `desktop/` (the desktop app: Wails v3, its own Go module, reaching the server through
-`termote desktop-link`; [`desktop/README.md`](desktop/README.md)), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
+`server/webui/`), `desktop-gpui/` (the desktop app: Rust + GPUI, its own Cargo workspace outside the pnpm
+workspace, reaching the server through `termote desktop-link`; [`desktop-gpui/README.md`](desktop-gpui/README.md)), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
 installers, dev shims, hooks), `tests/` (shell/PowerShell tests), `herdr-plugin/`. Directory map:
 [`docs/codebase-summary.md`](docs/codebase-summary.md); where each feature lives:
 [`docs/key-files.md`](docs/key-files.md).
@@ -184,12 +184,11 @@ uninstall [--purge]  Remove the service, the command, the install, caches and th
                      put Claude's status line back and remove its question hook (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
 logs [service]       View logs (server, all, follow, clean [--json]: empties them); --lines, --max-bytes read each log's end
 link / unlink        Create or remove the 'termote' command in ~/.local/bin
-show-password        Show the saved username and passwords (native, container); --json: {user, native, container},
-                     what the desktop app reads after its own dialog
+show-password        Show the saved username and passwords (native, container); --json: {user, native, container}
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove [--yes |
                      --keep-remote-key], status [--json], update <id|label> [--version --yes] (its own termote update over your
                      ssh, server/cli_machine_update.go), import --herdr, user-key [--create] [--json] (the user's own public key);
-                     without a terminal (the desktop app): add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
+                     without a terminal: add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
                      with --allow-key, --allow-install=<v>, --allow-update=<v>, one flag per question (server/cli_machine_consent.go)
 bridge               The forced command another termote's key runs here (never by hand)
 desktop-link         What the desktop app runs to reach the desktop socket (never by hand; one long-lived process,
@@ -257,7 +256,7 @@ refused with 409 `too_many_tabs`), `--user <name>` (default `admin`, shared with
 password is not: each has its own), `--fresh` (a new password for that side only), `--dry-run [--json]` (every check up to where
 the running server would stop, Tailscale's without publishing; prints the options, `hasService`, `devicesWillSignOut` and `availableMuxes`, never a
 password, saves nothing; `restart --dry-run` too). `restart` takes the same options and saves them the same way, but never registers
-the service again (`planStart`/`stopAndSave` in `server/cli_start.go`); the desktop app changes options only through it.
+the service again (`planStart`/`stopAndSave` in `server/cli_start.go`).
 `update` takes `--version <X.Y.Z>` and `--force`.
 `container up` additionally takes `--workspace <dir>` and `--build`. `url` prints `http://127.0.0.1:<port>` for this machine (never `localhost`, whose `::1` another
 user could hold), and takes `--herdr` (ids from
@@ -357,10 +356,7 @@ make test-install     # Test install.sh (fake curl)
 make test-termote-plugins # Test the termote-plugins marketplace generator
 make test-entrypoints # Test Docker entrypoints
 make test-git-hooks   # Test the git hooks installer (prepare)
-make test-desktop     # The desktop app's tests (not in make test: needs GTK 4 + WebKitGTK 6.0 on Linux,
-                      # Xcode tools on macOS; TERMOTE_DESKTOP_TEST_BIN=<termote> adds a real-server test)
-make build-desktop    # The desktop app (desktop/termote-desktop); scripts/package-desktop.sh <os> <arch>
-                      # <version> <out> builds and packages one platform as the release does
+make build-gpui-mac   # The GPUI desktop app for macOS (desktop-gpui/dist/Termote.app), on a Mac
 
 # Manual checks
 pnpm --filter termote exec tsc --noEmit     # Type check

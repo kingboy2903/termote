@@ -14,8 +14,7 @@ import (
 // app) refuses instead of switching current under the first one's rollback.
 const updateLockName = "update.lock"
 
-// The command that updates each install kind that updates itself; the
-// desktop app accepts exactly these lines (desktop/internal/core/release.go).
+// The command that updates each install kind that updates itself.
 const (
 	updateCommandRelease  = "termote update"
 	updateCommandHomebrew = "brew upgrade termote && termote restart"

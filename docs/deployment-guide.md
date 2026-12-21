@@ -558,57 +558,21 @@ and a config saved before 2.38.0 keeps the port on.
 
 ### The desktop app
 
-The desktop app (Windows, macOS, Linux) shows Termote in a window of its own and reaches the server
-through `termote desktop-link` over the desktop socket, so it works with the port on or off; with
-`--web=false` it is the only way in besides the CLI. It is a separate download from the release page
-(`termote-desktop-<version>-<os>-<arch>`: a Linux AppImage, `.deb` and `.rpm`, a macOS DMG and zip of
-`Termote.app`, a Windows setup and zip), listed in the signed `checksums.txt`; the installers and `termote update` do not install or update it.
+The desktop app ([`desktop-gpui/`](../desktop-gpui/README.md): Rust and GPUI, Windows and macOS, built from a
+checkout) reaches the server through `termote desktop-link` over the desktop socket, so it works with the port on
+or off; with `--web=false` it is the only way in besides the CLI. The installers and `termote update` do not
+install or update it.
 
 ```bash
 termote start --web=false                                  # optional: no TCP port
 ```
 
 - On its first run against a server, the app pairs itself as a full device: it runs that server's
-  `termote pair --json --role full --name "Desktop (<computer>)" --expires never` (one JSON object on
-  stdout: `code`, `role`, `name`, `expiresAt`, `validFor`, `target`) and redeems the code. The device is
-  named after the computer the app runs on (plain `Desktop` when its name gives nothing usable, or a
-  Termote refuses it), so `termote devices` tells one computer's app from another's; a second copy of the
-  app on the same computer has the same name, and its PAIRED and LAST USED dates (Settings > Devices & sign-in also
-  marks the current device) tell the stale one to revoke. After a sign-out or a revoke it waits for its
-  "Pair automatically" button, with the manual form (a code from `termote pair --role full --expires never`,
-  named the same way when the app redeems it, or the password) behind a "Sign in another way" link; when
-  pairing by itself fails, the page says why and shows that form at once.
-- A Termote older than 2.38.0 has no `desktop-link`: the app names it as too old, with its version, and
-  offers to update it (`termote update` run by the app after a native dialog; below 1.10.0 only the
-  installer line).
-- Settings > About reads the target's `termote update --check --json` through the app (at most once an
-  hour; the app never asks GitHub) and runs the update as a task in a new tab, as in a browser; where the
-  task cannot type (`unsupported_shell`, `no_client`) the app runs `termote update` itself after a native
-  dialog (a Homebrew install: `brew upgrade termote` then `termote restart`), never killing it. A 2.38.x
-  Termote has no `--check`: Settings says so and still offers the update. After the server comes back on
-  another version, the app starts its link again. A server whose API is newer than the app's page shows a
-  page asking to update the app.
-
-- It runs the `termote` on `PATH` (then where the installer or Homebrew puts it); `TERMOTE_DESKTOP_TERMOTE`
-  names another. On Windows its target picker also lists WSL distros (`wsl.exe -d <distro>`, in a login shell), each paired on its own.
-- Its "Web access" menu item runs the target's `termote restart --web` or `--web=false`, which keeps the
-  registered service and its `PATH` (never `start`, which would register it again with the app's environment).
-  While LAN, Tailscale, Cloudflare or a proxy header is saved, turning it off lists them with their addresses and,
-  after **Turn all off**, turns them off with it (`termote restart --web=false --lan=false ...`).
-- Settings > Termote on this computer also changes the start options (port, web, LAN, Tailscale, Cloudflare,
-  proxy header, sign-in, backend, folders, hosts, username, local users, a new password). Apply has the
-  target's CLI check the change (`--dry-run --json`), asks in a native dialog what it lets in (Cancel is the
-  default for sign-in off and every change that opens Termote to more people, or signs the devices out), then
-  runs `termote restart <options>` (`start <options>` with the user's `PATH` when no service is registered).
-  When Termote does not come back, the app runs `restart` with the options it had, never with `--fresh`.
-  After a change that signs every device out, the app pairs itself again. A Termote without `--dry-run`
-  asks to be updated first.
-- The builds are not code signed: macOS Gatekeeper and Windows SmartScreen warn at first launch. Linux needs
-  GTK 4 and WebKitGTK 6.0 from the system (Ubuntu 24.04+, Debian 13+, a supported Fedora; CI tests Fedora 45),
-  which the `.deb` and `.rpm` install as dependencies. A `.deb`/`.rpm` install does not update itself.
-
-Install steps and the first-launch warnings: [Desktop app](https://termote.ohnice.app/installation/desktop/).
-Building it from a checkout: [`desktop/README.md`](../desktop/README.md).
+  `termote pair --json --role full --expires never` (one JSON object on stdout: `code`, `role`, `name`,
+  `expiresAt`, `validFor`, `target`) and redeems the code. After a sign-out or a revoke, pair it again in the
+  app, with "Pair automatically", a code from `termote pair --role full --expires never` or the password.
+- A Termote older than 2.38.0 has no `desktop-link`.
+- On Windows it also reaches a Termote inside a WSL distro, through `wsl.exe`.
 
 ### Signed-in browsers
 

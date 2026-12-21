@@ -19,10 +19,6 @@ publishes the release.
 ## Before a Release
 
 - [ ] Go through the [self-test checklist](self-test-checklist.md) for what the release changes.
-- [ ] Measure RAM and CPU: `make perf` from WSL on the Windows machine
-      ([performance-measurement.md](performance-measurement.md)), then commit its record in
-      `docs/records/perf/` with the release. Look into any scenario whose total memory at the end, growth or
-      CPU rose against the previous run it prints.
 
 ## Version Strategy
 
@@ -112,42 +108,16 @@ Tag on main, release.yml run on main for its version
 ├──────────────────────────────────────────────────────────────────────┤
 │ build-pwa ──────┐                                                    │
 │ build (5 OS/arch) ──→ docker ──→ release ──→ docker-tags ──→ publish │
-│ desktop (6 OS/arch, no secret) ───────↗                              │
 └──────────────────────────────────────────────────────────────────────┘
     ↓
 docker:      image pushed to GHCR by digest (no tag), before the approval
-desktop:     the desktop app packaged (desktop.yml); a failed leg leaves it out of the release
 release:     waits for the approval, signs checksums.txt, uploads to the draft
 docker-tags: x.y.z, x.y, latest (GHCR + Docker Hub) moved to the signed digest
 publish:     the draft goes public, then the website deploys
 homebrew:    after publish, a stable release only: the formula in the Homebrew tap,
              then homebrew-verify installs it on macOS and Linux
 termote-plugins: after publish, a stable release only: the plugin marketplace
-desktop-msix: after publish, a stable release whose desktop packages shipped: the Microsoft
-             Store bundle (desktop-msix.yml), a workflow artifact only
 ```
-
-The `desktop` job calls `.github/workflows/desktop.yml`, which packages the desktop app with
-`scripts/package-desktop.sh` in jobs that get no secret. The `release` job adds its files, by exact
-name, to `checksums.txt` before signing it. When any leg fails (`complete` is `false`) or a package is
-missing, the release ships without the desktop app and with a warning (deleting desktop files an earlier
-run left on the draft), never holds the CLI back: run the release again
-once it is fixed, or ship the next version. CI runs the same workflow on a pull request that touches
-`desktop/` or the script (version `0.0.0-ci.<run>`, artifacts kept 7 days), which is how to try the
-packages before a release: download them from the run's summary.
-
-Before releasing a version that changes `desktop/go.mod`'s Wails version, or at least once per minor
-release, check that no Wails advisory affects the pinned version:
-`gh api /repos/wailsapp/wails/security-advisories --jq '.[] | [.ghsa_id, .state, (.vulnerabilities | map(.package.name + " " + .vulnerable_version_range) | join("; "))] | @tsv'`
-(GHSA-2p5f-2gx8-mh8m, the Linux child-frame issue fixed in v3.0.0, was still unpublished on
-2026-12-03). CI's `desktop-test` also runs `govulncheck` on `desktop/`. While `desktop/go.mod` replaces Wails
-with a fork's commit on top of v3.1.0 (the Network buffer fix, wailsapp/wails#6688), the advisories of v3.1.0
-apply to it; remove the replace when moving to a Wails version that has the fix. A new Wails version must still drop
-DevTools under the `production` tag the packages are built with: `TestReleaseBuildHasNoDevTools` checks it, and
-the checklist's release package item checks it on each OS.
-It must also still start each refusal of the Wayland global shortcuts portal it gives the app's error
-handler with `global shortcuts:` (`global_shortcut_linux_portal.go`): the app marks a shortcut refused on
-that text alone, and `TestPortalRefusal` holds only a copy of it, so read the new version's file.
 
 The `homebrew` job downloads the release's `checksums.txt` and `checksums.txt.sig`, checks the
 signature with the key `install.sh` pins (brew itself only checks the hash a formula names), writes
@@ -157,28 +127,6 @@ can push to that repository and nothing else. A tap already on a newer version (
 line) is left as it is. `homebrew-verify` then runs `brew install lamngockhuong/tap/termote` on
 `macos-latest` and `ubuntu-latest` with no secret; a new `brew audit` rule failing there means fixing
 the generator and running `homebrew` again. `make test-homebrew-formula` tests the generator.
-
-The `desktop-msix` job calls `.github/workflows/desktop-msix.yml` after `publish`, for a stable release
-only, never on a dry run, and only when the desktop packages shipped (`complete`). With no secret and no
-environment, it refuses a draft, a pre-release or a missing release, downloads the release's two Windows zips,
-`checksums.txt` and `checksums.txt.sig`, checks the signature with the key `install.sh` pins and each zip's
-sha256 against it, then on `windows-2025` runs `scripts/package-desktop-msix.ps1` (the SDK's `makeappx`): it
-puts each zip's own exe, byte for byte, in an amd64 and an arm64 MSIX package and bundles them as
-`termote-desktop-<v>-windows.msixbundle` with its `.sha256`, unsigned (the Store signs what it distributes).
-The bundle is the run's artifact `termote-desktop-<v>-windows-msix`, kept 90 days; it is never a release
-asset nor in `checksums.txt`. Nothing waits on it: a failure fails only that job and adds a warning
-(`desktop-msix-failed`). To rebuild a published version's bundle (a variable fixed, the artifact expired, the
-Store refused it), run `desktop-msix` by hand (Run workflow, the version); never run a published release
-again for it, which would replace its signed assets and move Latest. CI packs the same bundle on a pull
-request that touches the desktop app, from that run's zips with a placeholder identity
-(`termote-desktop-windows-msix`, 7 days), to sideload and try.
-
-Only the maintainer uploads the bundle in Partner Center, on an account with phishing-resistant MFA, after
-checking that the file's sha256 equals the artifact's `.sha256`. The Store certifies each submission, so a
-Store copy lags each release by that review: submit promptly when a release changes the server's API, since
-an older Store copy then shows the app-old page until the Store updates it. The Store has no rollback; a bad
-version is fixed by submitting the next release (or a hotfix release) and, for a staged rollout, by halting
-it in Partner Center.
 
 The `termote-plugins` job writes the [termote-plugins](https://github.com/lamngockhuong/termote-plugins)
 marketplace (the orchestrator skill as a Claude Code and Codex plugin) with
@@ -216,19 +164,6 @@ Settings → Environments → `release`, not repository secrets: only a run the 
 | `HOMEBREW_TAP_DEPLOY_KEY`    | Private half of a write deploy key on `lamngockhuong/homebrew-tap`    | `homebrew`        |
 | `TERMOTE_PLUGINS_DEPLOY_KEY` | Private half of a write deploy key on `lamngockhuong/termote-plugins` | `termote-plugins` |
 
-### Repository Variables
-
-Settings → Secrets and variables → Actions → Variables. The Microsoft Store package identity, from the
-Partner Center reservation (Product identity). `desktop-msix` fails when one is empty, and the packing script
-takes only plain values (letters, digits and a few separators). Changing them changes which Store product a
-bundle installs as: treat it as a security-relevant change, made only by the maintainer.
-
-| Variable                         | Holds                                     |
-| -------------------------------- | ----------------------------------------- |
-| `MSSTORE_IDENTITY_NAME`          | `Package/Identity/Name`                   |
-| `MSSTORE_PUBLISHER`              | `Package/Identity/Publisher` (`CN=...`)   |
-| `MSSTORE_PUBLISHER_DISPLAY_NAME` | `Package/Properties/PublisherDisplayName` |
-
 ### Add Docker Hub Secrets
 
 1. Create token: https://hub.docker.com/settings/security
@@ -248,29 +183,6 @@ Each release produces, per platform (`linux`/`darwin` × `amd64`/`arm64`, plus
 | `checksums.txt`                         | All checksums concatenated                        |
 | `checksums.txt.sig`                     | Ed25519 signature of `checksums.txt` (1.10.0+)    |
 | `checksums.txt.sshsig`                  | Same key, SSHSIG for `ssh-keygen -Y` (2.14.0+)    |
-
-The desktop app, each file with its `.sha256` and listed in `checksums.txt`; the installers and
-`termote update` never download it (it is a separate download, see
-[Desktop app](https://termote.ohnice.app/installation/desktop/)). Two groups, each shipped whole or not at
-all: the packages the app updates itself from,
-
-| Artifact                                    | Holds                                                                  |
-| ------------------------------------------- | ---------------------------------------------------------------------- |
-| `termote-desktop-<v>-linux-<arch>.AppImage` | The app; GTK 4 and WebKitGTK 6.0 come from the system                  |
-| `termote-desktop-<v>-darwin-<arch>.zip`     | `Termote.app`, signed ad hoc only (not notarized)                      |
-| `termote-desktop-<v>-windows-<arch>.zip`    | `termote-desktop-<v>-windows-<arch>/termote-desktop.exe` and `LICENSE` |
-
-and the installers, built from those packages (`scripts/package-desktop-installer.sh`), shipped only beside
-the whole first group:
-
-| Artifact                                       | Holds                                                              |
-| ---------------------------------------------- | ------------------------------------------------------------------ |
-| `termote-desktop-<v>-darwin-<arch>.dmg`        | The zip's `Termote.app` and an `Applications` link                 |
-| `termote-desktop-<v>-windows-<arch>-setup.exe` | Per-user NSIS setup of the zip's exe, with its uninstaller         |
-| `termote-desktop-<v>-linux-<arch>.deb`/`.rpm`  | The AppImage's binary in `/usr/bin`, depending on GTK 4, WebKitGTK |
-
-A missing installer only leaves the installers out (a warning); the release then removes every
-`termote-desktop-*` asset of the draft it does not ship, and checks the exact asset count.
 
 `scripts/install.sh`/`install.ps1` verify the per-archive `.sha256`; there is no separate
 "full tarball" or PWA-only zip artifact in 1.0.
@@ -319,15 +231,8 @@ The deploy also builds the tag's PWA in its demo mode (`pnpm --filter termote bu
 code under `pwa/src/demo/`) and publishes it at `https://termote.ohnice.app/demo/`: the real
 app with no server, answering its own requests from fixtures. A PWA that fails to build
 therefore blocks the docs deploy too. The site counts page views and the `demo-open`,
-`install-copy`, `desktop-download` and `github-click` events with GoatCounter (site `termote`, no
+`install-copy` and `github-click` events with GoatCounter (site `termote`, no
 cookies; never on localhost nor inside `/demo/`).
-
-The download page (`/download/`) links the desktop app of the tag's release. Before anything else runs,
-the deploy reads the latest 30 releases and passes the build, per stable release up to the tag, which of
-the 14 desktop files it has; the page takes each file from the newest of them that has it and shows its
-version when that is an older one. The tag's own release must have none, the 6 portable files or all 14
-(what `release.yml` publishes), or the deploy stops. A pull request's build links every file of the
-version in `server/cli_version.go`.
 
 ## Maintaining 0.x
 

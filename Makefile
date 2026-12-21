@@ -1,7 +1,7 @@
 # Termote Makefile
 # Usage: make <target>
 
-.PHONY: help build build-pwa build-api build-desktop build-desktop-pwa build-desktop-windows build-gpui-mac perf desktop-syso test test-desktop test-go test-hc test-cli test-install test-homebrew-formula test-termote-plugins test-entrypoints test-herdr-plugin test-git-hooks test-site-installs start container-up container-down uninstall health clean release release-dry fmt fmt-check brand-assets llms claude-chat-tags codex-chat-items
+.PHONY: help build build-pwa build-api build-gpui-mac test test-go test-hc test-cli test-install test-homebrew-formula test-termote-plugins test-entrypoints test-herdr-plugin test-git-hooks test-site-installs start container-up container-down uninstall health clean release release-dry fmt fmt-check brand-assets llms claude-chat-tags codex-chat-items
 
 # Default target
 help:
@@ -11,8 +11,6 @@ help:
 	@echo "  make build          Build PWA and server"
 	@echo "  make build-pwa      Build PWA only"
 	@echo "  make build-api      Build server (embeds the PWA)"
-	@echo "  make build-desktop  Build the desktop app (embeds the PWA's desktop build; see desktop/README.md)"
-	@echo "  make desktop-syso   Regenerate the desktop app's Windows resources (icon, manifest)"
 	@echo "  make build-gpui-mac Build the GPUI desktop app for macOS (desktop-gpui/dist/Termote.app; GPUI_MAC_ARGS)"
 	@echo ""
 	@echo "Run:"
@@ -30,7 +28,6 @@ help:
 	@echo "  make test-entrypoints  Test entrypoint scripts"
 	@echo "  make test-herdr-plugin Test the Herdr plugin launcher"
 	@echo "  make test-git-hooks    Test the git hooks installer (prepare)"
-	@echo "  make test-desktop      Test desktop/ (not part of make test: needs the desktop app's system libraries)"
 	@echo ""
 	@echo "Release:"
 	@echo "  make release        Tag and push new release (VERSION=x.y.z)"
@@ -43,10 +40,6 @@ help:
 	@echo "Brand:"
 	@echo "  make brand-assets   Regenerate icons and social images from assets/branding"
 	@echo "  make llms           Regenerate website/llms-full.txt and llms-small.txt (after a docs change)"
-	@echo ""
-	@echo "Measure:"
-	@echo "  make perf           RAM and CPU of the desktop app on Windows and the PWA in Chrome, from WSL"
-	@echo "                      (about 45 min; PERF_ARGS=--real for your own server; docs/performance-measurement.md)"
 	@echo ""
 	@echo "Other:"
 	@echo "  make health         Check service health"
@@ -71,45 +64,10 @@ build-api: build-pwa
 	cp -R pwa/dist/. server/webui/dist/
 	cd server && CGO_ENABLED=0 go build -ldflags="-s -w" -o termote .
 
-# Not part of `make build`: needs the system libraries in desktop/README.md.
-# The PWA's desktop build is embedded (desktop/frontend/pwa), replaced whole.
-# Its version stays "dev" (no -X main.versionStamp): a build from source
-# never updates itself; scripts/package-desktop.sh sets the release's.
-build-desktop: build-desktop-pwa
-	cd desktop && go build -ldflags="-s -w" -o termote-desktop .
-
-build-desktop-pwa:
-	@echo "Building the desktop app..."
-	pnpm install --frozen-lockfile --filter termote...
-	pnpm --filter termote build:desktop
-	find desktop/frontend/pwa -mindepth 1 ! -name .gitkeep -delete
-	cp -R pwa/dist-desktop/. desktop/frontend/pwa/
-
-# The Windows app as a development build (DevTools kept, which the
-# measurement's TERMOTE_DESKTOP_DEVTOOLS_PORT needs), from WSL: no cgo
-build-desktop-windows: build-desktop-pwa
-	cd desktop && CGO_ENABLED=0 GOOS=windows GOARCH=$$(go env GOARCH) go build -ldflags="-s -w -H windowsgui" -o termote-desktop.exe .
-
 # The GPUI (Rust) desktop app for macOS, on a Mac: desktop-gpui/dist/Termote.app.
 # GPUI_MAC_ARGS takes build-macos.sh's options (--universal, --out <dir>, --keep-build).
 build-gpui-mac:
 	./desktop-gpui/build-macos.sh $(GPUI_MAC_ARGS)
-
-# RAM and CPU before a release (docs/performance-measurement.md): from WSL on
-# Windows, against the fixed demo server unless PERF_ARGS has --real
-perf: build build-desktop-windows
-	node scripts/perf/measure.mjs $(PERF_ARGS)
-
-# The Windows resources linked into the desktop app (icon, manifest, version),
-# committed as desktop/rsrc_windows_*.syso so a plain `go build` has them. Run
-# after changing desktop/winres or the icon.
-WAILS3 = go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-desktop-syso:
-	cd desktop && for arch in amd64 arm64; do \
-		$(WAILS3) generate syso -arch $$arch -icon build/windows/icon.ico \
-			-manifest winres/termote-desktop.exe.manifest -info winres/info.json \
-			-out rsrc_windows_$$arch.syso || exit 1; \
-	done
 
 # Run targets (through the checkout shim)
 start:
@@ -128,14 +86,6 @@ test: test-go test-cli test-install test-homebrew-formula test-termote-plugins t
 
 test-go:
 	cd server && go test ./...
-
-# Not part of `make test`: the app's package needs the desktop app's system
-# libraries. TERMOTE_DESKTOP_TEST_BIN=<a Termote binary> adds the test against
-# a real server, started in temporary dirs of its own. The second run checks
-# that a release build (-tags production) links Wails without DevTools.
-test-desktop:
-	cd desktop && go test ./...
-	cd desktop && go test -tags production -run 'TestReleaseBuild' .
 
 # Not part of `make test`: needs hc on PATH. Each test starts a core of its
 # own in a temporary directory and stops it; your own core is never reached.

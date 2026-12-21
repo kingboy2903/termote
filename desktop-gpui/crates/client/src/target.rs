@@ -1,6 +1,5 @@
 //! Which Termote the app talks to: the one on this computer, or on Windows
-//! the one inside a WSL distro, reached through wsl.exe. Mirrors
-//! desktop/internal/core/targets.go.
+//! the one inside a WSL distro, reached through wsl.exe.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

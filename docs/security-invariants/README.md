@@ -151,41 +151,6 @@ Covers notifications, settings proposals and the interactive demo. Code: `server
 - Settings proposals
 - Interactive demo
 
-## [Desktop app](desktop.md)
-
-Covers the desktop app and its proxy between the webview and the desktop socket. Code: `desktop/`, the desktop build in `pwa/src` (`utils/desktop*.ts`, `desktop-init.ts`, `components/desktop-sign-in.tsx`).
-
-- Desktop proxy token
-- Desktop proxy
-- Desktop windows and device permissions
-- Desktop window titles
-- Desktop window zoom
-- Desktop file drop
-- Desktop device cookie
-- Desktop Content-Security-Policy
-- Desktop HTML preview frame
-- Desktop terminal relay
-- Desktop save
-- Desktop remote images
-- Desktop notifications
-- Desktop icon badge
-- Desktop targets and web access
-- Desktop server control
-- Desktop start options
-- Desktop phone access
-- Desktop password
-- Desktop machines, logs and skills
-- Desktop install
-- Desktop update
-- Desktop self-update
-- Desktop app settings
-- Desktop keep awake
-- Desktop global shortcuts
-- Desktop single instance
-- Desktop installers
-- Desktop release build
-- Desktop Microsoft Store channel
-
 ## [Machines](machines.md)
 
 Covers other Termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`, `server/cli_bridge.go`, `server/cli_desktop_link.go`.
@@ -205,7 +170,6 @@ Covers Homebrew, release integrity, the website build, git hooks and the agent g
 - Homebrew install
 - Release integrity
 - Update check and lock
-- Desktop app release
 - Git hooks
 - Agent guide
 - Orchestrator skill

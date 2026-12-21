@@ -72,8 +72,7 @@ func TestWithStorageShim(t *testing.T) {
 	if strings.Count(s, "</script") != 1 || !strings.HasSuffix(s, "</script>") {
 		t.Errorf("shim = %s", s)
 	}
-	// The desktop app's frame takes maxViewSize and 4 KiB more
-	// (htmlFrameMaxSize in desktop/internal/core/html_frame.go)
+	// A frame that embeds it takes maxViewSize and 4 KiB more
 	if len(s) > 4<<10 {
 		t.Errorf("shim is %d bytes", len(s))
 	}

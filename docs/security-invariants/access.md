@@ -345,8 +345,7 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   an agent approve its own grants, proposals and dialogs; the app instead pairs once as a full device
   (`termote pair --role full --name "Desktop (<computer>)" --expires never`, redeemed on the pair page over
   the socket), which `canGrant` takes as it takes any full device (`TestDesktopSocketRouteTable`). The app
-  runs that command itself (`--json`), as the same OS user, on a target's first run (Desktop device
-  cookie in [desktop](desktop.md)): nothing signs in by connection, and the code goes through `/pair`
+  runs that command itself (`--json`), as the same OS user, on a target's first run: nothing signs in by connection, and the code goes through `/pair`
   like a typed one.
   `hostGuard` takes `termote.desktop` there only (TCP, the CLI's socket and the bridge refuse it, even
   when `--allow-host` names it) and refuses `termote.local-socket` there; `writeGuard`,
@@ -543,8 +542,7 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   `start` or `container up`. The password is never written to the systemd unit, launchd plist,
   Scheduled Task or any process command line; print it again with `termote show-password` (the
   username, then each saved password labelled native or container; `--json` prints `{user, native,
-  container}`, `""` for a side with `--no-auth` or an unreadable password, which the desktop app reads only
-  after its own native dialog and a full-session check, see Desktop password in `desktop.md`). `start` and `container up`
+  container}`, `""` for a side with `--no-auth` or an unreadable password). `start` and `container up`
   print a new password (`showAccessInfo`) only when stdout is a terminal and no Herdr plugin runs
   them (`HERDR_PLUGIN_ID`); otherwise only the username and `termote show-password`, since a coding
   agent's output, a pipe or a log can end up in a transcript or a file. The container never gets
