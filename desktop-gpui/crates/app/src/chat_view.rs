@@ -10,6 +10,7 @@ mod card;
 mod corrected;
 mod drafts;
 mod images;
+mod link_button;
 mod model;
 mod orchestra;
 mod prompt;
@@ -1365,7 +1366,7 @@ impl ChatView {
     /// gesture goes to the clipboard when copy-on-select is on.
     fn selection_mouse_up(&mut self, cx: &mut Context<Self>) {
         let (link, selected) = self.sel.update(cx, |s, _| s.end_gesture());
-        if let Some(url) = link {
+        if let Some(url) = link.filter(|u| crate::links::safe_url(u)) {
             cx.open_url(&url);
         }
         if let Some(text) = copy_on_release(self.copy_on_select, selected) {
@@ -1578,7 +1579,7 @@ impl ChatView {
     }
 
     fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let body = vec![self.text(format!("{id}-t"), text.clone()).into_any_element()];
+        let body = vec![self.text(format!("{id}-t"), text.clone()).autolink(t).into_any_element()];
         self.user_bubble_with(id, text, body, pending, t, cx)
     }
 
@@ -1605,7 +1606,7 @@ impl ChatView {
         let mut body = Vec::with_capacity(runs.len());
         for (k, run) in runs.into_iter().enumerate() {
             match run {
-                UserRun::Text(s) => body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s).into_any_element()),
+                UserRun::Text(s) => body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s).autolink(t).into_any_element()),
                 UserRun::Images(list) => {
                     let list: Vec<usize> = list.into_iter().map(nth).collect();
                     body.push(self.thumb_run(&id, &list, &numbers_by_image, &group, t, cx));
@@ -1637,7 +1638,7 @@ impl ChatView {
                     if !run.is_empty() {
                         body.push(self.thumb_run(&id, &std::mem::take(&mut run), &numbers, &group, t, cx));
                     }
-                    body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s.to_string()).into_any_element());
+                    body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s.to_string()).autolink(t).into_any_element());
                 }
             }
         }
@@ -2508,6 +2509,8 @@ impl Render for ChatView {
                     .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                         this.scroll.wheel(ev.delta);
                         this.list_scroll.user_moved = true;
+                        // The text moves from under the mouse: so does its link.
+                        this.sel.update(cx, |s, _| s.hover(None));
                         cx.notify();
                     }))
                     // A press outside the text (its blocks stop the press)
@@ -2524,6 +2527,7 @@ impl Render for ChatView {
                     .child(rows),
                     )
                     .children(self.selection_button(cx))
+                    .child(self.link_button(cx))
                     .children(self.scrollbar(&t, cx))
                     .children(self.jump_button(&t, cx)),
             )
