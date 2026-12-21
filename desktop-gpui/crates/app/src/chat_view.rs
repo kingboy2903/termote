@@ -1756,9 +1756,15 @@ impl ChatView {
                 last.extend(chips);
             }
             let count = parts.len();
+            // Each box in a full-width row, as the uncut card's: under
+            // items_start, Taffy measures a box's height with its content as
+            // wide as the column, then draws it at its own, narrower width,
+            // where table cells wrap to more lines, and the table (overflow
+            // hidden, so free to shrink) lost its last rows. In a row the
+            // box's width is settled before its height.
             let boxes = parts.into_iter().enumerate().map(|(k, els)| {
                 let last = k + 1 == count;
-                div()
+                let part = div()
                     .max_w_full()
                     .min_w(u(288.))
                     .flex()
@@ -1772,7 +1778,8 @@ impl ChatView {
                     .bg(t.ai_msg_bg)
                     .rounded(u(18.))
                     .when(last, |d| d.rounded_bl(u(4.)))
-                    .children(els)
+                    .children(els);
+                div().w_full().flex().child(part)
             });
             div()
                 .group(group)
