@@ -8,7 +8,7 @@ use crate::app_name::APP_NAME;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge, status_rank, tip, u};
 use gpui::{
-    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
+    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, img, prelude::*, px, relative,
 };
 use termote_client::types::{Account, Group, Tab, UsageWindow};
 
@@ -134,21 +134,24 @@ impl Workspace {
             .border_r_1()
             .border_color(t.border)
             .child(
+                // The app's icon, centred on the panel's whole width by a layer
+                // under the row (drawn first, so the collapse button stays on top).
                 div()
+                    .relative()
                     .h(u(48.))
-                    .pl(u(12.))
                     .pr(u(6.))
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .child(
                         div()
+                            .absolute()
+                            .inset_0()
                             .flex()
                             .items_center()
-                            .gap(u(8.))
-                            .child(svg().path("icons/termote.svg").size(u(24.)).text_color(t.text))
-                            .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(APP_NAME)),
+                            .justify_center()
+                            .child(img(crate::assets::APP_ICON).size(u(24.)).flex_none()),
                     )
                     .child(
                         icon_btn("collapse", "panel-left-close", 40., 18., cx)
