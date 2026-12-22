@@ -525,10 +525,16 @@ impl Workspace {
         // Inline, each group has its own "+": the one at the end of the
         // line then opens a tab in no group.
         let groups_have_plus = entries.iter().any(|e| matches!(e, tab_groups::Item::Group { collapsed: false, .. }));
+        // The active tab's place among the line's children (a folded
+        // group's chip stands for its tabs): kept in view.
+        let mut active_child: Option<usize> = None;
         for (at, entry) in entries.iter().cloned().enumerate() {
             let (i, tab_group) = match entry {
                 tab_groups::Item::Group { name, members, collapsed } => {
                     let list: Vec<&Tab> = members.iter().map(|&m| &tabs[m]).collect();
+                    if collapsed && active_i.is_some_and(|a| members.contains(&a)) {
+                        active_child = Some(items.len());
+                    }
                     items.push(self.group_chip(&gid, &name, &list, collapsed, cx));
                     open_group = (!collapsed).then_some(name);
                     prev = None;
@@ -616,6 +622,8 @@ impl Workspace {
                     if ev.click_count() >= 2 && this.can_write() && caps.rename_tab {
                         this.open_dialog(Dialog::RenameTab(tab2.clone()), w, cx);
                     } else {
+                        // A tab half hidden at an edge comes into view.
+                        this.tab_strip.refollow();
                         super::user_picked(&mut this.pending_pane);
                         this.select(gid.clone(), tab_id.clone(), w, cx);
                     }
@@ -626,6 +634,9 @@ impl Workspace {
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_menu_items(ev.position, menu.clone(), cx)),
                     )
                 });
+            if active {
+                active_child = Some(items.len());
+            }
             items.push(el.into_any_element());
             if let Some(g) = group_plus {
                 let (gid, name) = (ws_id, g.clone());
@@ -642,6 +653,32 @@ impl Workspace {
                 prev = None;
             }
         }
+        let active_key = active_i.map(|a| format!("{gid}\u{1}{}", tabs[a].id));
+        self.tab_strip.follow(active_key.as_deref(), active_child);
+        let fades = self.tab_strip.fades(t.tab_bar_bg, 24.);
+        let tabs_line = div()
+            .id("tabs")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_end()
+            .gap(u(4.))
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_strip.handle)
+            .on_scroll(cx.listener(|this, _, _, _| this.tab_strip.user_scrolled()))
+            .children(items)
+            .when(can_write && group.is_some(), |d| {
+                d.child(
+                    div().mb(u(2.)).flex_none().child(
+                        icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
+                            match this.current_group.clone().filter(|_| groups_have_plus) {
+                                Some(g) => this.open_new_tab(g, None, w, cx),
+                                None => this.on_new_tab(&NewTab, w, cx),
+                            }
+                        })),
+                    ),
+                )
+            });
         div()
             .relative()
             .flex()
@@ -664,29 +701,10 @@ impl Workspace {
                     ),
                 )
             })
-            .child(
-                div()
-                    .id("tabs")
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_end()
-                    .gap(u(4.))
-                    .overflow_x_scroll()
-                    .children(items)
-                    .when(can_write && group.is_some(), |d| {
-                        d.child(
-                            div().mb(u(2.)).flex_none().child(
-                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
-                                    match this.current_group.clone().filter(|_| groups_have_plus) {
-                                        Some(g) => this.open_new_tab(g, None, w, cx),
-                                        None => this.on_new_tab(&NewTab, w, cx),
-                                    }
-                                })),
-                            ),
-                        )
-                    }),
-            )
+            // Only as wide as the room left of the side panels: the tabs
+            // past it scroll sideways (a wheel's vertical turn too, as
+            // GPUI scrolls a strip that scrolls only one way).
+            .child(div().relative().flex_1().min_w_0().flex().items_end().child(tabs_line).children(fades))
             .child(
                 div()
                     .flex()
