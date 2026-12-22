@@ -11,6 +11,7 @@ mod chat_view;
 mod files;
 mod git_panel;
 mod image_tokens;
+mod links;
 mod markdown;
 mod panel_resize;
 mod root;

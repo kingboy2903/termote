@@ -394,7 +394,7 @@ impl FilesView {
 
     fn md_mouse_up(&mut self, cx: &mut Context<Self>) {
         let (link, selected) = self.md_sel.update(cx, |s, _| s.end_gesture());
-        if let Some(url) = link {
+        if let Some(url) = link.filter(|u| crate::links::safe_url(u)) {
             cx.open_url(&url);
         }
         if let Some(text) = selected.filter(|t| self.copy_on_select && !t.is_empty()) {
