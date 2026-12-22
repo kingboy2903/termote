@@ -11,6 +11,7 @@ mod new_tab;
 mod settings_view;
 mod shell;
 mod side_panel;
+mod strip_scroll;
 mod tab_groups;
 mod threads;
 mod worktree;
@@ -300,6 +301,9 @@ pub struct Workspace {
     /// (the menu on its screen goes to the Chat), and the terminal watched.
     asking_sub: Option<Subscription>,
     asking_watch: Option<gpui::EntityId>,
+    /// The tab line's sideways scroll, and the row of tab groups' above it.
+    tab_strip: strip_scroll::StripScroll,
+    group_strip: strip_scroll::StripScroll,
     /// The last read of the screen the Chat reads, and its menu: read again
     /// only when the terminal (by its changes), the palette or the pane is
     /// another.
@@ -421,6 +425,8 @@ impl Workspace {
             asking_in_terminal: None,
             asking_sub: None,
             asking_watch: None,
+            tab_strip: Default::default(),
+            group_strip: Default::default(),
             screen_cache: None,
             stay_chat: HashSet::new(),
             asking_since: None,
