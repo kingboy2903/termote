@@ -384,6 +384,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent.go`                                 | `/api/mux/panes/{id}/agent/*` routes, transcript reads              |
 | `server/agent_activity.go`                        | Status since and change log of every agent (`/activity`)            |
 | `server/agent_activity_follow.go`                 | Reads the snapshot while a messaged or started agent works          |
+| `server/agent_activity_hold.go`                   | `/activity/hold`: holds `agents wait` until something changes       |
 | `server/system.go`                                | Host stats types, scope (host, WSL VM, container)                   |
 | `server/system_<os>.go`                           | Host stats per OS: CPU, load, memory, swap, disk, battery           |
 | `server/system_parse.go`                          | Pure parsers: /proc, power_supply, pmset, ps, sysctl                |
@@ -535,6 +536,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/cli_agents_self.go`                       | `agents list`: which pane the CLI runs in (tmux/Herdr/Zellij)       |
 | `server/cli_agents_jobs.go`                       | `agents jobs`, `job add/show/set`, `wait --job`, start's job        |
 | `server/cli_agents_wait_mine.go`                  | `agents wait --mine`: unfinished jobs made or started here          |
+| `server/cli_agents_wait_hold.go`                  | The pause between two polls of `agents wait`, held by the server    |
 | `server/cli_agents_question.go`                   | A turn that ends with a question: `read` and `wait` say so          |
 | `server/cli_agents_ask.go`                        | `agents ask add/list/close`: the questions for the user             |
 | `server/cli_agents_finish.go`                     | `agents job finish`: checks it can make, the one request            |
