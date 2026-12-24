@@ -415,7 +415,7 @@ func TestCodexStatusUnaskedFork(t *testing.T) {
 	} {
 		p := writeRollout(t, t.TempDir(), testCodexID, c.content)
 		for range 2 { // the second read is from the remembered scan
-			if got := codexStatus(p); got != c.want {
+			if got := codexStatus(p, time.Time{}); got != c.want {
 				t.Errorf("%s: codexStatus = %q, want %q", name, got, c.want)
 			}
 		}
@@ -436,11 +436,11 @@ func TestCodexStatusForkIsNotItsParents(t *testing.T) {
 	fork := writeRolloutOn(t, home, "2026/10/02", testCodexID, codexMetaRow("2026-10-02T08:40:00.000Z", testCodexID, "user", testForkParentID))
 	fid := rolloutIdentity(fork, nil, mustStat(t, fork))
 	// Not idle before the first scan is done.
-	if got := codexStatusNow(fork, fid); got != "unknown" {
+	if got := codexStatusNow(fork, fid, time.Time{}); got != "unknown" {
 		t.Errorf("before the scan = %q", got)
 	}
-	waitFor(t, func() bool { return codexStatusNow(fork, fid) == "idle" })
-	if got := codexStatus(parent); got != "working" {
+	waitFor(t, func() bool { return codexStatusNow(fork, fid, time.Time{}) == "idle" })
+	if got := codexStatus(parent, time.Time{}); got != "working" {
 		t.Errorf("parent = %q", got)
 	}
 	s := codexSessionAt(claudeProc{pid: 1, codexHome: home}, fork, testCodexID, fid, true)
@@ -452,7 +452,7 @@ func TestCodexStatusForkIsNotItsParents(t *testing.T) {
 		{codexSaid("2026-10-02T08:41:00.000Z", "b"), "working"}, {ev("task_complete"), "idle"},
 	} {
 		appendFile(t, fork, step.row)
-		if got := codexStatusNow(fork, fid); got != step.want {
+		if got := codexStatusNow(fork, fid, time.Time{}); got != step.want {
 			t.Errorf("after %q = %q, want %q", step.row, got, step.want)
 		}
 	}
