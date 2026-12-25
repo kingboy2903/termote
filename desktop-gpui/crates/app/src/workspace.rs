@@ -8,6 +8,7 @@ mod folder_pick;
 mod git;
 mod menu;
 mod new_tab;
+mod pane_link;
 mod settings_view;
 mod shell;
 mod side_panel;
@@ -178,6 +179,9 @@ enum MenuItem {
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
+    /// Copy link: a session, a tab, its pane (where the backend picks panes
+    /// per device) and the view (pane_link.rs).
+    CopyLink(pane_link::LinkTarget),
     /// A row that opens a menu beside it (menu.rs).
     Submenu(Vec<(SharedString, MenuItem)>),
     /// A line between rows.
@@ -223,6 +227,10 @@ pub struct Workspace {
     first_message: Entity<TextArea>,
     devices: Vec<Device>,
     error: Option<String>,
+    /// A short note that goes by itself (Copy link's "Link copied"), and
+    /// the timer that takes it away.
+    notice: Option<SharedString>,
+    notice_task: Option<Task<()>>,
     focus: FocusHandle,
     refresh_task: Option<Task<()>>,
     refreshing: bool,
@@ -404,6 +412,8 @@ impl Workspace {
             first_message,
             devices: Vec::new(),
             error: None,
+            notice: None,
+            notice_task: None,
             focus: cx.focus_handle(),
             refresh_task: None,
             refreshing: false,
@@ -955,6 +965,7 @@ impl Workspace {
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
+            MenuItem::CopyLink(l) => self.copy_link(l, cx),
             MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current => {}
         }
         cx.notify();

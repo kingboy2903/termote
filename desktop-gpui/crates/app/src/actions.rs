@@ -56,6 +56,7 @@ actions!(
         TerminalPaste,
         ScrollPageUp,
         ScrollPageDown,
+        CopyPaneLink,
     ]
 );
 

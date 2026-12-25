@@ -406,6 +406,11 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   after a failed health check is checked the same way (`noWebDowngrade` on the version it would go
   back to): below `firstNoWebVersion` it does not roll back, keeps both versions and says how to
   recover (`TestRollbackRefusesBelowNoWebVersion`, `TestStartWebTransitions`, `TestRestartWebTransitions`, `TestRunServerWebOff`, `TestStartWebOffEndToEnd`).
+  The GPUI desktop app's Copy link (`desktop-gpui/crates/client/src/web_link.rs`) likewise copies nothing
+  while web is off or the server is not healthy: it reads `status --json --no-probe` with the target's own
+  CLI at each copy and only says why. Otherwise it puts the pane's deep link on the origin (scheme and host,
+  never user info, a path or a query) of the address `url` would name, never with the password or a
+  sign-in token.
 - **Signed-in browsers** (`server/sessions.go`, `server/signin_routes.go`, `caps.signins`): each
   password session (memory, 24 h, 256, LRU) keeps id (16 hex of the token's SHA-256), created,
   last used (1 min), `via` (`form|basic|link`), IP and a cleaned User-Agent (200 B). Basic auth
