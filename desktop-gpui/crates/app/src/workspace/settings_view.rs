@@ -8,7 +8,7 @@
 use super::{Workspace, WorkspaceEvent};
 use crate::app_name::APP_NAME;
 use crate::shortcuts;
-use crate::settings::{AFTER_CLOSE_TAB, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
+use crate::settings::{AFTER_CLOSE_TAB, DEFAULT_EDITORS, CHAT_TEXT_SIZES, CHAT_WIDTHS, POLL_INTERVALS, UI_SCALES};
 use crate::text_input::TextInputEvent;
 use crate::theme::{self as theme, ACCENTS, AA_TEXT, Base, PARTS, PartKind, RADIUS_CONTROL, THEMES, Theme, Verdict, color};
 use crate::ui::{Kind, ago, button, icon, icon_btn, parse_time, u};
@@ -1022,6 +1022,22 @@ impl Workspace {
                             this.settings.poll_seconds = s;
                             this.changed(cx);
                         }
+                    }),
+                ),
+            )
+            .into_any_element(),
+            Self::row(
+                t,
+                "Default editor",
+                Some("What Files' right-click Open in opens a folder or file with; the other is under Open with".into()),
+                false,
+                self.segmented(
+                    "default-editor",
+                    vec![("Zed".into(), self.settings.default_editor != "vscode"), ("VS Code".into(), self.settings.default_editor == "vscode")],
+                    cx,
+                    Rc::new(|this, i, _, cx| {
+                        this.settings.default_editor = DEFAULT_EDITORS[i].to_string();
+                        this.changed(cx);
                     }),
                 ),
             )
