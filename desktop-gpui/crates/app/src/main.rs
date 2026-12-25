@@ -5,8 +5,10 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod actions;
+mod app_log;
 mod app_name;
 mod assets;
+mod awake;
 mod chat_view;
 mod files;
 mod git_panel;
@@ -64,6 +66,7 @@ fn main() {
         cx.on_app_quit(|_| {
             settings::writer::flush();
             threads::store::flush();
+            awake::on_quit();
             async {}
         })
         .detach();

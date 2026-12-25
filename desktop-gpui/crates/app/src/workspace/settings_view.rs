@@ -936,7 +936,7 @@ impl Workspace {
         }
         let items = intervals.iter().map(|&s| FontOpt::Font(s.to_string(), seconds_label(s))).collect();
         let picks = intervals.clone();
-        vec![
+        let mut rows = vec![
             Self::row(
                 t,
                 "New tabs open on",
@@ -1026,7 +1026,49 @@ impl Workspace {
                 ),
             )
             .into_any_element(),
-        ]
+        ];
+        rows.extend(self.keep_awake_rows(t, cx));
+        rows
+    }
+
+    /// Keeping the computer awake while agents work (awake.rs), with what it
+    /// does now.
+    fn keep_awake_rows(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = self.settings.keep_awake;
+        let now = self.awake.state().label();
+        let mut rows = vec![
+            Self::row(
+                t,
+                "Keep this computer awake while agents work",
+                Some(format!(
+                    "While an agent of this server works, and up to an hour after while more work is about to run by itself (a wakeup an agent set, a command in the background), this computer does not go to sleep on its own. The display may still turn off, and closing a laptop's lid still sleeps it. Now: {now}"
+                )),
+                false,
+                self.switch("keep-awake", on, cx, |this, cx| {
+                    this.settings.keep_awake = !this.settings.keep_awake;
+                    this.awake_settings_changed(cx);
+                    this.changed(cx);
+                }),
+            )
+            .into_any_element(),
+        ];
+        if on {
+            rows.push(
+                Self::row(
+                    t,
+                    "Also on battery",
+                    Some("Keep it awake on battery power too. Off: only while plugged in".into()),
+                    false,
+                    self.switch("keep-awake-battery", self.settings.keep_awake_on_battery, cx, |this, cx| {
+                        this.settings.keep_awake_on_battery = !this.settings.keep_awake_on_battery;
+                        this.awake_settings_changed(cx);
+                        this.changed(cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
     }
 
     fn page_chat(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {

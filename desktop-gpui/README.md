@@ -76,6 +76,15 @@ termote start --web=false
 - Sessions: new (name and folder), rename, close.
 - Reconnects a lost stream with backoff. It stops when another window took the session (4001) or the device was
   signed out.
+- Keeps the computer awake while an agent of the server works (Settings → Sidebar & tabs, on by default; "Also on
+  battery" off by default; saved as `keep_awake` and `keep_awake_on_battery`), as upstream's desktop app does: on
+  Windows `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`, on macOS a `PreventUserIdleSystemSleep`
+  assertion. The display may still turn off; closing a laptop's lid still sleeps it. The count comes from the snapshot
+  the app already reads. Once no agent works, the hold goes on while the server says more work is about to run
+  (`GET /api/mux/pending-work`: a wakeup an agent set, a command in the background), at most an hour after the last
+  agent worked (65 minutes for a wakeup's own time); an older server without the route: no pending work. Each hold
+  and release is logged to `termote-gpui.log` beside the settings file (`awake: holding (2 working, on battery
+  false)`, `awake: let go (noAgents)`). Code: `crates/app/src/awake.rs`.
 - Settings, laid out as the PWA's (pages in a rail, rows with their hints): Appearance (accent;
   theme: Light, Dark, Soft dark (calm mid-dark grey surfaces, off-white text, muted colours, nothing bright or black)
   or Custom (from Dark, Soft dark or Light, a colour of your own for each part: the workspaces and agents panels, the
@@ -83,8 +92,8 @@ termote start --web=false
   menus, text, borders, the terminal; a hex field and presets, the contrast shown, the text kept readable (a background
   brings a readable text colour along, a refusal names a step that works, the terminal's colours swap in one step);
   [docs/themes.md](docs/themes.md)); interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
-  host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (every key
-  below can be changed: click it, press the new keys, Esc keeps the old ones, a reset button brings the default back;
+  host chip, the poll interval, keeping the computer awake), Chat (text size, width, send key), Terminal (font and
+  size), Shortcuts (every key below can be changed: click it, press the new keys, Esc keeps the old ones, a reset button brings the default back;
   a key another shortcut has is refused, one the terminal would get, such as Ctrl+W, is taken with a warning; saved
   in the settings file as `shortcuts`; and whether the next or the previous tab shows after a close), Termote on
   this computer (the Termote to reach), Devices & sign-in (paired devices, revoke, log out) and About.
