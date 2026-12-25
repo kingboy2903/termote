@@ -196,7 +196,7 @@ mod tests {
             entry("u1", "user", "Hello", None),
             entry("n1", "note", "/context\nContext usage", Some(("/context", "", "Context usage"))),
         ];
-        let p = |text: &str, after: Option<&str>| Pending { text: text.into(), after: after.map(Into::into) };
+        let p = |text: &str, after: Option<&str>| Pending { text: text.into(), after: after.map(Into::into), pics: Vec::new() };
         assert_eq!(noted(&[p("/context", Some("u1")), p("/context", Some("u1"))], &e), [true, false]);
         // Sent after a later message: an earlier card is not its own.
         let e2 = [e[1].clone(), entry("u1", "user", "Hello", None)];
