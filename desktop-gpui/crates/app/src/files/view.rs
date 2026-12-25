@@ -143,10 +143,109 @@ impl FilesView {
                             window.focus(&this.focus, cx);
                             this.activate(i, cx);
                         }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.open_row_menu(i, ev.position, cx);
+                            }),
+                        )
                         .into_any_element(),
                 }
             })
             .collect()
+    }
+
+    /// The tree's right-click menu: Open in <the default editor>, then
+    /// Open with ▸ Zed, VS Code.
+    fn row_menu_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.row_menu.as_ref()?;
+        let t = cx.global::<Theme>().clone();
+        let can = menu.path.is_some();
+        let item = |id: SharedString, label: String| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .px(u(10.))
+                .py(u(6.))
+                .rounded(u(6.))
+                .text_size(u(13.))
+                .whitespace_nowrap()
+                .when(can, |d| d.cursor_pointer().hover(|s| s.bg(t.hover)))
+                .when(!can, |d| d.text_color(t.muted))
+                .child(icon("file-code", 14., t.muted))
+                .child(div().flex_1().child(label))
+        };
+        let frame = |id: &'static str| {
+            div()
+                .id(id)
+                .occlude()
+                .w(u(200.))
+                .p(u(4.))
+                .flex()
+                .flex_col()
+                .rounded(u(8.))
+                .border_1()
+                .border_color(t.border_strong)
+                .bg(t.raised)
+                .shadow_lg()
+                .text_color(t.text)
+        };
+        let default = self.editor;
+        let mut main = frame("files-row-menu").child(
+            item("open-in-default".into(), format!("Open in {}", default.label()))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if *on && let Some(m) = this.row_menu.as_mut() {
+                        m.sub = false;
+                        cx.notify();
+                    }
+                }))
+                .when(can, |d| d.on_click(cx.listener(move |this, _, _, cx| this.open_in(default, cx)))),
+        );
+        main = main.child(
+            item("open-with".into(), "Open with".into())
+                .when(menu.sub, |d| d.bg(t.hover))
+                .child(icon("chevron-right", 12., t.muted))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if *on && let Some(m) = this.row_menu.as_mut() {
+                        m.sub = true;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(m) = this.row_menu.as_mut() {
+                        m.sub = !m.sub;
+                        cx.notify();
+                    }
+                })),
+        );
+        if !can {
+            main = main.child(div().px(u(10.)).py(u(4.)).text_size(u(11.)).text_color(t.muted).child("This path cannot be opened in an editor."));
+        }
+        let sub = (menu.sub).then(|| {
+            let mut list = frame("files-row-submenu").ml(u(2.));
+            for e in Editor::ALL {
+                let label = if e == default { format!("{} (default)", e.label()) } else { e.label().to_string() };
+                list = list.child(
+                    item(SharedString::from(format!("open-with-{}", e.label())), label)
+                        .when(can, |d| d.on_click(cx.listener(move |this, _, _, cx| this.open_in(e, cx)))),
+                );
+            }
+            // Lined up with Open with, the menu's second row.
+            div().pt(u(34.)).child(list)
+        });
+        let body = div()
+            .flex()
+            .items_start()
+            .child(main)
+            .children(sub)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }));
+        Some(gpui::deferred(gpui::anchored().position(menu.pos).snap_to_window_with_margin(px(8.)).child(body)).with_priority(2).into_any_element())
     }
 
     fn tree_column(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -181,6 +280,21 @@ impl FilesView {
                     .min_h_0()
                     .into_any_element()
             })
+            .children(self.notice.as_ref().map(|(text, _)| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .px(u(10.))
+                    .py(u(6.))
+                    .border_t_1()
+                    .border_color(t.border)
+                    .text_size(u(12.))
+                    .text_color(t.warn)
+                    .child(icon("circle-alert", 12., t.warn))
+                    .child(text.clone())
+            }))
     }
 
     fn line_rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -553,5 +667,6 @@ impl Render for FilesView {
             )
             .children(self.places_menu(cx))
             .children(self.goto_panel(cx))
+            .children(self.row_menu_view(cx))
     }
 }

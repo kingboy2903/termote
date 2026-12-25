@@ -70,7 +70,8 @@ impl Workspace {
         let client = self.client.clone();
         let mono = SharedString::from(self.settings.font_family.clone());
         let (size, copy) = (self.settings.font_size, self.settings.chat_copy_on_select);
-        let view = cx.new(|cx| FilesView::new(client, pane.clone(), mono, size, copy, cx));
+        let host = self.settings.target().unwrap_or(termote_client::Target::Local);
+        let view = cx.new(|cx| FilesView::new(client, pane.clone(), host, mono, size, copy, cx));
         self._subs.push(cx.subscribe(&view, |this, _, ev: &FilesEvent, cx| {
             match ev {
                 FilesEvent::Close => {
@@ -101,8 +102,10 @@ impl Workspace {
         let maximized = self.files.maximized;
         let mono = SharedString::from(self.settings.font_family.clone());
         let (size, copy) = (self.settings.font_size, self.settings.chat_copy_on_select);
+        let editor = crate::files::open_with::Editor::from_setting(&self.settings.default_editor);
         let has_file = view.update(cx, |v, _| {
             v.set_style(mono, size, copy, maximized);
+            v.set_editor(editor);
             v.has_file()
         });
         let t = cx.global::<Theme>().clone();

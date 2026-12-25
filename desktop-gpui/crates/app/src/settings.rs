@@ -95,6 +95,10 @@ pub struct Settings {
     /// default keys.
     #[serde(deserialize_with = "lenient_keys")]
     pub shortcuts: std::collections::BTreeMap<String, String>,
+    /// The editor Files' "Open in" opens a folder or file with first:
+    /// "zed" or "vscode" (DEFAULT_EDITORS); the other is under Open with.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub default_editor: String,
 }
 
 impl Default for Settings {
@@ -134,6 +138,7 @@ impl Default for Settings {
             ctrl_w_closes_tab: false,
             after_close_tab: "next".into(),
             shortcuts: Default::default(),
+            default_editor: "zed".into(),
         }
     }
 }
@@ -156,6 +161,9 @@ pub const NEW_TAB_VIEWS: &[&str] = &["chat", "terminal"];
 pub const CHAT_SEND_KEYS: &[&str] = &["ctrl-enter", "enter"];
 /// Where the app goes once a tab is closed.
 pub const AFTER_CLOSE_TAB: &[&str] = &["next", "previous"];
+
+/// The editors Files opens a folder or file in (files::open_with::Editor).
+pub const DEFAULT_EDITORS: &[&str] = &["zed", "vscode"];
 
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -247,6 +255,9 @@ impl Settings {
         }
         if !AFTER_CLOSE_TAB.contains(&s.after_close_tab.as_str()) {
             s.after_close_tab = d.after_close_tab.clone();
+        }
+        if !DEFAULT_EDITORS.contains(&s.default_editor.as_str()) {
+            s.default_editor = d.default_editor.clone();
         }
         // Ctrl+W turned on in an older build: Close tab's key now.
         if std::mem::take(&mut s.ctrl_w_closes_tab) {
@@ -437,6 +448,17 @@ mod tests {
         assert_eq!(both.shortcuts.get("close_tab").map(String::as_str), Some("ctrl-alt-w"));
         // A value this version does not know: the next tab.
         assert_eq!(Settings::from_json(br#"{"after_close_tab":"first"}"#).after_close_tab, "next");
+    }
+
+    #[test]
+    fn default_editor_is_zed() {
+        assert_eq!(Settings::default().default_editor, "zed");
+        assert_eq!(Settings::from_json(br#"{"font_size":13.0}"#).default_editor, "zed");
+        assert_eq!(Settings::from_json(br#"{"default_editor":"vscode"}"#).default_editor, "vscode");
+        // Unknown or not a string: Zed, the other settings kept.
+        assert_eq!(Settings::from_json(br#"{"default_editor":"vim"}"#).default_editor, "zed");
+        let s = Settings::from_json(br#"{"default_editor":3,"font_size":15.0}"#);
+        assert_eq!((s.default_editor.as_str(), s.font_size), ("zed", 15.0));
     }
 
     #[test]

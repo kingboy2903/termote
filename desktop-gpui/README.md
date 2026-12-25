@@ -211,7 +211,9 @@ termote start --web=false
   what is loaded and Ctrl+P finds any file by name. A file shows with line numbers, colours for common languages,
   long lines scrolled sideways, Ctrl+F to find in it, and a drag that selects (copied as in the Chat, else Ctrl+C);
   Markdown shows rendered (Source shows its text), images as images, and a binary, too large (over 4 MB) or
-  sensitive file says so (Show it reveals the last).
+  sensitive file says so (Show it reveals the last). Right-click a folder or file: Open in Zed (Settings → Sidebar &
+  tabs → Default editor: Zed or VS Code) and Open with ▸ Zed, VS Code, on this computer pointed at the server's path
+  (inside WSL: `zed --wsl <distro> <path>`, `code --remote wsl+<distro> <path>`); an editor not installed says so.
 - The Files and Git panels are resized by dragging their left edge (double-click resets it); the width is kept in
   the settings, one while the panel shows its tree or list and one while it shows a file or a diff.
 
