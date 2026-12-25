@@ -419,6 +419,9 @@ fn step_line(p: &Part) -> String {
 /// "<agent> is working…" and how long the turn has worked (`working_for`).
 fn running_parts(agent: &str, a: Option<&termote_client::types::Activity>, read_ago: Duration, working_for: Option<Duration>) -> (String, Vec<String>) {
     let mut parts: Vec<String> = Vec::new();
+    // Claude Code 2.1.353 draws no working line under a reply it streams:
+    // the server then sends only the reply being written, no line of its own.
+    let a = a.filter(|a| !(a.label.is_empty() && a.elapsed == 0 && a.phase.is_empty() && a.detail.is_empty() && a.tokens.is_empty() && a.background.is_empty()));
     let Some(a) = a else {
         if let Some(w) = working_for {
             parts.push(duration(w.as_secs() as i64));
@@ -2729,6 +2732,10 @@ mod tests {
             running_parts("Codex", Some(&a), s(2), Some(s(99))),
             ("Working…".to_string(), vec!["Thinking".to_string(), "32s".to_string(), "↓ 1.2k tokens".to_string()])
         );
+        // A reply streaming with no working line (the activity has no line of
+        // its own): the turn's own clock, as with none read
+        let lineless = termote_client::types::Activity::default();
+        assert_eq!(running_parts("Claude Code", Some(&lineless), s(2), Some(s(40))), ("Claude Code is working…".to_string(), vec!["40s".to_string()]));
     }
 
     #[test]

@@ -599,4 +599,48 @@ mod tests {
         // A tall, mostly empty terminal.
         assert!(screen_choices(&(whole + &"\n".repeat(60))).is_some());
     }
+
+    /// A screen recorded for the server's dialog reader, its colours dropped.
+    fn recorded(raw: &str) -> String {
+        let mut out = String::new();
+        let mut it = raw.chars().peekable();
+        while let Some(c) = it.next() {
+            if c != '\x1b' {
+                out.push(c);
+                continue;
+            }
+            if it.peek() == Some(&'[') {
+                it.next();
+                for d in it.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn claude_2_1_353_scrolled_permission() {
+        // The file's text scrolled off: "↑ 97 more lines" between the options
+        // and a footer with a hint of two keys pressed twice.
+        let screen = recorded(include_str!("../../../../server/testdata/claude/screens/2.1.353-permission-create-scrolled.txt"));
+        let c = screen_choices(&screen).unwrap();
+        assert_eq!(c.title, "Do you want to create review-notes.md?");
+        assert_eq!((c.options.as_slice(), c.selected), (["Yes", "No"].map(String::from).as_slice(), Some(0)));
+    }
+
+    #[test]
+    fn claude_menus_the_server_reads() {
+        // A menu over the input box (2.1.352) and 2.1.355's unnumbered trust
+        // dialog: the server reads both as cards, never the screen here.
+        for raw in [
+            include_str!("../../../../server/testdata/claude/screens/2.1.352-menu-above-box-draft.txt"),
+            include_str!("../../../../server/testdata/claude/screens/2.1.355-trust-folder.txt"),
+            include_str!("../../../../server/testdata/claude/screens/2.1.355-trust-repository.txt"),
+        ] {
+            assert_eq!(screen_choices(&recorded(raw)), None);
+        }
+    }
 }
