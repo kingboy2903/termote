@@ -59,6 +59,8 @@ pub fn all() -> Vec<Shortcut> {
         s("scroll_up", "Scroll the terminal up", TERMINAL, &["shift-pageup"]),
         s("scroll_down", "Scroll the terminal down", TERMINAL, &["shift-pagedown"]),
         s("quit", "Quit", None, pick(&["alt-f4"], &["cmd-q"])),
+        // No key until the user gives it one.
+        s("copy_pane_link", "Copy link to this pane", WORKSPACE, &[]),
     ]
 }
 
@@ -271,6 +273,7 @@ fn binding(id: &str, key: &'static str, ctx: Option<&str>) -> Option<KeyBinding>
         "scroll_up" => KeyBinding::new(key, ScrollPageUp, ctx),
         "scroll_down" => KeyBinding::new(key, ScrollPageDown, ctx),
         "quit" => KeyBinding::new(key, Quit, ctx),
+        "copy_pane_link" => KeyBinding::new(key, CopyPaneLink, ctx),
         _ => return None,
     })
 }

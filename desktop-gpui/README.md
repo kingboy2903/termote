@@ -186,6 +186,9 @@ termote start --web=false
   127.0.0.1:7680"), the command itself, secrets masked, on hover. The header line is quiet
   ([`docs/chat-header.md`](docs/chat-header.md)): the agent's logo and status instead of its name (named by its
   tooltip), the threads icon beside the subagents one, each list under its icon, and "New subagent job" at the right.
+- Copy link ([`docs/copy-link.md`](docs/copy-link.md)): Copy link to this pane (the pane's menu) and to this tab (a
+  tab's menu), and a shortcut with no key until one is given, copy the pane's deep link on the server's web address
+  for another device; with web access off nothing is copied and the error says why.
 - Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer under
   the mouse or by the text selected in one, opens a panel beside the Chat where a second agent, which knows the
   conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows

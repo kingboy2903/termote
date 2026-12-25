@@ -1295,8 +1295,11 @@ impl Workspace {
                 "paste" if !cfg!(target_os = "macos") => Some("Ctrl+V pastes too"),
                 _ => None,
             };
+            let unbound = shortcuts::keys_of(&sc, custom).is_empty();
             let keys: Vec<AnyElement> = if recording {
                 vec![chip("Press the keys…".into(), true).into_any_element()]
+            } else if unbound {
+                vec![chip("None".into(), false).into_any_element()]
             } else {
                 shortcuts::keys_of(&sc, custom).iter().map(|k| chip(shortcuts::label(k), false).into_any_element()).collect()
             };

@@ -113,6 +113,10 @@ impl Workspace {
             items.push(("Send keys…", MenuItem::SendKeys(p.clone())));
             items.push(("Close pane", MenuItem::ClosePane(p)));
         }
+        // A viewer can copy a link too: it only names the pane.
+        if let Some(l) = self.current_link_target() {
+            items.push(("Copy link to this pane", MenuItem::CopyLink(l)));
+        }
         items
     }
 
@@ -560,6 +564,9 @@ impl Workspace {
             let ws_id = gid.clone();
             let (gid, tab_id, tab2) = (gid.clone(), tab.id.clone(), tab.clone());
             let mut menu: Vec<(SharedString, MenuItem)> = self.tab_menu(tab).into_iter().map(|(l, m)| (SharedString::from(l), m)).collect();
+            if !gid.is_empty() {
+                menu.push((SharedString::from("Copy link to this tab"), MenuItem::CopyLink(self.link_target(&gid, tab))));
+            }
             menu.extend(self.tab_group_menu(tab));
             // A grouped tab is underlined in its group's colour.
             let line = tab_group.as_deref().map(|g| t.avatar(g));
@@ -1217,6 +1224,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_refresh))
             .on_action(cx.listener(Self::on_reconnect))
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_copy_pane_link))
             .when(self.settings.sidebar, |d| d.child(self.sidebar(cx)))
             .child(
                 div()
@@ -1272,6 +1280,24 @@ impl Render for Workspace {
             .children(self.git_panel_view(window, cx))
             .children(self.files_panel_view(window, cx))
             .child(self.rail(cx))
+            .children(self.notice.clone().map(|n| {
+                div()
+                    .id("notice")
+                    .absolute()
+                    .bottom(u(if self.error.is_some() { 64. } else { 16. }))
+                    .right(u(56.))
+                    .max_w(u(480.))
+                    .px(u(12.))
+                    .py(u(8.))
+                    .rounded(u(10.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.raised)
+                    .shadow_lg()
+                    .text_size(u(13.))
+                    .text_color(t.text)
+                    .child(n)
+            }))
             .children(self.error.clone().map(|e| {
                 div()
                     .id("error")
