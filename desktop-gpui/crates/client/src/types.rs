@@ -51,6 +51,9 @@ pub struct Caps {
     /// Any folder's sub-folders can be listed (GET /api/mux/folders), for
     /// the start-folder picker; never for a view-only device.
     pub folders: bool,
+    /// The backend opens a tab of its own for a command, which resuming or
+    /// forking a session needs (agent/resume): never on psmux.
+    pub tasks: bool,
     /// A fork of a session can start read-only (agent/resume readOnly, for
     /// Claude Code and Codex); never for a view-only device.
     pub resume_read_only: bool,
@@ -194,6 +197,18 @@ pub struct Machine {
     pub status: String,
 }
 
+/// Work about to go on by itself while no agent works
+/// (/api/mux/pending-work, server/pending_work.go). `reason` is one of
+/// job, check, wakeup or background; `until`, when there, the RFC 3339 time
+/// the work is over at the latest.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PendingWork {
+    pub pending: bool,
+    pub reason: String,
+    pub until: Option<String>,
+}
+
 /// An event of /api/mux/desktop/events (server/desktop_events.go).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -292,6 +307,9 @@ pub struct Part {
     /// A result whose call came in an earlier read.
     pub orphan: bool,
     pub detail: Option<ToolDetail>,
+    /// An image part's signed reference for agent_image; "" when the server
+    /// cannot serve the image (an agent's own image, an older server).
+    pub image: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

@@ -218,8 +218,10 @@ server's: code running in the container can read it, so it opens only the contai
 only; `--no-auth` on either side keeps that side's saved password rather than clearing it. The first
 `container up` after an update from a version that shared the password gives the container a new one
 and says so once: browsers signed in to the container with the password sign in again and devices
-paired with the container pair again; the native server's are unaffected. `termote show-password`
-shows both. The username is shared (`--user` on either side; the other takes it at its next
+paired with the container pair again; the native server's are unaffected. Termote keeps only a hash of
+each password (nothing shows one again), and the container gets only its own hash (`TERMOTE_PASS_HASH`).
+The host's CLI reaches the container without a password, through `<runtime> exec` and the container's own
+CLI socket (`server/cli_container_request.go`). The username is shared (`--user` on either side; the other takes it at its next
 `termote restart` or `container up`).
 
 **Container Runtime:** Auto-detects podman (preferred) or docker.
@@ -279,15 +281,20 @@ PowerShell `-Flag` parameter names in 1.0.
 `start` and `container up` save their settings automatically, separately from each other (a
 `container` config and a native config can coexist, but share the same username; each has its own password):
 
-- **Unix:** `~/.config/termote/config` (`$XDG_CONFIG_HOME`), plus a `secret` file (0600) that
-  keys the passwords' encryption
-- **Windows:** `%APPDATA%\termote\config.json` (passwords DPAPI-encrypted)
+- **Unix:** `~/.config/termote/config` (`$XDG_CONFIG_HOME`), 0600
+- **Windows:** `%APPDATA%\termote\config.json`
+
+Each password is saved only as an argon2id hash (`server/password_hash.go`). A config from before hashes
+(a `secret` file beside it on Unix, DPAPI on Windows) still signs in, and is saved with hashes the next
+time `start`, `restart` or `container up` runs, or after the server has run 10 minutes; that save
+removes the `secret` file and signs every paired device out once. After that, `update` refuses a
+version before 2.50.0 (which cannot read a hash) unless `--force`, followed by `termote start --fresh`.
 
 Saved settings include the port, network flags (`--lan`, `--tailscale`), auth setting
 (`--no-auth`), mux backend, the Host allowlist, the workspace (container only), the login
 username (`--user`, default `admin`), the local users allowed with `--allow-local-user` (native
 only), the folders allowed with `--allow-path` (each of native and container keeps its own list)
-and the encrypted password.
+and the password's hash.
 
 Running `start` from 1.20.0 or older (a rollback) saves the config
 without those names; after updating again, give them back with `termote start --allow-local-user
@@ -325,10 +332,12 @@ deleted permanently.
 
 - On restart, the existing config is loaded automatically; a flag not given on the command
   line keeps its saved value
-- The password is reused unless `--fresh` is given (view it again with `termote show-password`)
-- A new password is printed only when stdout is a terminal (and not in a Herdr plugin action):
+- The password is reused unless `--fresh` is given; Termote keeps only its argon2id hash, so it cannot
+  be shown again (forgot it? `termote restart --fresh` or `--password-stdin`, in your own terminal)
+- A new password is printed once, only when stdout is a terminal (and not in a Herdr plugin action):
   run by a coding agent, a script or into a pipe, `start` and `container up` print the username and
-  `termote show-password` instead
+  the commands to run in your own terminal instead (`termote restart --password-stdin`, or
+  `termote url --open` to sign in without the password)
 - The username is kept unless `--user <name>` is given: 1 to 64 letters, digits, `.`, `_`, `-`
   or `@`, starting with a letter or digit (no `:`, which separates it from the password)
 - `termote restart` takes the same options as `start` (`termote restart --lan --port 7700`) and
@@ -419,6 +428,7 @@ manual `go run`/`termote-dev serve` from a checkout:
 | `TERMOTE_BIND`                | `0.0.0.0`    | Server bind address                                                                                                                                                             |
 | `TERMOTE_PWA_DIR`             | `./pwa/dist` | Path to PWA static files                                                                                                                                                        |
 | `TERMOTE_USER`                | `admin`      | HTTP basic auth username                                                                                                                                                        |
+| `TERMOTE_PASS_HASH`           | (empty)      | The password's argon2id hash (what `container up` passes); used before `TERMOTE_PASS`                                                                                           |
 | `TERMOTE_PASS`                | (empty)      | HTTP basic auth password                                                                                                                                                        |
 | `TERMOTE_NO_AUTH`             | `false`      | Disable basic auth                                                                                                                                                              |
 | `TERMOTE_MUX`                 | `tmux`       | Backend: `tmux`, `herdr` or `zellij`; in the image, also picks what starts                                                                                                      |
@@ -558,57 +568,21 @@ and a config saved before 2.38.0 keeps the port on.
 
 ### The desktop app
 
-The desktop app (Windows, macOS, Linux) shows Termote in a window of its own and reaches the server
-through `termote desktop-link` over the desktop socket, so it works with the port on or off; with
-`--web=false` it is the only way in besides the CLI. It is a separate download from the release page
-(`termote-desktop-<version>-<os>-<arch>`: a Linux AppImage, `.deb` and `.rpm`, a macOS DMG and zip of
-`Termote.app`, a Windows setup and zip), listed in the signed `checksums.txt`; the installers and `termote update` do not install or update it.
+The desktop app ([`desktop-gpui/`](../desktop-gpui/README.md): Rust and GPUI, Windows and macOS, built from a
+checkout) reaches the server through `termote desktop-link` over the desktop socket, so it works with the port on
+or off; with `--web=false` it is the only way in besides the CLI. The installers and `termote update` do not
+install or update it.
 
 ```bash
 termote start --web=false                                  # optional: no TCP port
 ```
 
 - On its first run against a server, the app pairs itself as a full device: it runs that server's
-  `termote pair --json --role full --name "Desktop (<computer>)" --expires never` (one JSON object on
-  stdout: `code`, `role`, `name`, `expiresAt`, `validFor`, `target`) and redeems the code. The device is
-  named after the computer the app runs on (plain `Desktop` when its name gives nothing usable, or a
-  Termote refuses it), so `termote devices` tells one computer's app from another's; a second copy of the
-  app on the same computer has the same name, and its PAIRED and LAST USED dates (Settings > Devices & sign-in also
-  marks the current device) tell the stale one to revoke. After a sign-out or a revoke it waits for its
-  "Pair automatically" button, with the manual form (a code from `termote pair --role full --expires never`,
-  named the same way when the app redeems it, or the password) behind a "Sign in another way" link; when
-  pairing by itself fails, the page says why and shows that form at once.
-- A Termote older than 2.38.0 has no `desktop-link`: the app names it as too old, with its version, and
-  offers to update it (`termote update` run by the app after a native dialog; below 1.10.0 only the
-  installer line).
-- Settings > About reads the target's `termote update --check --json` through the app (at most once an
-  hour; the app never asks GitHub) and runs the update as a task in a new tab, as in a browser; where the
-  task cannot type (`unsupported_shell`, `no_client`) the app runs `termote update` itself after a native
-  dialog (a Homebrew install: `brew upgrade termote` then `termote restart`), never killing it. A 2.38.x
-  Termote has no `--check`: Settings says so and still offers the update. After the server comes back on
-  another version, the app starts its link again. A server whose API is newer than the app's page shows a
-  page asking to update the app.
-
-- It runs the `termote` on `PATH` (then where the installer or Homebrew puts it); `TERMOTE_DESKTOP_TERMOTE`
-  names another. On Windows its target picker also lists WSL distros (`wsl.exe -d <distro>`, in a login shell), each paired on its own.
-- Its "Web access" menu item runs the target's `termote restart --web` or `--web=false`, which keeps the
-  registered service and its `PATH` (never `start`, which would register it again with the app's environment).
-  While LAN, Tailscale, Cloudflare or a proxy header is saved, turning it off lists them with their addresses and,
-  after **Turn all off**, turns them off with it (`termote restart --web=false --lan=false ...`).
-- Settings > Termote on this computer also changes the start options (port, web, LAN, Tailscale, Cloudflare,
-  proxy header, sign-in, backend, folders, hosts, username, local users, a new password). Apply has the
-  target's CLI check the change (`--dry-run --json`), asks in a native dialog what it lets in (Cancel is the
-  default for sign-in off and every change that opens Termote to more people, or signs the devices out), then
-  runs `termote restart <options>` (`start <options>` with the user's `PATH` when no service is registered).
-  When Termote does not come back, the app runs `restart` with the options it had, never with `--fresh`.
-  After a change that signs every device out, the app pairs itself again. A Termote without `--dry-run`
-  asks to be updated first.
-- The builds are not code signed: macOS Gatekeeper and Windows SmartScreen warn at first launch. Linux needs
-  GTK 4 and WebKitGTK 6.0 from the system (Ubuntu 24.04+, Debian 13+, a supported Fedora; CI tests Fedora 45),
-  which the `.deb` and `.rpm` install as dependencies. A `.deb`/`.rpm` install does not update itself.
-
-Install steps and the first-launch warnings: [Desktop app](https://termote.ohnice.app/installation/desktop/).
-Building it from a checkout: [`desktop/README.md`](../desktop/README.md).
+  `termote pair --json --role full --expires never` (one JSON object on stdout: `code`, `role`, `name`,
+  `expiresAt`, `validFor`, `target`) and redeems the code. After a sign-out or a revoke, pair it again in the
+  app, with "Pair automatically", a code from `termote pair --role full --expires never` or the password.
+- A Termote older than 2.38.0 has no `desktop-link`.
+- On Windows it also reaches a Termote inside a WSL distro, through `wsl.exe`.
 
 ### Signed-in browsers
 
@@ -924,10 +898,10 @@ curl -v http://127.0.0.1:7680/
 # 401 = auth enabled, need credentials
 # 200 = auth disabled or credentials correct
 
-# View the saved username and password again
-termote show-password
+# Forgot the password? It cannot be shown again (only its hash is kept); sign in without it
+termote url --open             # this machine's browser, a single-use link
 
-# Reset credentials
+# Or set a new one (signs every paired device out)
 termote start --fresh          # native
 termote container up --fresh   # container
 ```

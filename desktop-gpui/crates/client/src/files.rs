@@ -107,6 +107,16 @@ pub struct Place {
     pub path: String,
 }
 
+/// files/mentioned: a file the pane's agent named outside its root, opened
+/// read only. `place` is the opaque id the read routes (content, raw) take
+/// as a Place; `root` its folder, `path` its name there.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MentionedFile {
+    pub place: String,
+    pub root: String,
+    pub path: String,
+}
+
 #[derive(Deserialize)]
 struct Places {
     #[serde(default)]
@@ -156,6 +166,15 @@ impl Client {
     /// A file's text; reveal: a sensitive one too, the user asked.
     pub async fn file_content(&self, target: &FilesTarget, path: &str, reveal: bool) -> ApiResult<FileContent> {
         self.get(&files_url(target, "content", &[("path", path), ("reveal", if reveal { "1" } else { "" })])).await
+    }
+
+    /// Opens a file the pane's agent named (path: absolute, as the agent
+    /// wrote it). The server answers only when its own transcript of that
+    /// agent holds the path (404 not_mentioned otherwise), as the PWA's
+    /// openMentionedFile asks it.
+    pub async fn file_mentioned(&self, pane: &str, path: &str) -> ApiResult<MentionedFile> {
+        let target = FilesTarget { pane: pane.to_string(), place: None };
+        self.send("POST", &files_url(&target, "mentioned", &[]), Some(serde_json::json!({ "path": path }))).await
     }
 
     /// The files whose path matches q, best first.
@@ -221,6 +240,14 @@ mod tests {
         assert!(matches!(c, FileContent::NotShown { reason, size: 9, .. } if reason == "binary"));
         let c: FileContent = serde_json::from_str(r#"{"root":"/r","path":".env","sensitive":true}"#).unwrap();
         assert!(matches!(c, FileContent::Sensitive { .. }));
+    }
+
+    #[test]
+    fn parses_a_mentioned_file() {
+        let m: MentionedFile = serde_json::from_str(r#"{"place":"m-0123","root":"/home/u/notes","path":"r.md"}"#).unwrap();
+        assert_eq!(m, MentionedFile { place: "m-0123".into(), root: "/home/u/notes".into(), path: "r.md".into() });
+        let t = FilesTarget { pane: "%1".into(), place: None };
+        assert_eq!(files_url(&t, "mentioned", &[]), "/api/mux/panes/%251/files/mentioned");
     }
 
     #[test]

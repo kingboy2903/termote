@@ -262,6 +262,8 @@ func TestMachineForbidden(t *testing.T) {
 		"/api/mux/jobs/abc/ci":         false,
 		"/api/mux/jobs/abc/event":      false,
 		"/api/mux/settings/proposal":   true,
+		// What keeps this computer awake is for its own desktop app.
+		"/api/mux/pending-work": true,
 		// A worktree setup proposal is this machine's browsers' only; the
 		// setup itself and its logs are a full client's.
 		"/api/mux/worktree-setup/proposal":       true,

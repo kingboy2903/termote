@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand"
 	"net"
 	"net/http/httptest"
@@ -57,7 +58,14 @@ type fakeHerdr struct {
 	readText  string         // pane.read text
 	readFail  string         // pane.read fails with this code when set
 	getFail   string         // pane.get fails with this code when set
-	createID  string         // workspace.create workspace_id, "wNEW" when empty
+	// agents: each pane's agent fields, listed by agent.list (after
+	// listDelay; unknown_method when nil or listRefused) and answered by
+	// pane.get; unlisted panes are left out of the list.
+	agents      map[string]map[string]any
+	unlisted    map[string]bool
+	listDelay   time.Duration
+	listRefused bool
+	createID    string // workspace.create workspace_id, "wNEW" when empty
 	// noRootPane: tab.create's reply has no root_pane (it always has one
 	// from Herdr 0.9.3 on)
 	noRootPane bool
@@ -341,6 +349,9 @@ func (f *fakeHerdr) handle(c net.Conn) {
 		for k, v := range f.paneExtra {
 			pane[k] = v
 		}
+		if id, _ := p["pane_id"].(string); f.agents[id] != nil {
+			maps.Copy(pane, f.agents[id])
+		}
 		f.mu.Unlock()
 		if agent != "" {
 			pane["agent"] = agent
@@ -417,6 +428,24 @@ func (f *fakeHerdr) handle(c net.Conn) {
 			"pane_id": p["pane_id"], "focused": false, "revision": 0, "name": p["name"],
 			"launch_pending": true, "interactive_ready": false,
 		}})
+	case "agent.list":
+		f.mu.Lock()
+		none, delay := f.agents == nil || f.listRefused, f.listDelay
+		rows := []any{}
+		for id, fields := range f.agents {
+			if !f.unlisted[id] {
+				row := map[string]any{"pane_id": id}
+				maps.Copy(row, fields)
+				rows = append(rows, row)
+			}
+		}
+		f.mu.Unlock()
+		if none {
+			fail("unknown_method")
+			return
+		}
+		time.Sleep(delay)
+		reply(map[string]any{"type": "agent_list", "agents": rows})
 	case "agent.get":
 		f.mu.Lock()
 		info, code := f.agentGet, f.agentGetFail
@@ -536,6 +565,9 @@ func newTestHerdrMux(t *testing.T, f *fakeHerdr) *herdrMux {
 		defer m.mu.Unlock()
 		return m.connected
 	})
+	// A snapshot leaves its process names reading in the background: let
+	// them end before the fake Herdr closes.
+	t.Cleanup(m.procs.settle)
 	return m
 }
 
@@ -876,6 +908,54 @@ func TestHerdrSnapshotCache(t *testing.T) {
 	})
 	if _, err := m.Snapshot(ctx); err == nil {
 		t.Error("snapshot with herdr gone should fail, not serve the cache")
+	}
+}
+
+// Herdr sends no event when the service's word on a blocked it keeps
+// changes (the failed turn's session still listed as running at first), so a
+// snapshot that asked the service is read again sooner than one that did
+// not.
+func TestHerdrSnapshotOpencodeBlockedRechecked(t *testing.T) {
+	oc := newFakeOpencode(t)
+	const id = "sesFixP1"
+	oc.set(func() { oc.active = []string{id} })
+	f := newFakeHerdr(t)
+	f.mu.Lock()
+	p := f.snapshot["panes"].([]any)[1].(map[string]any)
+	p["agent"], p["agent_status"] = "opencode", "blocked"
+	p["agent_session"] = map[string]any{"source": "herdr:opencode", "agent": "opencode", "kind": "id", "value": id}
+	f.mu.Unlock()
+	m := newTestHerdrMux(t, f)
+	status := func(age time.Duration) string {
+		t.Helper()
+		m.mu.Lock()
+		m.fetched = time.Now().Add(-age)
+		m.mu.Unlock()
+		snap, err := m.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.Groups[0].Tabs[1].Panes[0].Agent.Status
+	}
+	// The subscription's own read is cached before the service changes.
+	waitUntil(t, "cached snapshot", func() bool { _, ok := m.fresh(); return ok })
+	if s := status(0); s != "working" {
+		t.Fatalf("listed as running: %q, want working", s)
+	}
+	oc.set(func() { oc.active = nil })
+	if s := status(herdrServiceMaxAge); s != "idle" {
+		t.Errorf("no longer running: %q, want idle", s)
+	}
+	// Nothing to ask the service: the snapshot is kept as long as any.
+	f.mu.Lock()
+	p["agent_status"] = "idle"
+	f.mu.Unlock()
+	m.invalidate()
+	status(0)
+	base := f.count("session.snapshot")
+	status(herdrServiceMaxAge)
+	if n := f.count("session.snapshot") - base; n != 0 {
+		t.Errorf("snapshot read again %d times", n)
 	}
 }
 

@@ -2,9 +2,11 @@
 //! (pwa/src/components/chat-message.tsx, chat-cards.css): GFM paragraphs,
 //! headings, lists, quotes, fenced code, tables, inline code, links. The
 //! text is the agent's: no HTML runs (it shows as text), no image loads (an
-//! image is a "[image: host]" link), and only http(s) links open. Every
+//! image is a "[image: host]" link), and only http(s) links open on a click;
+//! a link to a file path opens on Ctrl+Click, read only (chat_view/doc.rs). Every
 //! block of text is selectable (selectable_text.rs).
 
+use crate::links::{find_urls, is_link};
 use crate::selectable_text::{ChatSelection, SelectableText};
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::u;
@@ -188,10 +190,42 @@ struct Builder<'a> {
     entry: Option<SharedString>,
 }
 
-/// Whether a link may open: http(s) only.
-fn safe_url(url: &str) -> bool {
-    let l = url.to_ascii_lowercase();
-    l.starts_with("https://") || l.starts_with("http://")
+/// The style of a link's text.
+pub fn link_style(t: &Theme) -> HighlightStyle {
+    HighlightStyle {
+        color: Some(t.accent),
+        underline: Some(UnderlineStyle { thickness: px(1.), color: Some(t.accent), wavy: false }),
+        ..Default::default()
+    }
+}
+
+/// The bare http(s) links of a block's text (links.rs) as links, except in
+/// inline code or inside a markdown link. Nothing allocated for a text
+/// without "://".
+fn bare_links(
+    text: &str,
+    code: &[(Range<usize>, SharedString)],
+    links: &mut Vec<(Range<usize>, String)>,
+    highlights: &mut Vec<(Range<usize>, HighlightStyle)>,
+    t: &Theme,
+) {
+    let found = find_urls(text);
+    if found.is_empty() {
+        return;
+    }
+    let overlaps = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+    let mut added = false;
+    for r in found {
+        if code.iter().any(|(c, _)| overlaps(c, &r)) || links.iter().any(|(l, _)| overlaps(l, &r)) {
+            continue;
+        }
+        highlights.push((r.clone(), link_style(t)));
+        links.push((r.clone(), text[r].to_string()));
+        added = true;
+    }
+    if added {
+        links.sort_by_key(|(r, _)| r.start);
+    }
 }
 
 fn host(url: &str) -> String {
@@ -219,8 +253,8 @@ impl Builder<'_> {
             any = true;
         }
         if self.inline.link.is_some() {
-            h.color = Some(t.accent);
-            h.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(t.accent), wavy: false });
+            let l = link_style(t);
+            (h.color, h.underline) = (l.color, l.underline);
             any = true;
         }
         if any && end > start {
@@ -253,9 +287,10 @@ impl Builder<'_> {
             return None;
         }
         let len = text.len();
-        let highlights: Vec<_> = inline.highlights.into_iter().filter(|(r, _)| r.end <= len).collect();
+        let mut highlights: Vec<_> = inline.highlights.into_iter().filter(|(r, _)| r.end <= len).collect();
         let code: Vec<_> = inline.code.into_iter().filter(|r| r.end <= len).map(|r| (r, self.style.mono.clone())).collect();
-        let links: Vec<_> = inline.links.into_iter().filter(|(r, u)| r.end <= len && safe_url(u)).collect();
+        let mut links: Vec<_> = inline.links.into_iter().filter(|(r, u)| r.end <= len && is_link(u)).collect();
+        bare_links(&text, &code, &mut links, &mut highlights, &self.style.theme);
         let pads: Vec<_> = inline.pads.into_iter().filter(|p| *p < len).collect();
         Some(
             SelectableText::new(self.next_key(), text, &self.style.sel)
@@ -569,7 +604,7 @@ pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Block
                 TagEnd::Link => {
                     if let Some((start, url)) = b.inline.link.take() {
                         let end = b.inline.text.len();
-                        if end > start && safe_url(&url) {
+                        if end > start && is_link(&url) {
                             b.inline.links.push((start..end, url));
                         }
                     }
@@ -607,6 +642,26 @@ pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Block
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_links_skip_code_and_markdown_links() {
+        let t = Theme::new(true, "#3b82f6");
+        let text = "see https://a.com/x, \u{2009}https://code.io\u{2009} [https://b.io](https://b.io) và http://c.vn.";
+        let code_at = text.find("https://code.io").unwrap();
+        let code = vec![(code_at..code_at + "https://code.io".len(), SharedString::from("Mono"))];
+        let b_at = text.find("[https://b.io]").unwrap() + 1;
+        let mut links = vec![(b_at..b_at + "https://b.io".len(), "https://b.io".to_string())];
+        let mut highlights = Vec::new();
+        bare_links(text, &code, &mut links, &mut highlights, &t);
+        let urls: Vec<&str> = links.iter().map(|(_, u)| u.as_str()).collect();
+        assert_eq!(urls, ["https://a.com/x", "https://b.io", "http://c.vn"]);
+        assert!(links.iter().all(|(r, u)| &text[r.clone()] == u));
+        assert_eq!(highlights.len(), 2);
+        // No "://": nothing found, nothing added.
+        let (mut l, mut h) = (Vec::new(), Vec::new());
+        bare_links("plain text", &[], &mut l, &mut h, &t);
+        assert!(l.is_empty() && h.is_empty() && l.capacity() == 0);
+    }
 
     #[test]
     fn blocks_are_numbered_in_drawing_order() {

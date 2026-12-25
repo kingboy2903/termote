@@ -118,6 +118,12 @@ type Caps struct {
 	// AgentChat: the backend can tell which agent session a pane runs, so
 	// the agent routes (/api/mux/panes/{id}/agent/*) work.
 	AgentChat bool `json:"agentChat"`
+	// CommandOutput: a Claude Code transcript's slash command output comes
+	// as a note entry with a command field (agent_claude_command.go), so a
+	// client need not read it off the screen. With AgentChat, never to a
+	// view-only client (its transcript has no note). Set by the snapshot
+	// route.
+	CommandOutput bool `json:"commandOutput,omitempty"`
 	// Files: the backend reports a pane's working directory, so the files
 	// routes (/api/mux/panes/{id}/files/*) work.
 	Files bool `json:"files"`
@@ -458,6 +464,9 @@ type AgentInfo struct {
 	Kind     string `json:"kind,omitempty"`
 	Message  string `json:"message,omitempty"`
 	Progress *int   `json:"progress,omitempty"`
+	// screenMenu: Blocked only because the screen shows a Claude Code menu
+	// its status does not report (agentAPI.menuBlocked); never sent.
+	screenMenu bool
 }
 
 // inputError is a client mistake; its message is safe to return verbatim.
@@ -558,10 +567,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		}
 		// Whichever read ran (a view-only device's service worker peeks
 		// too), such a device gets no metadata.
-		if isViewOnly(r) {
-			snap = withoutMeta(snap)
-		}
-		snap = agent.activity.observe(gen, snap)
+		snap = observeFor(isViewOnly(r), agent.activity, gen, snap)
 		snap.APIVersion = apiVersion
 		snap.Backend = m.Name()
 		snap.Caps = m.Caps()
@@ -601,6 +607,7 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 			snap.SettingsProposal = agent.settings.ref()
 		}
 		snap.Caps.HTMLPreview = snap.Caps.Files
+		snap.Caps.CommandOutput = snap.Caps.AgentChat && !isViewOnly(r)
 		snap.Caps.WorktreeSetup = agent.setup != nil && agent.wm != nil && snap.Caps.Worktrees && !isViewOnly(r)
 		if snap.Caps.WorktreeSetup && !isBridge(r.Context()) {
 			snap.WorktreeSetupProposal = agent.setupProposals.ref()
@@ -821,6 +828,8 @@ func registerMuxRoutes(mux *http.ServeMux, m Mux, tokens *tokenStore, uploads *u
 		}
 		jsonOK(w, agent.activity.eventsAfter(after, q != ""))
 	})
+
+	mux.HandleFunc(activityHoldRoute, agent.handleActivityHold)
 
 	mux.HandleFunc("/api/mux/panes/{id}/text", handlePaneText(m, agent))
 

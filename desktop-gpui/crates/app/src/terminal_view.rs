@@ -18,8 +18,6 @@ use termote_term::{Choices, CursorView, Frame, Key, Palette, RowTarget, ScreenCh
 
 /// What a terminal tells its workspace.
 pub enum TerminalEvent {
-    /// The program set the title.
-    Title(String),
     /// The stream ended for good: another window took it, or this device
     /// was signed out.
     Ended(String),
@@ -54,6 +52,9 @@ pub struct TerminalView {
     font_family: SharedString,
     font_size: f32,
     selecting: bool,
+    /// A left press was sent to the program (mouse mode): its release goes
+    /// too, wherever the button is let go.
+    program_press: bool,
     /// Bumped on each (re)connect, so a stale stream's events are dropped.
     generation: u64,
     retries: u32,
@@ -181,6 +182,7 @@ impl TerminalView {
             font_family,
             font_size,
             selecting: false,
+            program_press: false,
             generation: 0,
             retries: 0,
             marked: None,
@@ -335,9 +337,6 @@ impl TerminalView {
         let writes = self.term.take_writes();
         if !writes.is_empty() {
             self.send(writes);
-        }
-        if let Some(title) = self.term.take_title() {
-            cx.emit(TerminalEvent::Title(title));
         }
         cx.notify();
         live
@@ -568,26 +567,49 @@ impl TerminalView {
         true
     }
 
+    // The terminal's shortcuts (shortcuts.rs: copy, paste, a page of
+    // scrollback).
+    fn on_copy(&mut self, _: &crate::actions::TerminalCopy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+    fn on_paste(&mut self, _: &crate::actions::TerminalPaste, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            self.paste_text(&text, cx);
+        }
+    }
+    fn on_page_up(&mut self, _: &crate::actions::ScrollPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_page(1, cx);
+    }
+    fn on_page_down(&mut self, _: &crate::actions::ScrollPageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_page(-1, cx);
+    }
+    /// A page of scrollback; a full-screen program has none, so the key
+    /// goes on to it (on_key_down sends it).
+    fn scroll_page(&mut self, dir: i32, cx: &mut Context<Self>) {
+        if self.term.alt_screen() {
+            cx.propagate();
+            return;
+        }
+        self.term.scroll(dir * (self.term.rows() as i32 - 1));
+        cx.notify();
+    }
+
     fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
-        // Windows Terminal's habits: Ctrl+C copies when there is a
-        // selection, Ctrl+V and Ctrl+Shift+V paste, Ctrl+Shift+C copies.
-        if m.control && !m.alt {
-            match (ks.key.as_str(), m.shift) {
-                ("c", true) => {
-                    self.copy_selection(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                ("c", false) if self.term.has_selection() => {
+        // Windows Terminal's habits, besides the copy and paste shortcuts
+        // (Ctrl+Shift+C, Ctrl+Shift+V by default; actions in shortcuts.rs):
+        // Ctrl+C copies when there is a selection, Ctrl+V pastes.
+        if !cfg!(target_os = "macos") && m.control && !m.alt && !m.shift {
+            match ks.key.as_str() {
+                "c" if self.term.has_selection() => {
                     self.copy_selection(cx);
                     self.term.select_clear();
                     cx.notify();
                     cx.stop_propagation();
                     return;
                 }
-                ("v", _) => {
+                "v" => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
                         self.paste_text(&text, cx);
                     }
@@ -597,26 +619,8 @@ impl TerminalView {
                 _ => {}
             }
         }
-        if m.shift && !m.control && !m.alt {
-            let rows = self.term.rows() as i32;
-            match ks.key.as_str() {
-                "pageup" if !self.term.alt_screen() => {
-                    self.term.scroll(rows - 1);
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "pagedown" if !self.term.alt_screen() => {
-                    self.term.scroll(-(rows - 1));
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
-        }
         if m.platform {
-            return; // the Windows key belongs to the system
+            return; // the Windows key (Cmd on macOS) belongs to the system and the app
         }
         let key = Key {
             key: &ks.key,
@@ -659,6 +663,7 @@ impl TerminalView {
             };
             if let Some(b) = mouse_report(self.term.sgr_mouse(), button, col, row, true) {
                 self.send(b);
+                self.program_press |= button == 0;
             }
             return;
         }
@@ -693,7 +698,10 @@ impl TerminalView {
     }
 
     fn on_mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.mouse_to_program(ev.modifiers.shift) {
+        // Only the release of a press the program was sent: a click
+        // elsewhere (Settings or a dialog over the terminal, the sidebar)
+        // reaches this through on_mouse_up_out and is not the program's.
+        if std::mem::take(&mut self.program_press) {
             if let Some((col, row, _)) = self.cell_at(ev.position) {
                 if let Some(b) = mouse_report(self.term.sgr_mouse(), 0, col, row, false) {
                     self.send(b);
@@ -892,6 +900,10 @@ impl Render for TerminalView {
             .overflow_hidden()
             .bg(color(theme.term.bg))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))

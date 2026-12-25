@@ -81,7 +81,6 @@ Remote control CLI tools (Claude Code, Codex, OpenCode, any terminal) from mobil
 - **PWA**: Installable to homescreen, offline-capable
 - **Persistent sessions**: tmux keeps sessions alive
 - **Collapsible sidebar**: Desktop UI with toggleable session sidebar
-- **Desktop app** (Windows, macOS, Linux; not code signed yet): Termote in a window of its own that needs no web port (`termote start --web=false`), with native notifications, and on Windows a Termote inside WSL as a target — see [Desktop app](https://termote.ohnice.app/installation/desktop/)
 - **Fullscreen mode**: Immersive terminal experience
 - **Runs as a service**: `termote start` registers a user service (systemd, launchd, Scheduled Task) that starts at login
 - **Config persistence**: `termote start` saves its options, with the password stored encrypted
@@ -178,7 +177,7 @@ termote start
 
 **With a coding agent:** paste the prompt from [Install with an agent](https://termote.ohnice.app/installation/agent/) into Claude Code, Codex or another agent. It follows [`agents.md`](https://termote.ohnice.app/agents.md), checks that the server answers, and leaves the password to you.
 
-The installer needs only `curl`, `tar` and `sha256sum`/`shasum` (PowerShell on Windows), no sudo or admin rights. It verifies the checksum of the archive, installs the `termote` command, and starts nothing. `termote start` saves the options, creates a password the first time (printed once, and only in a terminal; `termote show-password` shows it again), registers the service and starts it. Open `http://127.0.0.1:7680` (Windows: `http://127.0.0.1:7690`).
+The installer needs only `curl`, `tar` and `sha256sum`/`shasum` (PowerShell on Windows), no sudo or admin rights. It verifies the checksum of the archive, installs the `termote` command, and starts nothing. `termote start` saves the options, creates a password the first time (printed once, and only in a terminal; Termote keeps only its hash, so forgot it? `termote restart --fresh` sets a new one), registers the service and starts it. Open `http://127.0.0.1:7680` (Windows: `http://127.0.0.1:7690`).
 
 A terminal backend must be installed first: tmux (`sudo apt install tmux`, `brew install tmux`), psmux on Windows (`winget install psmux`), or [Herdr](https://termote.ohnice.app/installation/native/). The first `start` detects which one to use. [Zellij](https://zellij.dev/documentation/installation) 0.45.0 or later (Linux, macOS) is never detected: choose it with `--mux zellij`. [herdr-core](https://herdr.dev/core/) (`hc` 0.1.16 or later, every OS, native only) is never detected either: choose it with `--mux hc`.
 
@@ -202,7 +201,7 @@ termote status                       # What the running server reports
 termote stop                         # Stop (it starts again at the next login)
 termote restart                      # Restart with the saved options
 termote logs follow                  # Tail the logs
-termote show-password                # Print the saved username and passwords (native, container)
+termote restart --fresh              # Forgot the password: set a new one, shown once
 termote url --qr                     # The link to open, as a QR code for a phone
 termote pair                         # A one-time code that signs a new device in
 termote devices                      # List the paired devices (devices revoke <id>)
@@ -239,7 +238,7 @@ termote container logs -f
 termote container down
 ```
 
-`container up` runs `ghcr.io/lamngockhuong/termote` at the version of the installed `termote`, with podman (preferred) or docker, on port 7680 with `~/termote-workspace` mounted at `/workspace`. It accepts `--port`, `--lan`, `--tailscale`, `--cloudflare`, `--no-auth`, `--mux`, `--allow-host`, `--allow-path`, `--user`, `--fresh`, `--workspace` and `--build` (a checkout only), saved apart from the options of `start`; the username is shared with the native server, but the container has its own password (`--fresh` changes only its own; `termote show-password` shows both). Docker restarts the container after a reboot; rootless Podman has no daemon to do that, so run it as a Quadlet unit.
+`container up` runs `ghcr.io/lamngockhuong/termote` at the version of the installed `termote`, with podman (preferred) or docker, on port 7680 with `~/termote-workspace` mounted at `/workspace`. It accepts `--port`, `--lan`, `--tailscale`, `--cloudflare`, `--no-auth`, `--mux`, `--allow-host`, `--allow-path`, `--user`, `--fresh`, `--workspace` and `--build` (a checkout only), saved apart from the options of `start`; the username is shared with the native server, but the container has its own password (`--fresh` changes only its own). Docker restarts the container after a reboot; rootless Podman has no daemon to do that, so run it as a Quadlet unit.
 
 > **Security note**: Avoid mounting `$HOME` directly — sensitive directories like `.ssh`, `.gnupg` will be accessible in container. Mount specific project directories instead.
 
@@ -262,17 +261,6 @@ docker run -d --name termote -p 7680:7680 \
 | `TERMOTE_USER`       | Basic auth username (default: `admin`)                                                           |
 | `TERMOTE_PASS`       | Basic auth password (default: auto-generated, saved in `/home/termote/.config/termote/password`) |
 | `NO_AUTH`            | Set to `true` to disable authentication                                                          |
-
-### Desktop app
-
-The desktop app (Windows, macOS, Linux) is a separate download from the [releases page](https://github.com/lamngockhuong/termote/releases): the installers and `termote update` never install or update it. It needs the native server on the same computer and reaches it through `termote desktop-link` rather than the network, so the web port can stay off:
-
-```bash
-termote start --web=false                  # No TCP port: only the CLI and the desktop app reach the server
-termote pair --role full --expires never   # A code for the app's sign-in page (it names the device after the computer)
-```
-
-It is not code signed yet, so macOS Gatekeeper and Windows SmartScreen warn the first time it opens: check the file against its `.sha256` first, then click `Open Anyway` in `System Settings → Privacy & Security`, or `More info` → `Run anyway`. On Windows it can also reach a Termote inside a WSL distro (`Termote → Target → WSL: <distro>`). See [Desktop app](https://termote.ohnice.app/installation/desktop/) for the details.
 
 ### Build from source
 
@@ -384,7 +372,6 @@ termote/
 ├── entrypoint.sh           # Container entrypoint
 ├── docs/                   # Documentation
 │   └── images/screenshots/ # App screenshots
-├── desktop/                # Desktop app (Wails v3), reaches the server through `termote desktop-link`
 ├── pwa/                    # React PWA
 │   └── src/
 │       ├── components/
@@ -412,8 +399,7 @@ termote/
 │   ├── install.ps1         # Windows online installer (irm | iex)
 │   ├── termote.sh          # Unix shim: builds and runs a checkout
 │   ├── termote.ps1         # Windows PowerShell shim: builds and runs a checkout
-│   ├── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
-│   └── package-desktop.sh  # Builds and packages the desktop app for one platform
+│   └── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
 ├── tests/                  # Test suite
 │   ├── test-termote.sh     # Unix shim tests
 │   ├── test-termote.ps1    # Windows shim tests
@@ -433,13 +419,12 @@ make build          # Build the PWA and embed it in server/termote
 make test           # Run all tests
 make health         # Check service health
 make clean          # Stop containers
-make build-desktop  # The desktop app (needs the system libraries in desktop/README.md)
-make test-desktop   # Its tests (not part of make test, same libraries)
 
-# E2E tests (requires running server)
-./scripts/termote.sh start           # Start server first
-pnpm --filter termote test:e2e       # Run Playwright tests
-pnpm --filter termote test:e2e:ui    # Run with UI debugger
+# E2E tests: a throwaway server with no saved config (its own HOME and XDG dirs), never your own;
+# the specs need TERMOTE_PASS (or TERMOTE_NO_AUTH=true): Termote keeps only a hash of a saved password
+TERMOTE_PASS=<pw> ./server/termote-dev serve &          # or TERMOTE_NO_AUTH=true
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e       # Run Playwright tests
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e:ui    # Run with UI debugger
 ```
 
 **Manual Testing:** See [Self-Test Checklist](docs/self-test-checklist.md)

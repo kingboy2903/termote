@@ -7,7 +7,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   watcher's tick, and `server/agent_activity_follow.go`: after `agent/message` or `agent/start`
   succeeded, a peek of the snapshot, which makes nothing, every 2 s while that agent works, one
   loop for every followed pane, each let go once it stops working, shows no work within a minute,
-  or after 2 h); the tracker never reads tmux, Herdr or Zellij itself and never runs a command, so
+  or after 2 h; the same loop reads while a wait is held, see Held waits); the tracker never reads tmux, Herdr or Zellij itself and never runs a command, so
   `/activity` costs no mux call. The one change recorded without a read: after `agent/answer`
   answered 204 (the screen moved on), `leftDialog` moves that pane, only if the tracker shows it
   `blocked`, to `working` with a `blocked` → `working` event, and makes every read begun before
@@ -44,12 +44,39 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   client of a session whose slot is held (a client starting), and counts every pane of the tab
   holding a client's pane (`panesOfTabsShowing`); sessions are listed 4 at a time. A
   failed listing counts no one and is logged once until it works again. No pid, tty or client id reaches the snapshot JSON (`viewers` is unexported)
+- **Held waits** (`server/agent_activity_hold.go`, `GET /api/mux/activity/hold`; the CLI's side
+  `server/cli_agents_wait_hold.go`): between two polls `termote agents wait` asks the server to hold its
+  request until what it waits on may have changed. Only a request on the CLI local socket is answered:
+  over TCP, the desktop socket or the machine bridge the route is 404, so no browser, paired device or
+  other Termote can hold a connection with it. It is a read (`requireMethod(GET)`) that decides and
+  returns nothing but a mark, 128 bits of a SHA-256 over the activity's number, the panes' agents and
+  statuses, the background work and the dialog the screens of the named panes and jobs show, the
+  ledger file's time and size and what each named job's agent does; a random word of this server's run is in it, so a mark never outlives a
+  restart. No name, text or path is returned, no prompt id is issued, and no git read is queued.
+  Bounds: at most 32 requests held or reading their mark (429 past it, before any read, and the wait
+  polls), 64 panes and jobs named, 25 s a hold, under `requestReadTimeout`. A mark's reads that a slow
+  backend keeps never keep the request past its end or the server's stop; they keep its slot until
+  they end, so they stay bounded too. However many are held, the backend's snapshot is read by the
+  follower's one loop, a peek that makes nothing every 2 s, which ends with the last hold; a failed
+  read answers the holds at once. A client that leaves frees its hold, and the server's shutdown ends
+  every one (`RegisterOnShutdown`), so none holds `srv.Shutdown`. The CLI takes each mark before the
+  poll that follows it, so a change that poll missed ends the next hold at once; only its polls say
+  what ended. It never polls sooner than every 2 s, and polls that often a server that answers 404 (an
+  older one) or refuses, and every machine.
 - **Agent overview** (`server/agent_overview.go`, `GET /api/mux/overview`): `requireMethod(GET)`,
   `crossSiteRejection`, `requireAgentRead`; internal errors are logged only. It summarizes the
   panes with an agent in the activity tracker's last snapshot (64 at most) and never reads the
   panes itself: per pane only `AgentSession` and the transcript's tail, through the Chat view's
   read cache (`readCached`), 4 at a time within 3 s (late ones answer `unavailable:
-  ["transcript"]`); the whole read is shared for 2 s. It returns ids, the last assistant text
+  ["transcript"]`); the whole read is shared for 2 s. A transcript that only grew is read on from the
+  rows remembered of it (`server/agent_tail_memo.go`, in memory only, capped by `tailRowsMax` and
+  `tailRowsTotal`), and must give the page `readTail` gives: every byte the kept rows were decoded from is
+  hashed again before they are used (`tailSums`), so a file cut short, written over or changed in place (a
+  secret masked at the same length) is read again once it grows, and rows of a failed read are not
+  kept. On Herdr the pass takes the sessions from one `agent.list`
+  (`sharedSessions`, `ListAgentSessions`), read anew each pass, never from the snapshot cache, and used
+  for `agentCacheTTL` (500 ms) from before it was asked, no longer than any cached lookup;
+  `AgentSessionNow`, what every write checks, never answers from it. It returns ids, the last assistant text
   (280 runes, never a tool result, never a sidechain row), the last row's time, the context size,
   window and share (Claude: tokens and model; Codex: its `token_count` rows; OpenCode: the tokens
   and model id of the last settled answer, the window only when the service's `/api/model` lists
@@ -75,7 +102,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   regular files of at most 1 MiB; only the window is kept, nothing of them is returned or logged) and
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the process's environment, read with the process during the
   walk (only that value is kept), and nothing is written; the logins plan limits read are read only after the
-  consent, outside this request, and only for a request with `?limits=1`. `?pane=<id>` (the header's usage chip) reads
+  consent, outside this request, and only for a request with `?limits=1`. `?only=accounts` (the plan limits chip while
+  the overview is closed, `server/agent_overview_accounts.go`) passes the same guards and email rule and
+  answers `panes: []` with the accounts of the last read of every pane, which it makes again once that is
+  a minute old (`overviewAccountsEvery`; a read that left a transcript unread is made again sooner, 3 times
+  at most until one is whole); any other value of `only` is ignored, and `?pane=` wins over it. `?pane=<id>` (the header's usage chip) reads
   that pane alone and queues no changes for it; `sessionUsage` (a session's token total, its
   subagents' share and the estimated cost) comes only from a background worker that reads one
   session at a time as `GET .../agent/usage` does (see Agent usage and cost), every 15 s at most,
@@ -127,8 +158,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   through another Termote its CLI, Basic auth, a server without sign-in there or an older Termote naming
   no origin. Turning either off is any full client's, those included (`requireWriteRole`; a view-only
   one never): it only narrows what is read and puts settings.json back. This is the user's say given in
-  the PWA, not a wall against a process of the same OS user, which can read the password
-  (`show-password`) or pair a device and sign in as a browser, as with job grants; such a process can
+  the PWA, not a wall against a process of the same OS user, which can pair a device
+  (`termote pair`) or set a new password and sign in as a browser, as with job grants; such a process can
   read the sign-in files directly anyway. The CLI never needs these routes: `start --fresh` and `uninstall` remove the consent file
   (`revokePlanLimitsConsent`) and `uninstall` puts the status lines back (`restoreStatuslines`) on
   disk, and `termote statusline` only posts the report. The report may carry a session's context
@@ -182,7 +213,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Usage > Plan limits is
     not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
     account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
-    kept. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
+    kept. `?only=accounts` changes neither rule: it only leaves the panes out. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
     a provider is being asked for at that moment, nothing else (no key, path or email); the PWA then
     reads the overview again within 1 s instead of a poll later, asking nothing new (a read in flight
     is not started twice), and shows a loading frame only for an agent with no account yet. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
@@ -216,10 +247,25 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     `/bin/sh` guard that kills that group at end of file on a pipe only the hook writes; Windows: a
     kill-on-close Job Object, the command started suspended until it is in the job), and sends only the
     normalized windows and the session's context share over the local socket within 150 ms, never
-    loading the config (no password decrypted) and never over TCP. `POST /api/mux/plan-limits/report`
+    loading the config (no password read) and never over TCP. `POST /api/mux/plan-limits/report`
     answers 404 off the local socket, and keeps the windows only for a directory the manifest lists: no
     account comes from it alone. The context part is not held to the manifest: any process of the user
     can send one for any session, which only changes the context share the overview shows.
+
+- **Pending work** (`server/pending_work.go`, `server/agent_wakeup.go`, `GET /api/mux/pending-work`):
+  `requireMethod(GET)`, `crossSiteRejection`, `requireWriteRole` (a view-only device gets 403), `no-store`;
+  read only: it starts, resumes and creates nothing, and nothing comes from the client. Asks that come together or
+  within `agentCacheTTL` share one read, bounded by `muxTimeout`. The answer is `pending`, a `reason` out of the fixed
+  `wakeup` and `background` (this fork has no Automation dispatcher or job checks, so never upstream's `job` or
+  `check`), and an `until` time: never a pane, workspace, job or session, their count included. Only this server's
+  own: `machineForbidden` refuses it over the bridge, whatever the role, and the machine proxy does not forward it.
+  A pane whose agent is blocked on a dialog counts for nothing. Internal errors are logged only. The wakeup is read
+  from the pane's own Claude Code session in the same scan, limits and open as its subagents (below): only the main
+  chain's whole rows, only the answer's `toolUseResult.scheduledFor`, an integer no earlier than its row and at most
+  65 minutes after it, anything else none; it counts until 5 minutes past its time. The text of a prompt or an answer
+  is never kept. How long the computer is held is the desktop app's to bound (GPUI desktop keep awake:
+  `desktop-gpui/crates/app/src/awake.rs` asks only while no agent works, after one worked, at most every 15 s, with a
+  3 s timeout, and holds at most 60 minutes after the last agent worked, 65 for a wakeup's own time).
 
 - **Agent subagents** (`server/agent_subagents.go`, `GET /api/mux/panes/{id}/agent/subagents`):
   `requireMethod(GET)`, `crossSiteRejection`, `requireAgentRead`; internal errors are logged only.
@@ -234,8 +280,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   a Workflow with `local_workflow`/`async_launched`; ended by the task's `queue-operation` notice or a
   TaskStop/KillShell answer. Task ids must match `^[A-Za-z0-9_-]{1,64}$`; each is sent as its id, kind
   (shell, monitor, workflow), start time and a title (the call's description, else its command's first
-  line, else the workflow's name: space collapsed, 200 runes at most), which the transcript already
-  sends the same reader; 500 are kept per session, the newest 50 running sent. `ended` lists the
+  line, else the workflow's name: space collapsed, 200 runes at most). The title comes from the tool
+  call's input, which the transcript leaves out for a view-only client (`viewTranscript`), so that
+  client gets every title empty, running and ended (`viewSubagents`, on a copy: the tree is shared by
+  every client through the cache; `TestSubagentCommandTitlesHiddenFromView`), with the id, kind,
+  status and times. Through the machine proxy the machine leaves them out by the role it is sent, so
+  one older than this rule still sends them until it updates. 500 are kept per session, the newest 50 running sent. `ended` lists the
   last 10 to end, with the status (`done`, `stopped`, `error`) and the end time read from the same
   rows (normalized, never passed on as written). The directory is
   `projects/<proj>/<sessionId>/subagents` under the resolved `claudeDir`,
@@ -683,7 +733,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   sheet, the editor, a file shown or the Chat transcript, kept per pane in memory only, never
   from a sensitive file shown (`reveal`), dropped on another server and on sign-out; the Chat
   drafts (`sessionStorage` `termote-chat-draft:*`) are cleared when a sign-out clears this device
-  (Log out and clear this device, Clear cache & reload), and kept by a plain Log out. Limits: native and
+  (Log out and clear this device, Clear cache & reload), in a tab that missed it as the PWA loads
+  there again (each draft has its time, `termote-chat-draft-at:*`; `clearedAt`, Files/Changes state
+  kept on the device in [`files-read.md`](files-read.md)), and kept by a plain Log out. Limits: native and
   container keep separate templates; a name differing only by a look-alike character is another
   name (the import confirmation lists every name); with tmux, a selection in another split of the
   window is kept for the pane shown. The Chat's Quote button (`chat-quote.ts`, `chat-selection.ts`)
@@ -851,7 +903,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   file (Files, the editor) is a draft per pane in `sessionStorage` (`termote-review:<paneId>`,
   `{v:1, comments}`; anything else read as empty, never written over until the review changes),
   following its pane when ids shift and cleared when a sign-out here or in another tab clears this
-  device (kept by a plain Log out); a storage that
+  device, or, in a tab that missed it, as the PWA loads there again (the comments whose `at` is not
+  after the clear, and a record that tells no time; kept by a plain Log out); a storage that
   refuses it keeps it in memory, said once. A file that may contain secrets (its status says so, or
   it was shown after the ask) is commented on with its path and line numbers only: the lines are
   never quoted, neither in the message nor in storage (`addReviewComment` drops a `quote` given
@@ -905,6 +958,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   the `next` line with the latest mark, past that start, so the next wait reports the turn's end
   rather than the same state again (a turn started before its mark is followed to its end only); `list`
   shows that state (`background`, read from `agent/prompt` for each Claude Code pane not blocked).
+  That same read showing a dialog (a menu over the input box, which leaves Claude Code's status idle or
+  done) makes the pane `blocked` in `list`, a turn `wait` saw end a dialog (exit 3, `screenDialogEnds`),
+  and the pane one that waits on a dialog in what `wait` prints when nothing is left to wait for
+  (`screenDialog`). The server marks such a pane `blocked` itself (`agentAPI.menuBlocked`, in
+  [agent-chat.md](agent-chat.md)), so this
+  read only matters against a server older than that.
   `list --json` carries `latest` (read after the snapshot listed; absent when the server cannot say)
   and `self`, the pane the CLI runs in only when its environment matches the snapshot for sure,
   never guessed: Herdr's `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID` and `HERDR_PANE_ID` all three the ids
@@ -971,7 +1030,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   never the text, images, sent, by, peer_pid).
   `answer` sends the `promptId` the server issued with the choice (a number, `cancel`, `next` or
   `{"text"}`), so the server's dialog checks decide; over the socket the server refuses a permission
-  dialog's option that stops it asking (see Dialog delegation), and `answer --delegated` sends the
+  dialog's or a menu's option that stops it asking (see Dialog delegation), and `answer --delegated` sends the
   `promptId` and `delegated: true` only, never an option (exit 9 when no grant covers the dialog).
   `stop` follows the pane after its 204 (snapshot and `agent/prompt` each second, 8 s at most) and
   exits 8 when the agent still works; it never sends a second Escape. Every command that reaches a
@@ -1390,10 +1449,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   component printable ASCII without `~`, `:` or `\` and not ending in a dot or a space (no Windows
   short name or stream, nothing case folding or Windows maps onto another name), not a
   denied name or directory whatever the user wrote (`.git` anywhere, `.claude`, `.codex`,
-  `.opencode`, `.agents`, `.gemini`, `.cursor`, `.devcontainer`, `.husky`, `.githooks`, `.lefthook`,
+  `.opencode`, `.agents`, `.gemini`, `.cursor`, `.devcontainer`, `.devcontainer.json`, `.husky`, `.githooks`, `.lefthook`,
   `.vscode`, `.idea`, `.cargo`, `.circleci`, `.mise`, `.config/mise`, `.config/mise.toml`, `.yarn` (Yarn Berry runs
   the release in `.yarn/releases` its config names for every yarn command, and the plugins in `.yarn/plugins`),
-  `.gitlab-ci.yml`, `Jenkinsfile`, `rust-toolchain`, `rust-toolchain.toml`, `mise.local.toml`,
+  `.gitlab-ci.yml`, `.gitlab` (whole, its templates too: the pipeline includes files from it by any name),
+  `*.code-workspace` (VS Code's tasks and settings, as `.vscode`), `Jenkinsfile`, `rust-toolchain`, `rust-toolchain.toml`, `mise.local.toml`,
   `.mise.local.toml`, `.vimrc`, `.nvimrc`, `_exrc`, `justfile`, `.justfile`, `Taskfile.yml`,
   `Taskfile.yaml`, `Gemfile`, `Rakefile`,
   `node_modules`, `.github/workflows`, `.github/actions`, `.mcp.json`, `CLAUDE.md`,
@@ -1426,8 +1486,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `delegated` event on the job (the command or path), and logged as `audit: dialog_delegated` with
   the grant, job, pane, path, the command's SHA-256, never the command, `confirmed`, `by` (`socket`)
   and `peer_pid`, the pid of the process at the socket's other end as the kernel gave it when the
-  connection was accepted (`connPeerPID`: `SO_PEERCRED`, `LOCAL_PEERPID`, the named pipe's client;
-  0 when unknown, and the process may have exited since): once the key
+  connection was accepted (`connPeerPID`: `SO_PEERCRED`, `LOCAL_PEERPID`, `LOCAL_PEEREID`, the named
+  pipe's client; 0 when unknown, as on FreeBSD, and the process may have exited since): once the key
   that answers is sent the use is recorded even when the dialog is not seen to close
   (`answer_not_confirmed`, `keySent`), with `confirmed="false"`, since the answer may still take
   effect; a refusal before the key records nothing. Over the local socket, with Basic auth (the
@@ -1438,7 +1498,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   or `none`, `browserOrigin`), except cancel, one whose label
   is `No` or starts with `No` and a comma or a space, and the first option when it reads exactly `Yes`, `Yes, proceed` or
   `Yes, once` (`cliMayChoose`): what is not known for sure is refused (no option that approves a plan, `Yes, auto-accept
-  edits` or `Yes, manually approve edits`, is one of those); a browser's answers, here
+  edits` or `Yes, manually approve edits`, is one of those); and the option of a Claude Code
+  menu (`AgentPrompt.menu`) that stops it asking again, a label holding `again` or starting with
+  `Don't`, `Do not`, `Never` or `Always` (`menuStopsChoice`, `TestMenuStopsAskingRefused`), a menu's other
+  options going through; a grant never answers a menu (`checkDelegation` takes only a `permission`
+  card, `TestMenuNeverDelegated`); a browser's answers, here
   or through another Termote's Machines, are unchanged. A grant revoked in the milliseconds between the grant check
   and the key still lets that one answer through. Every answer to a permission dialog over the socket, Basic auth or the bridge is logged as
   `audit: dialog_answer` (pane, agent, dialog title, option label, delegated, grant, confirmed, by,
@@ -1488,8 +1552,15 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   write that succeeded queues a Web Push (`job_ci_failed`, `job_merged`) with the job id only.
   The first read of a job only sets the mark; a failed read (an attached number gh says does not exist aside, which is left out) keeps the pull requests read before, and one cut short (the server stopping, a refresh's client gone) writes nothing; a ledger a newer Termote wrote stops the poller.
   The route: `requireMethod(POST)`, `requireWriteRole`, the global `writeGuard`, a 1 KB body,
-  `action` `refresh` (the read's result, ci codes included; one per job every 10 s, 30 a minute
-  for the server, `ci_busy` beyond) or `send`. A send (the route's, the CLI's over the socket, or
+  `action` `refresh` (the read's result, ci codes included; one per job every 10 s; for the
+  server, 30 `gh` calls a minute and 400 an hour (`ciRefreshShare`, a third of the 1200), `ci_busy` beyond:
+  a refresh reserves the most calls it may make before it reads (one for the branch, one per pull request
+  attached to the job it then reads, and `ciRefreshSpare` for the hosts, the login, the default branch and a
+  retry for an older gh), holds them while it runs, and gives back those it did not make; those it made count
+  from its end, so refreshes alone never spend the calls the poller follows every job with,
+  `TestCIRefreshCountsGhCalls`, `TestCIRefreshHourShare`, `TestCIRefreshHeldWhileRunning`,
+  `TestCIRefreshReservesEveryCall`, `TestCIRefreshReadsTheJobReserved`;
+  the read of `job finish` is a refresh too) or `send`. A send (the route's, the CLI's over the socket, or
   the server's own) takes the pane's lock, reads the session and a fresh snapshot, and sends only
   while the pane still runs the job's agent (`jobAgent.matches`, `job_no_agent` otherwise); it
   records the set as sent (and a grant's round) in the ledger before the paste and gives both back

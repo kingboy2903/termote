@@ -4,11 +4,10 @@
 
 use super::{Dialog, Menu, MenuItem, View, Workspace, tab_groups};
 use crate::actions::*;
-use crate::app_name::APP_NAME;
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_time, status_badge, status_rank, tip, u};
 use gpui::{
-    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative, svg,
+    Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative,
 };
 use termote_client::types::{Account, Group, Tab, UsageWindow};
 
@@ -114,6 +113,10 @@ impl Workspace {
             items.push(("Send keys…", MenuItem::SendKeys(p.clone())));
             items.push(("Close pane", MenuItem::ClosePane(p)));
         }
+        // A viewer can copy a link too: it only names the pane.
+        if let Some(l) = self.current_link_target() {
+            items.push(("Copy link to this pane", MenuItem::CopyLink(l)));
+        }
         items
     }
 
@@ -134,6 +137,9 @@ impl Workspace {
             .border_r_1()
             .border_color(t.border)
             .child(
+                // New workspace, when it can be made, beside the collapse
+                // button on the header row; the button takes the row's width
+                // left (its label cut short if the panel is too narrow).
                 div()
                     .h(u(48.))
                     .pl(u(12.))
@@ -141,47 +147,39 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(u(8.))
-                            .child(svg().path("icons/termote.svg").size(u(24.)).text_color(t.text))
-                            .child(div().text_size(u(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(APP_NAME)),
-                    )
+                    .justify_end()
+                    .gap(u(6.))
+                    .when(can_new, |d| {
+                        d.child(
+                            div()
+                                .id("new-group")
+                                .flex_1()
+                                .min_w_0()
+                                .h(u(32.))
+                                .px(u(10.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(u(6.))
+                                .rounded(u(RADIUS_CONTROL))
+                                .border_1()
+                                .border_color(t.border)
+                                .bg(t.surface)
+                                .text_color(t.text)
+                                .text_size(u(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.raised).border_color(t.border_strong))
+                                .child(icon("folder-plus", 14., t.text))
+                                .child(div().min_w_0().truncate().child("New workspace"))
+                                .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::NewGroup, w, cx))),
+                        )
+                    })
                     .child(
                         icon_btn("collapse", "panel-left-close", 40., 18., cx)
                             .on_click(cx.listener(|this, _, w, cx| this.on_toggle_sidebar(&ToggleSidebar, w, cx))),
                     ),
             )
-            .when(can_new, |d| {
-                d.child(
-                    div().px(u(12.)).pb(u(8.)).flex_none().child(
-                        div()
-                            .id("new-group")
-                            .w_full()
-                            .h(u(32.))
-                            .px(u(10.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(u(6.))
-                            .rounded(u(RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(t.border)
-                            .bg(t.surface)
-                            .text_color(t.text)
-                            .text_size(u(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.raised).border_color(t.border_strong))
-                            .child(icon("folder-plus", 14., t.text))
-                            .child("New workspace")
-                            .on_click(cx.listener(|this, _, w, cx| this.open_dialog(Dialog::NewGroup, w, cx))),
-                    ),
-                )
-            })
             .child(
                 div()
                     .id("groups")
@@ -531,10 +529,16 @@ impl Workspace {
         // Inline, each group has its own "+": the one at the end of the
         // line then opens a tab in no group.
         let groups_have_plus = entries.iter().any(|e| matches!(e, tab_groups::Item::Group { collapsed: false, .. }));
+        // The active tab's place among the line's children (a folded
+        // group's chip stands for its tabs): kept in view.
+        let mut active_child: Option<usize> = None;
         for (at, entry) in entries.iter().cloned().enumerate() {
             let (i, tab_group) = match entry {
                 tab_groups::Item::Group { name, members, collapsed } => {
                     let list: Vec<&Tab> = members.iter().map(|&m| &tabs[m]).collect();
+                    if collapsed && active_i.is_some_and(|a| members.contains(&a)) {
+                        active_child = Some(items.len());
+                    }
                     items.push(self.group_chip(&gid, &name, &list, collapsed, cx));
                     open_group = (!collapsed).then_some(name);
                     prev = None;
@@ -560,6 +564,9 @@ impl Workspace {
             let ws_id = gid.clone();
             let (gid, tab_id, tab2) = (gid.clone(), tab.id.clone(), tab.clone());
             let mut menu: Vec<(SharedString, MenuItem)> = self.tab_menu(tab).into_iter().map(|(l, m)| (SharedString::from(l), m)).collect();
+            if !gid.is_empty() {
+                menu.push((SharedString::from("Copy link to this tab"), MenuItem::CopyLink(self.link_target(&gid, tab))));
+            }
             menu.extend(self.tab_group_menu(tab));
             // A grouped tab is underlined in its group's colour.
             let line = tab_group.as_deref().map(|g| t.avatar(g));
@@ -622,6 +629,8 @@ impl Workspace {
                     if ev.click_count() >= 2 && this.can_write() && caps.rename_tab {
                         this.open_dialog(Dialog::RenameTab(tab2.clone()), w, cx);
                     } else {
+                        // A tab half hidden at an edge comes into view.
+                        this.tab_strip.refollow();
                         super::user_picked(&mut this.pending_pane);
                         this.select(gid.clone(), tab_id.clone(), w, cx);
                     }
@@ -632,6 +641,9 @@ impl Workspace {
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_menu_items(ev.position, menu.clone(), cx)),
                     )
                 });
+            if active {
+                active_child = Some(items.len());
+            }
             items.push(el.into_any_element());
             if let Some(g) = group_plus {
                 let (gid, name) = (ws_id, g.clone());
@@ -648,6 +660,32 @@ impl Workspace {
                 prev = None;
             }
         }
+        let active_key = active_i.map(|a| format!("{gid}\u{1}{}", tabs[a].id));
+        self.tab_strip.follow(active_key.as_deref(), active_child);
+        let fades = self.tab_strip.fades(t.tab_bar_bg, 24.);
+        let tabs_line = div()
+            .id("tabs")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_end()
+            .gap(u(4.))
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_strip.handle)
+            .on_scroll(cx.listener(|this, _, _, _| this.tab_strip.user_scrolled()))
+            .children(items)
+            .when(can_write && group.is_some(), |d| {
+                d.child(
+                    div().mb(u(2.)).flex_none().child(
+                        icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
+                            match this.current_group.clone().filter(|_| groups_have_plus) {
+                                Some(g) => this.open_new_tab(g, None, w, cx),
+                                None => this.on_new_tab(&NewTab, w, cx),
+                            }
+                        })),
+                    ),
+                )
+            });
         div()
             .relative()
             .flex()
@@ -670,29 +708,10 @@ impl Workspace {
                     ),
                 )
             })
-            .child(
-                div()
-                    .id("tabs")
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_end()
-                    .gap(u(4.))
-                    .overflow_x_scroll()
-                    .children(items)
-                    .when(can_write && group.is_some(), |d| {
-                        d.child(
-                            div().mb(u(2.)).flex_none().child(
-                                icon_btn("new-tab", "plus", 32., 16., cx).on_click(cx.listener(move |this, _, w, cx| {
-                                    match this.current_group.clone().filter(|_| groups_have_plus) {
-                                        Some(g) => this.open_new_tab(g, None, w, cx),
-                                        None => this.on_new_tab(&NewTab, w, cx),
-                                    }
-                                })),
-                            ),
-                        )
-                    }),
-            )
+            // Only as wide as the room left of the side panels: the tabs
+            // past it scroll sideways (a wheel's vertical turn too, as
+            // GPUI scrolls a strip that scrolls only one way).
+            .child(div().relative().flex_1().min_w_0().flex().items_end().child(tabs_line).children(fades))
             .child(
                 div()
                     .flex()
@@ -992,12 +1011,34 @@ impl Workspace {
 
 use gpui::SharedString;
 
+impl Workspace {
+    /// A dialog (Settings included) is modal: while one is open the keys
+    /// never go to what is under it. Whatever moved the focus there (an
+    /// agent starting to ask in its terminal, a thread panel opening) is
+    /// undone, and the workspace, whose key context the dialog's keys
+    /// (Esc, Enter, a shortcut being recorded) go through, has it again.
+    fn keep_dialog_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_none() {
+            return;
+        }
+        use gpui::Focusable;
+        let behind = self.terminals.values().any(|t| t.focus_handle(cx).contains_focused(window, cx))
+            || self.chats.values().any(|c| c.focus_handle(cx).contains_focused(window, cx))
+            || self.thread_terminals(cx).iter().any(|t| t.focus_handle(cx).contains_focused(window, cx))
+            || self.thread_has_focus(window, cx);
+        if behind {
+            window.focus(&self.focus, cx);
+        }
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_name_focus(window, cx);
         self.apply_thread_focus(window, cx);
         self.menu_focus_step(window, cx);
-        // The tab beside one Ctrl+W closed, if it is still there.
+        self.keep_dialog_focus(window, cx);
+        // The tab beside one just closed, if it is still there.
         if let Some((gid, id)) = self.pending_select.take() {
             if self.group(&gid).is_some_and(|g| g.tabs.iter().any(|t| t.id == id)) {
                 self.select(gid, id, window, cx);
@@ -1120,18 +1161,6 @@ impl Render for Workspace {
         let menu = self.menu.clone();
         let loading = self.snapshot.is_none();
         let can_new = self.can_write();
-        let pane_title = self.current_tab().and_then(|t| t.active_pane()).map(|p| p.title.clone());
-        let title = match self
-            .current_group
-            .as_ref()
-            .and_then(|g| self.titles.get(g).cloned())
-            .or(pane_title)
-            .filter(|t| !t.trim().is_empty())
-        {
-            Some(t) => format!("{t} — {APP_NAME} ({})", self.client.target.label()),
-            None => format!("{APP_NAME} ({})", self.client.target.label()),
-        };
-        window.set_window_title(&title);
         let scale = self.settings.ui_scale as f32 / 100.0;
         let files_max = self.files_maximized();
         let (thread_beside, thread_alone) = match self.thread_panel(window, cx) {
@@ -1181,7 +1210,6 @@ impl Render for Workspace {
             .text_color(t.text)
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
-            .on_action(cx.listener(Self::on_ctrl_w))
             .on_action(cx.listener(Self::on_next_tab))
             .on_action(cx.listener(Self::on_prev_tab))
             .on_action(cx.listener(Self::on_split_right))
@@ -1196,6 +1224,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_refresh))
             .on_action(cx.listener(Self::on_reconnect))
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_copy_pane_link))
             .when(self.settings.sidebar, |d| d.child(self.sidebar(cx)))
             .child(
                 div()
@@ -1251,6 +1280,24 @@ impl Render for Workspace {
             .children(self.git_panel_view(window, cx))
             .children(self.files_panel_view(window, cx))
             .child(self.rail(cx))
+            .children(self.notice.clone().map(|n| {
+                div()
+                    .id("notice")
+                    .absolute()
+                    .bottom(u(if self.error.is_some() { 64. } else { 16. }))
+                    .right(u(56.))
+                    .max_w(u(480.))
+                    .px(u(12.))
+                    .py(u(8.))
+                    .rounded(u(10.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.raised)
+                    .shadow_lg()
+                    .text_size(u(13.))
+                    .text_color(t.text)
+                    .child(n)
+            }))
             .children(self.error.clone().map(|e| {
                 div()
                     .id("error")

@@ -8,10 +8,11 @@
 //! rows on screen (chat_view/rows.rs) hands over the text of all its rows, so
 //! a selection runs on over rows that are not drawn.
 
+use crate::actions::sec;
 use crate::theme::Theme;
 use gpui::{
     App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity, FocusHandle, GlobalElementId, HighlightStyle,
-    Hitbox, HitboxBehavior, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, Pixels,
+    Hitbox, HitboxBehavior, InspectorElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
     Point, SharedString, Size, Style, TextAlign, TextRun, TextStyle, Window, WrappedLine, actions, fill, point, px, size,
 };
 use gpui::CursorStyle;
@@ -27,9 +28,9 @@ actions!(chat_select, [CopySelection, SelectAllText]);
 pub fn bind_keys(cx: &mut App) {
     let c = Some("ChatView");
     cx.bind_keys([
-        KeyBinding::new("ctrl-c", CopySelection, c),
+        KeyBinding::new(sec!("c"), CopySelection, c),
         KeyBinding::new("ctrl-insert", CopySelection, c),
-        KeyBinding::new("ctrl-a", SelectAllText, c),
+        KeyBinding::new(sec!("a"), SelectAllText, c),
     ]);
 }
 
@@ -70,6 +71,8 @@ pub struct BlockText {
     skip: Vec<usize>,
     /// The answer it is in, and its markdown block's number there.
     part: Option<(SharedString, usize)>,
+    /// Its links: a double click in one takes a part of the link.
+    links: Vec<Range<usize>>,
 }
 
 /// The text of a row's blocks, in order.
@@ -96,6 +99,36 @@ impl Block {
     }
 
     /// The offset at a point relative to the block's top left.
+    /// The rectangles (window coordinates) the text from `r` takes, one per
+    /// row it is drawn on.
+    fn rects(&self, r: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let (lh, o, w) = (self.line_height, self.bounds.origin, self.bounds.size.width);
+        let mut out = Vec::new();
+        for l in self.lines.iter() {
+            let end = l.start + l.line.len();
+            if r.end <= l.start || r.start >= end {
+                continue;
+            }
+            let (a, b) = (r.start.max(l.start) - l.start, r.end.min(end) - l.start);
+            let (Some(pa), Some(pb)) = (l.line.position_for_index(a, lh), l.line.position_for_index(b, lh)) else { continue };
+            let at = |p: Point<Pixels>| o + point(p.x, p.y + l.top);
+            if pa.y == pb.y {
+                out.push(Bounds::from_corners(at(pa), at(point(pb.x, pb.y + lh))));
+                continue;
+            }
+            // Wrapped: to the end of its first row, whole rows, then the last.
+            out.push(Bounds::from_corners(at(pa), at(point(w, pa.y + lh))));
+            let mut y = pa.y + lh;
+            while y < pb.y {
+                out.push(Bounds::from_corners(at(point(px(0.), y)), at(point(w, y + lh))));
+                y += lh;
+            }
+            out.push(Bounds::from_corners(at(point(px(0.), pb.y)), at(point(pb.x, pb.y + lh))));
+        }
+        out.retain(|b| b.size.width > px(0.));
+        out
+    }
+
     fn offset_at(&self, p: Point<Pixels>) -> usize {
         let Some(l) = self.lines.iter().rev().find(|l| l.top <= p.y).or(self.lines.first()) else { return 0 };
         let local = point(p.x.max(px(0.)), (p.y - l.top).max(px(0.)));
@@ -136,7 +169,8 @@ fn one_answer<'a>(parts: impl Iterator<Item = Option<&'a (SharedString, usize)>>
 
 /// The selection of one Chat, shared by its blocks.
 pub struct ChatSelection {
-    focus: FocusHandle,
+    /// None in tests.
+    focus: Option<FocusHandle>,
     texts: Texts,
     /// The blocks this frame drew, in order.
     drawn: Vec<Block>,
@@ -151,6 +185,36 @@ pub struct ChatSelection {
     down: Option<Pos>,
     moved: bool,
     down_link: Option<String>,
+    /// Ctrl (Cmd on macOS) was held at the press.
+    down_secondary: bool,
+    /// The link under the mouse: its block's key and its number there.
+    hover_link: Option<(SharedString, usize)>,
+}
+
+/// A click on a link: its target, and whether Ctrl (Cmd on macOS) was held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkClick {
+    pub url: String,
+    pub secondary: bool,
+}
+
+impl LinkClick {
+    /// What the click opens: an http(s) link on any click, a file only on
+    /// Ctrl+Click (Cmd+Click on macOS); None for anything else.
+    pub fn target(&self) -> Option<crate::links::Target> {
+        let t = crate::links::classify(&self.url)?;
+        match t {
+            crate::links::Target::File(_) if !self.secondary => None,
+            t => Some(t),
+        }
+    }
+}
+
+/// The link under the mouse, as this frame drew it.
+pub struct HoveredLink {
+    pub url: String,
+    /// Where its text is, a rectangle per row (window coordinates).
+    pub rects: Vec<Bounds<Pixels>>,
 }
 
 /// The text of the Chat's blocks, drawn or not.
@@ -217,7 +281,7 @@ type Found = (Pos, Pos, Option<Ends>);
 impl ChatSelection {
     pub fn new(focus: FocusHandle) -> Self {
         ChatSelection {
-            focus,
+            focus: Some(focus),
             texts: Texts::default(),
             drawn: Vec::new(),
             found: RefCell::new(None),
@@ -229,7 +293,49 @@ impl ChatSelection {
             down: None,
             moved: false,
             down_link: None,
+            down_secondary: false,
+            hover_link: None,
         }
+    }
+
+    #[cfg(test)]
+    fn detached() -> Self {
+        ChatSelection {
+            focus: None,
+            texts: Texts::default(),
+            drawn: Vec::new(),
+            found: RefCell::new(None),
+            anchor: None,
+            head: None,
+            unit: Unit::Char,
+            origin: None,
+            dragging: false,
+            down: None,
+            moved: false,
+            down_link: None,
+            down_secondary: false,
+            hover_link: None,
+        }
+    }
+
+    /// The link under the mouse, while no button is down and its block is
+    /// drawn this frame.
+    pub fn hovered_link(&self) -> Option<HoveredLink> {
+        let (key, i) = self.hover_link.as_ref().filter(|_| !self.dragging)?;
+        let b = self.drawn.iter().find(|b| self.texts.block(b.at).is_some_and(|t| t.key == *key))?;
+        let (r, url) = b.links.get(*i)?;
+        let rects = b.rects(r);
+        (!rects.is_empty()).then(|| HoveredLink { url: url.clone(), rects })
+    }
+
+    /// The mouse is over link `i` of a block (None: over no link); whether
+    /// that changed.
+    pub fn hover(&mut self, link: Option<(SharedString, usize)>) -> bool {
+        if self.hover_link == link {
+            return false;
+        }
+        self.hover_link = link;
+        true
     }
 
     /// A new frame: the blocks register again as they are drawn.
@@ -371,18 +477,30 @@ impl ChatSelection {
 
     fn unit_range(&self, at: At, offset: usize) -> Range<usize> {
         let text = self.texts.block(at).map_or("", |b| b.text.as_ref());
+        let link = self.texts.block(at).and_then(|b| b.links.iter().find(|r| r.start <= offset && offset <= r.end));
         match self.unit {
             Unit::Char => offset..offset,
-            Unit::Word => word_range(text, offset),
+            Unit::Word => match link {
+                Some(r) => crate::links::url_word_range(text, r.clone(), offset),
+                None => word_range(text, offset),
+            },
             Unit::Line => line_range(text, offset),
         }
     }
 
-    fn mouse_down(&mut self, key: &SharedString, p: Point<Pixels>, clicks: usize, shift: bool) {
+    fn mouse_down(&mut self, key: &SharedString, p: Point<Pixels>, clicks: usize, shift: bool, secondary: bool) {
         // The block pressed is on screen.
         let Some(b) = self.drawn.iter().find(|b| self.texts.block(b.at).is_some_and(|t| t.key == *key)) else { return };
-        let i = b.at;
         let offset = b.offset_at(point(p.x - b.bounds.left(), p.y - b.bounds.top()));
+        let link = b.links.iter().find(|(r, _)| r.contains(&offset)).map(|(_, u)| u.clone());
+        self.press(key, b.at, offset, link, clicks, shift);
+        self.down_secondary = secondary;
+    }
+
+    /// A press at `offset` of block `i` (`link`: the link there). Only a
+    /// plain single click that ends where it began opens it: a drag, a
+    /// double or triple click or a shift-click selects.
+    fn press(&mut self, key: &SharedString, i: At, offset: usize, link: Option<String>, clicks: usize, shift: bool) {
         let pos = Pos { key: key.clone(), offset };
         self.dragging = true;
         self.moved = false;
@@ -400,7 +518,7 @@ impl ChatSelection {
             _ => Unit::Line,
         };
         if self.unit == Unit::Char {
-            self.down_link = b.links.iter().find(|(r, _)| r.contains(&offset)).map(|(_, u)| u.clone());
+            self.down_link = link;
             self.anchor = Some(pos.clone());
             self.head = Some(pos);
             self.origin = None;
@@ -418,6 +536,10 @@ impl ChatSelection {
             return false;
         }
         let Some((i, offset)) = self.hit(p) else { return false };
+        self.drag_at(i, offset)
+    }
+
+    fn drag_at(&mut self, i: At, offset: usize) -> bool {
         let Some(key) = self.texts.block(i).map(|b| b.key.clone()) else { return false };
         let pos = Pos { key: key.clone(), offset };
         if self.down.as_ref() != Some(&pos) {
@@ -446,13 +568,14 @@ impl ChatSelection {
     /// click on one), and the text the gesture left selected (a drag, a
     /// double or triple click, a shift-click), for copy-on-select. Nothing
     /// when no gesture began in the text.
-    pub fn end_gesture(&mut self) -> (Option<String>, Option<String>) {
+    pub fn end_gesture(&mut self) -> (Option<LinkClick>, Option<String>) {
         if !self.dragging {
             return (None, None);
         }
+        let secondary = std::mem::take(&mut self.down_secondary);
         let link = self.mouse_up();
         let text = if link.is_none() && self.has_selection() { Some(self.selected_text()) } else { None };
-        (link, text.filter(|t| !t.is_empty()))
+        (link.map(|url| LinkClick { url, secondary }), text.filter(|t| !t.is_empty()))
     }
 
     /// The button is up: the link pressed, when it was a click on one.
@@ -580,6 +703,14 @@ impl SelectableText {
         self.links = l;
         self
     }
+    /// The bare http(s) links in the text (a user's message) as links.
+    pub fn autolink(mut self, t: &Theme) -> Self {
+        for r in crate::links::find_urls(&self.text) {
+            self.highlights.push((r.clone(), crate::markdown::link_style(t)));
+            self.links.push((r.clone(), self.text[r].to_string()));
+        }
+        self
+    }
     pub fn skip(mut self, s: Vec<usize>) -> Self {
         self.skip = s;
         self
@@ -635,6 +766,9 @@ fn wrap_width(known: Option<Pixels>, avail: AvailableSpace) -> Option<Pixels> {
 
 pub struct Prepainted {
     hitbox: Hitbox,
+    /// Over each row of each link: its number, its hitbox, and whether a
+    /// plain click opens it (an http(s) link; a file wants Ctrl+Click).
+    links: Vec<(usize, Hitbox, bool)>,
     lines: Rc<Vec<Laid>>,
     line_height: Pixels,
 }
@@ -652,7 +786,8 @@ impl Element for SelectableText {
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, (Metrics, At)) {
         let metrics = Metrics::read(window);
-        let text = BlockText { key: self.key.clone(), text: self.text.clone(), skip: std::mem::take(&mut self.skip), part: self.part.take() };
+        let links = self.links.iter().map(|(r, _)| r.clone()).collect();
+        let text = BlockText { key: self.key.clone(), text: self.text.clone(), skip: std::mem::take(&mut self.skip), part: self.part.take(), links };
         let at = self.sel.update(cx, |s, _| s.texts.register(text));
         let m = metrics.clone();
         let me = SelectableText {
@@ -678,12 +813,44 @@ impl Element for SelectableText {
         let line_height = m.line_height;
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let block = Block { at: *at, len: self.text.len(), bounds, lines: lines.clone(), line_height, links: std::mem::take(&mut self.links) };
+        // After the block's own: the pointer wins over the text cursor there.
+        let links = block
+            .links
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (r, u))| {
+                let plain = crate::links::opens_on_plain_click(u);
+                block.rects(r).into_iter().map(move |b| (i, b, plain))
+            })
+            .collect::<Vec<_>>();
+        let links = links.into_iter().map(|(i, b, plain)| (i, window.insert_hitbox(b, HitboxBehavior::Normal), plain)).collect();
         self.sel.update(cx, |s, _| s.drawn.push(block));
-        Prepainted { hitbox, lines, line_height }
+        Prepainted { hitbox, links, line_height, lines }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, (_, at): &mut (Metrics, At), state: &mut Prepainted, window: &mut Window, cx: &mut App) {
         window.set_cursor_style(CursorStyle::IBeam, &state.hitbox);
+        // A file link is text until Ctrl (Cmd) is held: then it points.
+        let secondary = window.modifiers().secondary(cx);
+        for (_, h, plain) in &state.links {
+            if *plain || secondary {
+                window.set_cursor_style(CursorStyle::PointingHand, h);
+            }
+        }
+        if !state.links.is_empty() {
+            // The link under the mouse: the Chat shows its copy button.
+            let links: Vec<(usize, Hitbox)> = state.links.iter().map(|(i, h, _)| (*i, h.clone())).collect();
+            let (sel, key, view) = (self.sel.clone(), self.key.clone(), window.current_view());
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || ev.pressed_button.is_some() {
+                    return;
+                }
+                let Some(&(i, _)) = links.iter().find(|(_, h)| h.is_hovered(window)) else { return };
+                if sel.update(cx, |s, _| s.hover(Some((key.clone(), i)))) {
+                    cx.notify(view);
+                }
+            });
+        }
         let lh = state.line_height;
         let o = bounds.origin;
         for l in state.lines.iter() {
@@ -726,11 +893,14 @@ impl Element for SelectableText {
             if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || !hitbox.is_hovered(window) {
                 return;
             }
+            let secondary = ev.modifiers.secondary(cx);
             let focus = sel.update(cx, |s, _| {
-                s.mouse_down(&key, ev.position, ev.click_count, ev.modifiers.shift);
+                s.mouse_down(&key, ev.position, ev.click_count, ev.modifiers.shift, secondary);
                 s.focus.clone()
             });
-            window.focus(&focus, cx);
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
+            }
             window.refresh();
             cx.stop_propagation();
         });
@@ -772,7 +942,7 @@ mod tests {
 
     #[test]
     fn text_runs_over_rows_not_drawn() {
-        let text = |key: &str| BlockText { key: key.to_string().into(), text: format!("row {key}").into(), skip: Vec::new(), part: None };
+        let text = |key: &str| BlockText { key: key.to_string().into(), text: format!("row {key}").into(), skip: Vec::new(), part: None, links: Vec::new() };
         let mut t = Texts::default();
         // Outside the list, laid out before it: still the last.
         assert_eq!(t.register(text("card")), (LOOSE, 0));
@@ -811,6 +981,76 @@ mod tests {
         assert_eq!(of(&[part("a", NOTE), part("a", 0), part("a", 1)]), part("a", 0));
         assert_eq!(of(&[part("a", NOTE)]), None);
         assert_eq!(of(&[part("a", 3), part("b", NOTE)]), None);
+    }
+
+    /// A press and a release in a link's block, `moves` the offsets the
+    /// mouse went over between them: the link it opens, if any.
+    fn gesture(clicks: usize, shift: bool, moves: &[usize]) -> (Option<String>, String) {
+        let text = "PR: https://github.com/framgia/toyoda-gosei/pull/2485 ok";
+        let link = 4..text.len() - 3;
+        let url = text[link.clone()].to_string();
+        let mut s = ChatSelection::detached();
+        let key = SharedString::from("b");
+        let at = s.texts.register(BlockText { key: key.clone(), text: text.into(), skip: Vec::new(), part: None, links: vec![link.clone()] });
+        let down = text.find("2485").unwrap() + 1;
+        s.press(&key, at, down, Some(url), clicks, shift);
+        for &o in moves {
+            s.drag_at(at, o);
+        }
+        let opened = s.mouse_up();
+        (opened, s.selected_text())
+    }
+
+    #[test]
+    fn a_file_link_opens_only_on_ctrl_click() {
+        use crate::links::Target;
+        let click = |url: &str, secondary| LinkClick { url: url.into(), secondary }.target();
+        let web = Some(Target::Web("https://a.io/x".into()));
+        assert_eq!(click("https://a.io/x", false), web);
+        assert_eq!(click("https://a.io/x", true), web);
+        assert_eq!(click("/home/u/r.md", false), None);
+        assert_eq!(click("/home/u/r.md", true), Some(Target::File("/home/u/r.md".into())));
+        assert_eq!(click("javascript:alert(1)", true), None);
+        // The press keeps whether Ctrl was held, until the release.
+        let mut s = ChatSelection::detached();
+        let key = SharedString::from("b");
+        let text = "see report ok";
+        let at = s.texts.register(BlockText { key: key.clone(), text: text.into(), skip: Vec::new(), part: None, links: vec![4..10] });
+        s.press(&key, at, 6, Some("/r/report.md".into()), 1, false);
+        s.down_secondary = true;
+        let (link, selected) = s.end_gesture();
+        assert_eq!(link, Some(LinkClick { url: "/r/report.md".into(), secondary: true }));
+        assert_eq!(selected, None);
+        assert!(!s.down_secondary);
+    }
+
+    #[test]
+    fn only_a_plain_click_opens_a_link() {
+        let url = "https://github.com/framgia/toyoda-gosei/pull/2485";
+        assert_eq!(gesture(1, false, &[]), (Some(url.to_string()), String::new()));
+        // A drag inside the link selects, it does not open.
+        let text = "PR: https://github.com/framgia/toyoda-gosei/pull/2485 ok";
+        let from = text.find("2485").unwrap() + 1;
+        assert_eq!(gesture(1, false, &[from + 1, text.find(" ok").unwrap()]), (None, "485".to_string()));
+        // A double click takes "2485" alone; Ctrl+C copies exactly that.
+        assert_eq!(gesture(2, false, &[]), (None, "2485".to_string()));
+        // A double click and drag runs on by the link's words.
+        let back = text.find("pull").unwrap() + 1;
+        assert_eq!(gesture(2, false, &[back]), (None, "pull/2485".to_string()));
+        // A triple click takes the line.
+        assert_eq!(gesture(3, false, &[]).0, None);
+    }
+
+    #[test]
+    fn hover_is_one_link_at_a_time() {
+        let mut s = ChatSelection::detached();
+        assert!(s.hover(Some(("a".into(), 0))));
+        assert!(!s.hover(Some(("a".into(), 0))));
+        assert!(s.hover(Some(("a".into(), 1))));
+        assert!(s.hover(None));
+        // Not drawn this frame: no button.
+        s.hover(Some(("a".into(), 0)));
+        assert!(s.hovered_link().is_none());
     }
 
     #[test]

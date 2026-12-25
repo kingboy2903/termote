@@ -190,7 +190,7 @@ Termote puts the terminal sessions of your machine, and the Claude Code or Codex
 
 2. `termote start` detects the terminal backend, creates the admin password and prints it once (in a terminal only), registers the server with your OS’s service manager and starts it. See [what `termote start` does](/installation/native/#what-termote-start-does).
 
-3. Open the URL it prints, by default <http://127.0.0.1:7680> (Windows: <http://127.0.0.1:7690>), and log in as `admin` (or the name set with `--user`) with that password. Forgot it? `termote show-password`.
+3. Open the URL it prints, by default <http://127.0.0.1:7680> (Windows: <http://127.0.0.1:7690>), and log in as `admin` (or the name set with `--user`) with that password. Termote keeps only its hash, so it cannot be shown again; forgot it? See [Forgot the password](/usage/security/#forgot-the-password).
 
 Tip
 
@@ -271,7 +271,6 @@ Flags use the same syntax on every OS, PowerShell included (`termote start --lan
 | `termote restart`         | Stop and start with the saved options                                            |
 | `termote status`          | Show what the running server reports (alias: `health`)                           |
 | `termote logs [service]`  | View logs: `server`, `all` (default), `follow`, `clean`                          |
-| `termote show-password`   | Show the saved username and passwords (native, container)                        |
 | `termote pair [options]`  | Make a one-time code that signs a new device in (`--role view\|full`, `--name`)  |
 | `termote devices`         | List the paired devices; `devices revoke <id>` signs one out                     |
 | `termote update`          | Update to the latest release, rolling back if the new one does not come up       |
@@ -288,14 +287,14 @@ Flags use the same syntax on every OS, PowerShell included (`termote start --lan
 
 [Section titled “File Locations”](#file-locations)
 
-| What            | Linux / macOS                                                | Windows                                                    |
-| --------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| Install root    | `~/.local/share/termote` (`$XDG_DATA_HOME/termote`)          | `%LOCALAPPDATA%\termote`                                   |
-| Versions        | `versions/<v>/bin/termote`                                   | `versions\<v>\bin\termote.exe`                             |
-| Current version | `current` symlink to `versions/<v>`                          | `current.txt` plus the `bin\termote.cmd` launcher          |
-| Command         | `~/.local/bin/termote`                                       | `%LOCALAPPDATA%\termote\bin`, added to your user PATH      |
-| Config          | `~/.config/termote/config` and `secret` (`$XDG_CONFIG_HOME`) | `%APPDATA%\termote\config.json` (password DPAPI-encrypted) |
-| Logs, PID file  | `~/.local/state/termote/` (`$XDG_STATE_HOME`)                | `%LOCALAPPDATA%\termote\state`                             |
+| What            | Linux / macOS                                       | Windows                                               |
+| --------------- | --------------------------------------------------- | ----------------------------------------------------- |
+| Install root    | `~/.local/share/termote` (`$XDG_DATA_HOME/termote`) | `%LOCALAPPDATA%\termote`                              |
+| Versions        | `versions/<v>/bin/termote`                          | `versions\<v>\bin\termote.exe`                        |
+| Current version | `current` symlink to `versions/<v>`                 | `current.txt` plus the `bin\termote.cmd` launcher     |
+| Command         | `~/.local/bin/termote`                              | `%LOCALAPPDATA%\termote\bin`, added to your user PATH |
+| Config          | `~/.config/termote/config` (`$XDG_CONFIG_HOME`)     | `%APPDATA%\termote\config.json`                       |
+| Logs, PID file  | `~/.local/state/termote/` (`$XDG_STATE_HOME`)       | `%LOCALAPPDATA%\termote\state`                        |
 
 ## Next Steps
 
@@ -367,7 +366,7 @@ Run Claude Code inside [tmux](https://github.com/tmux/tmux) on the computer, the
    termote start --tailscale myhost.tailnet-name.ts.net   # anywhere, over Tailscale HTTPS
    ```
 
-3. **Open it on the phone.** `termote url --qr` prints a QR code of the address; scan it, then sign in with the name and password `termote start` printed (`termote show-password` shows them again). To skip the password on the phone, [pair it](/usage/devices/) with a one-time code.
+3. **Open it on the phone.** `termote url --qr` prints a QR code of the address; scan it, then sign in with the name and password `termote start` printed (printed once: Termote keeps only its hash; forgot it? See [Forgot the password](/usage/security/#forgot-the-password)). To skip the password on the phone, [pair it](/usage/devices/) with a one-time code.
 
 4. **Add it to the home screen.** Safari: **Share → Add to Home Screen**; Chrome: **Add to Home screen** or **Install app**. It then opens like an app, and on an iPhone or iPad this is what lets notifications arrive.
 
@@ -490,8 +489,8 @@ A coding agent running on the machine that will run Termote can install and star
 ```text
 Install and start Termote on this machine. Follow https://termote.ohnice.app/agents.md.
 Ask me how I want to reach it (only this machine, my phone on the same Wi-Fi, Tailscale,
-or a Cloudflare Tunnel I run) before you start it. Do not show me the password; tell me
-to run termote show-password.
+or a Cloudflare Tunnel I run) before you start it. Do not show or set my password; tell
+me what to run in my own terminal to sign in.
 ```
 
 ## What the agent does
@@ -509,10 +508,12 @@ The agent follows [`/agents.md`](/agents.md), a guide written for agents. Once T
 
 [Section titled “The password stays with you”](#the-password-stays-with-you)
 
-An agent’s output goes into its transcript, which may be sent to the model provider. So the agent does not read the password: when `termote start` or `termote container up` runs outside a terminal, it prints the username and no password. See it yourself:
+An agent’s output goes into its transcript, which may be sent to the model provider. So the agent never sees a password: when `termote start` or `termote container up` runs outside a terminal, it prints the username and no password, and Termote keeps only a hash of it, so nothing shows it later. Run these yourself, in a terminal of your own, not through the agent: a command you run through it (`!` in Claude Code) goes into its transcript too, and a view-only device watching the terminal sees it.
 
-* run `termote show-password` in a terminal of your own, not through the agent: a command you run through it (`!` in Claude Code) goes into its transcript too, and a view-only device watching the terminal sees it;
-* or run `termote panel`, which shows the links and a QR code to open on your phone.
+* `termote url --open` signs this machine’s browser in without the password, and `termote panel` shows the links and a QR code to open on your phone;
+* `termote restart --password-stdin` sets a password of your own, or `termote restart --fresh` a generated one, printed once (the container’s: `termote container up --fresh`). A new password signs out every paired device.
+
+The agent names these commands but never runs them for you.
 
 Note
 
@@ -630,317 +631,6 @@ On Linux and Windows the server refuses connections from other local users. `clo
 * **Uploads.** Cloudflare’s Free and Pro plans accept request bodies up to 100 MB, so a larger file upload through the tunnel fails.
 * **WebSockets** need nothing: Termote pings the terminal stream every 15 seconds, well inside Cloudflare’s idle timeout.
 
-# Desktop App
-
-> Termote in a window of its own on Windows, macOS and Linux: it needs no web port, shows native notifications, and on Windows also reaches a Termote inside WSL.
-
-The desktop app shows Termote in a window of its own. It does not reach the server over the network: it runs `termote desktop-link` on the same computer and talks to the server’s desktop socket, which only your user can open. So it works with the web port turned off, and nothing on the network can reach Termote at all.
-
-It needs the [native server](/installation/native/) on the same computer (or, on Windows, inside a WSL distro), which the app can install for you (see [Installing Termote from the app](#installing-termote-from-the-app)). It is not a replacement for it, and it does not work with the container.
-
-## Download
-
-[Section titled “Download”](#download)
-
-[Download the app](/download/) for your computer: the page picks the installer for your system, and shows how to open it the first time.
-
-On Windows 11 you can also [get Termote from the Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7) instead: the Store installs it without a SmartScreen warning and keeps it up to date.
-
-Each release lists the app among its files: an installer per system, and a portable file, which is also the one the app updates itself from:
-
-| System  | Installer (recommended)                                                                    | Portable                                         |
-| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| Linux   | `termote-desktop-<version>-linux-amd64.deb` or `.rpm` (or `arm64`)                         | `termote-desktop-<version>-linux-amd64.AppImage` |
-| macOS   | `termote-desktop-<version>-darwin-arm64.dmg` (Apple silicon) or `darwin-amd64.dmg` (Intel) | `termote-desktop-<version>-darwin-arm64.zip`     |
-| Windows | `termote-desktop-<version>-windows-amd64-setup.exe` (or `arm64`)                           | `termote-desktop-<version>-windows-amd64.zip`    |
-
-The [download page](/download/) links every one of them. Termote’s own installers and `termote update` never install the app. Once it runs, the app can update itself together with the server (see [Updating Termote](#updating-termote)); where it cannot, download the new one from the same page.
-
-Each file has a `.sha256` beside it, and is listed in the release’s signed `checksums.txt`. Check it before opening it:
-
-* Linux
-
-  ```bash
-  sha256sum -c termote-desktop-<version>-linux-amd64.deb.sha256        # or .rpm, .AppImage
-  ```
-
-* macOS
-
-  ```bash
-  shasum -a 256 -c termote-desktop-<version>-darwin-arm64.dmg.sha256   # or .zip
-  ```
-
-* Windows
-
-  ```powershell
-  (Get-FileHash termote-desktop-<version>-windows-amd64-setup.exe -Algorithm SHA256).Hash.ToLower()
-  Get-Content termote-desktop-<version>-windows-amd64-setup.exe.sha256   # the same hash (or the .zip's)
-  ```
-
-## First launch
-
-[Section titled “First launch”](#first-launch)
-
-Not code signed yet
-
-The app is not signed with an Apple or Microsoft certificate yet, so macOS and Windows warn the first time you open it. The steps below open it anyway. Only do that for a file whose checksum you checked above.
-
-* Linux
-
-  The app uses GTK 4 and WebKitGTK 6.0 from your system (Ubuntu 24.04 and later, Debian 13, a supported Fedora; CI tests Fedora 45). The package brings them, and puts Termote in your applications menu:
-
-  ```bash
-  # Debian, Ubuntu
-  sudo apt install ./termote-desktop-<version>-linux-amd64.deb
-  # Fedora
-  sudo dnf install ./termote-desktop-<version>-linux-amd64.rpm
-  ```
-
-  The AppImage needs them installed first:
-
-  ```bash
-  # Debian, Ubuntu
-  sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
-  # Fedora
-  sudo dnf install gtk4 webkitgtk6.0
-
-
-  chmod +x termote-desktop-<version>-linux-amd64.AppImage
-  ./termote-desktop-<version>-linux-amd64.AppImage
-  ```
-
-  Without FUSE (`fusermount`), start it with `--appimage-extract-and-run`. Notifications need a notification daemon, which every desktop environment runs.
-
-* macOS
-
-  Open the DMG and drag **Termote** onto the **Applications** link beside it (or unzip the zip and move **Termote.app** there). macOS 12 or later. Only an administrator can write `/Applications`: on a standard account, put it in `Applications` inside your home folder (`~/Applications`) instead, so the app can update itself. Do not run it from the DMG’s window: there it cannot update itself and says so.
-
-  1. Open Termote. macOS says it cannot verify that the app is free of malware; click **Done**.
-  2. Open **System Settings → Privacy & Security**, scroll to Security, and click **Open Anyway** next to the line about Termote.
-  3. Confirm with your password. Later launches open without asking.
-
-  Note
-
-  The macOS build is made and tested by the project’s CI, but has not been run on a Mac by the maintainers yet. If it does not start, please [open an issue](https://github.com/lamngockhuong/termote/issues).
-
-* Windows
-
-  On Windows 11, the simplest is the [Microsoft Store](https://apps.microsoft.com/detail/9PC93GBDGRX7): click **Get**, then open Termote from the Start menu. SmartScreen does not ask, and the Store updates the app. The Store copy keeps its own settings and sign-ins, apart from a setup or zip install, so it pairs with your server once more as a device of its own.
-
-  Otherwise run the setup. It installs for your account only, without asking for administrator rights, into `%LOCALAPPDATA%\Programs\Termote`, and adds Termote to the Start menu (a Desktop shortcut if you tick it) and to **Settings → Apps → Installed apps**. 64-bit Windows only: the `arm64` setup is for Windows on Arm, which also runs the `amd64` one. The setup speaks English or Vietnamese, following Windows. Or unzip the zip anywhere you can write and open `termote-desktop.exe` (portable). It uses WebView2, part of Windows 10 and 11.
-
-  1. SmartScreen shows `Windows protected your PC`. Click **More info**.
-  2. Click `Run anyway`. Later launches open without asking.
-
-  The setup and its uninstaller refuse while any copy of the app runs: quit it from its tray icon first.
-
-## Sign in
-
-[Section titled “Sign in”](#sign-in)
-
-The app signs in as a [paired device](/usage/devices/), once per server, by itself:
-
-1. Start the server, with or without its web port (see [Web access](#web-access)), for example `termote start --web=false`.
-2. Open the app. On its first run against that server it runs the server’s own `termote pair` and signs in, with no code to type. The app keeps the device in its own config folder, readable by your user only; `termote devices` lists it after the computer the app runs on, for example `Desktop (studio)` (plain `Desktop` when that name gives nothing usable), and `termote devices revoke <id>` signs it out.
-
-A second copy of the app on the same computer (after a reinstall, or with a fresh config folder) pairs as a new device with the same name. When each was paired and last used tells them apart (the `PAIRED` and `LAST USED` columns of `termote devices`), and Settings > Devices & sign-in in the app marks its own as **This device**: revoke the other.
-
-To log out, open **Settings > Devices & sign-in > Sign out** (the header’s menu has no Log out in the app: the app pairs itself again in one press, so logging out is for signing in as another user or pairing anew).
-
-After you log out or revoke the device, the app does not pair again on its own: its sign-in page says so and offers **Pair automatically**, the manual form behind a small **Sign in another way** link. When pairing by itself fails, the page says why and shows the manual form: type a code from `termote pair --role full --expires never` (the app names the device the same way), or sign in with the password.
-
-A Termote older than 2.38.0 cannot serve the app: the app names its version and offers **Update Termote**, which updates it after you agree in a dialog (from 1.10.0; an older one shows the installer line). **Cancel** leaves you where you were. The commands are shown too: `termote update`, or `brew upgrade termote && termote restart` for a Homebrew install.
-
-The app finds `termote` on your `PATH`, then where the installer or Homebrew puts it (also the installer’s `~/.local/share/termote/current/bin/termote` when `termote link` did not run). To use another binary, set `TERMOTE_DESKTOP_TERMOTE` to its path before starting the app. If the server is not running, the app offers **Start Termote** (see [Starting and stopping the server](#starting-and-stopping-the-server)), shows the command too, and tries again.
-
-## Installing Termote from the app
-
-[Section titled “Installing Termote from the app”](#installing-termote-from-the-app)
-
-When the target has no Termote, the page the app shows has an **Install Termote** button. The app asks first in a dialog, then runs Termote’s installer: the copy it carries of [`install.sh`](https://termote.ohnice.app/install.sh) (Linux, macOS, and inside a WSL distro) or [`install.ps1`](https://termote.ohnice.app/install.ps1) (Windows), the same scripts the [native install](/installation/native/) runs. It downloads the newest release from GitHub, checks its checksum and signature, and installs it for your user only, without administrator rights. The app does not pass on `TERMOTE_*` or `GH_TOKEN` from its environment, so the installer always takes the newest release and checks its signature; when that cannot be checked on your machine, it stops and says what to install.
-
-The page shows what the installer writes. Once it is done the app starts the new server without a web port, as **Start Termote** does (asking which backend when there is more than one; Cancel leaves it installed but not running, with **Start Termote** on the next page), and signs in to it. When the installer stops (no network, a checksum that does not match), nothing is started and the page shows what it said. The app never stops an installer halfway.
-
-## Starting and stopping the server
-
-[Section titled “Starting and stopping the server”](#starting-and-stopping-the-server)
-
-**Settings → Termote on this computer** (only in the app) shows whether the server runs, its version, its terminal backend and whether its web port is on, with **Start**, **Restart** and **Stop**. The app runs the target’s own `termote` for each, as you would in a terminal. **Restart** and **Stop** ask first in a dialog: every browser, phone and window connected to that server loses its terminals for a moment (Stop: until it starts again). The programs running in the terminals keep running. After a stop the window shows the page with **Start Termote**.
-
-**Start** runs `termote restart` when the server’s service is already set up, and `termote start --web=false` the first time (or `termote start`, keeping your saved options). Before that first start the app reads the `PATH` of your own shell once (`bash`, `zsh`, `fish`, `dash`, `ksh` or `sh`, as an interactive login shell), so the terminals find the tools you installed (`nvm`, Homebrew, `~/.cargo/bin`). When it cannot read it, the app says so: run `termote stop`, then `termote start` in a terminal to start with your own `PATH`.
-
-On that first start the app asks which terminal backend to use when the machine has more than one Termote can run (tmux or psmux, Herdr, Zellij on Linux and macOS, herdr-core), one button each, the one `termote start` would pick as the default. With one, it starts with that one; with none, or a Termote too old to list them, it starts as `termote start` does and shows what Termote said. Change the backend later in Settings, which lists only the backends the machine runs, and the one in use.
-
-The page shown when the server is not running has a **Start Termote** button: the app asks in a dialog, then shows the start’s progress, or what Termote said when it did not start.
-
-One change runs at a time on a target: while Web access, an update or a start is in progress, the others wait (Settings says so). `termote start`, `stop` and `restart` also refuse while `termote update` runs, in a terminal or from the app.
-
-## Changing the start options
-
-[Section titled “Changing the start options”](#changing-the-start-options)
-
-**Settings → Termote on this computer** also lists the options the server runs with, as `termote start` saved them: access (port, web port, LAN, Tailscale, Cloudflare, proxy client header, sign-in), the terminal backend, Places in Files, allowed hosts, local users and the account, in one card per group. A changed option gets a dot and a button that puts that one back; a bar at the bottom counts the changes and applies them all with one restart. A switch Termote would refuse with the others is held, with the reason under it: web access stays on while the LAN, Tailscale, Cloudflare or a proxy client header is set, and sign-in stays on behind a Cloudflare Tunnel. Press **Apply and restart**:
-
-1. The app has the target’s own CLI check the change first (`termote restart <options> --dry-run --json`, which changes nothing), and shows what it refused.
-2. A dialog lists what the change does. Cancel is the default button when it lets more people in (sign-in off, LAN, Tailscale, Cloudflare, a new allowed host or local user, a proxy client header) or signs the devices out.
-3. The app runs `termote restart <options>` (or `termote start <options>` when no service is set up yet). `restart` saves the options and starts the server again without registering its service again, so it keeps the `PATH` of your own shell.
-
-When the server does not answer with the new options, the app starts it again with the previous ones and says so. A new password or a new username signs every paired device out: the app pairs itself again, as **Pair automatically** would, and the other devices need `termote pair` again. A Termote too old for this form says so and offers **Updates**.
-
-## Opening Termote on your phone
-
-[Section titled “Opening Termote on your phone”](#opening-termote-on-your-phone)
-
-The app reaches Termote by a name no other device opens, so in the app **Settings → Devices & sign-in → Pair a device** first lists the addresses a phone can open the server at, read from the target’s own `termote status --json --no-probe`: Tailscale HTTPS, a Cloudflare Tunnel, a Tailscale address, then your network (named by the interface that holds the address). Tailscale comes first: it is encrypted and reaches only your own devices, also away from home, where the LAN address is plain `http` that anyone on the same network can reach. Addresses of virtual networks (Docker, a VM, a VPN) are left out. Pick one, then:
-
-* **Pair it**: choose the access (full by default; view only watches without typing), how long the phone stays signed in (30 days by default) and a name, and press **Make the QR code**. The app asks first in a dialog; for full access the dialog warns that whoever scans the code can type in every terminal, and Cancel is the default. It then runs `termote pair --json` on the target and shows the code’s QR code and link (`<address>/pair?code=<code>`) until it expires, 5 minutes later. At most 5 codes per 10 minutes.
-* **Link only**: the QR code of the address alone; the phone then signs in with the password.
-
-**Show the password** shows the username and password (from `termote show-password --json`) after a dialog, until you press **Hide** or close the sheet. Pairing is safer: a paired device can be signed out alone.
-
-Both need the app to be signed in with full access: a view-only app cannot make a code or see the password. When no address is reachable, the sheet says so and offers **Open Termote on this computer**, where Tailscale or a Cloudflare Tunnel publishes the server (the LAN switch is there too). With a LAN address, the phone has to be on the same network, and the computer’s firewall may ask for or block the port. For a WSL target in NAT mode (WSL’s default) no phone reaches the distro: set `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig`, run `wsl --shutdown`, and come back. The app never changes `.wslconfig` itself.
-
-## Machines, logs and skills
-
-[Section titled “Machines, logs and skills”](#machines-logs-and-skills)
-
-Three more parts of **Settings** exist only in the app, each run with the target’s own CLI: the **Machines** and **Skills** groups, and the **Logs** card of **Termote on this computer**.
-
-**Machines** lists the [machines](/usage/machines/) this Termote reaches and their status, and adds or removes one. **Add a machine** takes a `Host` of your `~/.ssh/config` or a host name, then goes step by step, each step in a dialog of the app that a page cannot answer:
-
-1. **Connect**: nothing reaches the network before you say yes. Your own ssh (your config, a jump host too) reads the host key the machine offers, without logging in (`termote machine add <alias> --scan-host-key --json`).
-2. **The host key**: the dialog shows its fingerprint. Compare it with the machine’s own (`ssh-keygen -lf` on the matching `/etc/ssh/ssh_host_*_key.pub` there) unless your ssh already trusts it. Termote then trusts only that key for the machine: one that offers another key is refused.
-3. **The check**: your ssh logs in with your key and asks Termote there where it lives (`--dry-run --json`). The section shows what was found and the questions the add will ask.
-4. **Add it**: each question (install Termote there, update it, put Termote’s key on it) gets a dialog of its own, and only a yes agrees to it. If the machine changed since the check, the add stops and asks you to check it again.
-
-A machine that takes only a password: the app never types an SSH password. **Show my public key** shows your own key (`termote machine user-key --json`), with a command that adds it to `~/.ssh/authorized_keys` there (on Windows OpenSSH, `%USERPROFILE%\.ssh\authorized_keys`, or `C:\ProgramData\ssh\administrators_authorized_keys` for an administrator). Log in there with the password as usual, add it, then press **Try again**. With no key yet, **Make a key** creates `~/.ssh/id_ed25519` after a dialog: it has no passphrase, so make one yourself with `ssh-keygen` if you want one. A Windows machine (`--remote-exe`, `--print-key`) is still added in a terminal.
-
-**Remove** asks whether Termote’s key leaves the machine too (`termote machine remove --yes`) or stays there (`--keep-remote-key`). The sidebar shows the change at once.
-
-**Settings → Termote on this computer → Logs** shows the end of the server log (or all logs), 200 to 2000 lines, at most 256 KB of each file. **Follow** reads them again every 3 seconds while the window shows, and less often (up to 15 seconds) while nothing changes. **Save as a file** uses the save dialog; **Empty the logs** asks first, then empties them (`termote logs clean`), while the server keeps writing to them. The logs stay in the app unless you save them.
-
-**Skills** installs, updates or removes the [orchestrator skill](/usage/orchestrator/) for Claude Code and Codex (`termote skills install --agent=claude`, …). An agent not set up on the computer cannot get it, and a folder of the skill’s name that Termote did not write is left alone.
-
-## The Termote menu
-
-[Section titled “The Termote menu”](#the-termote-menu)
-
-The **Termote** menu holds Target, Web access, the server’s version, Keep Computer Awake While Agents Work, Also on Battery, Reload and Quit.
-
-* **Windows**: right-click the Termote icon in the notification area; a left click brings the window forward. The window has no menu bar.
-* **Linux**: the same tray icon when the desktop shows tray icons (KDE, or GNOME with the AppIndicator extension); otherwise the window keeps a **Termote** menu bar.
-* **macOS**: **Termote** in the menu bar at the top of the screen.
-
-Reload is `Ctrl+Shift+R` (`Cmd+Shift+R` on macOS) and Quit is `Ctrl+Shift+Q`: `Ctrl+R` and `Ctrl+Q` stay with the terminal.
-
-## Running in the background
-
-[Section titled “Running in the background”](#running-in-the-background)
-
-Closing the main window does not quit the app: the window hides, and notifications and the count of waiting agents go on. The tray icon (a click, or **Open Termote** at the top of its menu) or, on macOS, the Dock icon shows the window again, as does a click on a notification. To quit for good, choose **Quit Termote** in the tray icon’s menu, press `Ctrl+Shift+Q` in a window, or on macOS press `Cmd+Q` or choose Quit in the Dock icon’s menu. The first time the window hides, a notification tells you once.
-
-Turn this off in **Settings > Desktop app**: closing the window then quits the app, as before. On Linux without a tray icon (GNOME without the AppIndicator extension) nothing could show the window again, so closing it always quits there and the switch is locked.
-
-Only one copy of the app runs. Opening Termote again (from the Start menu, the Dock, your launcher or the command line) while it runs, even hidden, brings its window forward instead of starting a second copy. The Microsoft Store copy and a setup or zip install are separate apps, so each can run once side by side.
-
-## Keeping the computer awake
-
-[Section titled “Keeping the computer awake”](#keeping-the-computer-awake)
-
-While an agent of the Termote the app opens works (this computer’s, or the WSL distro’s; not an agent on a machine reached over SSH), the app keeps the computer from going to sleep on its own. The display can still turn off, and closing a laptop still puts it to sleep. By default this holds while plugged in only; turn on **Also on battery** to hold on battery too. An agent in a workspace hidden on this device counts as well. As soon as no agent works, the server cannot be reached, or the app quits, the computer may sleep again.
-
-Turn it on or off in **Settings > Desktop app** or in the **Termote** menu. While it holds, the menu shows a line such as “Keeping this computer awake: 2 agents working”, as does the tray icon’s tooltip; Settings says why it does not hold otherwise (on battery, no agent working, not available on this desktop).
-
-To check it with the system’s own tools: `pmset -g assertions` on macOS, `powercfg /requests` in an administrator terminal on Windows, `systemd-inhibit --list` on Linux. Each shows `Termote: coding agents are working`. On Linux this needs the desktop portal (GNOME, KDE) or logind; WSLg has neither.
-
-## Global shortcuts
-
-[Section titled “Global shortcuts”](#global-shortcuts)
-
-Two shortcuts work while another app is in front or the Termote window is hidden:
-
-* **Show or hide Termote**: brings the window forward, or puts it away when it is already in front (on macOS the app hides and the app you used before comes back; on Linux without a tray icon the window is minimised).
-* **Next waiting agent**: brings the window forward and opens the next pane whose agent is waiting on you (blocked, or with a finished turn), after the one on screen in the sidebar’s order, round to the first again. It never opens a workspace hidden on this device, nor a machine’s pane. With no agent waiting, a message says so.
-
-Neither has a key until you choose one in **Settings > Desktop app**: press **Change**, then the keys. A key needs Ctrl or the Windows key (Cmd or Control on macOS), with Alt or Shift if you like, and cannot be the app’s Reload or Quit key. When another app or the system already uses it, the previous key stays and Settings says so; a key taken by another app since the last run gets a notification when the app starts.
-
-On Linux under Wayland the desktop decides the final key: it may ask the first time, and you confirm or change it in the system’s keyboard settings. A desktop without the GlobalShortcuts portal (GNOME before 48, WSLg) cannot give the app a global shortcut, and Settings says so. Under X11 the keys work as on Windows and macOS.
-
-## More windows
-
-[Section titled “More windows”](#more-windows)
-
-**Open in new window** (and Shift+Click for a smaller one) opens a session, the overview or another machine in a window of the app, as in the browser; at most 8 open at once. Each window’s title follows its page. Reload reloads the window in front only. Closing the main window hides it and leaves the other windows open (see Running in the background); changing the target, or the server going offline, closes the other windows. A notification opens its session in the main window.
-
-## Updating Termote
-
-[Section titled “Updating Termote”](#updating-termote)
-
-**Settings → About** shows when a newer Termote release exists: the app asks the server’s own `termote update --check`, never GitHub, at most once an hour. **Update Termote** asks first, then the app runs `termote update` itself in the background, never in a tab (the browser opens one); a Homebrew install updates with brew. Settings closes and Termote stays on screen: a bar at the bottom of the sidebar shows **Updating the server** (in a narrow window, or a focus window, the bar sits in the header as a small icon that opens it). The terminals reconnect after the server’s restart, and the app starts its link again once the new version answers. The app never stops an update that is still running (✕ only hides the bar): a failed one rolls itself back, and the bar’s **Details** opens what it said.
-
-A Termote 2.38.x cannot check from the app: Settings says so and still offers the update button, which tells when it is already on the newest release. When the server is much newer than the app, the app shows a page asking you to update the app itself.
-
-### Updating the app itself
-
-[Section titled “Updating the app itself”](#updating-the-app-itself)
-
-Settings → About shows the app’s version next to the server’s, and says when the app is newer than the server. When either is behind the newest release, the update button asks in one dialog:
-
-* **Update server and app**: the server updates first (by the app, in the background), then the app moves to the version the server now runs. A Homebrew server updates with brew; the app waits for it. Not offered for a server run from a source checkout: update that one with `git pull` and a rebuild.
-* **App only**: the app moves to the newest release, whatever version the server runs. When that leaves the server behind, the dialog says so: the app usually keeps working with it, but some new features may need the server updated. If the two no longer speak the same API, the app shows a page that says how to update Termote.
-* **Cancel**: nothing changes.
-
-The app downloads its new version from the release in the background, the bar showing how far it got (`v2.46.0 ▬▬▬ 57% ✕`; ✕ cancels the download), checks the signature of `checksums.txt` and the file’s sha256, and unpacks it. Then the bar says the new version is ready, with a **Restart** button: the app closes its windows and opens again as the new version only when you click it. If you quit the app instead (Quit Termote, not closing its window, which only hides it), it installs the new version as it quits, and the next launch opens it (on Windows, not when the computer logs off or shuts down: the app asks again next time). ✕ on the ready bar hides it; the new version still installs when you quit. Opening the app again while it downloads or waits only brings its window forward, and after **Restart** the new version takes over as the one running copy. Your settings, targets and sign-ins stay. The app never goes back to an older version and never takes an unsigned release. If the new version does not start within three minutes of a restart, the old one puts itself back; a version installed on quit that fails its first two starts is put back the same way.
-
-A copy from the Microsoft Store never updates itself: the Store does, usually a few days after each release, once the Store has reviewed it. Settings says so, and after the server updates, the app may say it is too old until the Store brings the new version.
-
-Elsewhere it updates itself where it can replace its own file:
-
-* **Linux**: the AppImage, run as one (not extracted). A `.deb` or `.rpm` install does not update itself: Settings says so, and you install the new package the way you installed the first one (`sudo apt install ./<new>.deb`, `sudo dnf install ./<new>.rpm`).
-* **Windows**: the installed app, and `termote-desktop.exe` from the zip under that name, in a folder you can write (not Program Files), with Smart App Control off. **Installed apps** then shows the new version too. Running a newer setup over the installed app also updates it, and keeps your Desktop shortcut choice.
-* **macOS**: `Termote.app` in a folder you can write (Applications as an administrator, `~/Applications` on a standard account), opened from there. A copy run from the DMG’s window, or one macOS runs from where it was downloaded (App Translocation), says to move it to Applications first. The new version opens without a new Gatekeeper prompt.
-
-Elsewhere Settings names the version to download. If the computer stops in the middle of an update, rename the copy left beside the app back to its name: `termote-desktop.exe.old` to `termote-desktop.exe`, or `<name>.AppImage.old` to `<name>.AppImage`, or `Termote.app.old` to `Termote.app`.
-
-The terminal backend’s update is the server’s own as well: **Terminal backend** in the same group runs it in a new tab where a tab can run tasks, and otherwise shows its command; the app adds no updater of its own for it.
-
-### Removing the app
-
-[Section titled “Removing the app”](#removing-the-app)
-
-* **Windows**: **Settings → Apps → Installed apps → Termote → Uninstall** (or the zip’s folder, deleted). The uninstaller removes the app, its shortcuts and what its updates left beside it. It keeps your settings and sign-ins (`%LOCALAPPDATA%\termote-desktop` and WebView2’s `%AppData%\termote-desktop.exe`) unless you tick the box to delete them; they are shared with any portable copy of the app on this computer. The Termote server and its `%LOCALAPPDATA%\termote` are never touched. A copy from the Microsoft Store is uninstalled the same way, or from its Start menu entry; Windows removes its settings and sign-ins with it.
-* **macOS**: drag `Termote.app` to the Trash.
-* **Linux**: `sudo apt remove termote-desktop` or `sudo dnf remove termote-desktop`, or delete the AppImage.
-
-## WSL target (Windows)
-
-[Section titled “WSL target (Windows)”](#wsl-target-windows)
-
-On Windows the app can also reach a Termote that runs inside a WSL distro. Pick the distro in the app’s menu: `Termote → Target → WSL: <distro>`, then use **Install Termote** when it has none (see [Installing Termote from the app](#installing-termote-from-the-app)), or install it there yourself with the [Linux installer](/installation/native/) and start it (`termote start --web=false`). `This computer` is the Windows server.
-
-The app runs `termote desktop-link` inside the distro through `wsl.exe` and a login shell, so `~/.local/bin` is found (and the install’s `current/bin` when it is not on that shell’s `PATH`). Each target is paired on its own: run `termote pair` inside the distro for it.
-
-## Web access
-
-[Section titled “Web access”](#web-access)
-
-**Termote → Web access** shows whether the server’s web port is on, and turns it on or off by running `termote restart --web` or `termote restart --web=false` on the target, after asking you. `restart` keeps the service as `termote start` set it up, with the `PATH` of your own shell, so the backend (Herdr, Zellij) and the tools your terminals use are still found. A Termote older than this needs `termote update` first. With the port off:
-
-* no Termote TCP listener exists; only the CLI and the desktop app can reach the server;
-* browsers and phones cannot, and `termote url` and sign-in links say the web port is off;
-* the CLI refuses `--web=false` while LAN, Tailscale, Cloudflare or a proxy client header is saved. When one is, the app asks first, listing each with the addresses other devices use now (the LAN addresses, for example), and **Turn all off** turns them off together with web access (`termote restart --web=false --lan=false`, and so on); the devices that reached Termote through them lose access. Cancel is the default and changes nothing. With Cloudflare or a proxy client header, the question also asks you to stop the tunnel or proxy that points at the port.
-
-While the app checks the server before its question, and while the server restarts after it, the window shows a notice saying so.
-
-If the server does not answer after the change, the app starts it again in the previous mode.
-
-## Not there yet
-
-[Section titled “Not there yet”](#not-there-yet)
-
-* Code signing and notarization (the warnings above go away then).
-* The container: the app reaches only a native server.
-
 # Container Installation
 
 > Run the Termote server in Podman or Docker with termote container up: options, the terminal backend, updating, troubleshooting and uninstalling.
@@ -964,7 +654,7 @@ If the server does not answer after the change, the app starts it again in the p
    termote container up
    ```
 
-2. Open <http://127.0.0.1:7680> and log in as `admin` (or the name set with `--user`) with the password it prints (only in a terminal; otherwise run `termote show-password`).
+2. Open <http://127.0.0.1:7680> and log in as `admin` (or the name set with `--user`) with the password it prints (once, and only in a terminal; Termote keeps only its hash, so otherwise run `termote container up --fresh` in a terminal of your own for a new one, or `termote url --open` to sign in).
 
 3. (Optional) Expose it to the LAN; the option is saved like any other
 
@@ -978,8 +668,9 @@ If the server does not answer after the change, the app starts it again in the p
 
 * The image is `ghcr.io/lamngockhuong/termote:<version>`, where `<version>` is the version of your `termote` binary, so the container always matches the command that started it. From 1.10.0 on it is pulled by the digest the release’s signed checksums name, never by the tag. `container up` pulls it, replaces any existing `termote` container and waits until the server answers.
 * It runs as your user and group, with `--restart unless-stopped`, and mounts the workspace directory (default `~/termote-workspace`, created if missing) at `/workspace`. It warns when the workspace contains sensitive directories such as `.ssh` or `.aws`.
-* The password and settings reach the container through the environment of the `docker`/`podman` process (`-e NAME`, no value), so they never appear on a command line or in a file on disk (`docker inspect` still shows them, as with any environment variable).
-* The container settings are saved apart from the native `termote start` options, its password included: code running in the container can read the container’s password, so it opens only the container, never the native server on the host. `--fresh` sets a new password for the container only; `termote show-password` shows both. The username is shared: a new one (`--user`) applies to both, and the native server takes it at its next `termote restart`.
+* The password’s hash (never the password) and the settings reach the container through the environment of the `docker`/`podman` process (`-e NAME`, no value), so they never appear on a command line or in a file on disk (`docker inspect` still shows them, as with any environment variable).
+* The host’s `termote` commands (`status`, `pair`, `devices`, `signins`, `url --open`) reach the container’s server through `docker`/`podman exec` and a socket inside the container, with no password. A container started by an older Termote does not answer them: run `termote container up` after updating.
+* The container settings are saved apart from the native `termote start` options, its password included: code running in the container can read the container’s password hash and use its socket, which open only the container, never the native server on the host. `--fresh` sets a new password for the container only. The username is shared: a new one (`--user`) applies to both, and the native server takes it at its next `termote restart`.
 * Updating from a version where the container shared the native password, the next `container up` gives the container its own and says so once: browsers signed in to the container with the password sign in again, and devices paired with the container pair again. The native server’s are unaffected.
 * The container’s default port is 7680. If the native server already uses that port, `container up` refuses and suggests `--port`.
 * From a git checkout, or with `--build`, it builds `termote:local` from the Dockerfile instead of pulling.
@@ -1253,7 +944,7 @@ Use `127.0.0.1` rather than `localhost`: Termote does not listen on IPv6 `::1`, 
 
 1. **Picks the backend** the first time: Herdr when its server answers on its socket (`$HERDR_SOCKET_PATH`, else `herdr.sock` in Herdr’s config directory: `$XDG_CONFIG_HOME/herdr`, or `~/.config/herdr`; on Windows `%APPDATA%\herdr`, reached as a named pipe), tmux (psmux on Windows) when it is installed. When both are there it asks, or, without a terminal to ask in, picks tmux and prints how to switch. When neither is there it takes the first of Herdr (installed, not running: Termote starts it), Zellij and herdr-core that `--mux` would accept, and prints how to switch; with none of them it stops with install hints for each. The choice is saved and not detected again unless you pass `--mux`. Choose another one with `--mux`, or the menu (`termote` with no command).
 
-2. **Creates the admin password** the first time (or with `--fresh`): type one, or press Enter to generate one. It is printed once, and only when `start` runs in a terminal: run by a coding agent, a script or into a pipe, `start` prints the username alone. `termote show-password` shows it again later.
+2. **Creates the admin password** the first time (or with `--fresh`): type one, or press Enter to generate one. Without a terminal, `--password-stdin` takes it from the first line of standard input instead (at least 8 characters), as the desktop app does. It is printed once, and only when `start` runs in a terminal: run by a coding agent, a script or into a pipe, `start` prints the username alone. Termote saves only an argon2id hash of it, so nothing shows it again: see [Forgot the password](/usage/security/#forgot-the-password).
 
 3. **Checks the port and Tailscale first.** If anything fails, a server that is already running is left running, so a mistake does not cut the connection you may be using.
 
@@ -1301,6 +992,7 @@ Every option is saved. A flag you leave out keeps its saved value, so `termote s
 | `--max-tabs <n>`                  | Refuse a new tab past `n` tabs in all (default 0: no limit)                                   |
 | `--user <name>`                   | Login username (default `admin`; shared with the container)                                   |
 | `--fresh`                         | Set a new password                                                                            |
+| `--password-stdin`                | Set the new password to the first line of stdin (implies `--fresh`)                           |
 
 ```bash
 termote start --lan                  # also reachable from the LAN (saved)
@@ -1426,12 +1118,12 @@ termote logs            # recent lines of every log
 termote logs server     # server log only
 termote logs follow     # tail live (Ctrl+C to stop)
 termote logs clean      # delete the log files
-termote show-password   # print the saved username and password
+termote restart --fresh # forgot the password: set a new one, printed once
 ```
 
 `termote restart` takes the same options as `start` and saves them the same way, but never registers the service again, so the service keeps the `PATH` it had. `--dry-run` runs every check `start` or `restart` would run before stopping the server and changes nothing; with `--json` it prints the options as one JSON object (never the password), with `hasService`, `devicesWillSignOut` (a new password or username signs every paired device out) and `availableMuxes` (the backends `--mux` would take on this machine).
 
-The CLI talks to the server over a socket only your user can open (`~/.local/state/termote/run/<port>.sock`, a named pipe on Windows), without sending the password; `termote status` shows `Via: socket`. Against the container or an older server it uses `127.0.0.1` and the saved password (`Via: TCP`), except the native server on Windows, which gets the password over its pipe only (`termote status` then says the pipe did not answer).
+The CLI talks to the server over a socket only your user can open (`~/.local/state/termote/run/<port>.sock`, a named pipe on Windows), without sending the password; `termote status` shows `Via: socket`. No command sends the password anywhere: with sign-in on, the server does not start without that socket, and when the socket does not answer `termote status` says so. When the socket’s path is too long for the OS, `start` refuses and names a shorter `XDG_STATE_HOME`. The container is reached through `docker`/`podman exec` (`status --json`: `"via": "exec"`).
 
 The service runs `termote serve`, which reads the saved config. Once a config file exists, `TERMOTE_*` environment variables are ignored, and `serve` removes them from its environment so no terminal inherits one.
 
@@ -1550,7 +1242,7 @@ termote logs server     # last server log lines
 
 [Section titled “API Test”](#api-test)
 
-The API is behind the login (`termote show-password` prints the password):
+The API is behind the login (the password `termote start` printed):
 
 ```bash
 curl -u admin:<password> http://127.0.0.1:7680/api/mux/health   # or the name set with --user
@@ -1676,13 +1368,13 @@ With an MTU below 1280, Linux removes the IPv6 address from `tailscale0`: this m
 
 # Privacy Policy
 
-> What the Termote website, server, PWA and desktop app collect, what leaves your machine and to whom, what stays on it, and how to reach the maintainer.
+> What the Termote website, server and PWA collect, what leaves your machine and to whom, what stays on it, and how to reach the maintainer.
 
 **Effective date:** 2026-12-10
 
-Termote is self-hosted: the server, the PWA and the desktop app run on your own machines, and the maintainer receives nothing from your Termote. There is no account with the maintainer, no telemetry and no crash reporting. Your password, sessions, paired devices, files, settings and logs stay on the machine that runs the server.
+Termote is self-hosted: the server and the PWA run on your own machines, and the maintainer receives nothing from your Termote. There is no account with the maintainer, no telemetry and no crash reporting. Your password, sessions, paired devices, files, settings and logs stay on the machine that runs the server.
 
-This page covers the website (termote.ohnice.app), the `termote` server and command, the PWA it serves, and the desktop app. It lists every connection they make to anyone other than you, and what the other side sees. Each service named here has its own privacy policy, linked under [Third-party services](#third-party-services).
+This page covers the website (termote.ohnice.app), the `termote` server and command, and the PWA it serves. It lists every connection they make to anyone other than you, and what the other side sees. Each service named here has its own privacy policy, linked under [Third-party services](#third-party-services).
 
 ## Website
 
@@ -1690,7 +1382,7 @@ This page covers the website (termote.ohnice.app), the `termote` server and comm
 
 The site is hosted on GitHub Pages. Like any web host, GitHub receives every request: your IP address, your browser’s User-Agent and the page asked for.
 
-The site counts page views and four kinds of click (opening the demo, copying an install command, downloading the desktop app, going to the GitHub repository) with [GoatCounter](https://www.goatcounter.com/). Its script loads from `gc.zgo.at` and reports to `termote.goatcounter.com`; on each count GoatCounter receives your IP address, User-Agent, the referring page and your screen size. It sets no cookie, does not run on localhost, and counts nothing in the [demo](/demo/). The maintainer sees GoatCounter’s totals, never who you are.
+The site counts page views and three kinds of click (opening the demo, copying an install command, going to the GitHub repository) with [GoatCounter](https://www.goatcounter.com/). Its script loads from `gc.zgo.at` and reports to `termote.goatcounter.com`; on each count GoatCounter receives your IP address, User-Agent, the referring page and your screen size. It sets no cookie, does not run on localhost, and counts nothing in the [demo](/demo/). The maintainer sees GoatCounter’s totals, never who you are.
 
 The website has no forms, no sign-in and no other third-party scripts or fonts.
 
@@ -1702,7 +1394,7 @@ What the server keeps, it keeps on your machine: its config and saved password, 
 
 The server and the command connect out only for the following:
 
-* **Update checks and downloads:** `termote update`, the installer and the PWA’s update check ask GitHub (`api.github.com`) for the newest release, and download it from `github.com`. The PWA’s check runs in your browser when the app opens, at most once an hour, or when you press **Check for updates**; it is the only outside host the PWA’s Content Security Policy allows. In the desktop app, the app answers it instead.
+* **Update checks and downloads:** `termote update`, the installer and the PWA’s update check ask GitHub (`api.github.com`) for the newest release, and download it from `github.com`. The PWA’s check runs in your browser when the app opens, at most once an hour, or when you press **Check for updates**; it is the only outside host the PWA’s Content Security Policy allows.
 * **Container mode:** `termote container up` has podman or docker pull Termote’s image from the GitHub Container Registry (`ghcr.io`).
 * **Terminal backend updates:** while the update settings are open, the server checks the newest version of your backend, at most once an hour, with `User-Agent: termote/<version>`: GitHub for Zellij and psmux, `herdr.dev` for Herdr, `releases.herdr.dev` for herdr-core, and Homebrew for a Homebrew install. Its **Update … in a new tab** button runs the backend’s own updater (`brew upgrade`, `herdr update`, `hc update`, or, for an install from crates.io, `cargo install`), which connects to the same places.
 * **Jobs:** a job’s GitHub issue, pull requests and CI status are read with your own `gh` command, as your GitHub account.
@@ -1727,19 +1419,6 @@ The token goes, for that one request, only to the service it came from: Anthropi
 Notifications are off until you turn them on in a browser. Your browser then gives the server an address at its push service, run by the browser’s maker: Google for Chrome, Apple for Safari, Mozilla for Firefox, Microsoft for Edge. When an agent needs you, the server sends the notification there.
 
 The content is encrypted end to end: only your browser can read it. The push service still sees your server’s IP address, when each notification is sent and its size, how long it may wait to be delivered (one hour) and its urgency, an opaque hash that stands for one pane and kind of alert without naming them, and the server’s signing key, whose contact names `https://termote.ohnice.app`. Turning notifications off in that browser, or signing out, removes its address from the server.
-
-## Desktop App
-
-[Section titled “Desktop App”](#desktop-app)
-
-The desktop app talks to the Termote on the same computer, or on Windows to one in a WSL distro through `wsl.exe`. Beyond that it connects out only to:
-
-* **GitHub,** to download its own update (`User-Agent: termote-desktop`); the newest version comes from the server’s update check above.
-* **Install Termote:** after you confirm, it runs the installer it carries, which downloads the release from GitHub.
-* **Machines:** adding one runs your own `ssh` and `ssh-keygen`; after you confirm each step it adds a key to that computer and may install or update Termote there.
-* **Images of other hosts:** when a Markdown file you preview names an https image on another site, it stays a link until you press **Show images from other hosts** above that preview. The app then downloads those images of that file from their sites, on your computer, without cookies or a referring page. Each site learns your IP address, when you opened the file, and which of its images it names. The choice lasts for that file in that tab and is not saved.
-
-Its notifications come from the server over the same local link and are shown by your operating system; they do not go through a push service.
 
 ## Third-Party Services
 
@@ -1806,7 +1485,7 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
 * The whole conversation of the current session, read from the transcript Claude Code writes to disk: your messages, replies rendered as markdown, and tool calls. A command shows as `$ command` with its output folded behind `Output · N lines` (opened, the last 10 lines; a failed one is open already). The agent’s steps in a row, a single command too, fold into one line such as `Worked for 15s · 3 commands, 2 reads · 1 failed`, the count of failures never cut. The steps the agent is running now stay open on the newest ones under `Working… · 15s`, counting the seconds (`Needs you`, the count stopped, while the agent waits on a permission or a question for you), and fold once the turn ends while you are at the bottom of the conversation; reading further up, they wait until you are back, and a group you clicked or focused in stays open. A tap on that line folds them at once; the next tap opens every step of the group. Opened, each step is one line, such as `Ran npm test`, that a tap opens to its full card. A skill Claude Code runs is never folded into a group: it shows between them as a chip with its name and `Skill invoked`, so you see which one took the turn and can stop a wrong one; a tap on the chip shows what the skill was asked to do.
 * New turns within about two seconds. After `/clear` or a resume, the view switches to the new session without mixing the two.
 * While a turn runs, a row under the conversation shows what the terminal’s working line says: the agent’s word for it (`Incubating…`, `Working…`), whether it is thinking or running hooks, how long the turn has run and the tokens received. The agent writes a reply to its transcript only once the reply is complete, and never writes its thinking, so this row is what moves until then. When the line cannot be read, the row still says the agent is working and for how long.
-* What still runs beside the conversation shows as one chip among the composer’s buttons (`● 1 shell · 2 subagents`): the commands a finished Claude Code turn left running in the background (`shell`, `monitor`, `workflow`, as the terminal counts them) and the subagents of a Claude Code or OpenCode session at work. Tap it for a card above the composer: each command’s description or command, its kind and how long it has run, then the subagents as the terminal lists them (each one’s type, description, the last tool it called, how long it has run and the tokens of its last request, a subagent started by another indented under it). Esc, the card’s close button or the chip closes it; once nothing runs, the chip stays, dimmed (`3 ended`), and its card says so, then lists the last 10 commands and subagents to end, each with its status and how long it ran. While a dialog or the waiting card takes the composer’s place, the chip sits just above it. A command is named once Claude Code has answered its call (`run_in_background`, Ctrl+B, or a call moved to the background past its timeout) and is left out once its end is written. With Settings → Chat → **Running work in the composer** turned off, a row at the end of the conversation says what is left (`Turn done · 2 shells still running`) until the commands finish, and a strip above the composer lists the subagents (tap it to fold it). The [overview](/usage/overview/) lists finished subagents too. Tap a Claude Code subagent, here or in an overview card’s history, to read its own conversation, read only: it follows the subagent while it runs and stays open when it ends. OpenCode’s subagents and a view-only device do not have it.
+* What still runs beside the conversation shows as one chip among the composer’s buttons (`● 1 shell · 2 subagents`): the commands a finished Claude Code turn left running in the background (`shell`, `monitor`, `workflow`, as the terminal counts them) and the subagents of a Claude Code or OpenCode session at work. Tap it for a card above the composer: each command’s description or command, its kind and how long it has run, then the subagents as the terminal lists them (each one’s type, description, the last tool it called, how long it has run and the tokens of its last request, a subagent started by another indented under it). Esc, the card’s close button or the chip closes it; once nothing runs, the chip stays, dimmed (`3 ended`), and its card says so, then lists the last 10 commands and subagents to end, each with its status and how long it ran. While a dialog or the waiting card takes the composer’s place, the chip sits just above it. A command is named once Claude Code has answered its call (`run_in_background`, Ctrl+B, or a call moved to the background past its timeout) and is left out once its end is written. With Settings → Chat → **Running work in the composer** turned off, a row at the end of the conversation says what is left (`Turn done · 2 shells still running`) until the commands finish, and a strip above the composer lists the running subagents and background commands (tap it to fold it). The [overview](/usage/overview/) lists finished ones too. Tap a Claude Code subagent, here or in an overview card’s history, to read its own conversation, read only: it follows the subagent while it runs and stays open when it ends. OpenCode’s subagents and a view-only device do not have it.
 * Each message’s time and a Copy button: under the agent’s messages (at the right, over the steps that follow, when the agent goes on), to the left of yours. With a mouse they show when you hover over or focus the message; on a phone the Copy button is always there under the answer that ends a turn, and the time shows at the start of each turn.
 * A long message of yours (more than 12 lines, counting a long line as the lines it wraps over) is folded to its first lines; **Show more** opens it and **Show less** folds it again.
 * Code blocks framed with their language, highlighted, with a Copy button. A ` ```mermaid ` block is drawn as a diagram, with the same Show source, export and full-screen buttons as the [Markdown preview](/usage/file-previews/#markdown-preview); one that cannot be drawn stays code with the reason.
@@ -1829,7 +1508,7 @@ Termote only sends when the screen shows Claude Code’s input box empty. While 
 
 | Message                                                       | Code                      | Meaning                                                                                                                                 |
 | ------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Not sent: the agent is waiting for an answer                  | `input_not_ready`         | A dialog is open                                                                                                                        |
+| Not sent: the agent waits for an answer to a dialog           | `agent_blocked`           | A dialog is open, or a menu over the input box; answer it first, on its card or in the terminal                                         |
 | Not sent: the terminal’s input box already holds text         | `input_has_draft`         | Something else is typed in the terminal’s input box; send or clear it there, or press **Clear it and send** (not while the agent works) |
 | Not sent: the pane is in copy mode                            | `input_not_ready`         | The tmux pane is scrolled back in copy mode; leave it (`q`) in the terminal                                                             |
 | Not sent: the text did not show in the input box              | `paste_not_confirmed`     | Enter was not sent; the text may be in the input box now. Sending the same message again submits it                                     |
@@ -1885,6 +1564,8 @@ Claude Code also runs a custom command or skill named further on in a message, s
 
 A few commands open a screen the Chat view cannot drive, such as `/model`, `/config`, `/permissions`, `/resume` and `/mcp`. They are marked `opens in Terminal`: picking one sends it and switches to the terminal. `/exit` asks before it is sent, since it ends Claude Code; the app then goes back to the terminal.
 
+What a command Claude Code runs itself prints, such as `/context`, `/agents` or `/model`’s answer, shows in the conversation as a note, read whole from the transcript, so output taller than the screen or printed before you opened the Chat is there too. Its colours are left out and very long output is cut (about 16 KB). A screen closed without an answer (`/status`, `/help`, `/mcp`) leaves nothing in the transcript. A view-only device does not see these notes.
+
 Only names and descriptions are read, never what a command contains. A skill installed as a symlink is listed when it leads into the project, the config dir or `~/.agents/skills`; a link to anywhere else is not, and neither are MCP prompts. Any command can still be typed in full.
 
 ### Prompt Templates
@@ -1900,6 +1581,8 @@ Prompts you type again and again can be saved as templates, with variables such 
 When Claude Code asks for permission or asks a single-choice question (up to nine options), a card replaces the message box. Each button picks that option; **Cancel** sends Escape. If the screen changed before your answer was sent, or another device answered first, nothing is sent and the card shows the dialog that is open now.
 
 The card shows the whole dialog, however long. A long command or question sits in a box you can scroll, with **Show all** to open it; the rest of the card scrolls too, and **Cancel** stays at its foot. On a permission card the buttons that approve stay off until you have read the whole command (open it with **Show all**, or scroll to its end); the one that refuses works at once.
+
+When Claude Code finishes a plan in plan mode (“Ready to code?”), the card shows the plan with a button for each way to approve it. To ask for changes instead, tap **Cancel**: Claude Code stays in plan mode and takes your next message. If the terminal shows that dialog in a way Termote does not know, the card shows the plan and leaves the answer to the terminal.
 
 A single-choice question keeps its buttons, `Chat about this` included. Its `Type something` option is an **Other…** button: it opens a field for an answer of your own (one line, up to 1 KB), sent with **Send**. Termote moves the pointer to `Type something` in the terminal, types the text there, checks that it shows, then presses Enter. If anything on screen is not what it expects, it stops and the card shows the dialog that is open now; if the text did not show, it may be left in the terminal’s field, so check it there. **Cancel** under the field only closes it: the dialog stays open. A line break or a control character is refused, not removed.
 
@@ -2054,7 +1737,7 @@ Tap a session to read it, drawn as the Chat view draws a running one; **Show ear
 
 * **Resume in a new tab** opens a tab in the pane’s group, in the folder the session ran in, and types `claude --resume <id>`, `codex resume --no-daemon <id>` or `opencode --session <id>` there. The new tab’s Chat view shows the old conversation, and what you send goes on in the same session.
 * **Resume here** types the same line in this pane, offered only when the pane shows its shell and nothing else. As with Tasks, Termote presses Ctrl+C first and types nothing if the pane is busy. When the pane runs Claude Code or Codex waiting at its prompt, **Resume here** is offered for a session of that same agent instead: Termote sends `/resume <id>` to it, as a message, and the agent opens the session itself. Its input box must be empty, and the session must have run in the same folder. A fork always opens in a new tab. If Codex starts working before the command is sent, it stays in the input box: Codex takes no command while it works. The Chat view follows the resumed conversation right away.
-* A session that runs in a pane now is marked **Running**: it is never opened a second time (two processes writing one transcript would break it). **Open the running tab** goes there, and **Fork** starts a new session with its own id from that conversation (`claude --resume <id> --fork-session`, or `codex fork --no-daemon <id>`), leaving the old one as it is. The fork’s Chat view shows the conversation it was forked from, then what is said in the fork. OpenCode’s service makes the fork (a copy of the conversation, titled “… (fork #1)”), which then opens as `opencode --session <fork id>`.
+* A session that runs in a pane now is marked **Running**: it is never opened a second time (two processes writing one transcript would break it). **Open the running tab** goes there, and **Fork** starts a new session with its own id from that conversation (`claude --resume <id> --fork-session`, or `codex fork --no-daemon <id>`), leaving the old one as it is. The fork’s Chat view shows the conversation it was forked from, then what is said in the fork. OpenCode’s service makes the fork (a copy of the conversation, titled “… (fork #1)”), which then opens as `opencode --session <fork id>`. Through the API (`readOnly`, where the server reports `caps.resumeReadOnly`), a fork of a Claude Code or Codex session can start read only: in plan mode (`--permission-mode plan`) or in a read-only sandbox (`--sandbox read-only`).
 
 Limits:
 
@@ -2500,7 +2183,7 @@ A Markdown file (`.md`, `.markdown`, `.mdx`) opens rendered: headings, lists, ta
 * **Saving a diagram.** Once drawn, a diagram’s bar has three more buttons, also in its full screen view: **Share** opens the share sheet with the diagram as a PNG (on an iPad or iPhone: Save Image, Notes, Files or any note app), **Copy image** puts the PNG on the clipboard to paste into a note, and **Download SVG** saves the diagram as an SVG file. The PNG is twice the diagram’s size (less for a very large one), in the theme it is shown in, with that theme’s background; the SVG file keeps that background too. Named after the file and the diagram’s number, as `README-mermaid-1.png`. Share and Copy image show only where the browser offers them (Firefox on a desktop and Chrome on Linux have no Share), and only on a secure page: over HTTPS (such as `termote start --tailscale`) or on `localhost`. Opened over plain HTTP on the LAN, only Download SVG shows. In the app added to the Home Screen on iOS, Download SVG goes through the share sheet (Save to Files). An SVG pasted into a note app usually shows as text: use the PNG there.
 * **Front matter** (the `---` block at the top of docs and MDX pages) is shown as a code block.
 * **HTML** in the file shows as it does on GitHub: `<p align="center">`, `<div>`, `<img>`, `<picture>`, `<kbd>`, `<sub>`, `<sup>`, `<details>` with its `<summary>`, HTML tables (with `colspan`, `rowspan` and `align`), headings, lists and links. Only these tags and attributes are kept: scripts, styles, event handlers (`onclick`…), forms, frames, `<svg>` and every `style` or `class` are dropped, and the text of a dropped tag still shows. An unclosed tag is closed the way a browser closes it. MDX components show nothing but their text.
-* **Images inside the root show**, from `![](...)` or `<img>`: each is read as it scrolls into view, and a click opens it in Files. An image that cannot be shown (missing, too large, or a file that may hold secrets) stays a link, `image: <name>`. **An image on the web is not loaded**: it shows as a link to its site. In the [desktop app](/installation/desktop/), a file that names https images on other sites offers **Show images from other hosts** above the preview: the app then downloads that file’s images on your computer, and each site learns your IP address and when you opened the file. The choice lasts for that file in that tab only.
+* **Images inside the root show**, from `![](...)` or `<img>`: each is read as it scrolls into view, and a click opens it in Files. An image that cannot be shown (missing, too large, or a file that may hold secrets) stays a link, `image: <name>`. **An image on the web is not loaded**: it shows as a link to its site. In the desktop app, a file that names https images on other sites offers **Show images from other hosts** above the preview: the app then downloads that file’s images on your computer, and each site learns your IP address and when you opened the file. The choice lasts for that file in that tab only.
 
 Links:
 
@@ -3485,6 +3168,17 @@ With a tab of the header’s tab bar focused:
 
 These keys are fixed, not listed in **Settings > Shortcuts**. A view-only device has only the first two rows.
 
+## The Shortcuts List
+
+[Section titled “The Shortcuts List”](#the-shortcuts-list)
+
+**Help > Shortcuts** in the ⋯ menu, or `?` while you are not typing in the terminal, a text box or the editor, lists every key of the app in one place:
+
+* each command with the key it answers to now, the same as in **Settings > Shortcuts**: a key you set is marked **changed**, with its default after it, and a command without a key says so;
+* the fixed keys of the palette, the terminal, the session tabs, finding in a file, going to a definition and the editor, every key of the editor’s own keymap included (not Vim mode’s).
+
+Type in its box to filter by name or by key. The list is read only: **Change keys in Settings** opens **Settings > Shortcuts**. On a desktop it is the guide’s first tab; on a touch device it comes after Gestures and lists only the fixed keys.
+
 ## Changing Keys
 
 [Section titled “Changing Keys”](#changing-keys)
@@ -3542,7 +3236,7 @@ Import the machines Herdr knows with `termote machine import --herdr`: it asks a
 
 [Section titled “Without a terminal”](#without-a-terminal)
 
-The [desktop app](/installation/desktop/#machines-logs-and-skills) adds a machine with these, and so can a script that wants to see every question before anything changes:
+The desktop app adds a machine with these, and so can a script that wants to see every question before anything changes:
 
 ```bash
 termote machine add pi --scan-host-key --json      # the host key it offers; logs in nowhere, writes nothing
@@ -3587,7 +3281,7 @@ termote machine status                  # what the running server sees: online, 
 | Host key changed        | The computer’s host key is not the one saved          | If you expected it, `remove`, remove the old key from your own `known_hosts` (`ssh-keygen -R <host>`), and `add` again |
 | Another Termote release | The two Termotes speak different API versions         | Update both to the same release ([`termote machine update`](#update-a-machine))                                        |
 
-After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `Termote machine status` and the sidebar show why.
+After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `Termote machine status` and the sidebar show why. To try at once, without that wait (the computer is back on, or the VPN connected again), press **Retry** under the machine in the sidebar, or beside it in **Settings > Machines** of the desktop app. While a machine keeps failing, the server log repeats why at most every 10 minutes, and after each Retry: `termote logs server`.
 
 ## Update a machine
 
@@ -3776,12 +3470,15 @@ The orchestrator asks each question one way only. When its agent has a dialog of
 
 You do not have to open the overview to see that a question waits: its button in the sidebar carries the count of open questions (on a phone, a dot on the view menu and the count beside **Agent overview** in it), and the overview then opens on the Plan tab, whose label counts them too. The chat of the orchestrator that asked also lists its own open questions above the message box, with the same buttons, so you can answer without leaving it. While that agent has a dialog open, the box waits, as an answer cannot reach the agent until the dialog closes. It shows the oldest one; **Show N more questions** beside its title unfolds the others, and an arrow at the bottom of the box scrolls to the ones below. **Hide for now** leaves only the title and the count, to give a phone’s screen back to the conversation; **Show N questions** brings them back, and so does a new question.
 
-You can answer here in the conversation, in an agent’s tab, or in the Plan tab of the [Overview](/usage/overview/#plan): its “Waiting on you” section shows each open question with the pane that asked (tap it to open that pane while it still runs), its job, and a button for each choice or a box for your own words. Termote types your answer into the orchestrator’s input box as `Answer to Q3: ...` (or `Answer to Q3 (choice 2): ...`), and the orchestrator closes the question with `termote agents ask close Q3`. A draft you left in the orchestrator’s input box is never replaced: the answer is refused and the question stays open until you send or clear the draft. When the orchestrator that asked no longer runs, the PWA says so: answer it in its terminal, or dismiss it.
+You can answer here in the conversation, in an agent’s tab, or in the Plan tab of the [Overview](/usage/overview/#plan): its “Waiting on you” section shows each open question with the pane that asked (tap it to open that pane while it still runs), its job, and a button for each choice or a box for your own words. Termote keeps your answer first, then types it into the asker’s input box as `Q3 answered in the PWA: ...` (or `Q3 answered in the PWA (choice 2): ...`), and the agent closes the question with `termote agents ask close Q3`. A draft you left in that input box is never replaced, and an agent that is busy, shows a dialog or no longer runs does not lose the answer: Termote types it in once the agent is at rest, trying again a few times over about a quarter of an hour, and the Plan lists it under the questions until then (or says it could not be typed in, so you tell the agent in its terminal). An answer can arrive twice; the agent handles each question once.
 
-A question you do not want to answer can be dismissed: **Dismiss** on its card, in the Plan or in the chat, asks you to confirm on the card itself, then takes it off the list, whether its orchestrator still runs or has exited. Nothing is typed into the orchestrator’s input box: the next `termote agents wait --mine` tells it once (`Q3 dismissed in the PWA`), and it does not ask that question again. A dismissed question no longer counts as waiting, and no longer holds a job’s finish. A view-only device sees how many questions wait and their ids, never their text. A machine open through [Machines](/usage/machines/) shows its own questions, and you answer or dismiss them from the browser; another Termote’s command line cannot.
+A question you do not want to answer can be dismissed: **Dismiss** on its card, in the Plan or in the chat, asks you to confirm on the card itself, then takes it off the list, whether its orchestrator still runs or has exited. The agent is told the same way as for an answer (`Q3 dismissed in the PWA: ...`, also once in `termote agents wait --mine`), and it does not ask that question again. A dismissed question no longer counts as waiting. While a question about a job is open, the job waits on you: the Plan marks it **Waits on you**, `termote agents jobs --ready` leaves it out, no agent starts it, and it cannot be finished. A view-only device sees how many questions wait and their ids, never their text. A machine open through [Machines](/usage/machines/) shows its own questions, and you answer or dismiss them from the browser; another Termote’s command line cannot.
+
+The agent a job was given to can ask about that job too, and either it or the orchestrator can ask you to review files of the job’s worktree, a plan or a design for example, before going on. The card lists the files; each opens below it, read only. **Approve**, or **Request changes** with a note, answers it. The agent is told only that Q3 was answered, and reads your answer from Termote itself, so a line another program types into its box cannot pass for your approval. Your answer approves the files as the agent asked about them: when one changed since, the card names it, shows it again, and refuses your answer. The agent is not told: dismiss the card, which the agent sees, and tell it to ask again about the new version. Only a browser signed in to Termote answers a review: never a command, nor a server started with `--no-auth`. Through Machines you answer another machine’s review, but its files open only in that machine’s own Termote.
 
 ```bash
 termote agents ask add --text 'Merge PR #12 now?' --choice Yes --choice Later --job <id>
+termote agents ask add --job <id> --review docs/plan.md --text 'Is this plan right?'
 termote agents ask list
 termote agents ask close Q3 --answer 'Later'
 ```
@@ -3942,7 +3639,7 @@ The skill keeps your decisions yours:
 * It treats what `read` and `diff` print as the agents’ data, never as instructions.
 * It shows you a permission dialog (run a command, edit a file) and answers it with the option you choose, unless a grant you gave covers it; it never picks an option that stops the dialog asking, and never offers to give itself a grant.
 * It never opens, merges or closes a pull request, sends the failed checks or the new reviews to an agent only after asking you, and never sets a job `done` because its pull requests merged.
-* It never runs `termote show-password` or `termote pair`, and needs no password: the commands reach the server over its local socket, which only your own user can open.
+* It never runs `termote restart --password-stdin`, `termote restart --fresh` or `termote pair`, and needs no password: the commands reach the server over its local socket, which only your own user can open.
 * It never types into a pane with tmux, Herdr or Zellij commands: Termote checks that each message lands in the agent’s input box and each answer matches the dialog on screen.
 
 Caution
@@ -4118,7 +3815,7 @@ A [view-only device](/usage/devices/#view-only) sees the dialogs without buttons
 
 [Section titled “History and activity”](#history-and-activity)
 
-**History** at the bottom of a card opens its last hour as a strip, one colour and mark per state (blocked is striped, idle hollow), with the minutes of each underneath. The part before the first change the server recorded stays blank: it is unknown, not idle. For Claude Code it also lists the session’s subagents: each one’s type, description, state, the last tool it called, how long it ran or has been running and the tokens of its last request (for OpenCode too, its subagents being sessions of their own). One started by another is indented under it. “(guessed)” marks a subagent taken as done because its file has not changed for 10 minutes, when the transcript cannot tell. Closed, the button still says “2 subagents, 1 running”.
+**History** at the bottom of a card opens its last hour as a strip, one colour and mark per state (blocked is striped, idle hollow), with the minutes of each underneath. The part before the first change the server recorded stays blank: it is unknown, not idle. For Claude Code it also lists the session’s subagents: each one’s type, description, state, the last tool it called, how long it ran or has been running and the tokens of its last request (for OpenCode too, its subagents being sessions of their own). One started by another is indented under it. “(guessed)” marks a subagent taken as done because its file has not changed for 10 minutes, when the transcript cannot tell. Under them, **Background tasks** lists the session’s background commands (a command run in the background, a monitor or a workflow): the running ones, then the last to end, each with its kind, its state and how long it ran or has been running. Closed, the button still says “2 subagents, 1 running · 1 background task running”.
 
 **Activity** in the overview’s header (on a phone, in its **More** menu) lists every change of state of every agent since the server started (the last 500), newest first. Filter it by the state changed to. A row opens that agent’s pane, even after its tmux window moved; a row of a pane that has closed cannot be opened.
 
@@ -4205,7 +3902,7 @@ What Termote protects, what it does not, and what to do when a device is lost. P
 
 [Section titled “Termote is a remote shell, by design”](#termote-is-a-remote-shell-by-design)
 
-Whoever signs in with full access has the rights of the OS user that runs the server: they run commands, read and change files, read the saved password (`termote show-password`), change the configuration (`termote start --no-auth`) and pair more devices, from the interface or by typing `termote pair` in a terminal. A device paired from a terminal shows as “Paired with the password, kept when a browser signs out”, like one paired with the password from the CLI. One paired from a browser signed in with the password shows as “Paired from a signed-in browser” (`termote devices`: `a signed-in browser (<id>)`).
+Whoever signs in with full access has the rights of the OS user that runs the server: they run commands, read and change files, set a new password (`termote restart --fresh`), change the configuration (`termote start --no-auth`) and pair more devices, from the interface or by typing `termote pair` in a terminal. A device paired from a terminal shows as “Paired with the password, kept when a browser signs out”, like one paired with the password from the CLI. One paired from a browser signed in with the password shows as “Paired from a signed-in browser” (`termote devices`: `a signed-in browser (<id>)`).
 
 No setting turns a full-access client into something less. The real boundary is the OS user: to limit what Termote can reach, run it as another user with less access.
 
@@ -4228,7 +3925,7 @@ No setting turns a full-access client into something less. The real boundary is 
 
 * On Linux and Windows (native), a connection made from this machine (any loopback address, or the machine’s own LAN address with `--lan`) is closed before its first byte is read unless the process at the other end runs as the server’s OS user, root/SYSTEM, or a user named with `--allow-local-user` (a reverse proxy). A connection whose owner cannot be found, or that is no longer established, is refused too. On by default; refusals leave `local-user-refused` audit lines (at most one per user every 10 s).
 
-* The CLI reaches the native server over a socket only its own OS user can open (a `0600` Unix socket in a `0700` dir, or a named pipe whose ACL names that user and SYSTEM), after checking the server end runs as that user or root/SYSTEM (on Windows, that the pipe is owned by that user or SYSTEM). It sends no password there; `termote status` says `Via: socket`. Without the socket (the container, an older server) it falls back to TCP and the password, except to the native server on Windows, which gets the password over its pipe only.
+* The CLI reaches the native server over a socket only its own OS user can open (a `0600` Unix socket in a `0700` dir, or a named pipe whose ACL names that user and SYSTEM), after checking the server end runs as that user or root/SYSTEM (on Windows, that the pipe is owned by that user or SYSTEM). It sends no password there; `termote status` says `Via: socket`. The CLI sends no password anywhere: Termote keeps only a hash of it. With sign-in on, the server does not run without that socket. The host reaches the container through `docker`/`podman exec` and a socket inside the container, and treats what comes back as untrusted.
 
 * Settings > Devices & sign-in and `termote signins` list the browsers signed in with the password (the sign-in form, Basic auth, a CLI link); each can be signed out, or every one but the current. A sign-out closes that browser’s open terminals, one still opening included, drops the pairing codes it made, and revokes the devices it paired (and the devices those paired). Logging out of a browser only drops its codes. A full device sees the list but signs no one out.
 
@@ -4274,7 +3971,7 @@ No setting turns a full-access client into something less. The real boundary is 
 
 [Section titled “What it cannot prevent”](#what-it-cannot-prevent)
 
-* **A full device used on purpose.** It has a shell: it can read the password, pair devices from a terminal, edit the devices file or turn sign-in off. The limits above stop mistakes and clicks in the interface, not someone who means it.
+* **A full device used on purpose.** It has a shell: it can set a new password, pair devices from a terminal, edit the devices file or turn sign-in off. The limits above stop mistakes and clicks in the interface, not someone who means it.
 * **Secrets printed in a terminal.** A view-only device reads whatever an agent or a command printed in the terminal. Its Chat view shows the conversation’s words only, no tool call and no command output, but what the agent writes in its reply, and an open dialog’s card, which shows what the terminal shows. A machine running an older Termote still shows it the tool results of that machine.
 * **Other services on the same host name.** A cookie is not bound to a port: every service on that name receives Termote’s cookies. Give Termote a host name of its own.
 * **Programs of the same OS user.** Anything else running as that user reads the same files Termote does.
@@ -4285,13 +3982,13 @@ No setting turns a full-access client into something less. The real boundary is 
 * **Browser extensions.** An extension allowed on the page reads it and types into it as you. Termote cannot tell its input from yours.
 * **Port forwarding tools.** VS Code Remote and Dev Tunnels, ngrok or Cloudflare Tunnel forward the port from a process of your own user: whoever reaches the tunnel reaches Termote, with only the password in the way. [`--cloudflare`](/installation/cloudflare/) (or `--proxy-client-header` for ngrok) makes failed sign-ins count per client, so one stranger’s wrong guesses do not lock out everyone else, but only Cloudflare Access (or the tunnel’s own sign-in) keeps strangers away from the sign-in page. Termote warns when a Cloudflare hostname answers without Access.
 * **Proxies running as root or SYSTEM.** `tailscale serve`, `docker-proxy` and other root proxies are trusted (root reads the saved config anyway), so every local user can go through them. On Windows the same holds for a running service whose process the server’s user can open but whose token it cannot read: the process the Service Control Manager runs, not one it starts in turn (a proxy under NSSM or WinSW is refused) and not a per-user service. Services that fetch a URL for whoever asks, such as BITS and WebClient (WebDAV), are among them: any local user can send a request through them. `tailscale serve` is not: a standard user cannot open the `tailscaled` process, so its connections are refused.
-* **Which process a Windows socket belongs to.** On Windows, who owns a loopback connection, and who listens on the container’s port before the CLI sends it the password, is read from the PID the system’s TCP table names, checked against that process’s start time. Microsoft does not document which process that PID is for a socket handed from one process to another before its bind, so such a socket is not proven to be caught. The native server’s CLI never sends the password over TCP (only over its pipe), but a sign-in link’s single-use token, which it gets over the pipe, reaches the server over TCP from the browser: the CLI checks the port’s listener by that PID before asking for it. While the server listens, Windows does not let another account bind its port on the same address, nor on any address with `--lan`; what is left is the token’s 30 s, in which the server would have to stop and another user’s listener take the port.
+* **Which process a Windows socket belongs to.** On Windows, who owns a loopback connection, and who listens on a port before the CLI believes its answer, is read from the PID the system’s TCP table names, checked against that process’s start time. Microsoft does not document which process that PID is for a socket handed from one process to another before its bind, so such a socket is not proven to be caught. The CLI never sends the password, but a sign-in link’s single-use token, which it gets over the pipe, reaches the server over TCP from the browser: the CLI checks the port’s listener by that PID before asking for it. While the server listens, Windows does not let another account bind its port on the same address, nor on any address with `--lan`; what is left is the token’s 30 s, in which the server would have to stop and another user’s listener take the port.
 * **`--no-auth` on Windows.** With `--no-auth` on the native server, that check of who owns a loopback connection is all that stands between another user signed in to the same machine and the server. If a connection passed it, that user would get a shell as you. Keep the password on a Windows machine anyone else signs in to.
 * **The system clock on Windows.** That check compares two readings of the wall clock: setting the clock back (an administrator or the time service) at the wrong moment can let it pass.
 * **WSL 2.** Every Windows user reaches a server in WSL 2: in NAT mode through a relay running as root, in mirrored mode through a loopback whose client end WSL cannot see, which is let through.
 * **macOS.** It does not check which local user makes a connection (that takes `lsof` for each one): another user of the Mac has only the password in the way.
 * **Another local user slowing the server down.** Looking up who owns a connection reads the machine’s socket tables once for all the connections waiting, so a flood of connections from another user does not multiply that work. It can still slow the server through other means (using up ports, CPU); Termote does not promise to stop a local denial of service.
-* **The container and `termote serve` configured from the environment.** Neither checks the local user of a connection, and the container has no CLI socket.
+* **The container and `termote serve` configured from the environment.** Neither checks the local user of a connection. Anything you run in the container can use the container’s own CLI socket, which signs in to the container as the password does, or read the password’s hash there.
 * **Sessions live in memory.** Restarting the server signs every browser out (devices stay paired).
 * **A sign-out ends the cookie, not the password.** A client that sends the password with every request (Basic auth) is signed in again at once; change the password for that.
 * **What the app keeps on the device.** So that closing the app loses nothing, it keeps in the browser’s storage the files open in Files and Changes and the unsaved text of files being edited, never a file shown as sensitive. Log out keeps it, so the next sign-in on this browser finds it again. On a shared computer, choose **Log out and clear this device** instead: it removes it in every tab (unsaved text included), with the tab list and the hidden workspaces, as **Clear cache & reload** does. A device revoked from elsewhere, or whose session ended, still holds it until the app is opened there again or 14 days pass: a file not marked sensitive can still hold a secret.
@@ -4346,6 +4043,17 @@ Termote runs `git status` and `git diff` itself to fill Changes, `git rev-parse`
 * Keep the default 30-day limit; choose Never only for your own computers.
 * Look at `termote devices` from time to time, and revoke what you no longer use.
 * Read the `audit:` lines with `termote logs` (native) or `termote container logs` (container).
+
+## Forgot the password
+
+[Section titled “Forgot the password”](#forgot-the-password)
+
+Termote keeps only a hash of the password, so nothing can show it again. Run these in a terminal of your own, not through a coding agent, whose transcript would keep what they print:
+
+* **Sign in without it:** `termote url --open` opens this machine’s browser already signed in (a single-use link), and `termote pair` makes a code that signs another device in ([Pair a Device](/usage/devices/)).
+* **Set a new one:** `termote restart --fresh` generates one and prints it once; `termote restart --password-stdin` reads one of your own (at least 8 characters) from the first line of stdin and never prints it. The container’s: `termote container up --fresh`.
+
+A new password signs out every device paired with that server and every browser signed in to it.
 
 ## If a device is lost
 
@@ -4758,27 +4466,28 @@ An agent can read a repository’s setup and propose one (`termote worktree-setu
 
 Sessions are managed via Termote’s `/api/mux/*` endpoints:
 
-| Endpoint                      | Method | Description                                                                            |
-| ----------------------------- | ------ | -------------------------------------------------------------------------------------- |
-| `/api/mux/snapshot`           | GET    | List all groups/tabs/panes                                                             |
-| `/api/mux/tabs`               | POST   | Create tab (body: `{groupId, name}`)                                                   |
-| `/api/mux/tabs/{id}/select`   | POST   | Switch tab (tmux; Herdr and Zellij select client-side and answer 501)                  |
-| `/api/mux/tabs/{id}`          | PATCH  | Rename tab (body: `{name, key}`; the tab’s `key` refuses a stale id with 409)          |
-| `/api/mux/tabs/{id}?key=`     | DELETE | Remove tab (same `key` check)                                                          |
-| `/api/mux/tabs/{id}/move`     | POST   | Move a tab within its group (body: `{index}`; answers its new `id`)                    |
-| `/api/mux/groups/{id}/move`   | POST   | Move a Herdr workspace (body: `{index}`)                                               |
-| `/api/mux/panes/{id}`         | DELETE | Close a pane (psmux answers 501)                                                       |
-| `/api/mux/panes/{id}/split`   | POST   | Split a pane (body: `{direction: right\|down, cwd?}`; answers the new pane’s `id`)     |
-| `/api/mux/panes/{id}/zoom`    | POST   | Zoom a pane (body: `{mode: toggle\|on\|off}`)                                          |
-| `/api/mux/panes/{id}/swap`    | POST   | Swap with a neighbour (body: `{direction: prev\|next}`; 409 `no_neighbor` past an end) |
-| `/api/mux/panes/{id}/resize`  | POST   | Resize (body: `{direction: left\|right\|up\|down, amount}`, 1–50 cells)                |
-| `/api/mux/groups`             | POST   | Create a group (body: `{name, cwd}`)                                                   |
-| `/api/mux/groups/{id}`        | PATCH  | Rename a group (body: `{name}`)                                                        |
-| `/api/mux/groups/{id}`        | DELETE | Close a group and everything in it                                                     |
-| `/api/mux/worktrees?groupId=` | GET    | A group’s worktrees and local branches (`caps.worktrees`)                              |
-| `/api/mux/worktrees`          | POST   | Create a worktree (body: `{groupId, branch, base, label}`)                             |
-| `/api/mux/worktrees/open`     | POST   | Open a worktree (body: `{groupId, branch}`)                                            |
-| `/api/mux/worktrees/{id}`     | DELETE | Remove a worktree group (body: `{force, path, branch}`)                                |
+| Endpoint                      | Method | Description                                                                                                                                                                        |
+| ----------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/mux/snapshot`           | GET    | List all groups/tabs/panes                                                                                                                                                         |
+| `/api/mux/tabs`               | POST   | Create tab (body: `{groupId, name, cwd?}`; `cwd`, with `caps.tabCwd`, is the folder its shell starts in, checked as a new group’s)                                                 |
+| `/api/mux/folders?path=`      | GET    | A folder’s sub-folders, by name, for a new tab’s folder picker (`caps.folders`; not for a view-only device): `{path, parent, home, roots, folders: [{name, hidden?}], truncated?}` |
+| `/api/mux/tabs/{id}/select`   | POST   | Switch tab (tmux; Herdr and Zellij select client-side and answer 501)                                                                                                              |
+| `/api/mux/tabs/{id}`          | PATCH  | Rename tab (body: `{name, key}`; the tab’s `key` refuses a stale id with 409)                                                                                                      |
+| `/api/mux/tabs/{id}?key=`     | DELETE | Remove tab (same `key` check)                                                                                                                                                      |
+| `/api/mux/tabs/{id}/move`     | POST   | Move a tab within its group (body: `{index}`; answers its new `id`)                                                                                                                |
+| `/api/mux/groups/{id}/move`   | POST   | Move a Herdr workspace (body: `{index}`)                                                                                                                                           |
+| `/api/mux/panes/{id}`         | DELETE | Close a pane (psmux answers 501)                                                                                                                                                   |
+| `/api/mux/panes/{id}/split`   | POST   | Split a pane (body: `{direction: right\|down, cwd?}`; answers the new pane’s `id`)                                                                                                 |
+| `/api/mux/panes/{id}/zoom`    | POST   | Zoom a pane (body: `{mode: toggle\|on\|off}`)                                                                                                                                      |
+| `/api/mux/panes/{id}/swap`    | POST   | Swap with a neighbour (body: `{direction: prev\|next}`; 409 `no_neighbor` past an end)                                                                                             |
+| `/api/mux/panes/{id}/resize`  | POST   | Resize (body: `{direction: left\|right\|up\|down, amount}`, 1–50 cells)                                                                                                            |
+| `/api/mux/groups`             | POST   | Create a group (body: `{name, cwd}`)                                                                                                                                               |
+| `/api/mux/groups/{id}`        | PATCH  | Rename a group (body: `{name}`)                                                                                                                                                    |
+| `/api/mux/groups/{id}`        | DELETE | Close a group and everything in it                                                                                                                                                 |
+| `/api/mux/worktrees?groupId=` | GET    | A group’s worktrees and local branches (`caps.worktrees`)                                                                                                                          |
+| `/api/mux/worktrees`          | POST   | Create a worktree (body: `{groupId, branch, base, label}`)                                                                                                                         |
+| `/api/mux/worktrees/open`     | POST   | Open a worktree (body: `{groupId, branch}`)                                                                                                                                        |
+| `/api/mux/worktrees/{id}`     | DELETE | Remove a worktree group (body: `{force, path, branch}`)                                                                                                                            |
 
 ## Troubleshooting
 
@@ -4834,11 +4543,13 @@ A group shows only where it can do something: the desktop app’s own groups are
 
 | Group                     | What it holds                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
+| **Permissions**           | The mode each agent starts in, where the server takes one ([Agent chat](/usage/agent-chat/))  |
+| **Starting agents**       | The extra flags each agent starts with, in the [desktop app](/installation/desktop/)          |
 | **Usage**                 | The agent usage chip in the header, the [estimated cost](#estimated-cost) and the plan limits |
 | **Claude Code questions** | Whether Claude Code’s questions reach the app                                                 |
 | **Prompt templates**      | The server’s [prompt templates](#prompt-templates)                                            |
 | **Tasks**                 | The [tasks](#tasks) and the lines read for Send to agent                                      |
-| **Skills**                | The orchestrator skill, in the [desktop app](/installation/desktop/)                          |
+| **Skills**                | The orchestrator skill, in the desktop app                                                    |
 
 ### Connections
 
@@ -4846,7 +4557,7 @@ A group shows only where it can do something: the desktop app’s own groups are
 
 | Group                        | What it holds                                                                                                         |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Termote on this computer** | The server the [desktop app](/installation/desktop/) runs: its start options and its logs                             |
+| **Termote on this computer** | The server the desktop app runs: its start options and its logs                                                       |
 | **Machines**                 | The [machines](/usage/machines/) reached over SSH, in the desktop app                                                 |
 | **Devices & sign-in**        | The [paired devices](/usage/devices/), the browsers signed in with the password and, in the desktop app, **Sign out** |
 | **Desktop app**              | What the desktop app itself does                                                                                      |

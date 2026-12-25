@@ -8,7 +8,7 @@ Manual testing checklist for Termote features before release.
 - [ ] psmux installed (Windows)
 - [ ] herdr installed (only for Herdr backend testing, native; the container image has its own)
 - [ ] zellij 0.45.0+ installed (only for Zellij backend testing, native Linux/macOS; the container image has its own)
-- [ ] Go 1.27.4+ (for native build; an older Go downloads it when `GOTOOLCHAIN` is `auto`)
+- [ ] Go 1.27.5+ (for native build; an older Go downloads it when `GOTOOLCHAIN` is `auto`)
 - [ ] Node.js 22.22+ or 24.15+ & pnpm (for PWA build)
 - [ ] Docker or Podman (for container mode)
 - [ ] Mobile device or emulator (for gesture testing)
@@ -131,13 +131,15 @@ Manual testing checklist for Termote features before release.
 - [ ] `container up --build` (from a checkout) builds `termote:local` instead of pulling
 - [ ] A native server already on the port makes `container up` refuse with a hint
 - [ ] `container down` / `container logs [-f]` / `container status` work
-- [ ] `container up` never passes the native password: the container's `TERMOTE_PASS` differs from it, and
-      the container's password does not sign in to the native server
+- [ ] `container up` passes only the container's own hash (`TERMOTE_PASS_HASH`, no `TERMOTE_PASS`), and the
+      container's password does not sign in to the native server
+- [ ] `termote status`, `devices`, `pair`, `signins` and `url --open` reach the container through
+      `socket-request` (no password); against a container of an older image they say to run `termote container up`
 - [ ] On a config an older version saved (container without its own password), `container up` sets a new
       container password, says so once, and leaves the native one unchanged
 - [ ] `container up --fresh` changes only the container's password, `start --fresh` only the native one
 - [ ] `--no-auth` on either side keeps that side's saved password (does not clear it)
-- [ ] `termote show-password` shows the username and each saved password, labelled native and container
+- [ ] `termote show-password` shows no password: it names `termote restart --fresh`/`--password-stdin` and exits 1
 
 ### Options (`start` and `container up`)
 
@@ -170,11 +172,13 @@ Manual testing checklist for Termote features before release.
 
 ### Config Persistence
 
-- [ ] Password: AES-256-CBC with an HMAC keyed by the random per-install `secret` file, 0600 (Unix)
-- [ ] Password encrypted with DPAPI (Windows)
+- [ ] Only the password's argon2id hash is saved (`TERMOTE_PASS_HASH`; Windows `PassHash`)
+- [ ] A config saved before hashes still signs in; `start` hashes it at once (removing `secret`), a running
+      `serve` after 10 minutes; paired devices pair again once
+- [ ] `update --version` below 2.50.0 is refused while the config holds a hash (unless `--force`)
 - [ ] Config file chmod 600 (Unix)
 - [ ] Saved config reused on restart (port, LAN, auth, mux, allowlist, Tailscale, workspace)
-- [ ] `show-password` prints the saved password
+- [ ] A new password is printed once, in a terminal only; through a pipe only the username and the commands to run
 
 ### Uninstall
 
@@ -239,7 +243,7 @@ Manual testing checklist for Termote features before release.
 - [ ] "Clear cache & reload" in the More menu works (unregisters SW, clears caches, removes the kept Files/Changes tabs and drafts, ends the session on the server, reloads)
 - [ ] With sign-in on, "Log out" in the More menu opens the sign-in page, and the old session no longer works after it (reload asks to sign in again); without sign-in (`--no-auth`) the item is not shown
 - [ ] Log out with open Files tabs, an unsaved draft, a hidden workspace and renamed tabs, then sign in again in the same browser: all of them are back; another tab of the app open meanwhile removes none of them
-- [ ] "Log out and clear this device" (and "Clear cache & reload"): after signing in again the Files tabs, drafts, tab names and hidden workspaces are gone, in every tab of the app
+- [ ] "Log out and clear this device" (and "Clear cache & reload"): after signing in again the Files tabs, drafts, tab names and hidden workspaces are gone, in every tab of the app; a tab left on the sign-in page by an earlier plain Log out has no Chat draft or review comment of before then once signed in again
 
 ### Connection Indicator
 
@@ -665,6 +669,9 @@ Run on tmux (Linux/macOS), psmux (Windows) and Herdr (`herdr integration install
       the browser's network panel)
 - [ ] `/clear` or `/resume` in the terminal: the chat switches to the new transcript within 2 seconds,
       without mixing the two
+- [ ] `/context` and `/agents` typed in the terminal (Claude Code 2.1.35x): each output shows as a note
+      after its command, whole and without colour codes, also after reopening the Chat; a view-only
+      device shows neither
 - [ ] Claude Code running 2-3 background subagents: a strip above the composer says
       `3 subagents running` and lists each with its type, description, last tool, time (counting up
       each second) and `↓ 30k tokens` close to the terminal's count; one folds the strip on a tap and
@@ -1517,85 +1524,6 @@ curl http://127.0.0.1:7680/api/mux/stream-token
 
 ---
 
-## Desktop App Windows
-
-Run on Windows, Linux (GNOME without a tray, and a desktop with one) and macOS (macOS not yet checked: issue #1143).
-
-- [ ] A machine in the sidebar opens a new window on that machine; the main window stays as it was
-- [ ] A file in Files and a diff in Changes open a `solo` window; "Open in main window" sends the main window
-      there and closes this one
-- [ ] Tab/pane and overview from the header, Mod+Enter in the palette; Shift+Click opens a 1100×800 window
-- [ ] The 9th window shows the "too many windows" toast; a double click on "Open in new window" opens one window
-      and no toast
-- [ ] A window for this server and for another machine both open; the diff of a renamed file under a deep
-      Vietnamese path opens in a window
-- [ ] The terminal in a second window types and receives; the main window's terminal keeps running
-- [ ] DevTools (`make build-desktop`; a release package has none) in a second window: `window.__termoteDesktopToken` is gone once the page took it,
-      `window.open('/')` answers `null`, `getUserMedia({video:true})` is refused
-- [ ] Saving a file from a second window: the dialog sits on that window
-- [ ] Changing the target (Windows with WSL): the other windows close before the main window loads the new one
-- [ ] Stop the server, then Reload in the main window: it shows the offline page, the other windows close, the
-      title falls back; start the server, "Try again": "Open in new window" works at once
-- [ ] Closing the main window while others are open quits the app
-- [ ] A notification while a second window has focus: no native notification (the page shows its banner);
-      clicking one while the app is behind brings the main window forward
-- [ ] Reload in a second window reloads only that window, in tray mode and in menu bar mode; Reload in the main
-      window takes it back to `/`
-- [ ] "Open in main window" from a focused second window, then switch to another app: native notifications show
-- [ ] Titles: changing tab or opening a file changes that window's title within a second (title bar, taskbar or
-      Dock); `●` while an agent waits; the target's label at the end with two targets
-- [ ] A pane title with a bidi control (`printf '\033]2;A\u202eB\a'`): the window title has none
-- [ ] A 200-character pane title of `U+2800` and letters: the window title still ends with `— Termote`; the
-      server version is only in the menu
-- [ ] A release package (`scripts/package-desktop.sh`) cannot be inspected: on macOS Safari's Develop menu does
-      not list it under this Mac (a `make build-desktop` build is listed as `termote-desktop`); on Windows F12
-      and the context menu's Inspect do nothing; on Linux the context menu has no Inspect Element
-- [ ] DevTools (`make build-desktop`): `Window.SetTitle('x')`, `Window.Close()`, `Window.Hide()` of `@wailsio/runtime` are refused in
-      every window; copying and pasting more than 512 KB still works; "Open link" still opens the system browser
-
-## Desktop App Installers
-
-CI installs the Windows setup and the Linux packages (`desktop-installer-windows`, `desktop-packages-linux`);
-these need a person and the real systems.
-
-- [ ] macOS: open the DMG, start Termote from its window: Settings > About says to drag it to Applications
-- [ ] macOS, administrator: drag to `/Applications`, open, self-update from an older release works
-- [ ] macOS, standard (non-admin) account: drag to `~/Applications`, open, self-update works
-- [ ] Windows (amd64; arm64 too when there is a machine): install without admin, start from the Start menu,
-      the setup and its pages are in Vietnamese on a Vietnamese Windows
-- [ ] Windows: self-update the installed app from an older release; Installed apps shows the new version
-- [ ] Windows: a newer setup while the app runs is refused; after quitting it upgrades and keeps the Desktop
-      shortcut choice
-- [ ] Windows: uninstall while a portable copy (the zip's exe) runs is refused; after quitting it, uninstall
-      without the box keeps the portable copy's sign-in, with the box the next start asks to pair again
-- [ ] Linux (Ubuntu 24.04): `sudo apt install ./<deb>`, start from the applications menu (icon shown),
-      Settings > About names the package download; `sudo apt remove termote-desktop` leaves no file
-- [ ] An app older than the newest release, on a server run from a checkout: the dialog offers only "App only",
-      to the newest release, and says the server stays on its version; the app restarts as that version and
-      still works with the checkout's server (or shows the page that names how to update Termote)
-- [ ] An installed server older than the newest release: the dialog offers "Update server and app" and "App only";
-      "App only" moves the app past the server, Settings > About then says the app is newer than Termote
-- [ ] A server run from a checkout: no dialog offers to update the server (`termote update` refuses it)
-- [ ] Settings > About > Update Termote in the app: no tab opens, Settings closes, the sidebar's bar shows
-      "Updating the server", then "Downloading v…" with a percentage that grows, then "v… is ready" with Restart;
-      Restart opens the new version; the terminals keep working the whole time
-- [ ] The same in a narrow window and in a focus window: the bar is an icon in the header that opens it
-- [ ] ✕ while it downloads: "Cancelling…", then the bar goes, no `.termote-desktop-update-*` folder is left
-      beside the app; Update Termote again starts over
-- [ ] Ready, then quit the app instead of Restart: the next launch opens the new version, and `<it>.old` is gone
-      at the launch after that
-- [ ] Ready, ✕ (hide), then Update Termote again: the ready bar comes back and nothing downloads again
-- [ ] Ready, then a second window of the app from another launch: Restart does not go on, the bar stays ready and
-      says to close the other copy first; close it, then Restart: the new version opens, nothing downloaded again
-- [ ] Ready, Restart refused by another copy, then quit both: the next launch opens the new version
-- [ ] An update to a release that changes the API: after the server restarts the window shows `/desktop/update`
-      (never the app-old page) with the progress and Restart
-- [ ] Windows: ready, then sign out of Windows: the next launch runs the old version, with no marker left
-- [ ] A failed server update: the bar says the update did not finish, Details opens `/desktop/update` with the
-      output
-
----
-
 ## Build & CI/CD
 
 ```bash
@@ -1624,8 +1552,11 @@ pnpm --filter termote test
 
 ## E2E Tests
 
+Against a throwaway server with no saved config, started with the same `TERMOTE_PASS` (or
+`TERMOTE_NO_AUTH=true`): Termote keeps only a hash of a saved password, so nothing reads it back.
+
 ```bash
-pnpm --filter termote test:e2e
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e
 ```
 
 - [ ] All Playwright tests pass

@@ -1,6 +1,4 @@
-//! The model chip under the composer: the model of the agent's last answer
-//! (the overview's usage.model, read every 5 s with the other chips), and a
-//! menu to switch it in one click without touching the draft. Claude Code
+//! The model chip under the composer: the model in use, and a menu to switch it in one click without touching the draft. Claude Code
 //! takes "/model <alias>" and switches at once; Codex opens its own model
 //! menu for "/model", which the Chat shows as a card. The PWA has no such
 //! chip: it only shows the model on the agent's card.
@@ -18,7 +16,16 @@
 //! "/model", finds the model's row on the picker read off the screen, and
 //! presses "s" there; a row the user picks on the card takes "s" too. The
 //! chip shows the picked model at once, until the agent answers on it (then
-//! the reported model again), and goes back if Claude Code refuses it.
+//! the reported model again), and goes back if Claude Code refuses it. No
+//! card shows while the chip picks its row, until the picker leaves.
+//!
+//! The model in use (in_use) comes from the transcript and the overview:
+//! Claude Code's last "Set model to …" note, typed in the terminal or picked
+//! here, until the agent answers after it, then the model of its last answer
+//! (the overview's usage.model, read every 5 s with the other chips). A Chat
+//! made again (back from the terminal, another tab, a restart) reads it the
+//! same way; neither known, the chip says "Model". The "/model" command
+//! that such a note answers shows as the note's line alone.
 
 use gpui::{Anchor, AnyElement, Context, Focusable, SharedString, anchored, deferred, div, prelude::*, px};
 use std::time::{Duration, Instant};
@@ -135,13 +142,128 @@ pub fn option_name(option: &str) -> String {
     if l.starts_with("opus plan") {
         return "Opus Plan Mode".into();
     }
-    let words: Vec<&str> = o.split_whitespace().collect();
+    family_version(o).unwrap_or_else(|| o.split_whitespace().next().map(str::to_string).unwrap_or_default())
+}
+
+/// The first "<Family> <version>" in a text ("Opus 5.5 · For complex
+/// work" → "Opus 5.5").
+fn family_version(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
     let version = |w: &str| w.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
     words
         .windows(2)
         .find(|w| w[0].chars().next().is_some_and(char::is_uppercase) && w[0].chars().all(char::is_alphabetic) && version(w[1]))
         .map(|w| format!("{} {}", w[0], w[1]))
-        .unwrap_or_else(|| words.first().map(|w| w.to_string()).unwrap_or_default())
+}
+
+/// What the Default row of Claude Code's picker says it is ("Default
+/// (recommended) ✔  Opus 5.5 · For complex work…" → "Opus 5.5").
+pub fn default_row_model(option: &str) -> Option<String> {
+    let o = option.trim();
+    if !o.to_lowercase().starts_with("default") {
+        return None;
+    }
+    family_version(&o["default".len()..])
+}
+
+/// The quick pick a model Claude Code named is: "Opus 5.5 (default)" or
+/// "Default (Opus 5.5)" the Default one, "Opus Plan Mode" its alias, else
+/// the pick of that name or ID.
+pub fn label_pick(label: &str) -> Option<&'static str> {
+    let l = label.trim().to_lowercase();
+    if l.starts_with("default") || l.ends_with("(default)") {
+        return Some("default");
+    }
+    if l.starts_with("opus plan") {
+        return Some("opusplan");
+    }
+    CLAUDE_MODELS.iter().map(|&(a, _)| a).find(|a| pick_name(a).eq_ignore_ascii_case(label.trim())).or_else(|| current_pick(&l))
+}
+
+/// The model a Default label names: "Opus 5.5 (default)", "Default (Opus
+/// 5.5)" → "Opus 5.5"; None when it names none.
+pub fn label_resolves(label: &str) -> Option<String> {
+    let t = label.trim();
+    if label_pick(t) != Some("default") {
+        return None;
+    }
+    let l = t.to_lowercase();
+    if l.ends_with("(default)") {
+        return family_version(&t[..t.len() - "(default)".len()]);
+    }
+    family_version(&t["default".len()..].replace(['(', ')'], " "))
+}
+
+/// The model Claude Code last said it set in the conversation read ("Set
+/// model to …"), and whether the agent answered after it.
+#[derive(Debug, PartialEq)]
+pub struct Noted {
+    pub label: String,
+    pub answered: bool,
+}
+
+/// The text of an entry's text parts.
+fn entry_text(e: &Entry) -> String {
+    e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// The last switch Claude Code confirmed in `entries` (typed in the
+/// terminal or picked from the chip; it stays in the transcript, so it
+/// outlives the Chat and the app). A refusal changed nothing: the switch
+/// before it still holds.
+pub fn noted_model(entries: &[Entry]) -> Option<Noted> {
+    let mut answered = false;
+    for e in entries.iter().rev() {
+        match e.role.as_str() {
+            "assistant" => answered = true,
+            "note" => {
+                if let Some(Ok(label)) = model_note(&entry_text(e))
+                    && !label.is_empty()
+                {
+                    return Some(Noted { label, answered });
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What the chip shows and the menu checks, from the last switch noted and
+/// the model of the last answer (the overview's, empty: unknown). A switch
+/// not answered on yet is the model in use; once answered, the answer's
+/// model is, the switch telling only which choice it was (Default, Opus Plan
+/// Mode). Neither known: None, and the chip says "Model".
+pub fn in_use(noted: Option<&Noted>, model: &str) -> (Option<String>, Option<&'static str>) {
+    let reported = (!model.is_empty()).then(|| short_model(model));
+    let Some(n) = noted else { return (reported, current_pick(model)) };
+    let pick = label_pick(&n.label);
+    let Some(r) = reported.filter(|_| n.answered) else { return (Some(n.label.clone()), pick) };
+    match pick {
+        Some("default") => match label_resolves(&n.label) {
+            Some(x) if x.eq_ignore_ascii_case(&r) => (Some(n.label.clone()), pick),
+            // Default answered on another model: the model is that one.
+            Some(_) => (Some(r), current_pick(model)),
+            None => (Some(r), pick),
+        },
+        Some("opusplan") => (Some(r), pick),
+        _ => (Some(r), current_pick(model)),
+    }
+}
+
+/// Whether an entry is the user's "/model" command (bare or with an
+/// argument).
+pub fn is_model_command(e: &Entry) -> bool {
+    let t = entry_text(e);
+    let t = t.trim();
+    e.role == "user" && t.strip_prefix("/model").is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+}
+
+/// A "/model" the next entry answers with Claude Code's note: the note
+/// line alone tells the switch, without the command's bubble above it.
+pub fn model_command_answered(entries: &[Entry], i: usize) -> bool {
+    entries.get(i).is_some_and(is_model_command)
+        && entries.get(i + 1).is_some_and(|n| n.role == "note" && model_note(&entry_text(n)).is_some())
 }
 
 /// What Claude Code said about a model switch, in the note of its command
@@ -153,7 +275,14 @@ pub fn model_note(text: &str) -> Option<Result<String, ()>> {
     let l = t.to_lowercase();
     if l.starts_with("set model to") {
         let rest = t["set model to".len()..].trim_start();
-        let cut = [" (", " and ", " for ", "\n"].iter().filter_map(|c| rest.find(c)).min().unwrap_or(rest.len());
+        // Quoted (2.1.352: "Set model to `Opus 5.5 (default)` for this
+        // session only"): the whole quote, its "(default)" too.
+        for q in ["`", "**"] {
+            if let Some(end) = rest.strip_prefix(q).and_then(|r| r.find(q)) {
+                return Some(Ok(rest[q.len()..q.len() + end].trim().to_string()));
+            }
+        }
+        let cut =[" (", " and ", " for ", "\n"].iter().filter_map(|c| rest.find(c)).min().unwrap_or(rest.len());
         let name = rest[..cut].trim_matches(|c: char| c == '`' || c == '*' || c == '.' || c.is_whitespace());
         return Some(Ok(name.to_string()));
     }
@@ -174,6 +303,9 @@ pub(super) struct Switch {
     seen: Option<Instant>,
     /// When an answer came after it.
     answered: Option<Instant>,
+    /// When the chip picked its row on the picker: until the picker goes
+    /// (the arrows to the row, then "s"), its card does not show.
+    pressed: Option<Instant>,
 }
 
 /// How long the picker may take to draw its rows before a model not on it
@@ -181,6 +313,18 @@ pub(super) struct Switch {
 const ROWS_WAIT: Duration = Duration::from_millis(1500);
 /// After an answer, how long the overview may still report the older model.
 const REPORT_WAIT: Duration = Duration::from_secs(12);
+/// How long the picker may stay once the chip picked its row: the arrows'
+/// wait (terminal_view's MOVE_WAIT) and the screen's grace after "s". Past
+/// it, a picker still there is shown, for the user to pick on.
+const PRESS_HOLD: Duration = Duration::from_secs(6);
+
+/// Whether the chip still drives the picker (its card hidden): its row is
+/// still to find (`wanted`), or the row was picked (`pressed`) and the
+/// screen shows that picker or nothing, for PRESS_HOLD at most. Another
+/// question in its place (Claude Code's "Switch model?") is the user's.
+pub fn chip_drives(wanted: bool, pressed: Option<Instant>, menu: Option<&termote_term::Choices>) -> bool {
+    wanted || pressed.is_some_and(|at| at.elapsed() < PRESS_HOLD && menu.is_none_or(is_claude_model_picker))
+}
 
 /// The chip's text for a switch: its model, or "Switching to <model>…"
 /// while the app still drives the picker.
@@ -238,25 +382,38 @@ impl ChatView {
     }
 
     /// The model the chip shows: "Switching to …" while its row is still
-    /// to pick, a switch's until it is answered on, else the last answer's.
+    /// to pick, a switch's until it is answered on, else the model in use
+    /// (in_use).
     fn chip_model(&self) -> Option<String> {
         match &self.model_switch {
             Some(s) if !s.label.is_empty() => Some(chip_label(&s.label, s.want.is_some())),
-            _ => (!self.model.is_empty()).then(|| short_model(&self.model)),
+            _ => self.in_use().0,
         }
     }
 
+    /// The model in use and its quick pick: from Claude Code's last "Set
+    /// model to …" in the conversation and the last answer's model. Read
+    /// from the transcript, so a Chat made again (back from the terminal,
+    /// another tab, the app started again) shows it too.
+    fn in_use(&self) -> (Option<String>, Option<&'static str>) {
+        let noted = if self.model_agent() == "claude" { noted_model(&self.entries) } else { None };
+        in_use(noted.as_ref(), &self.model)
+    }
+
     /// The chip drives Claude Code's model picker: "/model" went, and the
-    /// picked model's row is still to press "s" on.
+    /// picked model's row is still to press "s" on, or its keys are on their
+    /// way while the picker still shows.
     pub(super) fn auto_picking(&self) -> bool {
-        self.model_switch.as_ref().is_some_and(|s| s.want.is_some())
+        self.model_switch.as_ref().is_some_and(|s| chip_drives(s.want.is_some(), s.pressed, self.screen_menu()))
     }
 
     /// The switch went no further: the chip shows the reported model.
     pub(super) fn model_switch_failed(&mut self, why: Option<String>, cx: &mut Context<Self>) {
         if self.model_switch.take().is_some() {
-            if why.is_some() {
-                self.error = why;
+            // A notice, not the error line, which the next transcript read
+            // clears a moment later.
+            if let Some(why) = why {
+                self.notice = Some(super::send_notice::SendNotice::new(why));
             }
             cx.notify();
         }
@@ -270,7 +427,7 @@ impl ChatView {
         match name {
             Some(label) => {
                 let pick = pick.filter(|p| pick_name(p) == label).or_else(|| CLAUDE_MODELS.iter().map(|&(a, _)| a).find(|a| pick_name(a) == label));
-                self.model_switch = Some(Switch { label, pick, want: None, before, seen: None, answered: None });
+                self.model_switch = Some(Switch { label, pick, want: None, before, seen: None, answered: None, pressed: None });
             }
             None => {
                 if let Some(s) = self.model_switch.as_mut() {
@@ -285,6 +442,11 @@ impl ChatView {
     /// row picked with "s". A model not on it, once its rows had time to
     /// draw (last: the timer's call), leaves the card to the user.
     pub(super) fn model_auto_pick(&mut self, last: bool, cx: &mut Context<Self>) {
+        // Whatever opened it, the picker says what Default is.
+        let default = self.screen_menu().filter(|c| self.model_agent() == "claude" && is_claude_model_picker(c)).and_then(|c| c.options.iter().find_map(|o| default_row_model(o)));
+        if default.is_some() {
+            self.model_default = default;
+        }
         let Some(arg) = self.model_switch.as_ref().and_then(|s| s.want.clone()) else { return };
         if self.screen_sent() {
             return;
@@ -293,6 +455,16 @@ impl ChatView {
         let name = self.model_switch.as_ref().map(|s| s.label.clone()).unwrap_or_default();
         if let Some(i) = picker_row(&menu.options, &arg, &name) {
             self.choose_session_only(i, Some(name), cx);
+            // No card while its keys go: the picker leaves by itself. Drawn
+            // again once the hold is over, should it still be there.
+            if let Some(s) = self.model_switch.as_mut() {
+                s.pressed = Some(Instant::now());
+            }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PRESS_HOLD).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
             return;
         }
         if last {
@@ -365,14 +537,14 @@ impl ChatView {
         self.model_custom_on = false;
         self.model_custom_err = None;
         if self.sending || self.cursor.is_empty() {
-            self.error = Some("The agent cannot take a command now; try again in a moment.".into());
+            self.notice = Some(super::send_notice::SendNotice::new("The agent cannot take a command now; try again in a moment."));
             cx.notify();
             return;
         }
         if let Some(arg) = alias {
             let label = pick_name(arg);
             let pick = CLAUDE_MODELS.iter().map(|&(a, _)| a).find(|a| *a == arg);
-            self.model_switch = Some(Switch { label, pick, want: Some(arg.to_string()), before: self.model.clone(), seen: None, answered: None });
+            self.model_switch = Some(Switch { label, pick, want: Some(arg.to_string()), before: self.model.clone(), seen: None, answered: None, pressed: None });
             // No picker by then: nothing changed.
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PICKER_WAIT + Duration::from_secs(1)).await;
@@ -510,18 +682,25 @@ impl ChatView {
     }
 
     /// Claude Code's models in a small dropdown, the current one checked:
-    /// All models… (its own picker), the quick picks, Custom….
+    /// All models and effort… (its own picker, with its effort line), the
+    /// quick picks, Custom….
     fn model_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.model_menu || self.model_agent() != "claude" {
             return None;
         }
         let current = self.checked_pick();
-        let all = self.model_row(("model-all", 0), "All models…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
+        let all = self.model_row(("model-all", 0), "All models and effort…".into(), 0, false, t).on_click(cx.listener(|this, _, window, cx| {
             this.switch_model(None, cx);
             window.focus(&this.composer.focus_handle(cx), cx);
         }));
+        let default = self.default_model();
         let picks = CLAUDE_MODELS.iter().enumerate().map(|(i, &(arg, name))| {
-            self.model_row(("model-pick", i), name.into(), i + 1, current == Some(arg), t).on_click(cx.listener(move |this, _, window, cx| {
+            // Default says what it is, when known.
+            let name: SharedString = match default.as_deref() {
+                Some(m) if arg == "default" => format!("{name} · {}", visible_unsafe(m)).into(),
+                _ => name.into(),
+            };
+            self.model_row(("model-pick", i), name, i + 1, current == Some(arg), t).on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_model(Some(arg), cx);
                 window.focus(&this.composer.focus_handle(cx), cx);
             }))
@@ -580,12 +759,19 @@ impl ChatView {
 }
 
 impl ChatView {
-    /// The quick pick the menu checks: a switch's, else the reported one.
+    /// The quick pick the menu checks: a switch's, else the model in use's.
     fn checked_pick(&self) -> Option<&'static str> {
         match &self.model_switch {
             Some(s) => s.pick,
-            None => current_pick(&self.model),
+            None => self.in_use().1,
         }
+    }
+
+    /// What Default is: as Claude Code last named it ("Set model to `Opus
+    /// 5.5 (default)`"), else as its picker last said.
+    fn default_model(&self) -> Option<String> {
+        let noted = noted_model(&self.entries).and_then(|n| label_resolves(&n.label));
+        noted.or_else(|| self.model_default.clone())
     }
 }
 
@@ -749,5 +935,114 @@ mod tests {
         assert_eq!(option_name(&rows[2]), "Fable 5.2");
         assert_eq!(chip_label("Fable 5.2", true), "Switching to Fable 5.2…");
         assert_eq!(chip_label("Fable 5.2", false), "Fable 5.2");
+    }
+
+    fn entry(role: &str, text: &str) -> Entry {
+        use termote_client::types::Part;
+        Entry { role: role.into(), parts: vec![Part { kind: "text".into(), text: text.into(), ..Default::default() }], ..Default::default() }
+    }
+
+    #[test]
+    fn claude_code_2_1_352_names_what_default_is() {
+        // The note as 2.1.352 writes it to the transcript.
+        assert_eq!(model_note("Set model to `Opus 5.5 (default)` for this session only"), Some(Ok("Opus 5.5 (default)".into())));
+        assert_eq!(model_note("Set model to `Haiku 5.5` for this session only"), Some(Ok("Haiku 5.5".into())));
+        assert_eq!(label_pick("Opus 5.5 (default)"), Some("default"));
+        assert_eq!(label_pick("Default (Opus 5.5)"), Some("default"));
+        assert_eq!(label_pick("Default"), Some("default"));
+        assert_eq!(label_pick("Haiku 5.5"), Some("claude-haiku-5-5"));
+        assert_eq!(label_pick("Opus Plan Mode"), Some("opusplan"));
+        assert_eq!(label_pick("claude-fable-5-2"), Some("claude-fable-5-2"));
+        assert_eq!(label_pick("Opus 4.1"), None);
+        assert_eq!(label_resolves("Opus 5.5 (default)"), Some("Opus 5.5".into()));
+        assert_eq!(label_resolves("Default (Opus 5.5)"), Some("Opus 5.5".into()));
+        assert_eq!(label_resolves("Default"), None);
+        assert_eq!(label_resolves("Haiku 5.5"), None);
+        // The picker's Default row, ticked or not.
+        assert_eq!(default_row_model("Default (recommended) ✔  Opus 5.5 · For complex work and everyday tasks"), Some("Opus 5.5".into()));
+        assert_eq!(default_row_model("Default (recommended)"), None);
+        assert_eq!(default_row_model("Opus 5.5 For complex work"), None);
+    }
+
+    #[test]
+    fn the_last_switch_is_read_from_the_conversation() {
+        let mut e = vec![
+            entry("user", "say hi"),
+            entry("assistant", "Hi there!"),
+            entry("user", "/model"),
+            entry("note", "Set model to `Opus 5.5 (default)` for this session only"),
+            entry("user", "/model"),
+            entry("note", "Set model to `Haiku 5.5` for this session only"),
+        ];
+        assert_eq!(noted_model(&e), Some(Noted { label: "Haiku 5.5".into(), answered: false }));
+        // A refusal changes nothing; an answer comes after it.
+        e.push(entry("user", "/model"));
+        e.push(entry("note", "Kept model as Haiku 5.5"));
+        e.push(entry("assistant", "ok"));
+        assert_eq!(noted_model(&e), Some(Noted { label: "Haiku 5.5".into(), answered: true }));
+        // No switch said: none, and other notes are not one.
+        assert_eq!(noted_model(&[entry("note", "Compacted"), entry("assistant", "x")]), None);
+        assert_eq!(noted_model(&[]), None);
+    }
+
+    #[test]
+    fn the_chip_shows_the_model_in_use() {
+        let n = |label: &str, answered| Noted { label: label.into(), answered };
+        // Switched, not answered on yet: the overview still has the model
+        // of the answer before the switch, which is not the one in use.
+        assert_eq!(in_use(Some(&n("Haiku 5.5", false)), "claude-opus-5-5"), (Some("Haiku 5.5".into()), Some("claude-haiku-5-5")));
+        // A Chat made again, before the overview was read.
+        assert_eq!(in_use(Some(&n("Haiku 5.5", false)), ""), (Some("Haiku 5.5".into()), Some("claude-haiku-5-5")));
+        // Answered on since: the answer's model.
+        assert_eq!(in_use(Some(&n("Haiku 5.5", true)), "claude-haiku-5-5-20261001"), (Some("Haiku 5.5".into()), Some("claude-haiku-5-5")));
+        assert_eq!(in_use(Some(&n("Haiku 5.5", true)), "claude-sonnet-5-5"), (Some("Sonnet 5.5".into()), Some("claude-sonnet-5-5")));
+        // Default: checked as Default, named as what it is.
+        assert_eq!(in_use(Some(&n("Opus 5.5 (default)", false)), "claude-haiku-5-5"), (Some("Opus 5.5 (default)".into()), Some("default")));
+        assert_eq!(in_use(Some(&n("Opus 5.5 (default)", true)), "claude-opus-5-5"), (Some("Opus 5.5 (default)".into()), Some("default")));
+        assert_eq!(in_use(Some(&n("Opus 5.5 (default)", true)), "claude-sonnet-5-5"), (Some("Sonnet 5.5".into()), Some("claude-sonnet-5-5")));
+        assert_eq!(in_use(Some(&n("Default", true)), "claude-opus-5-5"), (Some("Opus 5.5".into()), Some("default")));
+        assert_eq!(in_use(Some(&n("Opus Plan Mode", true)), "claude-sonnet-5-5"), (Some("Sonnet 5.5".into()), Some("opusplan")));
+        // No switch: the last answer's model; nothing known: "Model".
+        assert_eq!(in_use(None, "claude-fable-5-2-20261101"), (Some("Fable 5.2".into()), Some("claude-fable-5-2")));
+        assert_eq!(in_use(None, ""), (None, None));
+    }
+
+    #[test]
+    fn a_model_command_with_its_note_is_one_line() {
+        let e = vec![
+            entry("user", "/model"),
+            entry("note", "Set model to `Haiku 5.5` for this session only"),
+            entry("user", "/model sonnet"),
+            entry("note", "Kept model as Haiku 5.5"),
+            entry("user", "/model"),
+            entry("user", "/models are great"),
+            entry("note", "Set model to x"),
+        ];
+        assert!(model_command_answered(&e, 0));
+        assert!(model_command_answered(&e, 2));
+        // Not answered (yet), or not the command.
+        assert!(!model_command_answered(&e, 4));
+        assert!(!model_command_answered(&e, 5));
+        assert!(!model_command_answered(&e, 1));
+        assert!(!model_command_answered(&e, 9));
+    }
+
+    #[test]
+    fn no_picker_card_while_the_chip_picks_its_row() {
+        let p = termote_term::Choices { title: "Select model".into(), options: picker(), selected: Some(1), ..Default::default() };
+        let confirm = termote_term::Choices { title: "Switch model?".into(), options: rows(&["Yes, switch to Opus 5.5 (default)", "No, go back"]), selected: Some(0), ..Default::default() };
+        let now = Some(Instant::now());
+        // Its row still to find.
+        assert!(chip_drives(true, None, Some(&p)));
+        // Picked: the arrows and "s" are on their way, the picker still
+        // drawn, or gone already.
+        assert!(chip_drives(false, now, Some(&p)));
+        assert!(chip_drives(false, now, None));
+        // Claude Code asks to confirm: that card is the user's.
+        assert!(!chip_drives(false, now, Some(&confirm)));
+        // Picked long ago and still there: the user picks on the card.
+        let long_ago = Instant::now().checked_sub(PRESS_HOLD + Duration::from_secs(1));
+        assert!(!chip_drives(false, long_ago, Some(&p)));
+        assert!(!chip_drives(false, None, Some(&p)));
     }
 }

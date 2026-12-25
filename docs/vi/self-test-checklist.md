@@ -8,7 +8,7 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 - [ ] Đã cài psmux (Windows)
 - [ ] Đã cài herdr (chỉ khi test backend Herdr ở chế độ native; image container có sẵn herdr)
 - [ ] Đã cài zellij 0.45.0+ (chỉ khi test backend Zellij ở chế độ native Linux/macOS; image container có sẵn zellij)
-- [ ] Go 1.27.4+ (để build native; Go cũ hơn tự tải bản này khi `GOTOOLCHAIN` là `auto`)
+- [ ] Go 1.27.5+ (để build native; Go cũ hơn tự tải bản này khi `GOTOOLCHAIN` là `auto`)
 - [ ] Node.js 22.22+ hoặc 24.15+ & pnpm (để build PWA)
 - [ ] Docker hoặc Podman (cho chế độ container)
 - [ ] Thiết bị di động hoặc trình giả lập (để test cử chỉ)
@@ -130,13 +130,15 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 - [ ] `container up --build` (từ một checkout) build `termote:local` thay vì kéo image về
 - [ ] Khi một server native đã chiếm cổng, `container up` từ chối và đưa gợi ý
 - [ ] `container down` / `container logs [-f]` / `container status` chạy được
-- [ ] `container up` không bao giờ truyền mật khẩu native: `TERMOTE_PASS` của container khác mật khẩu đó, và
+- [ ] `container up` chỉ truyền hash của chính container (`TERMOTE_PASS_HASH`, không có `TERMOTE_PASS`), và
       mật khẩu của container không đăng nhập được vào server native
+- [ ] `termote status`, `devices`, `pair`, `signins` và `url --open` tới được container qua
+      `socket-request` (không cần mật khẩu); với container chạy image cũ, chúng nhắc chạy `termote container up`
 - [ ] Với cấu hình do phiên bản cũ lưu (container chưa có mật khẩu riêng), `container up` đặt mật khẩu
       container mới, báo một lần, và giữ nguyên mật khẩu native
 - [ ] `container up --fresh` chỉ đổi mật khẩu của container, `start --fresh` chỉ đổi mật khẩu native
 - [ ] `--no-auth` ở phía nào thì vẫn giữ mật khẩu đã lưu của phía đó (không xóa)
-- [ ] `termote show-password` hiện tên đăng nhập và từng mật khẩu đã lưu, ghi rõ native và container
+- [ ] `termote show-password` không hiện mật khẩu nào: nó chỉ nêu `termote restart --fresh`/`--password-stdin` rồi thoát với mã 1
 
 ### Tùy chọn (`start` và `container up`)
 
@@ -169,11 +171,13 @@ Danh sách kiểm tra thủ công các tính năng của Termote trước khi ph
 
 ### Lưu cấu hình
 
-- [ ] Mật khẩu: AES-256-CBC kèm HMAC, khóa lấy từ file `secret` ngẫu nhiên của từng bản cài, quyền 0600 (Unix)
-- [ ] Mật khẩu được mã hóa bằng DPAPI (Windows)
+- [ ] Chỉ lưu hash argon2id của mật khẩu (`TERMOTE_PASS_HASH`; Windows là `PassHash`)
+- [ ] Cấu hình lưu từ trước khi có hash vẫn đăng nhập được; `start` chuyển sang hash ngay (và xóa `secret`), còn
+      `serve` đang chạy thì sau 10 phút; các thiết bị đã ghép phải ghép lại một lần
+- [ ] `update --version` xuống dưới 2.50.0 bị từ chối khi cấu hình đã có hash (trừ khi có `--force`)
 - [ ] File cấu hình có quyền 600 (Unix)
 - [ ] Cấu hình đã lưu được dùng lại khi khởi động lại (cổng, LAN, auth, mux, danh sách Host cho phép, Tailscale, workspace)
-- [ ] `show-password` in mật khẩu đã lưu
+- [ ] Mật khẩu mới chỉ in một lần, và chỉ trong terminal; qua pipe chỉ in tên đăng nhập và các lệnh cần chạy
 
 ### Gỡ cài đặt
 
@@ -1513,84 +1517,6 @@ curl http://127.0.0.1:7680/api/mux/stream-token
 
 ---
 
-## Cửa sổ của ứng dụng desktop
-
-Chạy trên Windows, Linux (GNOME không có khay hệ thống, và một desktop có khay) và macOS (macOS chưa được kiểm: issue #1143).
-
-- [ ] Một máy trên thanh bên mở một cửa sổ mới tới máy đó; cửa sổ chính giữ nguyên như cũ
-- [ ] File trong File và diff trong Thay đổi mở một cửa sổ `solo`; "Mở trong cửa sổ chính" đưa cửa sổ chính
-      tới đó và đóng cửa sổ này
-- [ ] Tab/pane và màn hình tổng quan từ thanh tiêu đề, Mod+Enter trong Bảng lệnh; Shift+bấm mở một cửa sổ 1100×800
-- [ ] Cửa sổ thứ 9 hiện toast "Đang mở quá nhiều cửa sổ"; nhấp đúp vào "Mở trong cửa sổ mới" chỉ mở một cửa sổ
-      và không có toast
-- [ ] Cửa sổ cho server này và cho một máy khác đều mở được; diff của một file đổi tên nằm dưới đường dẫn
-      tiếng Việt sâu nhiều cấp mở được trong một cửa sổ
-- [ ] Terminal trong cửa sổ thứ hai gõ và nhận được; terminal của cửa sổ chính vẫn chạy
-- [ ] DevTools (`make build-desktop`; gói phát hành không có DevTools) trong cửa sổ thứ hai: `window.__termoteDesktopToken` không còn khi trang đã lấy nó,
-      `window.open('/')` trả `null`, `getUserMedia({video:true})` bị từ chối
-- [ ] Lưu file từ cửa sổ thứ hai: hộp thoại nằm trên cửa sổ đó
-- [ ] Đổi đích kết nối (Windows có WSL): các cửa sổ khác đóng trước khi cửa sổ chính tải đích mới
-- [ ] Dừng server, rồi Tải lại trong cửa sổ chính: cửa sổ hiện trang offline, các cửa sổ khác đóng, tiêu đề
-      trở về mặc định; khởi động server, "Thử lại": "Mở trong cửa sổ mới" chạy được ngay
-- [ ] Đóng cửa sổ chính khi còn cửa sổ khác đang mở thì thoát ứng dụng
-- [ ] Có thông báo khi cửa sổ thứ hai đang focus: không có thông báo của hệ điều hành (trang hiện banner của nó);
-      bấm vào một thông báo khi ứng dụng đang ở phía sau thì đưa cửa sổ chính lên trước
-- [ ] Tải lại trong cửa sổ thứ hai chỉ tải lại cửa sổ đó, ở chế độ khay và chế độ thanh menu; Tải lại trong cửa sổ
-      chính đưa nó về `/`
-- [ ] "Mở trong cửa sổ chính" từ cửa sổ thứ hai đang focus, rồi chuyển sang ứng dụng khác: thông báo của hệ điều hành hiện ra
-- [ ] Tiêu đề: đổi tab hoặc mở file thì tiêu đề của cửa sổ đó đổi trong vòng một giây (thanh tiêu đề, thanh tác vụ hoặc
-      Dock); có `●` khi một agent đang chờ; có nhãn của đích ở cuối khi có hai đích
-- [ ] Tiêu đề pane có ký tự điều khiển bidi (`printf '\033]2;A\u202eB\a'`): tiêu đề cửa sổ không còn ký tự đó
-- [ ] Tiêu đề pane 200 ký tự gồm `U+2800` và chữ cái: tiêu đề cửa sổ vẫn kết thúc bằng `— Termote`; phiên bản
-      server chỉ nằm trong menu
-- [ ] Gói phát hành (`scripts/package-desktop.sh`) không inspect được: trên macOS, menu Develop của Safari không
-      liệt kê nó dưới máy Mac này (bản build bằng `make build-desktop` thì có, tên là `termote-desktop`); trên Windows F12
-      và mục Inspect của menu ngữ cảnh không làm gì; trên Linux menu ngữ cảnh không có Inspect Element
-- [ ] DevTools (`make build-desktop`): `Window.SetTitle('x')`, `Window.Close()`, `Window.Hide()` của `@wailsio/runtime` bị từ chối ở
-      mọi cửa sổ; sao chép và dán hơn 512 KB vẫn được; "Open link" vẫn mở trình duyệt của hệ thống
-
-## Trình cài đặt ứng dụng desktop
-
-CI cài bản setup Windows và các gói Linux (`desktop-installer-windows`, `desktop-packages-linux`);
-các mục dưới đây cần người kiểm trên hệ thống thật.
-
-- [ ] macOS: mở DMG, khởi động Termote từ cửa sổ của nó: Cài đặt > Giới thiệu nhắc kéo ứng dụng vào Applications
-- [ ] macOS, tài khoản quản trị: kéo vào `/Applications`, mở, tự cập nhật từ một bản phát hành cũ hơn được
-- [ ] macOS, tài khoản thường (không phải quản trị): kéo vào `~/Applications`, mở, tự cập nhật được
-- [ ] Windows (amd64; cả arm64 khi có máy): cài không cần quyền quản trị, khởi động từ menu Start,
-      bản setup và các trang của nó hiện tiếng Việt trên Windows tiếng Việt
-- [ ] Windows: ứng dụng đã cài tự cập nhật từ một bản phát hành cũ hơn; Installed apps hiện phiên bản mới
-- [ ] Windows: chạy bản setup mới hơn khi ứng dụng đang chạy thì bị từ chối; thoát ứng dụng rồi thì bản setup nâng cấp và giữ lựa chọn
-      lối tắt trên Desktop
-- [ ] Windows: gỡ cài đặt khi một bản portable (file exe trong zip) đang chạy thì bị từ chối; thoát bản đó rồi, gỡ cài đặt
-      không tích ô thì bản portable vẫn giữ đăng nhập, tích ô thì lần khởi động sau phải ghép cặp lại
-- [ ] Linux (Ubuntu 24.04): `sudo apt install ./<deb>`, khởi động từ menu ứng dụng (có icon),
-      Cài đặt > Giới thiệu ghi tên gói cần tải; `sudo apt remove termote-desktop` không để lại file nào
-- [ ] Ứng dụng cũ hơn bản phát hành mới nhất, server chạy từ mã nguồn: hộp thoại chỉ có "Chỉ ứng dụng", lên bản mới
-      nhất, và báo server vẫn ở phiên bản hiện tại; ứng dụng mở lại ở phiên bản đó và vẫn dùng được với server
-      chạy từ mã nguồn (hoặc hiện trang hướng dẫn cập nhật Termote)
-- [ ] Server đã cài, cũ hơn bản phát hành mới nhất: hộp thoại có "Cập nhật server và ứng dụng" và "Chỉ ứng dụng";
-      chọn "Chỉ ứng dụng" thì ứng dụng mới hơn server, và Cài đặt > Giới thiệu báo ứng dụng mới hơn Termote
-- [ ] Server chạy từ mã nguồn: không hộp thoại nào đề nghị cập nhật server (`termote update` từ chối trường hợp này)
-- [ ] Cài đặt > Giới thiệu > Cập nhật Termote trong ứng dụng: không mở tab nào, Cài đặt đóng lại, thanh ở thanh bên
-      hiện "Đang cập nhật server", rồi "Đang tải v…" với phần trăm tăng dần, rồi "Bản v… đã sẵn sàng" kèm nút Khởi động
-      lại; bấm vào thì bản mới mở ra; terminal vẫn dùng được suốt quá trình đó
-- [ ] Làm lại trong cửa sổ hẹp và trong cửa sổ tập trung: thanh thành một biểu tượng trên header, bấm vào để mở
-- [ ] Bấm ✕ khi đang tải: hiện "Đang hủy…", rồi thanh biến mất, cạnh ứng dụng không còn thư mục
-      `.termote-desktop-update-*` nào; bấm Cập nhật Termote lại thì tải từ đầu
-- [ ] Đã sẵn sàng, thoát ứng dụng thay vì Khởi động lại: lần mở sau chạy bản mới, và `<it>.old` mất đi ở lần mở
-      kế tiếp
-- [ ] Đã sẵn sàng, bấm ✕ (ẩn), rồi bấm Cập nhật Termote lại: thanh đã sẵn sàng hiện lại, không tải lại gì
-- [ ] Đã sẵn sàng, rồi mở thêm một bản ứng dụng khác: bấm Khởi động lại không có tác dụng, thanh vẫn ở trạng thái
-      sẵn sàng và nhắc đóng bản kia trước; đóng xong bấm Khởi động lại thì bản mới mở ra, không phải tải lại
-- [ ] Đã sẵn sàng, Khởi động lại bị bản kia chặn, rồi thoát cả hai: lần mở sau chạy bản mới
-- [ ] Cập nhật lên một bản đổi API: sau khi server khởi động lại, cửa sổ hiện `/desktop/update` (không bao giờ là
-      trang ứng dụng cũ) với tiến trình và nút Khởi động lại
-- [ ] Windows: đã sẵn sàng, rồi đăng xuất khỏi Windows: lần mở sau vẫn chạy bản cũ, không còn marker nào
-- [ ] Cập nhật server thất bại: thanh báo cập nhật không hoàn tất, Chi tiết mở `/desktop/update` kèm những gì lệnh đã in ra
-
----
-
 ## Build và CI/CD
 
 ```bash
@@ -1619,8 +1545,11 @@ pnpm --filter termote test
 
 ## E2E test
 
+Chạy trên một server dùng một lần, không có cấu hình đã lưu, khởi động với cùng `TERMOTE_PASS` (hoặc
+`TERMOTE_NO_AUTH=true`): Termote chỉ giữ hash của mật khẩu đã lưu nên không gì đọc lại được mật khẩu đó.
+
 ```bash
-pnpm --filter termote test:e2e
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e
 ```
 
 - [ ] Mọi test Playwright đều qua

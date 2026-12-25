@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use crate::actions::sec;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
@@ -106,12 +107,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, Some("TextInput")),
         KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
         KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-        KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
-        KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
-        KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
-        KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+        KeyBinding::new(sec!("a"), SelectAll, Some("TextInput")),
+        KeyBinding::new(sec!("v"), Paste, Some("TextInput")),
+        KeyBinding::new(sec!("c"), Copy, Some("TextInput")),
+        KeyBinding::new(sec!("x"), Cut, Some("TextInput")),
         KeyBinding::new("home", Home, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-left", Home, Some("TextInput")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-right", End, Some("TextInput")),
         KeyBinding::new("enter", Submit, Some("TextInput")),
         KeyBinding::new("escape", Cancel, Some("TextInput")),
         KeyBinding::new("tab", TabNext, Some("TextInput")),

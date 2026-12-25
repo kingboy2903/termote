@@ -171,6 +171,10 @@ func startAgentsServerWith(t *testing.T, tc *testCLI, dir string, m Mux, edit fu
 		t.Fatal(err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
+	// A held wait looks again as often as the tests' waits poll.
+	follow := activityFollowEvery
+	activityFollowEvery = 20 * time.Millisecond
+	t.Cleanup(func() { activityFollowEvery = follow })
 	cfg := testConfig(t)
 	cfg.LocalSocketDir = dir
 	cfg.JobsDir = filepath.Join(dir, "jobs")
@@ -198,7 +202,7 @@ func startAgentsServerWith(t *testing.T, tc *testCLI, dir string, m Mux, edit fu
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	tc.saveConfig(savedConfig{Port: port, Password: cfg.Pass})
+	tc.saveConfig(savedConfig{Port: port, PasswordHash: testHash(cfg.Pass)})
 	return agent
 }
 
@@ -264,7 +268,7 @@ func TestAgentsListOverLocalSocket(t *testing.T) {
 
 func TestAgentsServerNotRunning(t *testing.T) {
 	tc, _ := socketCLI(t)
-	tc.saveConfig(savedConfig{Port: 7998, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7998, PasswordHash: testHash("secret")})
 	for _, args := range [][]string{{"list"}, {"read", "%1"}, {"send", "%1", "hi"}, {"wait", "%1"}, {"answer", "%1"}, {"start", "--workspace", "w", "--kind", "claude"}} {
 		if err := tc.dispatch("agents", args); err == nil || !strings.Contains(err.Error(), "did not answer on port 7998") {
 			t.Errorf("%v: err = %v", args, err)
@@ -814,7 +818,9 @@ func TestAgentsWaitBackgroundShell(t *testing.T) {
 		t.Errorf("background shell: exit %d %s", exitCode(err), tc.stdout)
 	}
 	// The shell ends and the agent takes up its result: the turn's end is
-	// reported.
+	// reported. The grace spans the gap from the shell's end, whenever the
+	// server's cached screen shows it, to the next turn.
+	agentsWaitGrace = time.Second
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		f.setScreen(boxScreen(""))
@@ -827,6 +833,7 @@ func TestAgentsWaitBackgroundShell(t *testing.T) {
 	if err := tc.dispatch("agents", []string{"wait", "%1", "--timeout", "5s"}); err != nil || !strings.Contains(tc.stdout.String(), "is done") {
 		t.Errorf("next turn: %v %s", err, tc.stdout)
 	}
+	agentsWaitGrace = 200 * time.Millisecond
 	// The shell ends with no new turn: nothing to wait for.
 	f.setScreen(shellScreen())
 	settle()

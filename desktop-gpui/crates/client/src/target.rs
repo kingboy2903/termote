@@ -1,6 +1,5 @@
 //! Which Termote the app talks to: the one on this computer, or on Windows
-//! the one inside a WSL distro, reached through wsl.exe. Mirrors
-//! desktop/internal/core/targets.go.
+//! the one inside a WSL distro, reached through wsl.exe.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -160,6 +159,14 @@ pub fn device_name() -> String {
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        // A Mac has neither: its name in Sharing (LocalHostName, no spaces).
+        .or_else(|| {
+            cfg!(target_os = "macos")
+                .then(|| std::process::Command::new("/usr/sbin/scutil").args(["--get", "LocalHostName"]).output().ok())
+                .flatten()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+        })
         .unwrap_or_default();
     let host: String = host
         .split('.')

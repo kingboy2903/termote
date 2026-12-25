@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -719,8 +720,8 @@ func TestOpencodeTranscriptRoute(t *testing.T) {
 func TestHerdrOpencodeSession(t *testing.T) {
 	newFakeOpencode(t)
 	ref := &herdrSessionRef{Agent: "opencode", Kind: "id", Value: "ses_e22caccceffe0hL76lTTiemGdN"}
-	s, ok, err := herdrOpencodeSession("opencode", ref, "blocked", "w1:p1")
-	if err != nil || !ok || s.ID != ref.Value || s.Status != "blocked" || s.Target != "w1:p1" || s.Agent != "opencode" {
+	s, ok, err := herdrOpencodeSession("opencode", ref, "working", "w1:p1")
+	if err != nil || !ok || s.ID != ref.Value || s.Status != "working" || s.Target != "w1:p1" || s.Agent != "opencode" {
 		t.Errorf("session = %+v %v %v", s, ok, err)
 	}
 	for name, r := range map[string]*herdrSessionRef{
@@ -736,6 +737,118 @@ func TestHerdrOpencodeSession(t *testing.T) {
 	stubOpencodeStateDir(t, t.TempDir())
 	if s, ok, _ := herdrOpencodeSession("opencode", ref, "idle", "w1:p1"); !ok || s.ID != "" {
 		t.Errorf("service down: %+v", s)
+	}
+}
+
+// Herdr's blocked is checked against the service: a session that waits on
+// no permission or form (a turn that failed, Herdr reading its error line as
+// a request) is what the service says; with the service unsure or down,
+// Herdr's status is kept. Herdr's other statuses are never changed.
+func TestHerdrOpencodeBlockedNothingPending(t *testing.T) {
+	f := newFakeOpencode(t)
+	const id = "sesFixP1"
+	ref := &herdrSessionRef{Agent: "opencode", Kind: "id", Value: id}
+	status := func(herdr string) string {
+		t.Helper()
+		resetOpencodeCaches()
+		s, ok, err := herdrOpencodeSession("opencode", ref, herdr, "w1:p1")
+		if err != nil || !ok || s.ID != id {
+			t.Fatalf("session = %+v %v %v", s, ok, err)
+		}
+		return s.Status
+	}
+	if s := status("blocked"); s != "idle" {
+		t.Errorf("not active: %q, want idle", s)
+	}
+	if s := status("working"); s != "working" {
+		t.Errorf("Herdr's working changed to %q", s)
+	}
+	f.set(func() { f.active = []string{id} })
+	if s := status("blocked"); s != "working" {
+		t.Errorf("active, nothing pending: %q, want working", s)
+	}
+	f.set(func() { f.permissions[id] = testOpencodeFixture(t, "permission-list.json") })
+	if s := status("blocked"); s != "blocked" {
+		t.Errorf("a permission pending: %q, want blocked", s)
+	}
+	// The pending requests unreadable: Herdr's blocked stays.
+	f.set(func() { f.status = http.StatusBadGateway })
+	opencodeActive.do("", func() (map[string]bool, error) { return map[string]bool{id: true}, nil })
+	if s := herdrOpencodeStatus("blocked", id); s != "blocked" {
+		t.Errorf("pending unreadable: %q, want blocked", s)
+	}
+	// The active sessions unreadable: Herdr's blocked stays.
+	if s := status("blocked"); s != "blocked" {
+		t.Errorf("service error: %q, want blocked", s)
+	}
+	f.set(func() { f.status = 0; f.active = nil })
+	// No session known: nothing to ask.
+	if s := herdrOpencodeStatus("blocked", ""); s != "blocked" {
+		t.Errorf("no session: %q", s)
+	}
+	// The snapshot follows the same rule for the session Herdr reports.
+	var snap herdrSnapshot
+	if err := json.Unmarshal([]byte(`{
+		"workspaces":[{"workspace_id":"w1","number":1,"label":"a","active_tab_id":"w1:t1"}],
+		"tabs":[{"tab_id":"w1:t1","workspace_id":"w1","number":1,"label":"t"}],
+		"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"opencode","agent_status":"blocked",
+		          "agent_session":{"source":"herdr:opencode","agent":"opencode","kind":"id","value":"sesFixP1"}},
+		         {"pane_id":"w1:p2","tab_id":"w1:t1","agent":"opencode","agent_status":"blocked"},
+		         {"pane_id":"w1:p3","tab_id":"w1:t1","agent":"claude","agent_status":"blocked",
+		          "agent_session":{"source":"herdr:claude","agent":"claude","kind":"id","value":"sesFixP1"}}],
+		"layouts":[]}`), &snap); err != nil {
+		t.Fatal(err)
+	}
+	resetOpencodeCaches()
+	panes := mapHerdrSnapshot(snap).snap.Groups[0].Tabs[0].Panes
+	if got := []string{panes[0].Agent.Status, panes[1].Agent.Status, panes[2].Agent.Status}; !slices.Equal(got, []string{"idle", "blocked", "blocked"}) {
+		t.Errorf("snapshot statuses = %v, want [idle blocked blocked]", got)
+	}
+}
+
+// Herdr reports blocked while a subagent of the pane's session waits too, and
+// the TUI shows its dialog: the service lists that request under the
+// subagent's own session, so Herdr's blocked is right, whether the pane's
+// session still runs or left the subagent in the background.
+func TestHerdrOpencodeBlockedSubagentPending(t *testing.T) {
+	f := newFakeOpencode(t)
+	const id, kid, grandkid, other = "sesFixRoot", "sesFixKid", "sesFixGrandkid", "sesFixOther"
+	session := func(id, parent string) json.RawMessage {
+		data, _ := json.Marshal(map[string]any{"data": testOpencodeSession(id, parent, "t", "/repo", 2000)})
+		return data
+	}
+	permission := func(id string) json.RawMessage {
+		data, _ := json.Marshal(map[string]any{"data": []map[string]any{{"id": "per_a1", "sessionID": id, "action": "shell"}}})
+		return data
+	}
+	f.set(func() {
+		f.sessions[id], f.sessions[other] = session(id, ""), session(other, "")
+		f.sessions[kid], f.sessions[grandkid] = session(kid, id), session(grandkid, kid)
+	})
+	for _, tt := range []struct {
+		name    string
+		active  []string
+		pending string
+		want    string
+	}{
+		{"subagent waits", []string{id, kid}, kid, "blocked"},
+		{"background subagent waits", []string{kid}, kid, "blocked"},
+		{"subagent of a subagent waits", []string{id, kid, grandkid}, grandkid, "blocked"},
+		{"subagent runs", []string{id, kid}, "", "working"},
+		{"another pane's session waits", []string{other}, other, "idle"},
+		// Its session cannot be read: whose it is is not known.
+		{"unreadable session waits", []string{id, "sesFixGone"}, "sesFixGone", "blocked"},
+	} {
+		f.set(func() {
+			f.active = tt.active
+			f.permissions = map[string]json.RawMessage{}
+			if tt.pending != "" {
+				f.permissions[tt.pending] = permission(tt.pending)
+			}
+		})
+		if s := herdrOpencodeStatus("blocked", id); s != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, s, tt.want)
+		}
 	}
 }
 

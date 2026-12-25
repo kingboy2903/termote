@@ -15,7 +15,7 @@ same change: [`website/src/content/docs/privacy.mdx`](../../website/src/content/
 
 ## [Access](access.md)
 
-Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles, local connections. Code: `server/serve.go`, `server/guard.go`, `server/login.go`, `server/auth_role.go`, `server/device_*.go`, `server/pair_page.go`, `server/stream.go`, `server/signin*.go`, `server/local_*.go`, `server/desktop_*.go`, `server/peer*.go`, `server/listener*.go`, `server/security_headers.go`, `server/tailscale*.go`, the Cloudflare options.
+Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles, local connections. Code: `server/serve.go`, `server/guard.go`, `server/login.go`, `server/auth_role.go`, `server/device_*.go`, `server/pair_page.go`, `server/stream.go`, `server/signin*.go`, `server/local_*.go`, `server/desktop_*.go`, `server/peer*.go`, `server/listener*.go`, `server/security_headers.go`, `server/tailscale*.go`, `server/password_*.go`, `server/config_migrate.go`, `server/container_socket.go`, `server/cli_socket_request.go`, `server/cli_container_request.go`, the Cloudflare options.
 
 - Service reads the saved config, ignoring the environment
 - Logout
@@ -25,6 +25,7 @@ Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles
 - Terminal stream
 - Paired devices
 - View-only role
+- Password verification
 - Brute-force protection
 - Server hardening
 - Connections from other local users
@@ -34,7 +35,8 @@ Covers who gets in and as what: config, sign-in, cookies, guards, devices, roles
 - Web off
 - Signed-in browsers
 - Sign-in link
-- CLI and the saved password
+- CLI sends no password
+- Container CLI socket
 - Error sanitization
 - Content-Security-Policy
 - Cloudflare hostname
@@ -86,8 +88,10 @@ Covers the Chat view of Claude Code, Codex and OpenCode. Code: `server/agent_*.g
 Covers agent status, overview, subagents, starting and resuming agents, usage, prompt templates, tasks and review comments. Code: `server/agent_*.go` outside Chat, `server/cli_agents*.go`, `server/template*.go`, `server/task*.go`, `server/tasks*.go`.
 
 - Agent activity
+- Held waits
 - Agent overview
 - Plan limits
+- Pending work
 - Agent subagents
 - Starting an agent
 - Agent session history and resume
@@ -151,41 +155,6 @@ Covers notifications, settings proposals and the interactive demo. Code: `server
 - Settings proposals
 - Interactive demo
 
-## [Desktop app](desktop.md)
-
-Covers the desktop app and its proxy between the webview and the desktop socket. Code: `desktop/`, the desktop build in `pwa/src` (`utils/desktop*.ts`, `desktop-init.ts`, `components/desktop-sign-in.tsx`).
-
-- Desktop proxy token
-- Desktop proxy
-- Desktop windows and device permissions
-- Desktop window titles
-- Desktop window zoom
-- Desktop file drop
-- Desktop device cookie
-- Desktop Content-Security-Policy
-- Desktop HTML preview frame
-- Desktop terminal relay
-- Desktop save
-- Desktop remote images
-- Desktop notifications
-- Desktop icon badge
-- Desktop targets and web access
-- Desktop server control
-- Desktop start options
-- Desktop phone access
-- Desktop password
-- Desktop machines, logs and skills
-- Desktop install
-- Desktop update
-- Desktop self-update
-- Desktop app settings
-- Desktop keep awake
-- Desktop global shortcuts
-- Desktop single instance
-- Desktop installers
-- Desktop release build
-- Desktop Microsoft Store channel
-
 ## [Machines](machines.md)
 
 Covers other Termote servers reached over SSH. Code: `server/machine*.go`, `server/bridge*.go`, `server/cli_machine*.go`, `server/cli_bridge.go`, `server/cli_desktop_link.go`.
@@ -205,7 +174,6 @@ Covers Homebrew, release integrity, the website build, git hooks and the agent g
 - Homebrew install
 - Release integrity
 - Update check and lock
-- Desktop app release
 - Git hooks
 - Agent guide
 - Orchestrator skill

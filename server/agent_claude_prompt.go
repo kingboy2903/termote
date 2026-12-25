@@ -31,20 +31,39 @@ import (
 // the same text with everything drawn in a colour of its own blanked: Claude
 // Code draws typed text in the default colour and a command's argument hint
 // ("/compact <optional custom summarization instructions>") in grey.
+// lit is the text with what Claude Code draws as dimmed blanked: faint
+// characters, as solid blanks them, and those in the grey its light themes
+// draw instead of faint (claudeDimFg), so a suggestion is told from a draft
+// whatever the theme.
+// leadFg and bodyFg are the colours (their SGR parameters, "" for the
+// default) of the row's first character and of the first one after the
+// space that follows its first word: Claude Code draws a message queued
+// while it works in its "❯" marker's colour, a message sent in another one.
 type screenLine struct {
-	text  string
-	solid string
-	hl    string
-	rv    string
-	plain string
+	text   string
+	solid  string
+	hl     string
+	rv     string
+	plain  string
+	lit    string
+	leadFg string
+	bodyFg string
 }
+
+// claudeDimFg are the foreground colours (their SGR parameters) Claude Code
+// 2.1.355 draws dimmed text in under its light themes, where the dark ones
+// draw it faint: 256-colour 240 (light, light-daltonized, whatever the
+// terminal's colour depth) and bright black (light-ansi). Typed text is in
+// the default colour, a command's name in a colour of its own.
+var claudeDimFg = map[string]bool{"38;5;240": true, "90": true}
 
 // sgrStyle is the part of the SGR state the screen reader keeps.
 type sgrStyle struct {
 	faint bool
-	bg    bool // a background colour (or reverse video) is set
-	rev   bool // reverse video is set
-	fg    bool // a foreground colour is set
+	bg    bool   // a background colour (or reverse video) is set
+	rev   bool   // reverse video is set
+	fg    bool   // a foreground colour is set
+	fgc   string // its SGR parameters ("38;5;246", "33")
 }
 
 // parseScreen splits a capture into rows, keeping only text, the faint
@@ -55,7 +74,11 @@ func parseScreen(s string) []screenLine {
 	var st sgrStyle
 	for _, row := range strings.Split(s, "\n") {
 		row = strings.TrimSuffix(row, "\r")
-		var text, solid, hl, rv, plain strings.Builder
+		var text, solid, hl, rv, plain, lit strings.Builder
+		// lead: 0 before the first character, 1 in the first word, 2 after
+		// the space that ends it, 3 once the body's colour is read
+		lead := 0
+		var leadFg, bodyFg string
 		for i := 0; i < len(row); {
 			c := row[i]
 			if c == 0x1b {
@@ -68,10 +91,23 @@ func parseScreen(s string) []screenLine {
 				continue
 			}
 			text.WriteRune(r)
+			switch {
+			case lead == 0 && r != ' ':
+				lead, leadFg = 1, st.fgc
+			case lead == 1 && r == ' ':
+				lead = 2
+			case lead == 2 && r != ' ':
+				lead, bodyFg = 3, st.fgc
+			}
 			if st.faint && r != ' ' {
 				solid.WriteByte(' ')
 			} else {
 				solid.WriteRune(r)
+			}
+			if (st.faint || claudeDimFg[st.fgc]) && r != ' ' {
+				lit.WriteByte(' ')
+			} else {
+				lit.WriteRune(r)
 			}
 			if st.bg {
 				hl.WriteRune(r)
@@ -95,6 +131,9 @@ func parseScreen(s string) []screenLine {
 			strings.TrimRight(hl.String(), " "),
 			strings.TrimRight(rv.String(), " "),
 			strings.TrimRight(plain.String(), " "),
+			strings.TrimRight(lit.String(), " "),
+			leadFg,
+			bodyFg,
 		})
 	}
 	for len(out) > 0 && strings.TrimSpace(out[len(out)-1].text) == "" {
@@ -165,25 +204,30 @@ func applySGR(params string, st *sgrStyle) {
 		case n == 49:
 			st.bg = false
 		case n >= 30 && n <= 37, n >= 90 && n <= 97:
-			st.fg = true
+			st.fg, st.fgc = true, head
 		case n == 39:
-			st.fg = false
+			st.fg, st.fgc = false, ""
 		}
 		if n == 38 || n == 48 || n == 58 { // extended colour: skip its arguments
 			switch n {
 			case 38:
-				st.fg = true
+				st.fg, st.fgc = true, ps[k]
 			case 48:
 				st.bg = true
 			}
 			if colon {
 				continue
 			}
+			args := 0
 			if k+1 < len(ps) && ps[k+1] == "5" {
-				k += 2
+				args = 2
 			} else if k+1 < len(ps) && ps[k+1] == "2" {
-				k += 4
+				args = 4
 			}
+			if n == 38 {
+				st.fgc = strings.Join(ps[k:min(k+args+1, len(ps))], ";")
+			}
+			k += args
 		}
 	}
 }
@@ -206,14 +250,31 @@ type agentScreen struct {
 	// activity: the working line read, nil when there is none
 	activity *AgentActivity
 	// suggestion: the next message Claude Code proposes, painted faint in
-	// the empty box (Tab takes it there); "" when it shows none
+	// the empty box (in grey under a light theme, screenLine.lit; Tab takes
+	// it there); "" when it shows none
 	suggestion string
 	// suggestionCut: Claude Code cut the suggestion to the box's one row
 	// ("…" at the right edge): too narrow a pane shows only its start, and
 	// the rest is on no screen nor in the transcript
 	suggestionCut bool
+	// boxTail: the text of a Claude Code input box taller than the screen,
+	// its top border (and with it maybe its first rows) above the top row,
+	// which no other field reads (input stays ""): the rows from the top
+	// row down to the bottom border, joined by a space. boxWhole: its "❯"
+	// row is the top row, so the whole text shows.
+	boxTail  string
+	boxWhole bool
 	// queued: the messages waiting in the agent's queue, oldest first
 	queued []string
+	// workingAbove: the rows over the input box while a Claude Code turn
+	// works, kept for the reply being written (withWriting,
+	// agent_claude_writing.go)
+	workingAbove []screenLine
+	// lineless: the rows over the input box when no activity is read from
+	// them nor from the mode row: Claude Code 2.1.353 draws no working line
+	// under a reply it streams, so a pane its status says works may be
+	// writing there (withWriting, agent_claude_writing.go)
+	lineless []screenLine
 }
 
 // AgentPrompt is a dialog the PWA shows as a card.
@@ -252,7 +313,14 @@ type AgentPrompt struct {
 	// Claude Code numbers none of its options, and Codex picks some at once
 	// on their digit and only moves to others).
 	arrowSelect bool
-	pointer     int // the option the ❯ is on, 0 when none
+	// menu: a Claude Code select menu that is neither a permission dialog
+	// nor a question (2.1.352's "Teach auto mode about your environment?"):
+	// numbered options under a pointer and a footer of the keys that move,
+	// pick and cancel (isMenuFooter), its own status never saying so
+	// (statusAllows). It is answered as arrowSelect; an option that stops it
+	// from asking again (menuStopsAsking) is the user's alone.
+	menu    bool
+	pointer int // the option the ❯ is on, 0 when none
 	// submitRow: a single multiSelect question (2.1.339), sent from the
 	// Submit row under its options: Right moves the pointer there, Enter
 	// sends the ticks. onSubmitRow: the pointer is on that row.
@@ -329,7 +397,83 @@ func readClaudeScreen(capture string) agentScreen {
 	if sc, ok := findInputBox(lines); ok {
 		return sc
 	}
-	return findDialog(lines)
+	sc := findDialog(lines)
+	if sc.prompt == nil && sc.input == "" {
+		sc.boxTail, sc.boxWhole = overflowBox(lines)
+	}
+	return sc
+}
+
+// overflowBox reads an input box drawn taller than the screen: a long draft
+// wraps into more rows than the pane has, and the terminal scrolls the box's
+// top border off, maybe its first rows too. Its bottom border is where
+// findInputBox looks for it, and every row above it, up to the top row, is
+// one of its continuation rows (indented, or blank), or its "❯" row as the
+// top row. It returns that text and whether the "❯" row shows, or "".
+func overflowBox(lines []screenLine) (string, bool) {
+	n := agentsPanelTop(lines)
+	for b := n - 1; b >= 1 && b >= n-1-claudeMaxStatusRows; b-- {
+		if !isBareRule(lines[b].text) {
+			continue
+		}
+		whole := strings.HasPrefix(strings.TrimSpace(lines[0].text), "❯")
+		rows := lines[:b]
+		if whole {
+			rows = rows[1:]
+		}
+		inBox := true
+		for _, l := range rows {
+			if t := strings.TrimSpace(l.text); t != "" && (!strings.HasPrefix(l.text, " ") || isTopBorder(t)) {
+				inBox = false
+				break
+			}
+		}
+		if !inBox {
+			continue
+		}
+		if whole {
+			sc := readInputBox(lines[:b])
+			if sc.input != inputDraft {
+				return "", false
+			}
+			return sc.draft, true
+		}
+		var text []string
+		for _, l := range rows {
+			if t := strings.TrimSpace(l.text); t != "" {
+				text = append(text, t)
+			}
+		}
+		return strings.Join(text, " "), false
+	}
+	return "", false
+}
+
+// shownDraft is the box's state with a box taller than the screen
+// (overflowBox) counted as a draft, and the draft as far as it shows: "…"
+// before it when its start is above the screen.
+func shownDraft(sc agentScreen) (input, draft string) {
+	if sc.input != "" || sc.boxTail == "" {
+		return sc.input, sc.draft
+	}
+	if sc.boxWhole {
+		return inputDraft, sc.boxTail
+	}
+	return inputDraft, "…" + sc.boxTail
+}
+
+// overflowShows reports whether a box taller than the screen (overflowBox)
+// shows text pasted into an empty box: all of it when its "❯" row shows,
+// otherwise as much of its end as the screen holds, whitespace aside.
+func overflowShows(sc agentScreen, text string) bool {
+	if sc.boxTail == "" {
+		return false
+	}
+	if sc.boxWhole {
+		return draftIsText(sc.boxTail, text)
+	}
+	strip := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return strings.HasSuffix(strip(text), strip(sc.boxTail))
 }
 
 // isBareRule: a row of box-drawing '─' only (the input box's borders and a
@@ -491,6 +635,16 @@ func boxAbove(lines []screenLine, b int) (agentScreen, bool) {
 		if sc.suggestion != "" {
 			sc.suggestionCut = suggestionCut(lines[p].text, lines[b].text)
 		}
+		if menu, sig := menuAbove(lines[:p-1]); menu != nil {
+			// The menu has the keys: Claude Code dims the box, so its text
+			// reads faint as a suggestion would, but it is the user's draft.
+			sc.prompt, sc.sig = menu, sig
+			if sc.suggestion != "" {
+				sc.input, sc.draft = inputDraft, sc.suggestion
+				sc.suggestion, sc.suggestionCut = "", false
+			}
+			return sc, true
+		}
 		sc.activity = claudeActivity(lines[:p-1])
 		sc.queued = claudeQueued(lines[:p-1])
 		if sc.activity == nil {
@@ -498,13 +652,15 @@ func boxAbove(lines []screenLine, b int) (agentScreen, bool) {
 			// mode row still names what the ended turn left running.
 			if bg := claudeFooterWork(lines[b+1:]); bg != "" {
 				sc.activity = &AgentActivity{Background: bg}
+			} else {
+				sc.lineless = lines[:p-1]
 			}
 		}
 		if sc.activity != nil && sc.activity.Background == "" {
 			// A turn still working: whatever is faint in the box is a
 			// hint, a suggestion comes once the turn ends.
 			sc.suggestion = ""
-			sc.activity.Writing = claudeWriting(aboveRecap(lines[:p-1]))
+			sc.workingAbove = lines[:p-1]
 		}
 		return sc, true
 	}
@@ -543,7 +699,7 @@ func readInputBox(rows []screenLine) agentScreen {
 	shell := strings.HasPrefix(head, "!")
 	var text, solid, plain []string
 	for i, r := range rows {
-		t, s, pl := r.text, r.solid, r.plain
+		t, s, pl := r.text, r.lit, r.plain
 		if i == 0 {
 			// The marker and the spaces before it, by runes: plain has a
 			// blank byte where the text has a coloured rune.
@@ -570,7 +726,7 @@ func readInputBox(rows []screenLine) agentScreen {
 	if ghost {
 		sc := agentScreen{input: inputEmpty}
 		// A fresh session's example ("Try \"how do I log an error?\"") is
-		// faint too, but it is a tip, not a message to send.
+		// dimmed too, but it is a tip, not a message to send.
 		if !claudeTryHintRe.MatchString(draft) {
 			sc.suggestion = draft
 		}
@@ -705,7 +861,7 @@ func findDialogAt(lines []screenLine, titleWidth int) agentScreen {
 	if isFrameRule(lines[top]) {
 		// The fullscreen renderer's pane: /model, or a dialog this code does
 		// not know there. What it asks is shown, never answered.
-		p := parseDialog(lines[top+1:footer], false)
+		p := parseDialog(lines[top+1:footer], false, false)
 		return agentScreen{sig: dialogSig(lines[top:]), prompt: &AgentPrompt{Kind: "unsupported", Title: p.Title, Body: p.Body, textTitle: true}}
 	}
 	// Only a question whose options have previews offers notes.
@@ -714,7 +870,7 @@ func findDialogAt(lines []screenLine, titleWidth int) agentScreen {
 		return agentScreen{sig: dialogSig(lines[top:]), prompt: t}
 	}
 	end, hidden := withoutMoreLines(lines, footer)
-	p := parseDialog(lines[top+1:end], preview)
+	p := parseDialog(lines[top+1:end], preview, isMenuFooter(strings.Join(hints, " ")))
 	if hidden {
 		// Rows are off the screen, yet the edge is on it: not as known.
 		p.Kind, p.Options, p.FreeText = "unsupported", nil, nil
@@ -1048,13 +1204,95 @@ func planOptions(rows []screenLine) (opts []PromptOption, pointer int, ok bool) 
 	return opts[:last], pointer, true
 }
 
-// claudeTrustOptions are the options of the dialog Claude Code (2.1.286 to
-// 2.1.341) opens in a folder it was never trusted in, unnumbered, the second
-// trusting the folder, or in a folder of a repository (2.1.341) the whole
-// repository; claudeTrustTitle heads it.
-var claudeTrustOptions = [...][]string{{"No, exit"}, {"Yes, I trust this folder", "Yes, I trust this folder and its repository"}}
+// menuAbove reads a select menu Claude Code draws right above its input box
+// (2.1.352, an onboarding nudge), rows being the screen above the box's top
+// border: its footer (isMenuFooter, a narrow pane may wrap it) the last row
+// with text, its top edge the nearest rule at column 0 above it, every row in
+// between indented, and those rows a menu as parseDialog reads one. A reply,
+// a tool's output or a message of the transcript starts no row at column 0
+// with a rule, so rows the model printed to look like a menu are not one.
+// It returns the menu and its signature, or nil.
+func menuAbove(rows []screenLine) (*AgentPrompt, string) {
+	end := len(rows)
+	for end > 0 && strings.TrimSpace(rows[end-1].text) == "" {
+		end--
+	}
+	if end == 0 {
+		return nil, ""
+	}
+	footer := end - 1
+	if !isMenuFooter(rows[footer].text) {
+		if end < 2 || !wrappedFooter(rows[end-2].text, rows[end-1].text) ||
+			!isMenuFooter(strings.TrimSpace(rows[end-2].text)+" "+strings.TrimSpace(rows[end-1].text)) {
+			return nil, ""
+		}
+		footer = end - 2
+	}
+	for i := footer - 1; i >= 0 && i >= footer-claudeMaxDialogRows; i-- {
+		if isEdgeRule(rows[i]) {
+			p := parseDialog(rows[i+1:footer], false, true)
+			if !p.menu {
+				return nil, ""
+			}
+			return p, dialogSig(rows[i:end])
+		}
+		if atColumnZero(rows[i]) {
+			return nil, ""
+		}
+	}
+	return nil, ""
+}
 
-const claudeTrustTitle = "Accessing workspace:"
+// menuHints are the hints of a select menu's footer, in lower case: moving
+// the pointer, picking the option under it, cancelling.
+var menuHints = map[string]bool{"↑/↓ to navigate": true, "enter to confirm": true, "enter to select": true, "esc to cancel": true}
+
+// isMenuFooter: the footer of a select menu, "enter to confirm · esc to
+// cancel" (Claude Code 2.1.352) or "Enter to select · ↑/↓ to navigate · Esc to
+// cancel": only menuHints, one of them picking with Enter, "esc to cancel"
+// last. A footer naming any other key (the model picker's "s to use this
+// session only", vim mode's, notes on a preview) is not one.
+func isMenuFooter(t string) bool {
+	hints := strings.Split(strings.ToLower(strings.TrimSpace(t)), " · ")
+	if len(hints) < 2 || hints[len(hints)-1] != "esc to cancel" {
+		return false
+	}
+	pick := false
+	for _, h := range hints {
+		if !menuHints[h] {
+			return false
+		}
+		pick = pick || strings.HasPrefix(h, "enter to ")
+	}
+	return pick
+}
+
+// menuStopsAsking: a menu's option that stops the menu from asking again
+// ("Don't show again", "Never ask again", "Always skip"), as an "always
+// allow" stops a permission dialog asking. Only the user picks one.
+func menuStopsAsking(label string) bool {
+	l := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(label), "’", "'"))
+	if strings.Contains(l, "again") {
+		return true
+	}
+	for _, p := range []string{"don't", "do not", "never", "always"} {
+		if l == p || strings.HasPrefix(l, p+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeTrustOptions are the options of the dialog Claude Code (2.1.286 and
+// later) opens in a folder it was never trusted in, unnumbered, the second
+// trusting the folder, or in a folder of a repository (2.1.341) the whole
+// repository (2.1.355: "Yes, I trust this repository"); one of
+// claudeTrustTitles heads it: "Accessing workspace:" up to 2.1.341, from
+// 2.1.355 "Trust this folder?" or, in a folder of a repository other than
+// its root, "Trust this repository?".
+var claudeTrustOptions = [...][]string{{"No, exit"}, {"Yes, I trust this folder", "Yes, I trust this folder and its repository", "Yes, I trust this repository"}}
+
+var claudeTrustTitles = []string{"Accessing workspace:", "Trust this folder?", "Trust this repository?"}
 
 // claudeTrustDialog reads that dialog from the rows between its top edge and
 // its footer: the title first, the two options last, in that order, one under
@@ -1088,7 +1326,7 @@ func claudeTrustDialog(region []screenLine) *AgentPrompt {
 			head = append(head, t)
 		}
 	}
-	if p.pointer == 0 || len(head) == 0 || head[0] != claudeTrustTitle {
+	if p.pointer == 0 || len(head) == 0 || !slices.Contains(claudeTrustTitles, head[0]) {
 		return nil
 	}
 	p.Title = head[0]
@@ -1127,7 +1365,7 @@ func findCutDialog(lines []screenLine, footer int) agentScreen {
 		}
 	}
 	end, hidden := withoutMoreLines(lines, footer)
-	p := parseDialog(lines[:end], false)
+	p := parseDialog(lines[:end], false, false)
 	if p.Kind != "permission" {
 		if !hidden {
 			return agentScreen{}
@@ -1154,8 +1392,10 @@ var vimFooterRe = regexp.MustCompile(`^-- [A-Z]+ -- · (?:Enter to select|↑/�
 
 // lowerHintRe is one hint of a footer Claude Code 2.1.341 draws in lower
 // case ("↑/↓ to navigate", "enter to select", "esc to cancel"); from 2.1.345 a
-// key may be a chord ("ctrl+x r to report unwanted prompt").
-var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: [^\sA-Z])? to [a-z]+(?: [a-z]+)*$`)
+// key may be a chord ("ctrl+x r to report unwanted prompt"), from 2.1.353 of
+// two modified keys pressed twice ("ctrl+x ctrl+k twice to stop background
+// agents").
+var lowerHintRe = regexp.MustCompile(`^[^\sA-Z]+(?: (?:[^\sA-Z]|[a-z]+\+[^\sA-Z]+))*(?: twice)? to [a-z]+(?: [a-z]+)*$`)
 
 // editorHintRe is the hint of the free-text option for the user's editor, named
 // as it writes itself ("ctrl+g to edit in VS Code", 2.1.351).
@@ -1239,7 +1479,7 @@ func findSubmitTab(lines []screenLine) agentScreen {
 				return agentScreen{}
 			}
 		}
-		p := parseDialog(lines[i:], false)
+		p := parseDialog(lines[i:], false, false)
 		if p.Kind != "select" || !submitOpen(p.Steps) {
 			return agentScreen{}
 		}
@@ -1319,7 +1559,7 @@ func questionNext(rows []screenLine) bool {
 	return false
 }
 
-func parseDialog(region []screenLine, preview bool) *AgentPrompt {
+func parseDialog(region []screenLine, preview, menu bool) *AgentPrompt {
 	region, autoBlock := withoutBlockCountdown(region)
 	type opt struct {
 		PromptOption
@@ -1525,6 +1765,11 @@ func parseDialog(region []screenLine, preview bool) *AgentPrompt {
 		// A permission dialog asks "Do you want to …?" right above its
 		// options; a picker (/model) states what it does instead.
 		p.Kind = "permission"
+	case menu && len(head) > 0 && p.pointer > 0:
+		// Any other menu with a footer of the keys that pick (isMenuFooter):
+		// picked with the arrows, the pointer seen on each row, and Enter,
+		// whatever its digits do.
+		p.Kind, p.menu, p.arrowSelect = "select", true, true
 	default:
 		return p
 	}

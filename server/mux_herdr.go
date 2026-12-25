@@ -34,6 +34,10 @@ const (
 	// herdrCacheMaxAge bounds how long a snapshot is reused even when no
 	// event marked it stale, in case an event was missed.
 	herdrCacheMaxAge = 30 * time.Second
+	// herdrServiceMaxAge is herdrCacheMaxAge for a snapshot with a blocked
+	// the OpenCode service was asked about (herdrOpencodeStatus): Herdr
+	// sends no event when the service's answer changes.
+	herdrServiceMaxAge = 5 * time.Second
 	// herdrResubscribeDelay collects a burst of pane changes (a layout being
 	// restored, many agents detected at once) into one resubscription.
 	herdrResubscribeDelay = 200 * time.Millisecond
@@ -116,6 +120,8 @@ type herdrView struct {
 	zoomed    map[string]bool // tabs showing one zoomed pane
 	cwds      map[string]string
 	worktrees map[string]worktreeRef
+	// asked: an OpenCode pane's blocked was checked with its service.
+	asked bool
 }
 
 // newHerdrMux returns a backend for the herdr server at socket. The event
@@ -210,9 +216,18 @@ func herdrCanStartAgents(v string) bool {
 	return versionRe.MatchString(v) && compareVersions(v, herdrAgentStartMin) >= 0
 }
 
+// herdrAgentPane is what pane.get and agent.list both say of a pane's agent.
+type herdrAgentPane struct {
+	Agent        string           `json:"agent"`
+	AgentStatus  string           `json:"agent_status"`
+	AgentSession *herdrSessionRef `json:"agent_session"`
+}
+
 // AgentSession reads the session herdr's Claude integration reported for the
 // pane, straight from pane.get rather than the snapshot cache, so /clear or a
-// resume shows up on the next poll. herdr keeps the last session reported
+// resume shows up on the next poll: Herdr sends no event when only the
+// session changes, so the cache would keep the old one up to
+// herdrCacheMaxAge. herdr keeps the last session reported
 // for a pane even after another agent replaced it, hence the agent check.
 // A Claude Code transcript is looked up in the config dir of the Claude Code
 // process found under the pane's shell (paneClaude), and a Codex session
@@ -224,16 +239,52 @@ func (m *herdrMux) AgentSession(ctx context.Context, paneID string) (AgentSessio
 		return AgentSession{}, false, inputError("invalid pane id")
 	}
 	var res struct {
-		Pane struct {
-			Agent        string           `json:"agent"`
-			AgentStatus  string           `json:"agent_status"`
-			AgentSession *herdrSessionRef `json:"agent_session"`
-		} `json:"pane"`
+		Pane herdrAgentPane `json:"pane"`
 	}
 	if err := m.rpc.call(ctx, "pane.get", map[string]string{"pane_id": paneID}, &res); err != nil {
 		return AgentSession{}, false, herdrInputError(err)
 	}
-	p := res.Pane
+	return m.sessionOf(ctx, paneID, res.Pane)
+}
+
+// herdrSessionList answers AgentSession from one agent.list.
+type herdrSessionList struct {
+	m     *herdrMux
+	panes map[string]herdrAgentPane
+}
+
+// ListAgentSessions reads every agent's pane with one agent.list, whose rows
+// carry the fields AgentSession takes from pane.get, read by Herdr at the
+// call as pane.get's are.
+func (m *herdrMux) ListAgentSessions(ctx context.Context) (agentSessionLocator, error) {
+	var res struct {
+		Agents []struct {
+			PaneID string `json:"pane_id"`
+			herdrAgentPane
+		} `json:"agents"`
+	}
+	if err := m.rpc.call(ctx, "agent.list", nil, &res); err != nil {
+		return nil, err
+	}
+	l := &herdrSessionList{m: m, panes: make(map[string]herdrAgentPane, len(res.Agents))}
+	for _, a := range res.Agents {
+		l.panes[a.PaneID] = a.herdrAgentPane
+	}
+	return l, nil
+}
+
+// AgentSession is herdrMux.AgentSession over the list. A pane the list lacks
+// (closed, or its agent not detected yet) is asked for on its own.
+func (l *herdrSessionList) AgentSession(ctx context.Context, paneID string) (AgentSession, bool, error) {
+	p, ok := l.panes[paneID]
+	if !ok || !herdrPaneIDRe.MatchString(paneID) {
+		return l.m.AgentSession(ctx, paneID)
+	}
+	return l.m.sessionOf(ctx, paneID, p)
+}
+
+// sessionOf is the session of paneID, whose agent Herdr reported as p.
+func (m *herdrMux) sessionOf(ctx context.Context, paneID string, p herdrAgentPane) (AgentSession, bool, error) {
 	ref := p.AgentSession
 	hasRef := ref != nil && ref.Agent == p.Agent && ref.Kind == "id" && isSessionID(ref.Value)
 	status := p.AgentStatus
@@ -261,6 +312,7 @@ func (m *herdrMux) AgentSession(ctx context.Context, paneID string) (AgentSessio
 			// pane's process is not read for nothing.
 			if _, err := opencodeConnect(); err == nil {
 				s.ID = m.paneOpencodeSession(ctx, paneID)
+				s.Status = herdrOpencodeStatus(status, s.ID)
 			}
 		}
 		return s, ok, err
@@ -316,7 +368,8 @@ type herdrSessionRef = struct {
 
 // herdrOpencodeSession is the OpenCode session Herdr's OpenCode integration
 // reported for the pane (it reports every session the TUI switches to),
-// while the user's OpenCode service runs; Herdr's own status is kept.
+// while the user's OpenCode service runs; Herdr's own status is kept, except
+// a blocked the service does not confirm (herdrOpencodeStatus).
 // Without them the pane is still OpenCode's, with no session.
 func herdrOpencodeSession(agent string, ref *herdrSessionRef, status, paneID string) (AgentSession, bool, error) {
 	s := AgentSession{Agent: "opencode", Status: status, Target: paneID}
@@ -327,6 +380,7 @@ func herdrOpencodeSession(agent string, ref *herdrSessionRef, status, paneID str
 		return s, true, nil
 	}
 	s.ID = ref.Value
+	s.Status = herdrOpencodeStatus(status, s.ID)
 	return s, true, nil
 }
 
@@ -410,8 +464,9 @@ func (m *herdrMux) Health(ctx context.Context) error {
 	return nil
 }
 
-// Snapshot is the cached view with each pane's foreground process and each
-// worktree workspace's branch. The view is shared (streams, requirePane read
+// Snapshot is the cached view with each pane's foreground process (its cwd
+// from the view; the names already read: stale ones are read again in the
+// background, never waited for) and each worktree workspace's branch. The view is shared (streams, requirePane read
 // it too), so these go into a copy of it, read outside fetchMu.
 func (m *herdrMux) Snapshot(ctx context.Context) (Snapshot, error) {
 	return m.snapshot(ctx, true)
@@ -437,14 +492,16 @@ func (m *herdrMux) snapshot(ctx context.Context, withBranches bool) (Snapshot, e
 			}
 		}
 	}
-	names := m.procs.names(ctx, panes, m.paneProcessName)
+	names := m.procs.names(panes, m.paneProcessName)
 	for gi := range snap.Groups {
 		for ti := range snap.Groups[gi].Tabs {
 			tab := &snap.Groups[gi].Tabs[ti]
 			for pi := range tab.Panes {
 				p := &tab.Panes[pi]
-				if name := names[p.ID]; name != "" {
-					p.Process = &ProcessInfo{Name: agentProcessName(name, p.Agent), Cwd: v.cwds[p.ID]}
+				// The cwd is Herdr's, in the view: it never waits for the
+				// name, which may not have been read yet (Name "").
+				if name, cwd := names[p.ID], v.cwds[p.ID]; name != "" || cwd != "" {
+					p.Process = &ProcessInfo{Name: agentProcessName(name, p.Agent), Cwd: cwd}
 				}
 			}
 		}
@@ -589,7 +646,11 @@ func (m *herdrMux) view(ctx context.Context) (herdrView, error) {
 func (m *herdrMux) fresh() (herdrView, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cached && m.connected && time.Since(m.fetched) < herdrCacheMaxAge {
+	maxAge := herdrCacheMaxAge
+	if m.cache.asked {
+		maxAge = herdrServiceMaxAge
+	}
+	if m.cached && m.connected && time.Since(m.fetched) < maxAge {
 		return m.cache, true
 	}
 	return herdrView{}, false
@@ -623,13 +684,15 @@ type herdrSnapshot struct {
 		Label       string `json:"label"`
 	} `json:"tabs"`
 	Panes []struct {
-		ID            string  `json:"pane_id"`
-		TabID         string  `json:"tab_id"`
-		Title         string  `json:"terminal_title_stripped"`
-		Agent         *string `json:"agent"`
-		AgentStatus   string  `json:"agent_status"`
-		Cwd           string  `json:"cwd"`
-		ForegroundCwd string  `json:"foreground_cwd"`
+		ID          string  `json:"pane_id"`
+		TabID       string  `json:"tab_id"`
+		Title       string  `json:"terminal_title_stripped"`
+		Agent       *string `json:"agent"`
+		AgentStatus string  `json:"agent_status"`
+		// AgentSession: the session Herdr's integration reported.
+		AgentSession  *herdrSessionRef `json:"agent_session"`
+		Cwd           string           `json:"cwd"`
+		ForegroundCwd string           `json:"foreground_cwd"`
 		// Label is the name pane.rename gave the pane, null without one.
 		Label  *string           `json:"label"`
 		Tokens map[string]string `json:"tokens"`
@@ -730,6 +793,7 @@ func mapHerdrSnapshot(s herdrSnapshot) herdrView {
 
 	panesByTab := map[string][]Pane{}
 	cwds := map[string]string{}
+	asked := false
 	for _, p := range s.Panes {
 		dir := p.ForegroundCwd
 		if dir == "" {
@@ -748,6 +812,15 @@ func mapHerdrSnapshot(s herdrSnapshot) herdrView {
 			status := p.AgentStatus
 			if !herdrAgentStatuses[status] {
 				status = "unknown"
+			}
+			if *p.Agent == "opencode" {
+				// Herdr's blocked, checked with the service for the session
+				// its integration reported (AgentSession also reads the
+				// pane's own process when it reports none).
+				if ref := p.AgentSession; ref != nil && ref.Agent == "opencode" && ref.Kind == "id" && isOpencodeSessionID(ref.Value) {
+					asked = asked || status == "blocked"
+					status = herdrOpencodeStatus(status, ref.Value)
+				}
 			}
 			pane.Agent = &AgentInfo{Name: cleanPaneName(*p.Agent), Status: status}
 		}
@@ -799,7 +872,7 @@ func mapHerdrSnapshot(s herdrSnapshot) herdrView {
 		}
 		groups = append(groups, Group{ID: w.ID, Name: cleanLabel(w.Label), Tabs: tabs, Meta: cleanMeta(w.Tokens)})
 	}
-	return herdrView{snap: Snapshot{Groups: groups}, sizes: sizes, zoomed: zoomed, cwds: cwds, worktrees: worktrees}
+	return herdrView{snap: Snapshot{Groups: groups}, sizes: sizes, zoomed: zoomed, cwds: cwds, worktrees: worktrees, asked: asked}
 }
 
 func sameKeys(a map[string]bool, b map[string]Size) bool {
@@ -1744,7 +1817,8 @@ func (m *herdrMux) PaneDir(ctx context.Context, paneID string) (string, string, 
 	return dir, paneID, nil
 }
 
-// AgentSessionNow is AgentSession: pane.get is never cached.
+// AgentSessionNow is AgentSession: pane.get is never cached, nor answered from
+// ListAgentSessions.
 func (m *herdrMux) AgentSessionNow(ctx context.Context, paneID string) (AgentSession, bool, error) {
 	return m.AgentSession(ctx, paneID)
 }

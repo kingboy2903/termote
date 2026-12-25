@@ -62,8 +62,8 @@ React SPA with:
 - **Pane Strip**: Second-level switcher shown only when a tab has more than one pane (split panes; on tmux it moves the shared focus, not the stream)
 - **Pane Menu**: Header menu (`pane-layout-menu.tsx`) and palette category `Panes` to split, zoom, swap, resize and close the pane shown, and to pick the previous or next pane (no default key); hidden on a view-only device and without `caps.paneLayout` (the palette keeps the commands, disabled with the reason); with `caps.paneStream` (Herdr, whose stream is one pane) it offers split and close alone in the pane strip, since zoom, swap and resize would change only the desktop, and all of them in the layout view; zoom, swap and resize also need `caps.paneArrange` where the backend sends it (herdr-core: only in its own layout). While the tab is zoomed, Zoom ends the zoom on the zoomed pane
 - **Herdr layout view** (`terminal-stack.tsx`, `utils/layout-view.ts`): on a desktop with full rights, a Herdr tab of 2 to 4 panes (`MAX_LAYOUT_PANES`) shows as the desktop arranges them, from the snapshot's `tab.layout` (`{cols, rows, zoomed, zoomedPaneId?, panes:[{id,x,y,cols,rows}]}`, cells from the top left of the tab's area): a terminal per pane, each its own `observe` stream, placed at its rect, all at the font the area fits at (measured from the terminal font's cell, rows rounded up as xterm.js draws them). Picking a pane (a click, the strip, the palette) changes only the page's pane, never Herdr's focus. No pane drives the size, except on herdr-core in Termote's own layout, where each pane is driven to its box (`drivePanes`) and the page that last had a key, a focus or a click takes the driving back. A zoom on the desktop shows the zoomed pane alone and the page works on it. The pane strip stays in use on a phone, view-only, with more than 4 panes (a toast says so once per tab and page load, also on opening a tab already past it, and again after the tab has been back under the limit, a snapshot without its layout aside; `layoutPanesOverLimit`), without `caps.paneLayout`/`caps.paneStream`, with the setting off (`herdrLayoutView`, on by default), or when the font would fall below `MIN_FONT_SIZE` (it comes back a pixel above it). Strip and layout are one React tree, so picking a pane, a zoom, or switching between them opens no stream for the active pane
-- **Agent Status Badge**: Per-pane coding-agent status (idle/working/blocked/done) shown next to the pane. Herdr and hc report it; tmux and Zellij read it from the agent's session file (`claudeStatus`, Codex) as idle, working or blocked, and the activity tracker shows a turn no one saw as done (see Agent notifications)
-- **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium). In the desktop app the page posts the count to `/desktop/badge` instead (see Desktop app)
+- **Agent Status Badge**: Per-pane coding-agent status (idle/working/blocked/done) shown next to the pane. Herdr and hc report it; tmux and Zellij read it from the agent's session file (`claudeStatus`, Codex) as idle, working or blocked, and the activity tracker shows a turn no one saw as done (see Agent notifications). A Claude Code whose status says idle or done but whose screen shows a select menu (an onboarding nudge over its input box) is shown blocked: before each snapshot is observed the tracker has those agents' screens read (`agentAPI.menuBlocked`, through the prompt read's capture cache, 4 at once, nothing read for a working or blocked agent), and answering the menu leaves it idle, not a finished turn
+- **App icon badge** (`use-app-badge.ts`, setting `appBadge`): the installed app's icon counts the panes whose agent is blocked or done (Windows, macOS, ChromeOS, iOS 16.4+; not Android or Linux Chromium).
 - **Keyboard Toolbar**: Virtual keys, Ctrl combos, scroll controls (respects default expanded setting)
 - **More Menu**: Font size (mobile), Settings, Help (Help & gestures on a phone), About, Copy link, Clear cache & reload
 - **Interface Styles**: Neutral, Terminal, Native; semantic tokens in `pwa/src/index.css`, selected by `data-ui-style` on `<html>` (see [design-guidelines.md](design-guidelines.md))
@@ -103,6 +103,7 @@ nothing it opens inherits one. Only without a saved config (the container image,
 | `TERMOTE_BIND`                | `0.0.0.0`    | Server bind address                                                                                                                            |
 | `TERMOTE_PWA_DIR`             | `./pwa/dist` | Path to PWA static files                                                                                                                       |
 | `TERMOTE_USER`                | `admin`      | HTTP basic auth username                                                                                                                       |
+| `TERMOTE_PASS_HASH`           | (empty)      | The password's argon2id hash (what `container up` passes); used before `TERMOTE_PASS`                                                          |
 | `TERMOTE_PASS`                | (empty)      | HTTP basic auth password                                                                                                                       |
 | `TERMOTE_NO_AUTH`             | `false`      | Disable basic auth                                                                                                                             |
 | `TERMOTE_MUX`                 | `tmux`       | Backend: `tmux`, `herdr`, `zellij` or `hc` (native only); in the image, also picks what starts                                                 |
@@ -282,11 +283,14 @@ any `|`. A path with a control character is dropped (the pane keeps its process)
 the nonce, without 6 fields, or with a control character before the path stops the parse like a
 bad length. Herdr fills it from
 `pane.process_info` (the foreground group leader's `name`; `argv`/`cmdline` are not decoded)
-through a cache apart from the snapshot cache: a name is fresh for 5 s, one refresh runs at a
-time, 4 calls at once within 1.5 s (not cut short when the request that started it leaves), a
+through a cache apart from the snapshot cache: a name is fresh for 5 s, and a snapshot never
+waits for a read: it serves the names already read (none on the first one after a start) while
+stale ones are read in the background, one refresh at a time, 4 calls at once within 1.5 s; a
 name whose reads have failed for 15 s is dropped, and an `invalid_request` (a Herdr without the
 method; a closed pane answers `pane_not_found`) stops the calls, and serving names, for 5
-minutes. The cwd comes from the pane's `foreground_cwd` in `session.snapshot`. Zellij fills it
+minutes. The cwd comes from the pane's `foreground_cwd` (else `cwd`) in `session.snapshot`, so a
+pane carries it with an empty name until its name is read (finishing a job finds the panes in its
+worktree by it). Zellij fills it
 from its pane list (the command's first word and the pane's cwd).
 The snapshot route refuses cross-site reads (`crossSiteRejection`), as the other pane reads do.
 The PWA shows the names in the sessions list and the pane strip, and the close confirmations
@@ -347,6 +351,7 @@ fetched then. A view-only device and a page whose caps are not in yet never keep
 GET    /api/mux/snapshot          → {apiVersion, backend, caps, serverNow, groups:[{id,name,worktree?:{linked,branch?},meta?,tabs:[{id,key,name,active,processes?,panes:[{id,active,title,name?,agent?:{name,status,since?,sinceFirstSeen?},process?,meta?:[{key,value}]}]}]}]}   (meta: Herdr, not to a view-only client)
 GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex"|"claude",plan?,email?,state?,source?,windows:[{usedPercent,windowMinutes,resetsAt?,kind?,model?,label?}],updatedAt?}]}
 GET    /api/mux/activity?after=   → {events:[{seq,ts,key,groupId,tabId,paneId,agent,from,to}], latest, oldest, reset?, serverNow} | 400 invalid_after
+GET    /api/mux/activity/hold?mark=&ms=[&pane=]...[&jobs=1][&job=]... → {mark} once it is another mark or ms passed   (CLI local socket only, else 404)
 GET    /api/mux/panes/{id}/agent/subagents → {nodes:[{id,type,description?,status:running|done|stopped|error,statusGuessed?,startTs?,endTs?,lastTool?,tokens?,depth,children}], truncated?} | 404
 POST   /api/mux/tabs               body: {groupId, name, cwd?} → {ok, id} | {error, code}   (cwd: caps.tabCwd)
 GET    /api/mux/folders?path=      → {path, parent, home, roots, folders: [{name, hidden?}], truncated?}   (caps.folders)
@@ -383,7 +388,7 @@ POST   /api/mux/push/subscribe     body: {endpoint, keys:{p256dh, auth}}  → {o
 DELETE /api/mux/push/subscribe     body: {endpoint}             → {ok}   (unknown endpoint too)
 GET    /api/mux/panes/{id}/agent/transcript?cursor=&before=     → {agent, sessionId, status, entries, cursor, before, reset}
 GET    /api/mux/panes/{id}/agent/image?src=<part.image>          → the image bytes (PNG/JPEG/GIF/WebP) | 404 not_found | 429 busy
-POST   /api/mux/panes/{id}/agent/message  body: {text, cursor, images?, at?, replaceDraft?}  → 204 | 202 (queued) | 409 input_has_draft {draft}
+POST   /api/mux/panes/{id}/agent/message  body: {text, cursor, images?, at?, replaceDraft?}  → 204 | 202 (queued) | 409 input_has_draft {draft} | agent_blocked {prompt}
 POST   /api/mux/panes/{id}/agent/submit-draft body: {cursor, draft} → 204 | 409 draft_changed | input_not_ready | session_changed | 403 draft_cli_refused | 502 draft_not_submitted
 GET    /api/mux/panes/{id}/agent/prompt                          → {prompt: null | {promptId, kind, title, body, options, steps, freeText}}
 POST   /api/mux/panes/{id}/agent/interrupt body: {cursor} → 204 | 409 agent_not_working | agent_blocked | agent_no_turn | interrupt_pending | session_changed
@@ -677,7 +682,7 @@ leaves Claude Code's dialog as it was. Permission dialogs stay on the screen rea
 
 The snapshot lags an agent's start and exit: on tmux a pane's process walk is cached for 3 s
 (`agentTreeTTL`), so a Claude Code that just started runs before its agent is reported; on Herdr
-the foreground process name is cached for 5 s (`herdrProcFresh`), so one that just quit still
+the foreground process name is cached for 5 s (`herdrProcFresh`) and read again in the background, so one that just quit still
 names the pane's process while its agent is gone. Neither moment offers the Chat (the pane runs
 no agent and no shell to start one in), so a pane that offered it keeps offering it for
 `CHAT_HOLD_MS` (6 s, `pwa/src/hooks/use-chat-hold.ts`), reading the snapshot every second
@@ -765,8 +770,17 @@ never shown. `scripts/codex-chat-items.sh` (`make codex-chat-items`) compares th
 Codex source at the installed version and with the local rollouts. The tmux status reads back from the end to the latest of `task_started` (working),
 `task_complete` or `turn_aborted` (idle); it is never `blocked`, since the rollout does not record
 an approval request (so a dialog is never answerable on tmux, see Writes). `thread_settings_applied` is skipped: Codex writes it for a model change in
-the middle of a turn as well as for a resume, so a turn killed and then resumed reads as working
-until the next turn ends. With no marker the status is `unknown`, but `idle` for a fork not asked
+the middle of a turn as well as for a resume. A `task_started` written more than 5 s before the
+Codex process holding the rollout started (`codexStartSlack`) is a turn a killed Codex never ended, so a resumed
+session reads as idle (`codexStatus`); the scan remembered per rollout keeps the row's time, not the
+answer, since two processes can hold one rollout. The start is `procStart` as wall time
+(`procStartWall`): on macOS `ps`'s `lstart` and on Windows the creation FILETIME are wall times already; on
+Linux it is clock ticks since boot, added to the boot's wall time. That one moves when the clock is
+set while Codex runs (a WSL VM after the host slept), so the server keeps each move it sees and
+takes the earliest since the process started; on macOS and Windows it takes off all the clock was
+set back since the server started (`bootClock`, `server/agent_proc_clock.go`). Where the start cannot
+be told (a Codex older than the server among them, as the clock may have been set before that), the
+turn reads as working until the next one ends. With no marker the status is `unknown`, but `idle` for a fork not asked
 anything yet (`codexUnaskedFork`): Codex 0.178.0 writes a fork's rollout about 3 s after it starts, before any
 message, and the fork takes its first one like any idle agent. Herdr reports its own status.
 
@@ -779,6 +793,20 @@ dropped from the entries. When the cursor names another session or a file that w
 the server reads the end of the current file again and answers `reset: true`: the entries
 replace what the client holds (a `/clear` or a resume changed the session). Reads are shared
 between clients through a 500 ms cache per pane.
+
+**Slash command output.** What a command Claude Code runs itself prints (`/context`, `/model`,
+`/agents`, `/compact`, ...) is an entry of its own, in transcript order: a `note` whose `command` is
+`{name, args?, output, clipped?}` (`server/agent_claude_command.go`). Claude Code 2.1.35x writes it as a
+`system` row of subtype `local_command` (`commandRun` names the command, `content` holds the
+`<local-command-stdout>`/`<local-command-stderr>` envelope with the ANSI codes the terminal drew);
+older releases and some commands keep both the command and its output as user rows, the output's
+note then named from the command row it follows. `output` is plain text (ANSI codes and control
+characters but line breaks and tabs removed), at most 16 KiB (`clipped`). The note's text part says
+the same for a client that does not know `command` (the command line first when no user entry
+shows it), so an older PWA or desktop app shows it as any note. A view-only client gets no note, so
+none of these; `caps.commandOutput` tells a full client the server sends them, so it need not read
+the output off the screen. Dialogs closed without output (`/status`, `/help`, `/mcp`, `/cost`)
+write nothing, and Codex's rollout records no slash command output.
 
 **Custom commands.** `commands` lists the slash commands and skills the Chat composer
 suggests after `/`, next to Claude Code's built-ins (a static list in the PWA,
@@ -889,7 +917,8 @@ else is refused and sends nothing:
 | `session_changed`         | 409    | The pane runs another session now (the client's `cursor` names the old one)            |
 | `target_changed`          | 409    | The agent is no longer in this pane, or its process, session or rollout changed        |
 | `input_has_draft`         | 409    | The input box holds text that is not this message (typed in the terminal)              |
-| `input_not_ready`         | 409    | Not an input box: a dialog, the agent waiting on a dialog, copy mode                   |
+| `agent_blocked`           | 409    | The agent waits on a dialog (its status, or a card on its screen); `prompt` names it   |
+| `input_not_ready`         | 409    | Not an input box: copy mode, a screen it cannot read, an agent not ready               |
 | `paste_not_confirmed`     | 409    | The pasted text did not show in the input box; Enter was not sent                      |
 | `delivered_not_submitted` | 502    | The text is in the input box but was not submitted; check the terminal                 |
 | `prompt_changed`          | 409    | The dialog on screen is not the one the client answered; the reply carries the new one |
@@ -989,11 +1018,16 @@ numbered `› N.` row, the options after it numbered on, and a footer of key hin
 select · esc back` or `enter/esc confirm · ^c quit` as the last row or two; herdr draws that row in
 colours, not reverse video. It reads as a read-only dialog, never as a composer draft (a typed
 `1. foo` has the composer's hint rows under it instead), so `/model` is confirmed submitted and a
-message onto an open dialog gets 409 `input_not_ready`.
+message onto an open dialog gets 409 `agent_blocked`.
 
 `prompt` reads the screen and recognises the dialog anchored at its bottom: `permission`, a
 single-choice `select` (at most 9 options), a `multiselect` tab, or `unsupported` for anything
-else, which the PWA shows read-only with a way to the terminal. A question keeps its buttons,
+else, which the PWA shows read-only with a way to the terminal. A Claude Code menu that is neither
+(numbered options under `❯`, a footer of only the keys that move, pick with Enter and cancel, such
+as `enter to confirm · esc to cancel`) is a `select` picked with the arrows and Enter, also when
+Claude Code draws it over its input box (an onboarding nudge), where it leaves its status idle (the
+server reports that agent `blocked` all the same, `agentAPI.menuBlocked`); the
+CLI never picks its option that stops it asking ("Don't show again"). A question keeps its buttons,
 "Chat about this" included; its free-text option is not one of them. That option is the last
 one above "Chat about this": its label is "Type something" (drawn faint under the pointer, so
 text typed to read the same is not taken for it) until text is typed into it, then the text,
@@ -1122,7 +1156,10 @@ names (`--session <id>`) on tmux, psmux, Zellij and hc, and the one Herdr's Open
 reports on Herdr: the service tells no client which session it shows, so a plain `opencode` has
 none. Its messages come from the service's list with its own cursor (only settled ones: an open
 answer is held until it completes), its status from `session.active` and the session's pending
-permissions and forms (blocked while one waits). A message is `session.prompt` with
+permissions and forms (blocked while one waits); on Herdr, Herdr's own status is kept, except a
+`blocked` the service does not confirm for the pane's session or a running subagent of it (Herdr 0.9.5
+keeps it after a failed turn with nothing to answer, #1288), which becomes the service's `idle` or
+`working`; a snapshot that asked the service is reused for 5 s instead of 30. A message is `session.prompt` with
 `delivery: "queue"` (202 while a turn runs or waits on a dialog), a listed `/name` `session.command`, a permission
 answer `.../permission/{id}/reply` (`once`, `always` or `reject`), a form answer
 `.../form/{id}/reply` or its cancel `DELETE .../form/{id}`. History, resume and fork, the
@@ -1451,7 +1488,8 @@ never replacing a file, and never losing one a step fails on.
   name on either side needs `reveal: true`.
 - The move never replaces anything: `RENAME_NOREPLACE` (Linux), `RENAME_EXCL` (macOS),
   `MoveFileEx` without the replace flag (Windows); a name already there is 409 `exists` with its
-  path. Where the file system lacks the flag, a hard link is made and the old name removed only
+  path. Where the file system lacks the flag (always on the BSDs, so a folder cannot be renamed there),
+  a hard link is made and the old name removed only
   while it is still the file checked. A new name differing only in case from the file itself
   goes through a temporary `.termote-rename-<16 hex>` name, both moves never replacing. What
   landed must be the file checked, or it goes back (409 `changed`, with `path` when it cannot).
@@ -1594,8 +1632,7 @@ the markdown (rehype-raw) and only a GitHub-like allow list of tags and attribut
 `safeUrl`), React building the elements (the Chat view keeps raw HTML as text,
 `utils/markdown-safety.ts`); a relative image is read through `files/raw` near the screen
 (`hooks/use-markdown-image.ts`, three at a time) and shown from a `blob:` or `data:` URL, an
-external one stays a link (in the desktop app, once the user asks for that file's, an https one
-is read by the app through `GET /desktop/image`, `desktop/internal/core/remote_image.go`); fenced code goes through the same worker, and relative links are resolved client side by
+external one stays a link; fenced code goes through the same worker, and relative links are resolved client side by
 `utils/markdown-links.ts` against the file's directory (a leading `/` is the root); a path that
 would leave the root is never built, so never requested. A `mermaid` block is drawn by Pele in
 a worker (`utils/mermaid-worker.ts`) that a hidden `<iframe sandbox="allow-scripts">` of
@@ -1640,8 +1677,10 @@ It is fed only by the snapshot reads that already run: the snapshot route, a str
 attaching and the push watcher's tick; besides those, a dialog answered through
 `agent/answer` moves its pane from `blocked` to `working`, so the next read that still shows
 it blocked (the next question of the same dialog, another tab) records a new dialog that
-`termote agents wait` reports. With no page open and no push subscription nothing
-is recorded, and a restart starts over: every agent is then first seen (`sinceFirstSeen`,
+`termote agents wait` reports. While such a wait runs, its request to `/api/mux/activity/hold` is
+held until something it waits on may have changed, and one loop reads the snapshot every 2 s for all of
+them (`server/agent_activity_hold.go`). With no page open, no push subscription and no such wait
+nothing is recorded, and a restart starts over: every agent is then first seen (`sinceFirstSeen`,
 shown as "≥"). Each read takes a generation before it starts; one finishing after a newer one
 changes nothing. The snapshot carries each agent's `since` and the server's `serverNow`, from
 which the PWA keeps its clock offset (`useLocalSessions().clockOffset`), so two devices show
@@ -1667,7 +1706,9 @@ branch and number of changed files. The panes are those of the activity tracker'
 the transcript tail comes through the Chat view's read cache. Branch and changes are read in the
 background, one `git status` at a time, only when a git slot is free and without backing the
 root off, so the Changes view always comes first; until read, a pane answers `unavailable:
-["changes"]`.
+["changes"]`. With `?only=accounts` (the plan limits chip while the overview is closed,
+`server/agent_overview_accounts.go`) it answers the accounts alone and reads the panes once a
+minute at most.
 
 How full the context is (`server/agent_context_window.go`): Claude's transcript records the
 tokens of each request but never the window. Claude Code (from 2.1.270) writes the model it runs as
@@ -1970,8 +2011,8 @@ Agent status (Herdr event / Claude session file)
 - **Storage** (`server/push_store.go`): `<stateDir>/push/` (0700): `vapid.json` (private key,
   `topicKey`, `bindKey`) and `subscriptions.json` (at most 20, the least recently subscribed
   evicted), both 0600, written through an `O_EXCL` temp file and a rename. Each subscription
-  carries `gen` = HMAC(bindKey, user + password); a server started with another credential
-  drops the others.
+  carries `gen` = HMAC(bindKey, user + the verifier's `genSecret`: the saved hash, or a plain
+  password); a server started with another credential drops the others.
 - **PWA** (`pwa/src/hooks/use-push-subscription.ts`): subscribes in the click that turns the
   setting on (a repair started meanwhile waits for it), and repeats the subscribe POST (an
   upsert) on load, when `caps.push` turns on, every 10 minutes while shown and when shown again
@@ -2064,53 +2105,9 @@ Every invariant: [`security-invariants/access.md`](security-invariants/access.md
 
 ## Desktop app
 
-The app (`desktop/`, its own Go module on Wails v3) shows the PWA's desktop build (`pnpm build:desktop`,
-embedded) in the system webview: WebView2 on Windows, WKWebView on macOS, WebKitGTK 6.0 on Linux. It never
-opens a TCP port and runs no server of its own; it signs in as a paired full device.
-
-```
-webview (wails://localhost, the embedded PWA)
-   │ fetch /api/* + X-Termote-Desktop (per-launch token, main frame only)
-   ▼
-asset middleware (internal/core/proxy.go) ── checks the token, Origin, Sec-Fetch-Site
-   │ Host termote.desktop, the device cookie the app keeps; page cookies removed
-   │                                    terminal: Wails Streams (internal/core/streams.go)
-   │                                       └─► WebSocket /api/mux/stream over the same link
-   ▼
-yamux stream ──► termote desktop-link (natively, or through wsl.exe -d <distro> in a login shell)
-                     └─► <port>.desktop.sock ──► the server, as in "Desktop socket" above
-Go side alone: GET /api/mux/desktop/events ──► native notifications (internal/core/notify.go)
-```
-
-- **Icon badge** (`internal/core/badge.go`, `desktop/badge.go`): the webview has no Badging API, so the
-  page posts its count (`applyBadge` in `pwa/src/utils/app-badge.ts`, only when it changes) to
-  `POST /desktop/badge` (token, `{"count": 0..9999}`). Go shows it through Wails' dock service, started by
-  hand and never bound to the page: the dock's badge on macOS, an overlay on the taskbar button on Windows
-  (`99+` past 99; applied again when a window of the app gets the focus, since the overlay goes to the window
-  Windows last focused), and on Linux a Unity LauncherEntry signal on the session bus for `termote-desktop.desktop`,
-  which the docks of KDE Plasma and Ubuntu show (others ignore it). 0 clears it, and so does the offline page
-  (no page counts there); after a target switch the new page sends its own count.
-
-- **Windows** (`windows.go`, `internal/core/windows.go`): the webview opens no window itself; "Open in new
-  window" asks Go (`POST /desktop/window`), which opens a Wails window on a link of the app, built from the
-  same options as the main one (device permissions, shortcuts, token). Each window's title follows its
-  page's `document.title` (`POST /desktop/title`), with Go's own " — Termote" after it. Changing the
-  target, the offline page and closing the main window close them. The proxy lets the page call only the
-  Wails runtime's clipboard and browser-open methods (`internal/core/runtime_filter.go`).
-- **Targets** (`internal/core/targets*.go`): "This computer" and, on Windows, each WSL distro; the choice
-  and each target's device cookie are saved apart in the app's config dir (0600).
-- **Web access** (`internal/core/webtoggle.go`): the menu runs the target's `termote restart --web[=false]`
-  after a confirmation (restart keeps the registered service and the `PATH` start gave it; a Termote without
-  it is told to update), and restarts in the previous mode when health fails after it. Off while LAN, Tailscale,
-  Cloudflare or a proxy header is saved, it lists them with their addresses, then turns them off together through
-  the start options (`StartOptions.PreviewFrom`/`Apply`, `WebOffChange`).
-- **Packaging** (`scripts/package-desktop.sh`, `.github/workflows/desktop.yml`): a Linux AppImage (GTK and
-  WebKitGTK from the system), a macOS zip of `Termote.app` (signed ad hoc), a Windows zip; CI builds them on
-  pull requests that touch the app, the release signs them into `checksums.txt`. Not code signed or
-  notarized yet.
-
-Every invariant: [`security-invariants/desktop.md`](security-invariants/desktop.md) and, for the release,
-[`security-invariants/release.md`](security-invariants/release.md) (Desktop app release).
+The desktop app is [`desktop-gpui/`](../desktop-gpui/README.md) (Rust and GPUI, its own Cargo workspace): it draws
+its own interface instead of showing the PWA, never opens a TCP port, runs no server of its own, and reaches the
+server through `termote desktop-link` as in "Desktop socket" above, signed in as a paired full device.
 
 ## Paired devices and the view-only role
 
@@ -2206,7 +2203,7 @@ The container runs as the host uid, which cannot create directories in the root-
 `/home/termote`; the image creates `/home/termote/.cache` mode 1777 (sticky, like `/tmp`) so
 `termote serve` can create its upload dir `~/.cache/termote/uploads` (0700, its own). The
 agent runs in the same container, so the path it is given is valid there. `/home/termote/.config`
-is 1777 too, so a password the entrypoint generates (no `TERMOTE_PASS`) goes to
+is 1777 too, so a password the entrypoint generates (neither `TERMOTE_PASS_HASH` nor `TERMOTE_PASS`) goes to
 `~/.config/termote/password` (0600) rather than to the container log; where it cannot be written
 (a read-only root), the entrypoint stops with an error instead of printing it.
 
@@ -2318,8 +2315,9 @@ termote update --force           # Force reinstall current version
 
 1. **Network**: VPN/Tailscale or local network only
 2. **Auth**: Basic auth over HTTPS (use `--no-auth` for local dev only); an empty saved
-   password no longer disables auth — `start` generates a new one and prints it once
-   (`termote show-password` to see it again); a paired device signs in with its own cookie and
+   password no longer disables auth — `start` generates a new one and prints it once; only its
+   argon2id hash is saved (`server/password_hash.go`), so nothing shows it again (`termote restart
+   --fresh` sets a new one); a paired device signs in with its own cookie and
    role instead (see [Paired devices and the view-only role](#paired-devices-and-the-view-only-role))
 3. **Session cookies**: Stored after initial basic auth to prevent double prompts on mobile;
    Log out (`POST /api/mux/logout`, a JSON write under the same guard) removes the session on
@@ -2449,11 +2447,14 @@ termote update --force           # Force reinstall current version
     context mark set from the connection type only (`localSocketConnContext`), and `basicAuth`
     signs them in as `authLocal`, full, with no password; `hostGuard` accepts the Host
     `termote.local-socket` on that socket only, and audit lines name `ip=local`. The CLI checks
-    the dir, then the server end's owner (`SO_PEERCRED`, `LOCAL_PEERCRED`, or on Windows the owner
+    the dir, then the server end's owner (`SO_PEERCRED`, `LOCAL_PEERCRED`, `LOCAL_PEEREID` on NetBSD, or on Windows the owner
     of the pipe object, `GetSecurityInfo`, never the serving process) is itself or root/SYSTEM, and sends one request on that very connection. A
-    missing or untrusted socket, or a read that got no answer, falls back to TCP with the password
-    (`authedRequest`), except on Windows, where the native server's password goes over its pipe only
-    (`cli.pipeOnly`, `healthPipeOnly`); a write that was sent but got no answer is never sent again. A stale socket is replaced at start; the
+    missing or untrusted socket, or a read that got no answer, falls back to TCP without a password
+    (`tcpRequest`), which only a server with sign-in off answers: the CLI sends no password anywhere,
+    and with sign-in on `serve` does not run without this socket. The container opens one CLI socket
+    of its own (`server/container_socket.go`), signed in as Basic auth rather than `authLocal`, which the
+    host reaches through `<runtime> exec termote socket-request` (`server/cli_container_request.go`); a
+    write that was sent but got no answer is never sent again. A stale socket is replaced at start; the
     cleanup at exit removes it only while it is the one made there and nothing answers on it
 18. **Password sessions** (`server/sessions.go`, `server/signin_routes.go`, `caps.signins`): each
     session keeps its id (first 16 hex of the token's SHA-256, never the token), creation, last

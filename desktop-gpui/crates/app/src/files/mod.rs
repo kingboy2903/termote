@@ -10,10 +10,12 @@
 //! copy-on-select is on, Ctrl+C copies it otherwise.
 
 mod highlight;
+pub mod open_with;
 mod text;
 mod tree;
 mod view;
 
+use crate::actions::sec;
 use crate::markdown;
 use crate::selectable_text::ChatSelection;
 use crate::text_input::{TextInput, TextInputEvent};
@@ -32,6 +34,8 @@ use std::time::{Duration, Instant};
 use termote_client::Client;
 use termote_client::files::{FileContent, FilesTarget, FindResult, Place, parent_path};
 use text::{Doc, segments, size_label, word_at};
+use open_with::Editor;
+use termote_client::Target;
 use tree::{Listing, Move, Row, RowKind, Step, Tree, step};
 
 actions!(files, [TreeUp, TreeDown, TreeLeft, TreeRight, TreeOpen, QuickOpen, FindInFile, FindPrev, CopyText, SelectAllText]);
@@ -45,11 +49,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", TreeOpen, Some("FilesTree")),
         KeyBinding::new("up", TreeUp, Some("QuickOpen")),
         KeyBinding::new("down", TreeDown, Some("QuickOpen")),
-        KeyBinding::new("ctrl-p", QuickOpen, Some("FilesView")),
-        KeyBinding::new("ctrl-f", FindInFile, Some("FilesView")),
+        KeyBinding::new(sec!("p"), QuickOpen, Some("FilesView")),
+        KeyBinding::new(sec!("f"), FindInFile, Some("FilesView")),
         KeyBinding::new("shift-enter", FindPrev, Some("FindBar")),
-        KeyBinding::new("ctrl-c", CopyText, Some("FileText")),
-        KeyBinding::new("ctrl-a", SelectAllText, Some("FileText")),
+        KeyBinding::new(sec!("c"), CopyText, Some("FileText")),
+        KeyBinding::new(sec!("a"), SelectAllText, Some("FileText")),
     ]);
 }
 
@@ -89,6 +93,15 @@ struct FindBar {
     input: Entity<TextInput>,
     matches: Vec<(usize, Range<usize>)>,
     current: usize,
+}
+
+/// The tree's right-click menu: where, the row's absolute path on the
+/// server's host (None: one that cannot be opened), and whether Open
+/// with's submenu shows.
+struct RowMenu {
+    pos: Point<Pixels>,
+    path: Option<String>,
+    sub: bool,
 }
 
 struct GoTo {
@@ -134,6 +147,13 @@ pub struct FilesView {
     tokens: HashMap<usize, Vec<(Range<usize>, Token)>>,
     preview: bool,
     md_sel: Entity<ChatSelection>,
+    /// The Termote the app reaches (where the files are) and the editor
+    /// Open in uses first.
+    host: Target,
+    editor: Editor,
+    row_menu: Option<RowMenu>,
+    /// A short note under the tree (an editor not found), and its turn.
+    notice: Option<(String, Instant)>,
     _subs: Vec<Subscription>,
 }
 
@@ -186,7 +206,7 @@ fn failure(e: &termote_client::ApiError) -> String {
 }
 
 impl FilesView {
-    pub fn new(client: Client, pane: String, mono: SharedString, font_size: f32, copy_on_select: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Client, pane: String, host: Target, mono: SharedString, font_size: f32, copy_on_select: bool, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| TextInput::new(cx, "Filter", false));
         let subs = vec![cx.subscribe(&filter, |this: &mut Self, input, ev: &TextInputEvent, cx| match ev {
             TextInputEvent::Changed => {
@@ -235,6 +255,10 @@ impl FilesView {
             tokens: HashMap::new(),
             preview: true,
             md_sel,
+            host,
+            editor: Editor::Zed,
+            row_menu: None,
+            notice: None,
             _subs: subs,
         };
         this.load_wanted(false, cx);
@@ -253,6 +277,11 @@ impl FilesView {
         self.maximized = maximized;
     }
 
+    /// The editor Open in uses first (Settings → Default editor).
+    pub fn set_editor(&mut self, editor: Editor) {
+        self.editor = editor;
+    }
+
     /// A file is open (the panel is wide enough for it beside the tree).
     pub fn has_file(&self) -> bool {
         self.file.is_some()
@@ -261,6 +290,48 @@ impl FilesView {
     /// The tree's focus, which the keys move in.
     pub fn tree_focus(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    // --- open with ---------------------------------------------------------------
+
+    /// Right-click on row i: the cursor goes to it and its menu opens.
+    fn open_row_menu(&mut self, i: usize, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(i) else { return };
+        if matches!(row.kind, RowKind::Note(_)) {
+            return;
+        }
+        let path = open_with::full_path(&self.root, &row.path);
+        self.cursor = Some(i);
+        self.places_open = false;
+        self.row_menu = Some(RowMenu { pos, path, sub: false });
+        cx.notify();
+    }
+
+    fn open_in(&mut self, editor: Editor, cx: &mut Context<Self>) {
+        let Some(menu) = self.row_menu.take() else { return };
+        let r = match menu.path {
+            Some(path) => open_with::open(editor, &self.host, &path),
+            None => Err(open_with::Refused::BadPath),
+        };
+        if let Err(e) = r {
+            self.show_notice(e.message(), cx);
+        }
+        cx.notify();
+    }
+
+    fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        let turn = Instant::now();
+        self.notice = Some((text, turn));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(_, n)| *n == turn) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     // --- loading ---------------------------------------------------------------

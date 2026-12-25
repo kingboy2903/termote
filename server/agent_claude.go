@@ -212,6 +212,10 @@ type claudeRow struct {
 	IsSidechain      bool   `json:"isSidechain"`
 	IsMeta           bool   `json:"isMeta"`
 	IsCompactSummary bool   `json:"isCompactSummary"`
+	// ThinkingDisplay: what a thinking block's text on this row is.
+	// "updates": the progress update Claude Code draws between tool calls as
+	// a reply (labelled "· summary"), thinking itself being withheld (empty)
+	ThinkingDisplay string `json:"thinkingDisplay"`
 	// ToolUseResult: Claude Code's structured record of the row's tool
 	// result; read for an Artifact publish (claudeArtifactRef), the
 	// answers to AskUserQuestion (claudeAskAnswers) and a call the user
@@ -219,10 +223,15 @@ type claudeRow struct {
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
 	// ToolDenialKind: why the row's tool call did not run (user-rejected,
 	// permission-rule, automode-blocked, ...), written since 2.1.3xx
-	ToolDenialKind string            `json:"toolDenialKind"`
-	Cwd            string            `json:"cwd"`
-	Message        *claudeMessage    `json:"message"`
-	Attachment     *claudeAttachment `json:"attachment"`
+	ToolDenialKind string `json:"toolDenialKind"`
+	// Subtype and CommandRun: a system row's kind and the command a
+	// local_command row is the output of (agent_claude_command.go, which
+	// reads its content)
+	Subtype    string            `json:"subtype"`
+	CommandRun *claudeCommandRun `json:"commandRun"`
+	Cwd        string            `json:"cwd"`
+	Message    *claudeMessage    `json:"message"`
+	Attachment *claudeAttachment `json:"attachment"`
 }
 
 type claudeMessage struct {
@@ -281,20 +290,31 @@ func claudeInputSensitive(in map[string]any) bool {
 // from what is left; when even that does not fit, it leaves a clipped note in
 // its place. A tool result is returned as its own orphan part;
 // foldToolResults attaches it to its call.
-func (claudeJournal) Parse(r io.Reader, start int64) ([]TranscriptEntry, int64) {
-	return parseClaudeLines(r, start, false)
+func (j claudeJournal) Parse(r io.Reader, start int64) ([]TranscriptEntry, int64) {
+	rows, next := j.Rows(r, start)
+	return j.Entries(rows), next
 }
 
-// parseClaudeLines is claudeJournal.Parse; sidechain keeps the rows of a
-// subagent's conversation, which the session's transcript leaves out.
-func parseClaudeLines(r io.Reader, start int64, sidechain bool) ([]TranscriptEntry, int64) {
-	br := lineReaders.Get().(*bufio.Reader)
-	br.Reset(r)
-	defer func() {
-		br.Reset(nil)
-		lineReaders.Put(br)
-	}()
-	var entries []TranscriptEntry
+func (claudeJournal) Rows(r io.Reader, start int64) ([]journalRow, int64) {
+	return parseClaudeRows(r, start, false)
+}
+
+// Entries leaves only a command's images to join (addClaudeEntry): every
+// other row is an entry of its own.
+func (claudeJournal) Entries(rows []journalRow) []TranscriptEntry {
+	entries := slices.Grow([]TranscriptEntry(nil), len(rows))
+	for i := range rows {
+		entries = addClaudeEntry(entries, rows[i].entry)
+	}
+	return entries
+}
+
+// parseClaudeRows is claudeJournal.Rows; sidechain keeps the rows of a subagent's
+// conversation, which the session's transcript leaves out.
+func parseClaudeRows(r io.Reader, start int64, sidechain bool) ([]journalRow, int64) {
+	br, done := lineReader(r)
+	defer done()
+	var rows []journalRow
 	off := start
 	for {
 		line, err := br.ReadSlice('\n')
@@ -308,33 +328,33 @@ func parseClaudeLines(r io.Reader, start int64, sidechain bool) ([]TranscriptEnt
 				clip.write(line)
 			}
 			if err != nil {
-				return entries, off // the long line is not complete yet
+				return rows, off // the long line is not complete yet
 			}
 			off = lineStart + n
 			if !clip.overflow {
 				if e, ok := parseClaudeRowAs(clip.out, lineStart, sidechain); ok {
-					entries = addClaudeEntry(entries, e)
+					rows = append(rows, newJournalRow(rowEntry, e, n))
 				}
 				continue
 			}
-			entries = append(entries, TranscriptEntry{
+			rows = append(rows, newJournalRow(rowEntry, TranscriptEntry{
 				ID: fmt.Sprintf("clipped-%d", lineStart), Role: "note", off: lineStart,
 				Parts: []TranscriptPart{{Kind: "text", Clipped: true}},
-			})
+			}, 0))
 			continue
 		}
 		if err != nil {
-			return entries, off // EOF: a partial last line is read next time
+			return rows, off // EOF: a partial last line is read next time
 		}
 		lineStart := off
 		off += int64(len(line))
 		// Most rows are bookkeeping; skip those without decoding them.
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"assistant"`)) &&
-			!bytes.Contains(line, []byte(`"queued_command"`)) {
+			!bytes.Contains(line, []byte(`"queued_command"`)) && !bytes.Contains(line, []byte(`"local_command"`)) {
 			continue
 		}
 		if e, ok := parseClaudeRowAs(line, lineStart, sidechain); ok {
-			entries = addClaudeEntry(entries, e)
+			rows = append(rows, newJournalRow(rowEntry, e, int64(len(line))))
 		}
 	}
 }
@@ -412,6 +432,9 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		// What the terminal shows as the user's message mid-turn
 		row.Type, row.Message = "user", &claudeMessage{Content: prompt}
 	}
+	if row.Type == "system" {
+		return parseClaudeCommandRow(row, line, off, sidechain)
+	}
 	if row.Message == nil {
 		return TranscriptEntry{}, false
 	}
@@ -431,7 +454,8 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		content = []any{map[string]any{"type": "text", "text": s}}
 	}
 	if c, ok := content.([]any); ok {
-		var blockRole string
+		var blockRole, cmdOutput string
+		cmdOutputs := 0
 		images, typed := 0, false
 		toolResults := 0
 		for _, item := range c {
@@ -450,8 +474,13 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 				if row.Type == "user" {
 					// Only the user role carries Claude Code's envelopes;
 					// the model's own words are shown as written.
-					if tag := claudeEnvelope(strings.TrimLeft(t, " \t\r\n")); tag == "command-name" || tag == "command-message" {
+					lead := strings.TrimLeft(t, " \t\r\n")
+					if tag := claudeEnvelope(lead); tag == "command-name" || tag == "command-message" {
 						e.command = true
+						e.cmdName, e.cmdArgs = xmlInner(lead, "command-name"), xmlInner(lead, "command-args")
+					} else if isCommandOutputEnvelope(lead) {
+						cmdOutput = joinOutputs(lead, "local-command-stdout", "local-command-stderr")
+						cmdOutputs++
 					}
 					role, s, ok := classifyClaudeUserText(t)
 					if !ok {
@@ -470,7 +499,11 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 				}
 			case "thinking":
 				if t := jsonStr(b["thinking"]); strings.TrimSpace(t) != "" {
-					e.Parts = append(e.Parts, textPart("thinking", t, claudeMaxText))
+					kind := "thinking"
+					if row.ThinkingDisplay == "updates" {
+						kind, t = "text", strings.TrimSpace(t)
+					}
+					e.Parts = append(e.Parts, textPart(kind, t, claudeMaxText))
 				}
 			case "tool_use":
 				name := jsonStr(b["name"])
@@ -512,6 +545,14 @@ func parseClaudeRowAs(line []byte, off int64, sidechain bool) (TranscriptEntry, 
 		// not the user's speech.
 		if blockRole != "" && len(e.Parts) == 1 && e.Parts[0].Kind == "text" {
 			e.Role = blockRole
+			// A slash command's output alone in its row: a note with its
+			// command, named once linked to the row it follows
+			if e.Role == "note" && cmdOutputs == 1 {
+				if c := newTranscriptCommand("", "", cmdOutput); c.Output != "" {
+					e.Command = c
+					e.Parts = []TranscriptPart{commandNotePart(c, false)}
+				}
+			}
 		}
 	}
 	if len(e.Parts) == 0 {
@@ -557,12 +598,15 @@ func claudeMetaImages(typ, parent string, content any, off int64) (TranscriptEnt
 // none yet; otherwise they are dropped, as every meta row is.
 func addClaudeEntry(entries []TranscriptEntry, e TranscriptEntry) []TranscriptEntry {
 	if e.Role != "meta" {
+		if n := len(entries); n > 0 && e.Command != nil {
+			linkCommandOutput(&entries[n-1], &e)
+		}
 		return append(entries, e)
 	}
 	if n := len(entries); n > 0 {
 		cmd := &entries[n-1]
 		if cmd.command && cmd.ID == e.parent && !slices.ContainsFunc(cmd.Parts, func(p TranscriptPart) bool { return p.Kind == "image" }) {
-			cmd.Parts = append(cmd.Parts, e.Parts...)
+			cmd.Parts = append(slices.Clip(cmd.Parts), e.Parts...) // never into the row's own parts
 		}
 	}
 	return entries
@@ -578,7 +622,8 @@ func textPart(kind, s string, limit int) TranscriptPart {
 	return TranscriptPart{Kind: kind, Text: text, Clipped: clipped}
 }
 
-// clampText cuts s to at most limit bytes without splitting a rune.
+// clampText cuts s to at most limit bytes without splitting a rune. What it
+// cuts is a copy, so keeping it does not keep all of s in memory.
 func clampText(s string, limit int) (string, bool) {
 	if len(s) <= limit {
 		return s, false
@@ -587,7 +632,7 @@ func clampText(s string, limit int) (string, bool) {
 	for i > 0 && !utf8.RuneStart(s[i]) {
 		i--
 	}
-	return s[:i], true
+	return strings.Clone(s[:i]), true
 }
 
 // classifyClaudeUserText sorts a user text. Claude Code also uses the user

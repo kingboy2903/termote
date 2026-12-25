@@ -191,6 +191,9 @@ impl Client {
                 429 => SigninResult::Busy,
                 409 => SigninResult::Conflict,
                 501 => SigninResult::Unavailable,
+                // The server checks at most a few password hashes at once and
+                // answers 503 past that; the password may be right.
+                503 => SigninResult::Failed("The server is busy checking passwords: try again in a moment.".into()),
                 s => SigninResult::Failed(format!("HTTP {s}")),
             },
             Err(e) => SigninResult::Failed(e.to_string()),
@@ -279,6 +282,19 @@ impl Client {
             path.push_str(&format!("?cursor={}", segment(c)));
         }
         self.get(&path).await
+    }
+
+    /// An image the user pasted into a message (GET …/agent/image?src=,
+    /// server/agent_image.go): its bytes and type. src is the part's signed
+    /// reference, as the transcript read gave it; nothing else names it.
+    pub async fn agent_image(&self, pane: &str, src: &str) -> ApiResult<(Vec<u8>, String)> {
+        let path = format!("/api/mux/panes/{}/agent/image?src={}", segment(pane), segment(src));
+        let res = self.request("GET", &path, None).await?;
+        if !(200..300).contains(&res.head.status) {
+            return Err(Self::error_of(&res));
+        }
+        let ct = res.head.header("Content-Type").unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
+        Ok((res.body, ct))
     }
 
     pub async fn agent_prompt(&self, pane: &str) -> ApiResult<AgentPrompt> {
@@ -437,6 +453,12 @@ impl Client {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Whether work is about to go on by itself while no agent works (the
+    /// app keeps the computer awake for it). An older server answers 404.
+    pub async fn pending_work(&self) -> ApiResult<PendingWork> {
+        self.get("/api/mux/pending-work").await
     }
 
     pub async fn host_stats(&self) -> ApiResult<HostStats> {

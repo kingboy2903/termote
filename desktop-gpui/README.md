@@ -1,11 +1,10 @@
 # Termote desktop app (GPUI)
 
-An experimental second desktop app for Windows. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
-framework, instead of showing the PWA in a webview as the Wails app in [`../desktop`](../desktop/README.md) does.
-It stands apart from the rest of the repository: its own Cargo workspace, no file of `server/`, `pwa/` or
-`desktop/` changed, no CI job, not in the pnpm workspace.
+The desktop app for Windows and macOS. It is drawn natively with [GPUI](https://gpui.rs), Zed's GPU UI
+framework, instead of showing the PWA in a webview. It stands apart from the rest of the repository: its own Cargo
+workspace, no file of `server/` or `pwa/` changed, no CI job, not in the pnpm workspace.
 
-It reaches the server the same way as the Wails app, with no web port: it runs `termote desktop-link` (natively, or
+It reaches the server with no web port: it runs `termote desktop-link` (natively, or
 through `wsl.exe` for a Termote inside WSL) and speaks HTTP and WebSocket over the yamux session on its stdio. The
 server needs no change; run it as usual, best without a TCP port:
 
@@ -17,7 +16,7 @@ termote start --web=false
 
 - Picks the Termote to reach: this computer, or a WSL distro. On a first run with no Termote on Windows, it tries
   the first WSL distro.
-- Signs in like the Wails app: on the first run it pairs itself as a full device (`termote pair --json --role=full
+- Signs in on its own: on the first run it pairs itself as a full device (`termote pair --json --role=full
   --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
   password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
@@ -69,7 +68,7 @@ termote start --web=false
   own "+" after its last tab for a new tab in it; the "+" at the end of the line then opens a tab in no group (in the
   row layout it is the picked group's, after its tabs). The header and Ctrl+Tab use this order, and so does closing
   the tab on screen
-  (by its ×, its menu, Ctrl+W, or its program ending): the next tab of its group shows (the previous one when it was
+  (by its ×, its menu, its shortcut, or its program ending): the next tab of its group shows (the previous one when it was
   the group's last, or with "Previous tab" in Settings), and after a group's only tab, the first tab of the next
   group, else of the previous one.
   "Sort tabs by name" in Settings (on by default) turns it off, for the order the tabs were made in.
@@ -77,15 +76,26 @@ termote start --web=false
 - Sessions: new (name and folder), rename, close.
 - Reconnects a lost stream with backoff. It stops when another window took the session (4001) or the device was
   signed out.
-- Settings, laid out as the PWA's and the Wails app's (pages in a rail, rows with their hints): Appearance (accent;
+- Keeps the computer awake while an agent of the server works (Settings → Sidebar & tabs, on by default; "Also on
+  battery" off by default; saved as `keep_awake` and `keep_awake_on_battery`), as upstream's desktop app does: on
+  Windows `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`, on macOS a `PreventUserIdleSystemSleep`
+  assertion. The display may still turn off; closing a laptop's lid still sleeps it. The count comes from the snapshot
+  the app already reads. Once no agent works, the hold goes on while the server says more work is about to run
+  (`GET /api/mux/pending-work`: a wakeup an agent set, a command in the background), at most an hour after the last
+  agent worked (65 minutes for a wakeup's own time); an older server without the route: no pending work. Each hold
+  and release is logged to `termote-gpui.log` beside the settings file (`awake: holding (2 working, on battery
+  false)`, `awake: let go (noAgents)`). Code: `crates/app/src/awake.rs`.
+- Settings, laid out as the PWA's (pages in a rail, rows with their hints): Appearance (accent;
   theme: Light, Dark, Soft dark (calm mid-dark grey surfaces, off-white text, muted colours, nothing bright or black)
   or Custom (from Dark, Soft dark or Light, a colour of your own for each part: the workspaces and agents panels, the
   tab bar, the Chat, your and the agent's messages, the typing area, code blocks, the right rail, the side panels,
   menus, text, borders, the terminal; a hex field and presets, the contrast shown, the text kept readable (a background
   brings a readable text colour along, a refusal names a step that works, the terminal's colours swap in one step);
   [docs/themes.md](docs/themes.md)); interface size 75 to 125%, interface font), Sidebar & tabs (the view new tabs open on, the
-  host chip, the poll interval), Chat (text size, width, send key), Terminal (font and size), Shortcuts (Ctrl+W
-  closes the tab, off by default, and whether the next or the previous tab shows then), Termote on
+  host chip, the poll interval, keeping the computer awake), Chat (text size, width, send key), Terminal (font and
+  size), Shortcuts (every key below can be changed: click it, press the new keys, Esc keeps the old ones, a reset button brings the default back;
+  a key another shortcut has is refused, one the terminal would get, such as Ctrl+W, is taken with a warning; saved
+  in the settings file as `shortcuts`; and whether the next or the previous tab shows after a close), Termote on
   this computer (the Termote to reach), Devices & sign-in (paired devices, revoke, log out) and About.
 
 - Chat, for a pane running Claude Code, Codex or OpenCode when the server reads agent sessions
@@ -112,13 +122,19 @@ termote start --web=false
   Code's full-screen views (`/mcp`, `/hooks`, `/permissions`, `/config`, `/status`…) as a card with their title, lines
   and rows, where a row that only shows something (a server, its tools, a hook) is clicked, and key buttons (Esc, ↑, ↓,
   ←, →, Enter, Tab) send one key each; what a command prints (`/context`, `/agents`) as an entry under it. A chip
-  under the composer shows the model of the agent's last answer; for Claude Code it opens a small dropdown over it: All models… (Claude Code's
-  own picker, the models your account has, shown as a card to click), quick picks by full model ID (Fable 5.2, Opus 5.5,
-  Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias, beside your draft. A Claude Code switch
+  under the composer shows the model in use (Claude Code's last "Set model to …", typed in the terminal or picked here,
+  until the next answer, then that answer's model; read from the conversation, so it stays after the terminal, another
+  tab or a restart, and "Model" when neither is known); for Claude Code it opens a small dropdown over it: All models
+  and effort… (Claude Code's own picker, the models your account has, shown as a card to click, with its effort line
+  and ← / → to change the level before you pick a model; a model without effort levels says so), quick picks by full
+  model ID (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, Default, Opus Plan Mode) and Custom… for any ID or alias,
+  beside your draft. A Claude Code switch
   is for this session only: the app opens Claude Code's picker and presses `s` on the model's row, since `/model <name>`
-  would also save it as your default for new sessions. Meanwhile the chip says "Switching to <model>…" and no card shows;
-  the picker's card appears only when the model is not on it. The chip shows the picked model at once, until the next
-  answer reports one, and goes back if Claude Code refuses it. For Codex it opens Codex's own model menu, also shown as a card. "Show earlier
+  would also save it as your default for new sessions. Meanwhile the chip says "Switching to <model>…" and no card shows,
+  until the picker leaves; the picker's card appears only when the model is not on it (or Claude Code asks to confirm
+  the switch). The chip shows the picked model at once and goes back if Claude Code refuses it; the menu checks the
+  model in use and names what Default is when Claude Code said it. A `/model` that Claude Code answers shows as its
+  note's line alone ("Set model to `Haiku 5.5` for this session only"), not a bubble above it. For Codex it opens Codex's own model menu, also shown as a card. "Show earlier
   messages" loads older entries and keeps your place. Ctrl+V of an image (a screenshot, say) in the composer or the
   "New agent" dialog attaches it as the PWA does: it uploads to the host at once (PNG, JPEG, GIF or WebP, a bitmap
   as PNG; at most 10 MB, 5 a message), an `[Image #n]` token marks where it goes in the text, and a chip above the
@@ -129,7 +145,11 @@ termote start --web=false
   button on hover. With Settings' "Copy on select" (on by default), the selection is copied as soon as the mouse
   button is released. An answer that starts with a `**Corrected message:**` paragraph shows it as a small muted note
   above the answer ("no changes" as a pill), with a line under it; Settings' "Show the corrected-message line" (on by
-  default) hides it. The copy button still copies the whole answer. A dialog the agent has open (a permission, a question with its options, tabs and
+  default) hides it. An answer is cut into boxes where its subject changes, as the PWA's bubbles layout does: at a
+  heading, at a short lead-in ending with ":" (the list or table under it going with it) and before a closing
+  question, never inside a code block; the "Corrected message" note is then a dashed box of its own, and a cut that
+  would change how the Markdown reads is not made, so a thread's mark stays on its block. The copy button still
+  copies the whole answer. A dialog the agent has open (a permission, a question with its options, tabs and
   typed answer, a multi-select, a trust dialog, an OpenCode form or a question held for Claude Code's hook) shows
   as a card in the composer's place and is answered there; the card is at most 70% of the window's height, its
   middle scrolls, and a long question's text keeps its line breaks in a box that "Show all" opens. A question held for
@@ -166,6 +186,9 @@ termote start --web=false
   127.0.0.1:7680"), the command itself, secrets masked, on hover. The header line is quiet
   ([`docs/chat-header.md`](docs/chat-header.md)): the agent's logo and status instead of its name (named by its
   tooltip), the threads icon beside the subagents one, each list under its icon, and "New subagent job" at the right.
+- Copy link ([`docs/copy-link.md`](docs/copy-link.md)): Copy link to this pane (the pane's menu) and to this tab (a
+  tab's menu), and a shortcut with no key until one is given, copy the pane's deep link on the server's web address
+  for another device; with web access off nothing is copied and the error says why.
 - Threads in the Chat ([`docs/chat-threads.md`](docs/chat-threads.md)): Reply in thread, on the block of an answer under
   the mouse or by the text selected in one, opens a panel beside the Chat where a second agent, which knows the
   conversation (or only that answer), takes your question; the main agent never sees it. A chip under the block shows
@@ -188,24 +211,31 @@ termote start --web=false
   what is loaded and Ctrl+P finds any file by name. A file shows with line numbers, colours for common languages,
   long lines scrolled sideways, Ctrl+F to find in it, and a drag that selects (copied as in the Chat, else Ctrl+C);
   Markdown shows rendered (Source shows its text), images as images, and a binary, too large (over 4 MB) or
-  sensitive file says so (Show it reveals the last).
+  sensitive file says so (Show it reveals the last). Right-click a folder or file: Open in Zed (Settings → Sidebar &
+  tabs → Default editor: Zed or VS Code) and Open with ▸ Zed, VS Code, on this computer pointed at the server's path
+  (inside WSL: `zed --wsl <distro> <path>`, `code --remote wsl+<distro> <path>`); an editor not installed says so.
 - The Files and Git panels are resized by dragging their left edge (double-click resets it); the width is kept in
   the settings, one while the panel shows its tree or list and one while it shows a file or a diff.
 
-| Keys           | Action                                                  |
-| -------------- | ------------------------------------------------------- |
-| Ctrl+Shift+T   | New tab                                                 |
-| Ctrl+Shift+W   | Close tab                                               |
-| Ctrl+W         | Close tab, then the one beside it (when on in Settings) |
-| Ctrl+Tab       | Next tab (Shift: back)                                  |
-| Ctrl+Shift+D/E | Split right / down                                      |
-| Ctrl+Shift+Z   | Zoom the pane                                           |
-| Ctrl+Shift+X   | Close the pane                                          |
-| Ctrl+Shift+B   | Show or hide sidebar                                    |
-| Ctrl+,         | Settings                                                |
-| Ctrl+= / - / 0 | Font bigger / smaller                                   |
-| Ctrl+Shift+R   | Reconnect the terminal                                  |
-| Shift+PgUp/Dn  | Scroll the local screen                                 |
+The default keys (Cmd instead of Ctrl on macOS, with Cmd+T, Cmd+W, Cmd+Shift+] and [ and Cmd+Q too), each changeable
+in Settings → Shortcuts:
+
+| Keys             | Action                                            |
+| ---------------- | ------------------------------------------------- |
+| Ctrl+Shift+T     | New tab                                           |
+| Ctrl+Shift+W     | Close tab                                         |
+| Ctrl+Tab         | Next tab (Shift: back)                            |
+| Ctrl+Shift+D/E   | Split right / down                                |
+| Ctrl+Shift+Z     | Zoom the pane                                     |
+| Ctrl+Shift+X     | Close the pane                                    |
+| Ctrl+Shift+B     | Show or hide sidebar                              |
+| Ctrl+,           | Settings                                          |
+| Ctrl+= / - / 0   | Font bigger / smaller / back                      |
+| Ctrl+Shift+R     | Reconnect the terminal                            |
+| F5               | Refresh                                           |
+| Ctrl+Shift+C / V | Copy / paste in the terminal (and Ctrl+C, Ctrl+V) |
+| Shift+PgUp/Dn    | Scroll the local screen                           |
+| Alt+F4           | Quit                                              |
 
 ## Not done yet
 
@@ -225,15 +255,15 @@ not exist yet:
   The sidebar's search, the overview and the list of hidden workspaces are drawn dimmed.
 - Driving a Herdr pane's size: a Herdr pane is drawn at the size Herdr gives it (the PWA's default), not fitted
   to the window.
-- The Wails app's tray, badge, notifications and global shortcuts. Notifications are left out on purpose.
+- A tray, an icon badge, notifications and global shortcuts. Notifications are left out on purpose.
 
 ## Layout
 
-| Crate           | What                                                                           | Tests                    |
-| --------------- | ------------------------------------------------------------------------------ | ------------------------ |
-| `crates/client` | The link, HTTP over its streams, cookies, the server's API and terminal stream | `cargo test`, smoke test |
-| `crates/term`   | The terminal model (alacritty), what to draw, key, mouse and paste encoding    | `cargo test`             |
-| `crates/app`    | The GPUI app (Windows): screens, terminal view, text fields, theme             | builds for Windows only  |
+| Crate           | What                                                                           | Tests                                |
+| --------------- | ------------------------------------------------------------------------------ | ------------------------------------ |
+| `crates/client` | The link, HTTP over its streams, cookies, the server's API and terminal stream | `cargo test`, smoke test             |
+| `crates/term`   | The terminal model (alacritty), what to draw, key, mouse and paste encoding    | `cargo test`                         |
+| `crates/app`    | The GPUI app (Windows, macOS): screens, terminal view, text fields, theme      | `cargo test`; runs on Windows, macOS |
 
 `client` and `term` have no GPUI and build and test on Linux. `crates/client/examples/smoke.rs` runs the link,
 pairing, the snapshot, a tab, its stream (an echo round trip), the pane text, a split and closing against a running
@@ -269,14 +299,51 @@ incremental cache. The newest build of each crate stays, so the next build takes
 
 `gpui` is pinned to an exact version (`=0.3.0`): it is before 1.0 and breaks between releases.
 
+## Build for macOS
+
+On a Mac, from a clone, one command:
+
+```sh
+./desktop-gpui/build-macos.sh        # or: make build-gpui-mac
+open desktop-gpui/dist/Termote.app
+```
+
+It needs the Xcode Command Line Tools (`xcode-select --install`) and Rust (<https://rustup.rs>); it names the
+install command and stops when one is missing. Full Xcode is not needed: GPUI's `runtime_shaders` feature has
+Metal compile the shaders when the app starts, instead of Xcode's `metal` compiler at build time.
+
+It builds a release for this Mac's architecture and packages `dist/Termote.app` (Info.plist with the bundle id
+`app.ohnice.termote.gpui`, the version of `crates/app/Cargo.toml`, macOS 11 or later, the icon
+`crates/app/assets/app-icon.icns` that `scripts/make-app-icon.mjs` makes), signs it ad hoc (`codesign -s -`, fine on
+the Mac that built it), then deletes `target/`, since a Rust build takes several GB and the app is all that is
+needed. Options (`make build-gpui-mac GPUI_MAC_ARGS="..."` passes them):
+
+- `--universal`: one app for Apple silicon and Intel (both targets, joined with `lipo`).
+- `--out <dir>`: also copy the app there, for example `--out /Applications`.
+- `--keep-build`: keep `target/`, so the next build is quick.
+
+The app reaches the Termote installed on the Mac (2.38.0 or later), which the script looks for and warns when it is
+missing:
+
+```sh
+brew install lamngockhuong/tap/termote
+termote start --web=false
+```
+
+Started from Finder, the app has no shell `PATH`, so it looks for `termote` on `PATH`, then in `~/.local/bin`, the
+installer's `~/.local/share/termote/current/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. On macOS the app's
+shortcuts use Cmd where they use Ctrl on Windows (Cmd+Shift+T, Cmd+, ...), plus Cmd+T, Cmd+W, Cmd+Shift+] and [,
+and Cmd+Q; every Ctrl key goes to the terminal, and Cmd+C and Cmd+V copy and paste in it. Settings and threads are
+kept in `~/Library/Application Support/Termote GPUI`.
+
 ## Bundled assets
 
 `crates/app/assets`, built into the exe: [Lucide](https://lucide.dev) icons (ISC, `icons/LICENSE-lucide`), made from
 the `lucide-react` the PWA uses; the agent logos the PWA draws (lobe-icons, MIT); and
 [Fira Code](https://github.com/tonsky/FiraCode) 6.2 (OFL, `fonts/LICENSE-fira-code.txt`), the interface font.
 
-The app's icon, `app-icon.svg` and `app-icon.ico`, is Termote's owl inside a rust-coloured cog: a plain gear, not
-the Rust project's logo. `node scripts/make-app-icon.mjs [preview-dir]` makes both again (with sharp, from the
+The app's icon, `app-icon.svg`, `app-icon.ico` and `app-icon.icns` (macOS), is Termote's owl inside a rust-coloured cog: a plain gear, not
+the Rust project's logo. `node scripts/make-app-icon.mjs [preview-dir]` makes all three again (with sharp, from the
 repository's `node_modules`); the sizes up to 32 px use broader teeth and a bigger owl. On Windows `crates/app/build.rs`
 compiles it into the exe as icon 1, with its version, using the windres `build-windows.sh` names in
 `RC_x86_64_pc_windows_gnullvm`; GPUI loads that same icon for its windows, so Explorer, the taskbar and the title

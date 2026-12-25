@@ -13,6 +13,7 @@ pub mod link;
 pub mod stream;
 pub mod target;
 pub mod types;
+pub mod web_link;
 
 pub use api::{ApiError, Client, MessageError, SigninResult};
 pub use link::{Link, LinkError};

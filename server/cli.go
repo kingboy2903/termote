@@ -274,11 +274,14 @@ func (c *cli) dispatch(cmd string, args []string) error {
 	case "unlink":
 		return c.cmdUnlink()
 	case "show-password":
+		// Gone: it only says what replaced it (no help entry, no menu item).
 		return c.cmdShowPassword(args)
 	case "bridge":
 		return c.cmdBridge(args)
 	case "desktop-link":
 		return c.cmdDesktopLink(args)
+	case "socket-request":
+		return c.cmdSocketRequest(args)
 	case "statusline":
 		return c.cmdStatusline(args)
 	case "claude-hook":
@@ -531,8 +534,6 @@ Commands:
                        --max-bytes <n> (only the end of each log); clean empties them,
                        clean --json says how each went
   link / unlink        Create or remove the 'termote' command in ~/.local/bin
-  show-password        Show the saved username and passwords (native, container); --json prints
-                       {user, native, container} (what the desktop app reads; "" for a side without one)
   machine <cmd>        Machines this Termote reaches over SSH: add <ssh alias>, list,
                        remove <id|label> [--yes | --keep-remote-key], status,
                        update <id|label> [--version <X.Y.Z>] [--yes], import --herdr,
@@ -565,6 +566,7 @@ Commands:
   serve                Run the server in the foreground (what the service runs)
   bridge               What another Termote's key runs here over SSH (never by hand)
   desktop-link         What the desktop app runs to reach this server (never by hand)
+  socket-request       What the CLI runs in the container to reach its server (never by hand)
   statusline           What Claude Code's status line runs once the PWA turned it on
                        (never by hand; uninstall puts the original back)
   claude-hook          What Claude Code runs for a question once the PWA turned Claude Code
@@ -603,6 +605,8 @@ Options of start (saved; a flag not given keeps its saved value):
   --max-tabs <n>             Refuse a new tab past n tabs in all (0: no limit, the default)
   --user <name>              Login username (default: admin; shared with the container)
   --fresh                    Set a new password (the native server's only)
+  --password-stdin           Set the new password to the first line of stdin (at least 8
+                             characters; implies --fresh), e.g. for a program without a terminal
   --dry-run [--json]         Only check, as far as the running server would stop, and print
                              what would run (no password); saves and starts nothing (also
                              restart --dry-run)

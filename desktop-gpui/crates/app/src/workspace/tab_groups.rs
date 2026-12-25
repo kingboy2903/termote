@@ -733,6 +733,7 @@ impl Workspace {
         let t = cx.global::<Theme>().clone();
         let active = self.active_tab_group();
         let gid = g.id.clone();
+        let selected_at = rows.iter().position(|(name, _)| *name == active);
         let chips: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -765,6 +766,7 @@ impl Workspace {
                     .child(div().text_size(u(11.)).opacity(0.7).child(list.len().to_string()))
                     .children(status.map(|s| status_badge(&s, 11., &t)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, w, cx| {
+                        this.group_strip.refollow();
                         if ev.click_count() >= 2 && this.can_rename_tabs() {
                             if let Some(name) = key.clone() {
                                 this.run_group_action(GroupAction::Rename(gid.clone(), name), w, cx);
@@ -781,16 +783,32 @@ impl Workspace {
                     .into_any_element()
             })
             .collect();
+        let key = selected_at.map(|_| format!("{gid}\u{1}{}", active.as_deref().unwrap_or("\u{0}")));
+        self.group_strip.follow(key.as_deref(), selected_at);
+        let fades = self.group_strip.fades(t.tab_bar_bg, 24.);
+        // Its own line, no wider than the header (the room left of the
+        // side panels): the groups past it scroll sideways, as the tabs do.
         Some(
             div()
+                .relative()
                 .w_full()
-                .flex()
-                .items_center()
-                .gap(u(4.))
+                .min_w_0()
                 .pt(u(4.))
-                // No "+" here: the tab line's own, after the picked group's
-                // tabs, opens a tab in that group.
-                .children(chips)
+                .child(
+                    div()
+                        .id("tab-group-row-strip")
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(u(4.))
+                        .overflow_x_scroll()
+                        .track_scroll(&self.group_strip.handle)
+                        .on_scroll(cx.listener(|this, _, _, _| this.group_strip.user_scrolled()))
+                        // No "+" here: the tab line's own, after the picked
+                        // group's tabs, opens a tab in that group.
+                        .children(chips),
+                )
+                .children(fades)
                 .into_any_element(),
         )
     }

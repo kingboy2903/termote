@@ -58,7 +58,26 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   `↓` there at the end, each cut shown as a `…` row. Scrolling changes the signature, so a card
   read before is refused (`TestFullscreenPlanLookalikes`, `TestFullscreenPlanAnswers`). Anything else is the same card as `unsupported`, with no options and no `promptId`. No option is
   marked as the one to pick. No label is a plain `Yes`, so the CLI may only refuse or cancel (`cliMayChoose`),
-  and no grant covers the title (`TestPlanApprovalAnswers`, `TestDelegatedAnswerNeverApprovesAPlan`). A box that already holds this very message as text (an earlier send
+  and no grant covers the title (`TestPlanApprovalAnswers`, `TestDelegatedAnswerNeverApprovesAPlan`). A Claude Code menu drawn over its input box (`menuAbove`: 2.1.352's
+  onboarding nudge, `server/testdata/claude/screens/2.1.352-menu-above-box-draft.txt`) is read only from
+  its shape: its footer the last row with text above the box's top border, made of the hints to move, to
+  pick with Enter and `esc to cancel` alone, that last (`isMenuFooter`; a picker's other keys make it no
+  menu), the nearest rule at column 0 above it as its top edge, every row between indented, and options
+  numbered in order with one under `❯`. A reply, a tool's output or a message draws no rule at column 0,
+  so rows the model printed to look like one are no card (`TestReadClaudeScreenMenuLookalike`). The same
+  footer under a dialog with no box reads it the same way, after the permission and question shapes. It
+  is a `select` card (`AgentPrompt.menu`) answered with the arrows, each move seen on the screen, then
+  Enter (`arrowSelect`), whatever its digits do. Claude Code's status stays idle or done while it shows,
+  so its shape makes it answerable while that status says the turn is over (`statusAllows`,
+  `claudeAtRest`); a working agent's gets no id. While it shows, the box's faint text is the user's draft,
+  which Claude Code dims while the menu has the keys, never a suggestion. The server's own status of
+  such an agent is `blocked` (`agentAPI.menuBlocked`, the activity tracker's `screens`, run outside its
+  lock before each snapshot is observed): only a Claude Code agent whose snapshot status is idle or done
+  and whose session says so too has its screen read, through the capture cache the prompt read shares,
+  at most `overviewParallel` at once, and only a `menu` prompt marks it, never another dialog shape on an
+  idle screen; the snapshot given is copied, never written. That status reaches every reader of the
+  snapshot (sidebar, push alerts, `wait`, job lives). Answering it (`leftDialog`) leaves the pane idle,
+  not working, so no finished turn follows (`TestSnapshotMenuBlocked`). A box that already holds this very message as text (an earlier send
   refused `paste_not_confirmed` whose paste showed later) gets no second paste: it is submitted
   as it is. Any other draft, a long-paste token (it carries a count, not the text) or a message
   with images is refused 409 `input_has_draft` with no key sent, its `draft` the box's text as the
@@ -69,13 +88,25 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   holding a draft (on an empty box C-c arms the exit), and the paste waits for the box to show
   empty (else 409 `input_has_draft`). A message also goes while the agent works (status `working`): the
   agent takes it into its own queue (Claude Code: Enter; Codex: Tab, since its Enter steers the
-  running turn), and the route answers 202 instead of 204; an agent waiting on a dialog
-  (`blocked`) or of unknown status still gets nothing (a Codex fork not asked yet counts as idle only once its
+  running turn), and the route answers 202 instead of 204; an agent waiting on a dialog gets nothing,
+  checked before its box: its status `blocked`, or its screen showing any card (a menu over the box
+  too), is 409 `agent_blocked` carrying the dialog as `viewCard` makes it (kind and title; no body,
+  option or id), so the CLI names it (`errBlockedOn`, `TestMessageRefusedOnMenu`); one of unknown status still gets nothing (a Codex fork not asked yet counts as idle only once its
   whole rollout is read: see Codex chat), and so does a `/` command to a working
-  Codex (Tab would take the popup's pick). Claude Code's `/` popup under its box runs the command under
+  Codex (Tab would take the popup's pick), but a bare `/model` (no images, no arguments,
+  `runsWhileWorking`), submitted with Enter and answered 204: Codex 0.178.0 opens its model picker in
+  the middle of a turn (`TestCodexModelWhileWorking`). Claude Code's `/` popup under its box runs the command under
   its pointer on Enter, not the box's text: the box takes the message only while that pointer is on the
   very command typed (`findCommandPopup`, `TestReadClaudeScreenCommandPopup`); a popup that marks its
-  pick by colour alone is no box. The list of background agents Claude Code draws under its statusline
+  pick by colour alone is no box. A Claude Code box taller than the pane (a long line wrapped into more
+  rows than the screen has) scrolls its top border, maybe its first rows, off the screen: only its bottom
+  border and the rows above it up to the top row, each indented or blank (or its `❯` row as the top
+  row), make one (`overflowBox`), which no other reader takes as a box (`input` stays unknown). The
+  message route counts it as a draft (`shownDraft`): its paste is confirmed when it shows the whole text,
+  or the text's end when its start is off the screen (`overflowShows`, only for a text pasted into an
+  empty box), Enter is seen taken only once it is gone, it is resent as it is only when its `❯` row
+  shows, and otherwise refused `input_has_draft` with what shows, `…` before it (#1437,
+  `TestMessageConfirmsOverflowingBox`). The list of background agents Claude Code draws under its statusline
   (one row per agent, past the statusline's 9-row allowance) is set aside only when it is exactly a blank
   row, a `● main` row and `◯` agent rows, each indented two columns, down to the last row (`agentsPanelTop`,
   `TestAgentsPanelTop`); the box must still have both borders right above the statusline, so a
@@ -84,7 +115,7 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   there, read fresh within `agentConfirmWait`: `agentLeft`), since `/exit` leaves its last frame on
   the screen, else 502 `delivered_not_submitted`; no key goes again either way. Under the pane's lock the screen is read again right
   before each paste (`noDialog`): a dialog that opened since the last read (its status not yet
-  `blocked`) gets no paste, 409 `input_not_ready` (`partial_paste` after an earlier part landed), so
+  `blocked`) gets no paste, 409 `agent_blocked` (`partial_paste` after an earlier part landed), so
   text such as `2` never answers a permission dialog past `cliMayChoose`
   (`TestMessageRechecksDialogBeforePaste`); a dialog opening in the milliseconds between that read
   and the paste is not caught. Clearing a failed paste (C-c) still needs the agent
@@ -121,16 +152,33 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   command output, and less than the transcript and dialog card title a view-only client already
   reads for every pane, so both roles get it.
   While a Claude Code turn works (a working line without `background`), `activity.writing` is the reply
-  block drawn right over that line (`server/agent_claude_writing.go`: the nearest row at column 0 above it
-  must start with `●`/`⏺`, never a tool call's head, a folded group of calls or a block with a `⎿` row,
-  nor the reader's `❯` row; its indented rows under it), control characters stripped, at most 80 rows and
-  its last 4000 bytes. It is text the screen already shows and the transcript gets once the block is
-  complete, from the same capture: no capture, no write, nothing from the client, so both roles get it.
-  The PWA shows it as plain text in a box of its own until the transcript holds the block.
+  block drawn right over that line (`server/agent_claude_writing.go`: messages queued under the block are
+  read over as `claudeQueued` reads them (`claudeQueueOver`, from the queue's hint row right over the line),
+  but nothing is read when one of those `❯` rows is the reader's message just sent (`sentAmong`: its text drawn
+  in another colour than its marker, where a queued message's is drawn in the marker's);
+  the nearest row at column 0 above must start with `●`/`⏺`, never a tool call's head (its name and
+  arguments closed on the row), a described command (ending in `· 5s`), a folded group of calls, a
+  background agent's notice (`Agent "…" finished`, `N background agents launched`) or a block with a `⎿`
+  row or such a head two columns in after a blank row (its marker blinking off), nor the reader's `❯` row;
+  its indented rows under it. With no row at column 0 (a reply longer than the pane, its head scrolled
+  off) the rows are read from the top, the text starting with `…`, only when the top one is two columns in
+  and no row is on a background, the reader's message, or under a `⎿`, a tool's result drawn from column 5),
+  control characters stripped, at most 80 rows and its last 4000 bytes. Claude Code 2.1.353 draws no working
+  line under a reply it streams: with no `activity` read at all (no working line, no end line naming background
+  work, no such mode row) and the pane's session status `working`, the block right over the input box's top
+  border is read by the same rules (`claudeWritingLineless`: the nearest row at column 0 must be its `●`/`⏺`
+  head, so the line that ended the turn, a tool call or the reader's `❯` row reads nothing), and `activity` is
+  then that text alone, with an empty `label`; any other status reads nothing of it. It is text the screen already shows
+  and the transcript gets once the block is complete, from the same capture: no extra capture, no write,
+  nothing from the client, so both roles get it. The PWA shows it as plain text in a box of its own until
+  the transcript holds the block.
   `GET agent/prompt` also returns `suggestion`, the message Claude Code proposes in its empty input
   box, read off the same capture (`readInputBox`: the box's text when every character of it is
-  faint, never a fresh session's `Try "…"` example, a known placeholder or text while a working
-  line shows). It adds no capture and no write and takes nothing from the client; the PWA only
+  faint, or under a light theme of Claude Code 2.1.355 in the grey it draws instead (`claudeDimFg`:
+  256-colour 240, or bright black for light-ansi; `screenLine.lit`), never a fresh session's `Try "…"`
+  example, a known placeholder or text while a working line shows). Text the user typed is in the
+  default colour and a command's name in a colour of its own, so a box holding either stays a draft
+  (`server/testdata/claude/screens/2.1.355-*-light*.txt`, `TestMessageOverLightThemeSuggestion`). It adds no capture and no write and takes nothing from the client; the PWA only
   shows it as the box's placeholder and puts it in the draft on Tab or its **Use the suggestion**
   button, never sends it by itself. `suggestionCut` marks one Claude Code cut to its box's one row in a
   narrow pane (`suggestionCut`: the row ends in `…` at the bottom border's width, in columns): the
@@ -165,6 +213,10 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   its `[image]` chip when it cannot be read). The PWA reads those thumbnails one at a time
   (`pwa/src/utils/image-load-queue.ts`), only once one nears the screen and none while the viewer
   is open, so the viewer keeps the other slot; a 429 is tried again after a pause, never shown.
+  The GPUI desktop app (`desktop-gpui/crates/app/src/chat_view/images.rs`) reads the same route
+  through its desktop link with its own cookies and `Sec-Fetch-Site: same-origin`, the part's `src`
+  as given, only once a thumbnail is drawn, at most two at once; it decodes only PNG, JPEG, GIF and
+  WebP answers (never an SVG) and builds no path on its side.
   Each read becomes a `blob:` URL only for raster bytes (`imageSource`; never one of an SVG),
   revoked when the thumbnail goes. The viewer shows such a `blob:` URL too (`loadImage`: the
   thumbnail's kept read, else one read at once outside the queue), never an `<img>` on the route:
@@ -257,6 +309,24 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   goes with the request and the machine applies its own rule: a machine running a release from
   before this rule still gives a view client the tool results it did not mark sensitive (not
   covered).
+  A slash command's output (`server/agent_claude_command.go`): Claude Code 2.1.35x writes most of
+  it as a `system` row of subtype `local_command` holding a `<local-command-stdout>` /
+  `<local-command-stderr>` envelope and a `commandRun` `{command, args}` record (the row before it,
+  `<command-name>`, gives nothing); older releases and some commands (`/compact`, `/effort`) keep both
+  as user rows. Either becomes a `note` entry with a `command` object (`name` only when it matches
+  `commandNameRe`, a command name, prefixed with `/`; `args`; `output`; `clipped`), from the row's own
+  text alone: the name of a user-row output comes only from the command row right before it that
+  is its parent. The output loses ANSI codes and every control character but line breaks and tabs,
+  and is cut at `claudeMaxCommandOutput` (16 KiB, `clipped`; its text part ends in `…`), the
+  arguments at 1 KiB; no HTML is made of it (clients show it as plain text, as every note). It is
+  only what the transcript the client already reads holds. Any other `system` row (`informational`,
+  `compact_boundary`, `turn_duration`, ...), an `isMeta` or sidechain one, a row whose content is not
+  one of the two envelopes from its start, or an empty output gives nothing
+  (`TestClaudeCommandOutputNegatives`). Being a note, it is no user message: `endsWithQuestion`,
+  `lastTurn`, the questions a user answered in the pane (`askHints`), the overview's last text and
+  status detection read it as before, and a view-only client never gets it (`viewTranscript` drops
+  every note; `caps.commandOutput`, which says the server sends it, is never set for that role)
+  (`TestClaudeCommandOutputKeepsTurnAndView`, `TestSnapshotCapsCommandOutput`).
   `agent/commands` (the composer's `/` suggestions; Codex: its skills, see Codex chat; OpenCode:
   its service's lists, see OpenCode chat) returns
   only names, descriptions, sources and kinds of `.claude/commands`/`.claude/skills` under the
@@ -305,7 +375,20 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   shows the working line (`claudeActivity` without `Background`), else 409 `agent_no_turn`: with its
   answer written and only background agents left ("Waiting for 1 background agent to finish",
   Claude Code 2.1.330) its session file stays busy and Escape stops nothing, so nothing is sent and
-  the route never answers 204 for it; the session is read once more right before
+  the route never answers 204 for it. With no activity read at all (Claude Code 2.1.353 draws no
+  line under a reply it streams, and an idle screen after a short turn draws none either), it sends
+  the key only while the status says `working` and the reply right over the input box
+  (`claudeReplyLineless`, the same block without the Chat view's byte cap) grows between that capture
+  and a second one `agentStreamWait` (800 ms) later, or the second shows the working line
+  (`claudeReplyGrowing`). Growing is text added (`replyGrew`, on the text without whitespace, box
+  drawing or the `…` of a cut head): the second starts with all of the first and is longer, or the
+  last 64 characters of the first are no longer the end of the second, unless both end in a table
+  redrawn at another width (only a resized pane lays one out again) with no character added and
+  after text that ends the same. Never a change of rows: a reply rewrapped by a resized pane,
+  scrolled, cut shorter under a taller input box, or a table redrawn with its cells wrapped otherwise,
+  its top rows scrolled off or not, sends nothing; a table streamed at the same width is growth.
+  A reply standing still or only moved, a dialog on the second capture (`agent_blocked`) or anything else sends nothing, so a status that
+  has not caught up with a turn's end never makes it answer 204; the session is read once more right before
   the key (`sameAgent`: same process, start time and session, else `session_changed`). A pane takes
   no second interrupt for 3 s (409 `interrupt_pending`, nothing sent: a second Escape opens Claude
   Code's rewind or Codex's backtrack); a key that failed does not count. OpenCode gets no key: the
@@ -328,7 +411,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   only to Claude Code or Codex (OpenCode has no box: `input_not_ready`), idle and not in copy mode
   (`agentReady` without the queue), its screen showing no dialog (Enter is a dialog's confirm:
   `input_not_ready`) and no working line, and its box still holding the very draft the refusal showed
-  (`draftPreview` of it equal to the body's `draft`, else 409 `draft_changed`, nothing sent). The
+  (`draftPreview` of it equal to the body's `draft`, else 409 `draft_changed`, nothing sent; a box
+  taller than the screen as `shownDraft` reads it, as the refusal showed it). The
   session is read once more right before the key (`sameAgent`, `agentReady`). It answers 204 once the
   box shows empty or the agent works, else 502 `draft_not_submitted`. The composer keeps the user's
   own message in its box. Under `panes*`, it goes through the Machines proxy as every pane route.
@@ -366,12 +450,17 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   gives nothing (logged once; no other starts while one is stuck). The argv comes from
   `NtQueryInformationProcess` (command line class) and `CODEX_HOME` from its PEB environment block
   under the same rules as `CLAUDE_CONFIG_DIR` above (else the server user's `%USERPROFILE%\.codex`),
-  so another user's Codex has no Chat view, nor (expected, not checked live) an elevated one. `message` and `answer` write under the Claude Code rules: the
+  so another user's Codex has no Chat view, nor (expected, not checked live) an elevated one. On tmux
+  and psmux a turn the rollout left open reads as idle only when it started more than 5 s before the holding
+  process did (`codexStatus`), never on a start time that cannot be told (a Codex older than the server
+  among them), nor because the wall clock was set while Codex ran (`bootClock`): a running turn shown as idle is
+  worse than an ended one shown as working. Accepted gap: a clock set and set again between two
+  lookups of the pane is not seen. `message` and `answer` write under the Claude Code rules: the
   pane lock (keyed by the pane address alone), then the process, session, rollout (path and
   dev:inode) and screen read again right before each write. A message is pasted (bracketed)
   only onto an empty composer with status idle/done/working (status working, or a working line
   above it right before the key, looked for above the queued messages, submits with Tab: queued
-  for after the turn), and must show in the
+  for after the turn; a bare `/model` with Enter, which opens Codex's picker), and must show in the
   composer (`[Pasted Content N chars]` over 1000 characters) before Enter. psmux sends Chat
   messages: its `paste-buffer -b` finds no buffer (3.3.8), so `Paste` there types the bracketed
   paste (`ESC[200~` … `ESC[201~`, LF sent as CR) as hex bytes through `send-keys -H -t <exact
@@ -451,8 +540,10 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   read
 - **Startup trust dialogs** (`POST /api/mux/panes/{id}/agent/answer` on a `trust` card): three dialogs
   an agent opens as it starts are answerable: Claude Code's folder trust (`claudeTrustDialog`, header
-  `Accessing workspace:`, its two unnumbered options `No, exit` and `Yes, I trust this folder` (in a folder of a
-  repository, 2.1.341: `Yes, I trust this folder and its repository`) as the last rows before the
+  one of `claudeTrustTitles`: `Accessing workspace:` up to 2.1.341, from 2.1.355 `Trust this folder?` or, in a
+  folder of a repository below its root, `Trust this repository?`; its two unnumbered options `No, exit` and
+  `Yes, I trust this folder` (in a folder of a repository, 2.1.341: `Yes, I trust this folder and its repository`,
+  2.1.355: `Yes, I trust this repository`; `server/testdata/claude/screens/2.1.355-trust-*.txt`) as the last rows before the
   `Enter to confirm · Esc to cancel` footer, from 2.1.341 in lower case (`isLowerFooter`: hints alone joined by
   middle dots, the last `esc to cancel`), one under
   `❯`), and two of Codex 0.172.0 (`findCodexTrustDialog`, `codexTrustForms`; the title first of the indented rows
@@ -557,7 +648,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   `sessionID` is the pane's session. A TUI without such an id, or with no usable service, is
   shown as OpenCode with status `unknown` and every `agent/*` route answers 404. The status comes
   from one shared `/api/session/active` read and the session's pending permissions and forms
-  (500 ms caches). Only settled messages are sent (an open answer, compaction or `!` command is
+  (500 ms caches); on Herdr it is Herdr's, the service only checking a `blocked`
+  (`herdrOpencodeStatus`: kept while the session or a subagent of it waits, or when the service
+  cannot tell). Only settled messages are sent (an open answer, compaction or `!` command is
   held until an `idle` message follows it), since the client appends rows; a page over 24 MB is
   asked again with fewer messages, down to one message, read up to 72 MB; a cursor read then asks
   the older pages with as few, at most 175 messages in 16 requests, and for 30 s starts that

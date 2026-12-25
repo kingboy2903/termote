@@ -45,6 +45,8 @@ pub struct ThreadView {
     /// The first question, kept until the conversation has it.
     input: Entity<TextArea>,
     mode: Mode,
+    /// The server can't fork: Whole conversation can't be picked.
+    no_fork: bool,
     stage: Stage,
     /// Why the last thing asked for failed, and whether the terminal may say
     /// more.
@@ -80,6 +82,12 @@ struct Inline {
     _sub: gpui::Subscription,
 }
 
+/// What the first question goes with: nothing while the mode is a fork that
+/// the server can't make.
+fn picked(mode: Mode, no_fork: bool) -> Option<Mode> {
+    (mode != Mode::Fork || !no_fork).then_some(mode)
+}
+
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl Focusable for ThreadView {
@@ -104,7 +112,7 @@ impl ThreadView {
             TextAreaEvent::Changed => cx.notify(),
             _ => {}
         });
-        ThreadView { mode: thread.mode, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), in_terminal: false, terminal: None, _sub: sub }
+        ThreadView { mode: thread.mode, no_fork: false, thread, chat, input, stage, note: None, said: None, unsure: false, stuck: false, tried: false, menu: false, alone: false, focus: cx.focus_handle(), in_terminal: false, terminal: None, _sub: sub }
     }
 
     pub fn chat(&self) -> &Entity<ChatView> {
@@ -233,6 +241,13 @@ impl ThreadView {
         self.stuck = true;
     }
 
+    /// After `failed`: this server can't fork, so nothing is picked until the
+    /// user takes Only this answer.
+    pub fn set_no_fork(&mut self, cx: &mut Context<Self>) {
+        self.no_fork = true;
+        cx.notify();
+    }
+
     /// Enter: one that may have gone goes again, and an agent that takes
     /// nothing is replaced, only by the button.
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -247,9 +262,7 @@ impl ThreadView {
             return;
         }
         let question = self.input.read(cx).text().trim().to_string();
-        if question.is_empty() {
-            return;
-        }
+        let Some(mode) = picked(self.mode, self.no_fork).filter(|_| !question.is_empty()) else { return };
         if first_message(None, &self.thread.anchor.quote, &question).is_none() {
             self.note = Some(("The question is too long (16 KB at most).".into(), false));
             cx.notify();
@@ -260,7 +273,6 @@ impl ThreadView {
         self.said = None;
         self.unsure = false;
         self.chat.update(cx, |c, cx| c.expect_first(&question, cx));
-        let mode = self.mode;
         cx.emit(if std::mem::take(&mut self.stuck) { ThreadViewEvent::StartAgain { question, mode } } else { ThreadViewEvent::Send { question, mode } });
         cx.notify();
     }
@@ -466,7 +478,8 @@ impl ThreadView {
         // that takes nothing is replaced, by either kind.
         let retry = !self.thread.pane.is_empty() && !self.stuck;
         let choice = |id: &'static str, mode: Mode, label: &'static str, detail: &'static str, cx: &mut Context<Self>| {
-            let on = self.mode == mode;
+            let on = picked(self.mode, self.no_fork) == Some(mode);
+            let off = picked(mode, self.no_fork).is_none();
             div()
                 .id(id)
                 .flex()
@@ -478,20 +491,22 @@ impl ThreadView {
                 .border_1()
                 .border_color(if on { t.accent } else { t.border })
                 .when(on, |d| d.bg(t.accent_soft))
-                .cursor_pointer()
+                .map(|d| if off { d.opacity(0.5) } else { d.cursor_pointer() })
                 .child(div().size(u(10.)).flex_none().rounded_full().border_1().border_color(if on { t.accent } else { t.border_strong }).when(on, |d| d.bg(t.accent)))
                 .child(div().flex_1().min_w_0().child(div().text_size(u(13.)).child(label)).child(div().text_size(u(12.)).text_color(t.muted).child(detail)))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.mode = mode;
+                    if !off {
+                        this.mode = mode;
+                    }
                     window.focus(&this.input.focus_handle(cx), cx);
                     cx.notify();
                 }))
         };
-        let empty = self.input.read(cx).text().trim().is_empty();
+        let idle = self.input.read(cx).text().trim().is_empty() || picked(self.mode, self.no_fork).is_none();
         let label = match (&self.note, self.unsure) {
             (_, true) => "Send again",
             _ if self.stuck => "Start again",
-            (Some(_), _) => "Try again",
+            (Some(_), _) if !self.no_fork => "Try again",
             _ => "Send",
         };
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
@@ -533,7 +548,7 @@ impl ThreadView {
                         div().flex().justify_end().p(u(6.)).child(
                             button("thread-send", label, if self.unsure { Kind::Plain } else { Kind::Primary }, cx)
                                 .h(u(32.))
-                                .when(empty, |d| d.opacity(0.5))
+                                .when(idle, |d| d.opacity(0.5))
                                 .on_click(cx.listener(|this, _, _, cx| this.ask(cx))),
                         ),
                     ),
@@ -600,5 +615,17 @@ impl Render for ThreadView {
                         )
                     }),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_answer_is_never_picked_for_the_user() {
+        assert_eq!(picked(Mode::Fork, false), Some(Mode::Fork));
+        assert_eq!(picked(Mode::Fork, true), None);
+        assert_eq!(picked(Mode::Answer, true), Some(Mode::Answer));
     }
 }

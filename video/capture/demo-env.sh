@@ -16,7 +16,7 @@
 # 7685 for tmux), never the user's. The password is written to
 # <work-dir>/pass for the spec (TERMOTE_PASS).
 #
-# The performance measurement (scripts/perf/demo-server.sh) sets two more:
+# Two more, for a desktop app that reaches the demo:
 #   DEMO_SAVED_CONFIG=1  the server runs from a saved config, as `termote start`
 #                        leaves one, so the desktop app's `termote desktop-link`
 #                        reaches it: no TCP port (--web=false), only the CLI and

@@ -159,11 +159,52 @@ func TestCodexCommandWhileWorking(t *testing.T) {
 	shortConfirm(t)
 	working := codexSession
 	working.Status = "working"
-	f := newCodexWriter()
-	f.session = working
-	code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": " /model", "cursor": codexCursor()})
-	if code != http.StatusConflict || body["code"] != "input_not_ready" || len(f.pasted) != 0 || len(f.keys) != 0 {
-		t.Fatalf("POST = %d %v pasted %q keys %v", code, body, f.pasted, f.keys)
+	for _, text := range []string{" /review", "/model gpt-5", "/compact"} {
+		f := newCodexWriter()
+		f.session = working
+		code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": text, "cursor": codexCursor()})
+		if code != http.StatusConflict || body["code"] != "input_not_ready" || len(f.pasted) != 0 || len(f.keys) != 0 {
+			t.Fatalf("%q: POST = %d %v pasted %q keys %v", text, code, body, f.pasted, f.keys)
+		}
+	}
+}
+
+// A bare "/model" goes while Codex works, with Enter, not queued: Codex
+// 0.178.0 opens its model picker in the middle of a turn (the Chat's model
+// chip sends it). Tab would take the "/" popup's pick. By its status, or by
+// the working line on the screen right before the key.
+func TestCodexModelWhileWorking(t *testing.T) {
+	shortConfirm(t)
+	working := codexSession
+	working.Status = "working"
+	line := "• Working (3s • esc to interrupt)"
+	picker := codexRows(line, "", "  Select Model and Effort", "", "› 1. gpt-5.5 (current)  Frontier model.", "  2. gpt-5.4  Fast model.", "", "  enter select · esc back")
+	tests := map[string]func(f *fakeWriter){
+		"status working": func(f *fakeWriter) { f.session = working },
+		"working line": func(f *fakeWriter) {
+			f.screen = codexRows(line, "", codexEmptyRow, "", codexModelRow)
+			f.onPaste = func(f *fakeWriter, text string) {
+				f.setScreen(codexRows(line, "", "› "+text, "", codexModelRow))
+			}
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newCodexWriter()
+			setup(f)
+			f.onKeys = func(f *fakeWriter, keys []string) {
+				if keys[0] == "Enter" {
+					f.setScreen(picker)
+				}
+			}
+			code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": " /model", "cursor": codexCursor()})
+			if code != http.StatusNoContent {
+				t.Fatalf("POST = %d %v", code, body)
+			}
+			if len(f.pasted) != 1 || f.pasted[0] != " /model" || len(f.keys) != 1 || f.keys[0][0] != "Enter" {
+				t.Errorf("pasted %q keys %v", f.pasted, f.keys)
+			}
+		})
 	}
 }
 
@@ -210,7 +251,7 @@ func TestCodexMessageRefusals(t *testing.T) {
 	}{
 		{"draft in the composer", func(f *fakeWriter) { f.screen = codexBox("half typed") }, "", 409, "input_has_draft", false},
 		{"status unknown", func(f *fakeWriter) { f.session = unknown }, "", 409, "input_not_ready", false},
-		{"dialog open", func(f *fakeWriter) { f.screen = codexCapture(t, "0.159.3-approval-exec") }, "", 409, "input_not_ready", false},
+		{"dialog open", func(f *fakeWriter) { f.screen = codexCapture(t, "0.159.3-approval-exec") }, "", 409, "agent_blocked", false},
 		{"session changed", nil, cursorFor(testSessionID), 409, "session_changed", false},
 		{"rollout changed before enter", func(f *fakeWriter) { f.sessions = []AgentSession{codexSession, codexSession, otherRollout} }, "", 502, "delivered_not_submitted", true},
 		{"rollout file replaced before enter", func(f *fakeWriter) { f.sessions = []AgentSession{codexSession, codexSession, otherFile} }, "", 502, "delivered_not_submitted", true},
@@ -444,7 +485,7 @@ func TestCodexMessageOpensPicker(t *testing.T) {
 		t.Fatalf("POST = %d %v", code, body)
 	}
 	code, body := postJSON(t, mux, "/api/mux/panes/0/agent/message", map[string]string{"text": "hello", "cursor": codexCursor()})
-	if code != http.StatusConflict || body["code"] != "input_not_ready" || len(f.pasted) != 1 {
+	if code != http.StatusConflict || body["code"] != "agent_blocked" || len(f.pasted) != 1 {
 		t.Fatalf("onto the picker = %d %v, pasted %q", code, body, f.pasted)
 	}
 }

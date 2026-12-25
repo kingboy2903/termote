@@ -34,6 +34,12 @@ import (
 // "2.1.337-ask-wizard-quoted-wrapped-number" is written by hand with the rows
 // and colors of a Claude Code 2.1.337 question read through herdr pane.read
 // ansi (200 columns), its text replaced.
+// "2.1.355-*" come from Claude Code 2.1.355 in tmux 3.6 (capture-pane -p -e,
+// 100x30, TERM=tmux-256color), paths sanitised: "-trust-*" in folders it never
+// trusted, "-light" with the theme light ("-light-ansi": light-ansi), which
+// draws in grey what the dark themes draw faint. "2.1.355-idle-suggestion-light"
+// is its after-turn screen with the box row a user's tmux capture showed for a
+// suggestion (lamngockhuong/termote#1492), as no recording session got one.
 func readScreen(t *testing.T, name string) agentScreen {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "claude", "screens", name+".txt"))
@@ -68,6 +74,13 @@ func TestReadClaudeScreenInput(t *testing.T) {
 		{"2.1.332-idle-suggestion", inputEmpty, ""},
 		{"2.1.332-working-faint", inputEmpty, ""},
 		{"collie-2.1.278-mode-bash--w82", inputDraft, "!ls -1 src | head -3"},
+		// A light theme draws the example and the suggestion in grey, not
+		// faint; typed text stays in the default colour, a command in its own.
+		{"2.1.355-idle-fresh-light", inputEmpty, ""},
+		{"2.1.355-idle-fresh-light-ansi", inputEmpty, ""},
+		{"2.1.355-idle-suggestion-light", inputEmpty, ""},
+		{"2.1.355-draft-light", inputDraft, "hello draft"},
+		{"2.1.355-command-hint-light", inputDraft, "/compact"},
 		// Background agents list under the statusline, past its allowance.
 		{"2.1.333-done-background-agents-panel", inputEmpty, ""},
 		{"2.1.333-herdr-working-agents-panel", inputEmpty, ""},
@@ -169,6 +182,11 @@ func TestReadClaudeScreenSuggestion(t *testing.T) {
 		{"2.1.336-idle-suggestion", "commit this"},
 		// Too narrow a pane: only its start, which is shown, flagged as cut.
 		{"2.1.336-idle-suggestion-cut", "commit th…"},
+		// A light theme's grey, as faint text in a dark one.
+		{"2.1.355-idle-suggestion-light", "Approve Q2, commit CHANGELOG.md on this branch"},
+		{"2.1.355-idle-fresh-light", ""},
+		{"2.1.355-idle-fresh-light-ansi", ""},
+		{"2.1.355-draft-light", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.screen, func(t *testing.T) {
@@ -308,6 +326,11 @@ func TestReadClaudeScreenDialogs(t *testing.T) {
 		{"2.1.341-trust-folder", "trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder", `C:\work\demo`},
 		// In a folder of a repository: trusting takes the whole repository.
 		{"2.1.341-trust-repository", "trust", "Accessing workspace:", "1. No, exit | 2. Yes, I trust this folder and its repository", "This folder is part of the repository at:"},
+		// 2.1.355 heads it "Trust this folder?", in a folder of a repository
+		// "Trust this repository?", with options of its own.
+		{"2.1.355-trust-folder", "trust", "Trust this folder?", "1. No, exit | 2. Yes, I trust this folder", "/home/user/demo"},
+		{"2.1.355-trust-folder-pointer-2", "trust", "Trust this folder?", "1. No, exit | 2. Yes, I trust this folder", "Files here can run code without asking."},
+		{"2.1.355-trust-repository", "trust", "Trust this repository?", "1. No, exit | 2. Yes, I trust this repository", "/home/user/demo"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.screen, func(t *testing.T) {
@@ -1983,6 +2006,43 @@ func TestFullscreenPlanAnswers(t *testing.T) {
 		}
 		if len(f.keys) != 1 || len(f.keys[0]) != 1 || f.keys[0][0] != key {
 			t.Errorf("choice %v: keys = %v", choice, f.keys)
+		}
+	}
+}
+
+// Claude Code 2.1.353: a file to create taller than the pane, its footer a
+// hint of two modified keys pressed twice, and "↑ 97 more lines" between the
+// options and the footer.
+func TestReadClaudeScreenScrolledCreateDialog(t *testing.T) {
+	sc := readScreen(t, "2.1.353-permission-create-scrolled")
+	p := sc.prompt
+	if p == nil {
+		t.Fatal("no dialog")
+	}
+	var opts []string
+	for _, o := range p.Options {
+		opts = append(opts, strconv.Itoa(o.Index)+". "+o.Label+o.Detail)
+	}
+	if p.Kind != "permission" || p.Title != "Do you want to create review-notes.md?" || strings.Join(opts, " | ") != "1. Yes | 2. No" {
+		t.Errorf("prompt = %s %q %v", p.Kind, p.Title, opts)
+	}
+	// The card says its start is cut with a "…" row (findCutDialog).
+	if !strings.HasPrefix(p.Body, "…") || !strings.Contains(p.Body, "Should the default change?") {
+		t.Errorf("body = %q", p.Body)
+	}
+}
+
+func TestIsLowerFooterHints(t *testing.T) {
+	for footer, want := range map[string]bool{
+		"tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel": true,
+		"tab to amend · ctrl+x r to report unwanted prompt · esc to cancel":            true,
+		"enter to confirm · esc to cancel":                                             true,
+		"ctrl+x ctrl+k thrice to stop background agents · esc to cancel":               false,
+		"see the docs for more to read · esc to cancel":                                false,
+		"tab to amend · ctrl+x ctrl+k twice to stop background agents":                 false,
+	} {
+		if got := isLowerFooter(footer); got != want {
+			t.Errorf("isLowerFooter(%q) = %v, want %v", footer, got, want)
 		}
 	}
 }

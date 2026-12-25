@@ -1,5 +1,6 @@
 //! The app's own settings and where it keeps them: %APPDATA%\Termote GPUI
-//! on Windows, $XDG_CONFIG_HOME/termote-gpui elsewhere.
+//! on Windows, ~/Library/Application Support/Termote GPUI on macOS,
+//! $XDG_CONFIG_HOME/termote-gpui elsewhere.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -49,6 +50,12 @@ pub struct Settings {
     pub new_tab_kind: String,
     /// The header's CPU and memory chip of the machine running Termote.
     pub show_host_chip: bool,
+    /// Keep this computer from sleeping while the server's agents work, and
+    /// a bounded while after as more work is about to run (awake.rs; upstream
+    /// desktop's awake.whileWorking, on by default).
+    pub keep_awake: bool,
+    /// Keep it awake on battery too (upstream's awake.onBattery, off by default).
+    pub keep_awake_on_battery: bool,
     /// Chat: "ctrl-enter" (Enter adds a line) or "enter" (Shift+Enter adds a
     /// line), the PWA's chatSendKey.
     pub chat_send_key: String,
@@ -76,12 +83,22 @@ pub struct Settings {
     pub sort_tabs: bool,
     /// The folded groups, as "<workspace id>\n<group>".
     pub tab_groups_collapsed: Vec<String>,
-    /// Ctrl+W closes the tab on screen (after the same question as its ✕).
-    /// Off, Ctrl+W goes to the terminal: the shell's delete-word.
+    /// Older builds' switch for Ctrl+W closing the tab: read once, it
+    /// becomes Close tab's key in `shortcuts`, and is no longer written.
+    #[serde(skip_serializing)]
     pub ctrl_w_closes_tab: bool,
-    /// The tab to show once a tab is closed with Ctrl+W: "next" (the one to
-    /// its right) or "previous".
+    /// The tab to show once a tab is closed: "next" (the one to its right)
+    /// or "previous".
     pub after_close_tab: String,
+    /// The keys picked in Settings → Shortcuts, by shortcut id
+    /// (shortcuts.rs): "close_tab" → "ctrl-w". A shortcut not here has its
+    /// default keys.
+    #[serde(deserialize_with = "lenient_keys")]
+    pub shortcuts: std::collections::BTreeMap<String, String>,
+    /// The editor Files' "Open in" opens a folder or file with first:
+    /// "zed" or "vscode" (DEFAULT_EDITORS); the other is under Open with.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub default_editor: String,
 }
 
 impl Default for Settings {
@@ -106,6 +123,8 @@ impl Default for Settings {
             new_tab_view: "chat".into(),
             new_tab_kind: "claude".into(),
             show_host_chip: true,
+            keep_awake: true,
+            keep_awake_on_battery: false,
             chat_send_key: "ctrl-enter".into(),
             chat_text_size: 16,
             // The PWA's default is "wide"; this app's Chat fills the window.
@@ -118,6 +137,8 @@ impl Default for Settings {
             tab_groups_collapsed: Vec::new(),
             ctrl_w_closes_tab: false,
             after_close_tab: "next".into(),
+            shortcuts: Default::default(),
+            default_editor: "zed".into(),
         }
     }
 }
@@ -138,12 +159,17 @@ pub const CHAT_TEXT_SIZES: &[u32] = &[12, 13, 14, 15, 16, 17, 18];
 pub const CHAT_WIDTHS: &[&str] = &["narrow", "default", "wide", "full"];
 pub const NEW_TAB_VIEWS: &[&str] = &["chat", "terminal"];
 pub const CHAT_SEND_KEYS: &[&str] = &["ctrl-enter", "enter"];
-/// Where Ctrl+W goes once it closed a tab.
+/// Where the app goes once a tab is closed.
 pub const AFTER_CLOSE_TAB: &[&str] = &["next", "previous"];
+
+/// The editors Files opens a folder or file in (files::open_with::Editor).
+pub const DEFAULT_EDITORS: &[&str] = &["zed", "vscode"];
 
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Termote GPUI"))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Termote GPUI"))
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -157,6 +183,14 @@ pub fn config_dir() -> Option<PathBuf> {
 /// (null, a number, an object) becomes empty instead of failing the file.
 fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_str().unwrap_or_default().to_string())
+}
+
+/// The picked keys, read so that a wrong shape (not an object, a key that
+/// is not a string) costs only those, never the other settings.
+fn lenient_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let map = v.as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect());
+    Ok(map.unwrap_or_default())
 }
 
 impl Settings {
@@ -222,6 +256,14 @@ impl Settings {
         if !AFTER_CLOSE_TAB.contains(&s.after_close_tab.as_str()) {
             s.after_close_tab = d.after_close_tab.clone();
         }
+        if !DEFAULT_EDITORS.contains(&s.default_editor.as_str()) {
+            s.default_editor = d.default_editor.clone();
+        }
+        // Ctrl+W turned on in an older build: Close tab's key now.
+        if std::mem::take(&mut s.ctrl_w_closes_tab) {
+            s.shortcuts.entry("close_tab".into()).or_insert_with(|| "ctrl-w".into());
+        }
+        s.shortcuts = crate::shortcuts::checked(&s.shortcuts);
         s
     }
 
@@ -274,6 +316,8 @@ mod tests {
         assert_eq!((d.new_tab_view.as_str(), d.show_host_chip, d.chat_send_key.as_str()), ("chat", true, "ctrl-enter"));
         assert_eq!((d.chat_text_size, d.chat_width.as_str(), d.poll_seconds), (16, "full", 5));
         assert!(UI_SCALES.contains(&d.ui_scale) && POLL_INTERVALS.contains(&d.poll_seconds));
+        // Kept awake while agents work, not on battery (upstream's defaults).
+        assert!(d.keep_awake && !d.keep_awake_on_battery);
     }
 
     #[test]
@@ -289,6 +333,7 @@ mod tests {
         assert!(s.chat_copy_on_select);
         assert!(s.chat_show_corrected);
         assert_eq!(s.new_tab_kind, "claude");
+        assert!(s.keep_awake && !s.keep_awake_on_battery);
     }
 
     #[test]
@@ -387,15 +432,49 @@ mod tests {
 
     #[test]
     fn ctrl_w_settings() {
-        // Off by default, and in a file saved before the setting.
+        // Close tab has its default keys, and goes to the next tab.
         let d = Settings::default();
-        assert_eq!((d.ctrl_w_closes_tab, d.after_close_tab.as_str()), (false, "next"));
+        assert_eq!((d.shortcuts.is_empty(), d.after_close_tab.as_str()), (true, "next"));
         let old = Settings::from_json(br#"{"target":"wsl:Ubuntu","font_size":13.0}"#);
-        assert_eq!((old.ctrl_w_closes_tab, old.after_close_tab.as_str()), (false, "next"));
+        assert_eq!((old.shortcuts.is_empty(), old.after_close_tab.as_str()), (true, "next"));
+        // An older build's Ctrl+W switch becomes Close tab's key, and is
+        // not written again.
         let on = Settings::from_json(br#"{"ctrl_w_closes_tab":true,"after_close_tab":"previous"}"#);
-        assert_eq!((on.ctrl_w_closes_tab, on.after_close_tab.as_str()), (true, "previous"));
+        assert_eq!((on.shortcuts.get("close_tab").map(String::as_str), on.after_close_tab.as_str()), (Some("ctrl-w"), "previous"));
+        assert!(!on.ctrl_w_closes_tab);
+        assert!(!String::from_utf8(serde_json::to_vec(&on).unwrap()).unwrap().contains("ctrl_w_closes_tab"));
+        // A key picked since wins over the old switch.
+        let both = Settings::from_json(br#"{"ctrl_w_closes_tab":true,"shortcuts":{"close_tab":"ctrl-alt-w"}}"#);
+        assert_eq!(both.shortcuts.get("close_tab").map(String::as_str), Some("ctrl-alt-w"));
         // A value this version does not know: the next tab.
         assert_eq!(Settings::from_json(br#"{"after_close_tab":"first"}"#).after_close_tab, "next");
+    }
+
+    #[test]
+    fn default_editor_is_zed() {
+        assert_eq!(Settings::default().default_editor, "zed");
+        assert_eq!(Settings::from_json(br#"{"font_size":13.0}"#).default_editor, "zed");
+        assert_eq!(Settings::from_json(br#"{"default_editor":"vscode"}"#).default_editor, "vscode");
+        // Unknown or not a string: Zed, the other settings kept.
+        assert_eq!(Settings::from_json(br#"{"default_editor":"vim"}"#).default_editor, "zed");
+        let s = Settings::from_json(br#"{"default_editor":3,"font_size":15.0}"#);
+        assert_eq!((s.default_editor.as_str(), s.font_size), ("zed", 15.0));
+    }
+
+    #[test]
+    fn custom_shortcuts_round_trip() {
+        let mut s = Settings::default();
+        s.shortcuts.insert("close_tab".into(), "ctrl-w".into());
+        s.shortcuts.insert("split_right".into(), "ctrl-alt-right".into());
+        let back = Settings::from_json(&serde_json::to_vec(&s).unwrap());
+        assert_eq!(back.shortcuts, s.shortcuts);
+        // A wrong shape costs only the keys; a pick that is not a key, or
+        // another shortcut's, is dropped on reading.
+        let bad = Settings::from_json(br#"{"font_size":13.0,"shortcuts":["ctrl-w"]}"#);
+        assert_eq!((bad.font_size, bad.shortcuts.is_empty()), (13.0, true));
+        let clash = Settings::from_json(br#"{"shortcuts":{"close_tab":"ctrl-w","new_tab":"ctrl-w","zoom_pane":7,"quit":"x"}}"#);
+        // Of the two with Ctrl+W, the one later in Settings' list goes.
+        assert_eq!(clash.shortcuts.into_iter().collect::<Vec<_>>(), [("new_tab".to_string(), "ctrl-w".to_string())]);
     }
 }
 

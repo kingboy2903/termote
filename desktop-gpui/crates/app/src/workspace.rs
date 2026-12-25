@@ -8,9 +8,11 @@ mod folder_pick;
 mod git;
 mod menu;
 mod new_tab;
+mod pane_link;
 mod settings_view;
 mod shell;
 mod side_panel;
+mod strip_scroll;
 mod tab_groups;
 mod threads;
 mod worktree;
@@ -66,6 +68,11 @@ use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
 use termote_client::{ApiError, Client, Target};
 
 /// Where a pane is: its session (group) and tab.
+/// The panes of s whose agent works, in every group.
+fn working_agents(s: &Snapshot) -> usize {
+    s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).filter(|p| p.agent.as_ref().is_some_and(|a| a.status == "working")).count()
+}
+
 fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
     s.groups.iter().find_map(|g| g.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).map(|t| (g.id.clone(), t.id.clone())))
 }
@@ -177,6 +184,9 @@ enum MenuItem {
     TabGroup(GroupAction),
     CloseWorktree(String, String),
     RemoveWorktree(String),
+    /// Copy link: a session, a tab, its pane (where the backend picks panes
+    /// per device) and the view (pane_link.rs).
+    CopyLink(pane_link::LinkTarget),
     /// A row that opens a menu beside it (menu.rs).
     Submenu(Vec<(SharedString, MenuItem)>),
     /// A line between rows.
@@ -222,6 +232,10 @@ pub struct Workspace {
     first_message: Entity<TextArea>,
     devices: Vec<Device>,
     error: Option<String>,
+    /// A short note that goes by itself (Copy link's "Link copied"), and
+    /// the timer that takes it away.
+    notice: Option<SharedString>,
+    notice_task: Option<Task<()>>,
     focus: FocusHandle,
     refresh_task: Option<Task<()>>,
     refreshing: bool,
@@ -255,8 +269,6 @@ pub struct Workspace {
     panel_drag: Option<crate::panel_resize::PanelDrag>,
     /// The terminals' grids are frozen while a divider is dragged.
     terms_frozen: bool,
-    /// Each session's terminal title, for the window's.
-    titles: HashMap<String, String>,
     /// The Settings dialog's page, its open dropdown, the device asked to
     /// be revoked, and the fonts installed here (read when it opens).
     settings_page: settings_view::Page,
@@ -273,6 +285,12 @@ pub struct Workspace {
     theme_error: Option<String>,
     /// What else a colour changed (another part's colour, so text reads).
     theme_note: Option<String>,
+    /// Settings → Shortcuts: the shortcut whose new key is being pressed
+    /// (the keys go to it, not to the app, until one is taken or Esc), and
+    /// the note under a shortcut: why a key was refused (true), or what a
+    /// key taken costs.
+    shortcut_recording: Option<&'static str>,
+    shortcut_note: Option<(&'static str, String, bool)>,
     /// The tab last shown in each tab group of a session (session id,
     /// group), which picking the group in the row layout opens again.
     row_last_shown: HashMap<(String, Option<String>), String>,
@@ -296,6 +314,9 @@ pub struct Workspace {
     /// (the menu on its screen goes to the Chat), and the terminal watched.
     asking_sub: Option<Subscription>,
     asking_watch: Option<gpui::EntityId>,
+    /// The tab line's sideways scroll, and the row of tab groups' above it.
+    tab_strip: strip_scroll::StripScroll,
+    group_strip: strip_scroll::StripScroll,
     /// The last read of the screen the Chat reads, and its menu: read again
     /// only when the terminal (by its changes), the palette or the pane is
     /// another.
@@ -336,6 +357,8 @@ pub struct Workspace {
     files: files::FilesPanel,
     /// The Chat's threads and their panel (workspace/threads.rs).
     threads: threads::ThreadsPanel,
+    /// Keeps the computer awake while the server's agents work (awake.rs).
+    awake: crate::awake::Awake,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -396,6 +419,8 @@ impl Workspace {
             first_message,
             devices: Vec::new(),
             error: None,
+            notice: None,
+            notice_task: None,
             focus: cx.focus_handle(),
             refresh_task: None,
             refreshing: false,
@@ -417,6 +442,8 @@ impl Workspace {
             asking_in_terminal: None,
             asking_sub: None,
             asking_watch: None,
+            tab_strip: Default::default(),
+            group_strip: Default::default(),
             screen_cache: None,
             stay_chat: HashSet::new(),
             asking_since: None,
@@ -437,7 +464,6 @@ impl Workspace {
             views: HashMap::new(),
             chats: HashMap::new(),
             drafts: Default::default(),
-            titles: HashMap::new(),
             settings_page: settings_view::Page::Appearance,
             settings_menu: None,
             revoking: None,
@@ -447,11 +473,24 @@ impl Workspace {
             theme_hex,
             theme_error: None,
             theme_note: None,
+            shortcut_recording: None,
+            shortcut_note: None,
             row_last_shown: HashMap::new(),
             tab_order: HashMap::new(),
+            awake: crate::awake::Awake::new(),
             _subs: subs,
             _tasks: Vec::new(),
         };
+        // Before any binding: a shortcut being recorded in Settings takes
+        // the key (shortcuts.rs), so Ctrl+Shift+T is recorded, not run.
+        let me = cx.weak_entity();
+        let intercept = cx.intercept_keystrokes(move |ev, window, cx| {
+            let taken = me.update(cx, |this, cx| this.record_shortcut(&ev.keystroke, window, cx)).unwrap_or(false);
+            if taken {
+                cx.stop_propagation();
+            }
+        });
+        ws._subs.push(intercept);
         ws.load_threads(cx);
         ws.refresh(cx);
         ws.follow_events(cx);
@@ -477,7 +516,11 @@ impl Workspace {
                 this.refreshing = false;
                 match r {
                     Ok(s) => this.apply(s, cx),
-                    Err(e) => this.api_failed(e, cx),
+                    Err(e) => {
+                        // The last count no longer tells.
+                        this.awake_check(None, cx);
+                        this.api_failed(e, cx)
+                    }
                 }
                 if std::mem::take(&mut this.refresh_again) {
                     this.refresh(cx);
@@ -546,6 +589,9 @@ impl Workspace {
         } else {
             self.settle_selection(&mut s);
         }
+        // Every agent counts for keeping the computer awake, the threads'
+        // hidden below included.
+        self.awake_check(Some(working_agents(&s)), cx);
         // Before anything else reads the tabs: the threads' are not shown.
         self.hide_threads(&mut s, cx);
         // The tab on screen is gone (closed elsewhere, or its program
@@ -577,6 +623,50 @@ impl Workspace {
             self.drafts.retain(&self.live_panes());
             cx.notify();
         }
+    }
+
+    /// Decides whether to keep the computer awake with the working agents
+    /// of the last snapshot (None: it could not be read), and asks the server
+    /// for pending work when the watcher wants it (awake.rs).
+    pub(super) fn awake_check(&mut self, working: Option<usize>, cx: &mut Context<Self>) {
+        let s = &self.settings;
+        let on_battery = s.keep_awake && crate::awake::on_battery();
+        let i = crate::awake::Inputs { enabled: s.keep_awake, on_battery_too: s.keep_awake_on_battery, on_battery, working };
+        if self.awake.check(i, std::time::SystemTime::now(), std::time::Instant::now()) {
+            self.ask_pending_work(cx);
+        }
+    }
+
+    /// The keep-awake settings changed: decide again with the last count.
+    pub(super) fn awake_settings_changed(&mut self, cx: &mut Context<Self>) {
+        let s = &self.settings;
+        let on_battery = s.keep_awake && crate::awake::on_battery();
+        if self.awake.recheck(s.keep_awake, s.keep_awake_on_battery, on_battery, std::time::SystemTime::now(), std::time::Instant::now()) {
+            self.ask_pending_work(cx);
+        }
+    }
+
+    /// Asks the server whether work is about to go on by itself, within
+    /// awake::ASK_TIMEOUT. A 4xx (an older server's 404) is no pending work;
+    /// unreachable, a 5xx or too slow is no answer.
+    fn ask_pending_work(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let timeout = cx.background_executor().timer(crate::awake::ASK_TIMEOUT);
+        cx.spawn(async move |this, cx| {
+            let ask = std::pin::pin!(client.pending_work());
+            let answer = match futures::future::select(ask, timeout).await {
+                futures::future::Either::Left((Ok(p), _)) => Some(p),
+                futures::future::Either::Left((Err(e), _)) if (400..500).contains(&e.status) => Some(Default::default()),
+                _ => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.awake.answered(answer, std::time::SystemTime::now(), std::time::Instant::now()) {
+                    this.ask_pending_work(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Every pane listed, hidden threads' included.
@@ -816,6 +906,14 @@ impl Workspace {
                 let sent = shown && this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, check, cx)));
                 chat.update(cx, |c, cx| c.slash_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
             }
+            // The model picker card's effort keys: to this pane's terminal,
+            // while the Chat and the screen still show that picker.
+            ChatEvent::PickerKey { key, check } => {
+                let key = *key;
+                let shown = chat.read(cx).effort_shown();
+                let sent = shown && this.screen_terminal(&chat, cx).is_some_and(|term| term.update(cx, |term, cx| term.press_screen_key(key, check, cx)));
+                chat.update(cx, |c, cx| c.effort_pressed(if sent { Ok(()) } else { Err(SCREEN_CHANGED.into()) }, cx));
+            }
             ChatEvent::ScreenRow(target) => {
                 let Some(term) = this.screen_terminal(&chat, cx) else {
                     chat.update(cx, |c, cx| c.slash_pressed(Err(SCREEN_CHANGED.into()), cx));
@@ -926,6 +1024,7 @@ impl Workspace {
             MenuItem::TabGroup(a) => self.run_group_action(a, window, cx),
             MenuItem::CloseWorktree(g, n) => self.open_dialog(Dialog::CloseWorktree(g, n), window, cx),
             MenuItem::RemoveWorktree(g) => self.ask_remove_worktree(g, window, cx),
+            MenuItem::CopyLink(l) => self.copy_link(l, cx),
             MenuItem::Submenu(_) | MenuItem::Divider | MenuItem::Current => {}
         }
         cx.notify();
@@ -964,16 +1063,11 @@ impl Workspace {
         let client = self.client.clone();
         let (family, size) = (SharedString::from(self.settings.font_family.clone()), self.term_font_size());
         let term = cx.new(|cx| TerminalView::new(client, pane, family, size, cx));
-        let gid3 = gid.clone();
-        let sub = cx.subscribe(&term, move |this, _, ev: &TerminalEvent, cx| match ev {
-            TerminalEvent::Title(title) => {
-                this.titles.insert(gid3.clone(), title.clone());
-                cx.notify();
-            }
-            TerminalEvent::Ended(msg) => {
-                if msg.starts_with("Signed out") {
-                    cx.emit(WorkspaceEvent::Unauthorized);
-                }
+        let sub = cx.subscribe(&term, |_, _, ev: &TerminalEvent, cx| {
+            if let TerminalEvent::Ended(msg) = ev
+                && msg.starts_with("Signed out")
+            {
+                cx.emit(WorkspaceEvent::Unauthorized);
             }
         });
         self._subs.push(sub);
@@ -990,6 +1084,11 @@ impl Workspace {
     }
 
     fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // Not under an open dialog: its keys stay with it (the dialog's
+        // own close sets `dialog` to None first, then calls this).
+        if self.dialog.is_some() {
+            return;
+        }
         if let Some(t) = self.current_group.as_ref().and_then(|g| self.terminals.get(g)) {
             window.focus(&t.focus_handle(cx), cx);
         }
@@ -1101,6 +1200,8 @@ impl Workspace {
                 | Dialog::TabGroupName(_)
         );
         if matches!(d, Dialog::Settings) {
+            self.shortcut_recording = None;
+            self.shortcut_note = None;
             self.settings_menu = None;
             self.revoking = None;
             self.load_devices(cx);
@@ -1378,17 +1479,6 @@ impl Workspace {
         if let Some(t) = self.current_tab().cloned() {
             self.open_dialog(Dialog::CloseTab(t), window, cx);
         }
-    }
-    /// Ctrl+W: off in Settings, it goes on to the terminal (^W). On, it
-    /// closes the tab on screen as Ctrl+Shift+W does, after the same
-    /// question (which then shows the tab beside it).
-    fn on_ctrl_w(&mut self, _: &CloseTabCtrlW, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings.ctrl_w_closes_tab {
-            cx.propagate();
-            return;
-        }
-        let Some(t) = self.current_tab().cloned() else { return };
-        self.open_dialog(Dialog::CloseTab(t), window, cx);
     }
     fn on_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.step_tab(1, window, cx);

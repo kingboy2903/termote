@@ -173,8 +173,8 @@ impl Root {
                     Ok(_) => this.open_main(cx),
                     Err(e) if e.unauthorized() => {
                         this.screen = Screen::SignIn;
-                        // First run against this target: pair on our own, as
-                        // the Wails app does. After a sign-out, wait for a press.
+                        // First run against this target: pair on our own.
+                        // After a sign-out, wait for a press.
                         if !had_cookies {
                             this.auto_pair(cx);
                         }
@@ -209,6 +209,10 @@ impl Root {
             WorkspaceEvent::LinkLost => this.connect(cx),
             WorkspaceEvent::SwitchTarget(t) => this.switch_target(t.clone(), cx),
             WorkspaceEvent::SettingsChanged(s) => {
+                // A shortcut changed in Settings: the keymap is built again.
+                if this.settings.shortcuts != s.shortcuts {
+                    crate::shortcuts::bind_all(cx, &s.shortcuts);
+                }
                 this.settings = s.clone();
                 // Written off the UI thread: a slow disk never stalls a frame.
                 s.save_later();
@@ -411,7 +415,7 @@ impl Root {
                         .child(button("pair-code", "Pair", Kind::Primary, cx).on_click(cx.listener(|this, _, _, cx| this.submit_code(cx))))
                         .child(div().h(px(1.)).bg(t.border))
                         .child(field("Username", self.username.clone(), cx))
-                        .child(field("Password (termote show-password)", self.password.clone(), cx))
+                        .child(field("Password (Termote keeps no copy; set one: termote restart --password-stdin)", self.password.clone(), cx))
                         .child(
                             button("login", "Sign in", Kind::Plain, cx)
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_password(cx))),

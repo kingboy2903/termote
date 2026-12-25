@@ -79,7 +79,6 @@
 - **PWA**: 홈 화면에 설치 가능, 오프라인 지원
 - **영구 세션**: tmux가 세션을 유지
 - **접을 수 있는 사이드바**: 토글 가능한 세션 사이드바가 있는 데스크톱 UI
-- **데스크톱 앱** (Windows, macOS, Linux; 아직 코드 서명 없음): 웹 포트가 필요 없는 전용 창에서 Termote를 엽니다(`termote start --web=false`). 네이티브 알림을 지원하고, Windows에서는 WSL 안의 Termote도 대상으로 쓸 수 있습니다 — [데스크톱 앱](https://termote.ohnice.app/installation/desktop/) 참고
 - **전체 화면 모드**: 몰입형 터미널 경험
 - **서비스로 실행**: `termote start`가 로그인 시 시작되는 사용자 서비스(systemd, launchd, 예약된 작업)를 등록
 - **설정 저장**: `termote start`가 옵션을 저장하고, 비밀번호는 암호화해 저장
@@ -176,7 +175,7 @@ termote start
 
 **코딩 에이전트로:** [Install with an agent](https://termote.ohnice.app/installation/agent/)의 프롬프트를 Claude Code, Codex 또는 다른 에이전트에 붙여 넣으세요. 에이전트는 [`agents.md`](https://termote.ohnice.app/agents.md)를 따르고, 서버가 응답하는지 확인하며, 비밀번호는 직접 확인하도록 남겨 둡니다.
 
-설치 프로그램에는 `curl`, `tar`, `sha256sum`/`shasum`(Windows에서는 PowerShell)만 필요하며 sudo나 관리자 권한은 필요 없습니다. 아카이브의 체크섬을 검증한 뒤 `termote` 명령을 설치하고, 아무것도 실행하지 않습니다. `termote start`는 옵션을 저장하고, 처음 실행할 때 비밀번호를 만들고(터미널에서 실행할 때 한 번만 표시되며 나중에 `termote show-password`로 다시 볼 수 있음), 서비스를 등록해 시작합니다. `http://127.0.0.1:7680`(Windows: `http://127.0.0.1:7690`)을 여세요.
+설치 프로그램에는 `curl`, `tar`, `sha256sum`/`shasum`(Windows에서는 PowerShell)만 필요하며 sudo나 관리자 권한은 필요 없습니다. 아카이브의 체크섬을 검증한 뒤 `termote` 명령을 설치하고, 아무것도 실행하지 않습니다. `termote start`는 옵션을 저장하고, 처음 실행할 때 비밀번호를 만들고(터미널에서 실행할 때 한 번만 표시됨. Termote는 해시만 저장하므로 잊어버리면 `termote restart --fresh`로 새로 설정), 서비스를 등록해 시작합니다. `http://127.0.0.1:7680`(Windows: `http://127.0.0.1:7690`)을 여세요.
 
 터미널 백엔드를 먼저 설치해야 합니다: tmux(`sudo apt install tmux`, `brew install tmux`), Windows에서는 psmux(`winget install psmux`), 또는 [Herdr](https://termote.ohnice.app/installation/native/). 어떤 것을 쓸지는 첫 `start`가 감지합니다. [Zellij](https://zellij.dev/documentation/installation) 0.45.0 이상(Linux, macOS)은 감지되지 않으므로 `--mux zellij`로 선택합니다. [herdr-core](https://herdr.dev/core/)(`hc` 0.1.16 이상, 모든 OS, 네이티브 전용)도 감지되지 않으므로 `--mux hc`로 선택합니다.
 
@@ -200,7 +199,7 @@ termote status                       # What the running server reports
 termote stop                         # Stop (it starts again at the next login)
 termote restart                      # Restart with the saved options
 termote logs follow                  # Tail the logs
-termote show-password                # Print the saved username and password
+termote restart --fresh              # Forgot the password: set a new one, shown once
 termote url --qr                     # The link to open, as a QR code for a phone
 termote pair                         # A one-time code that signs a new device in
 termote devices                      # List the paired devices (devices revoke <id>)
@@ -260,17 +259,6 @@ docker run -d --name termote -p 7680:7680 \
 | `TERMOTE_USER` | 기본 인증 사용자 이름 (기본값: `admin`)                                                 |
 | `TERMOTE_PASS` | 기본 인증 비밀번호 (기본값: 자동 생성, `/home/termote/.config/termote/password`에 저장) |
 | `NO_AUTH`      | `true`로 설정하면 인증 비활성화                                                         |
-
-### 데스크톱 앱
-
-데스크톱 앱(Windows, macOS, Linux)은 [릴리스 페이지](https://github.com/lamngockhuong/termote/releases)에서 따로 내려받습니다. 설치 프로그램과 `termote update`는 앱을 설치하거나 업데이트하지 않습니다. 같은 컴퓨터의 네이티브 서버가 필요하며, 네트워크가 아니라 `termote desktop-link`로 서버에 연결하므로 웹 포트를 꺼 둘 수 있습니다.
-
-```bash
-termote start --web=false                                # No TCP port: only the CLI and the desktop app reach the server
-termote pair --role full --name Desktop --expires never  # A code for the app's sign-in page
-```
-
-아직 코드 서명이 없어서 처음 열 때 macOS Gatekeeper와 Windows SmartScreen이 경고합니다. 먼저 파일을 `.sha256`으로 확인한 뒤, 시스템 설정 → 개인정보 보호 및 보안에서 `Open Anyway`를, 또는 Windows에서 `More info` → `Run anyway`를 누르세요. Windows에서는 WSL 배포판 안의 Termote에도 연결할 수 있습니다(`Termote → Target → WSL: <distro>`). 자세한 내용은 [데스크톱 앱](https://termote.ohnice.app/installation/desktop/)을 참고하세요.
 
 ### 소스에서 빌드
 
@@ -382,7 +370,6 @@ termote/
 ├── entrypoint.sh           # Container entrypoint
 ├── docs/                   # Documentation
 │   └── images/screenshots/ # App screenshots
-├── desktop/                # Desktop app (Wails v3), reaches the server through `termote desktop-link`
 ├── pwa/                    # React PWA
 │   └── src/
 │       ├── components/
@@ -410,8 +397,7 @@ termote/
 │   ├── install.ps1         # Windows online installer (irm | iex)
 │   ├── termote.sh          # Unix shim: builds and runs a checkout
 │   ├── termote.ps1         # Windows PowerShell shim: builds and runs a checkout
-│   ├── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
-│   └── package-desktop.sh  # Builds and packages the desktop app for one platform
+│   └── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
 ├── tests/                  # Test suite
 │   ├── test-termote.sh     # Unix shim tests
 │   ├── test-termote.ps1    # Windows shim tests
@@ -431,13 +417,12 @@ make build          # Build the PWA and embed it in server/termote
 make test           # Run all tests
 make health         # Check service health
 make clean          # Stop containers
-make build-desktop  # The desktop app (needs the system libraries in desktop/README.md)
-make test-desktop   # Its tests (not part of make test, same libraries)
 
-# E2E tests (requires running server)
-./scripts/termote.sh start           # Start server first
-pnpm --filter termote test:e2e       # Run Playwright tests
-pnpm --filter termote test:e2e:ui    # Run with UI debugger
+# E2E tests: a throwaway server with no saved config (its own HOME and XDG dirs), never your own;
+# the specs need TERMOTE_PASS (or TERMOTE_NO_AUTH=true): Termote keeps only a hash of a saved password
+TERMOTE_PASS=<pw> ./server/termote-dev serve &          # or TERMOTE_NO_AUTH=true
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e       # Run Playwright tests
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e:ui    # Run with UI debugger
 ```
 
 **수동 테스트:** [셀프 테스트 체크리스트](docs/self-test-checklist.md) 참조

@@ -75,6 +75,14 @@ pub(super) fn notice_for(code: Option<&str>, message: &str, draft: Option<&str>,
     }
 }
 
+/// The notice for a command sent beside the draft (the model chip's
+/// "/model"): kept until the next send or a click, with "Open terminal"
+/// where that helps, but no "Send it" or "Clear it and send", which act on
+/// the composer's message, not on the command.
+pub(super) fn command_notice(n: SendNotice) -> SendNotice {
+    SendNotice { draft: None, replace: false, ..n }
+}
+
 impl ChatView {
     /// The notice over the composer, with its actions.
     pub(super) fn send_notice_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -217,6 +225,18 @@ mod tests {
         let n = notice_for(None, "Termote is unreachable", None, "Codex", false);
         assert_eq!(n.text, "Not sent: Termote is unreachable");
         assert!(!n.warn);
+    }
+
+    #[test]
+    fn a_refused_model_command_keeps_only_the_terminal_action() {
+        // Codex refusing "/model" (it worked, or its box held a draft): the
+        // notice stays, without the actions for the composer's message.
+        let n = command_notice(notice_for(Some("input_has_draft"), "", Some("fix it"), "Codex", false));
+        assert!(n.text.contains("“fix it”"), "{}", n.text);
+        assert!(n.terminal && !n.replace && n.draft.is_none());
+        let n = command_notice(notice_for(Some("input_not_ready"), "the agent is working; send a command once it is done", None, "Codex", false));
+        assert_eq!(n.text, "Not sent: Codex can't take a message now. Its screen may show something the Chat can't read: check the terminal.");
+        assert!(n.terminal);
     }
 
     #[test]

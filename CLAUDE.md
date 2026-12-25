@@ -22,8 +22,8 @@ A PWA for remotely controlling CLI tools (Claude Code, GitHub Copilot, any termi
 ## Project Structure
 
 pnpm workspace: `pwa/` (React PWA), `server/` (Go server + CLI, one binary embedding the built PWA from
-`server/webui/`), `desktop/` (the desktop app: Wails v3, its own Go module, reaching the server through
-`termote desktop-link`; [`desktop/README.md`](desktop/README.md)), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
+`server/webui/`), `desktop-gpui/` (the desktop app: Rust + GPUI, its own Cargo workspace outside the pnpm
+workspace, reaching the server through `termote desktop-link`; [`desktop-gpui/README.md`](desktop-gpui/README.md)), `website/` (Astro Starlight docs, EN + VI), `video/` (Remotion), `scripts/` (release
 installers, dev shims, hooks), `tests/` (shell/PowerShell tests), `herdr-plugin/`. Directory map:
 [`docs/codebase-summary.md`](docs/codebase-summary.md); where each feature lives:
 [`docs/key-files.md`](docs/key-files.md).
@@ -59,7 +59,7 @@ termote container up --lan --port 7681     # container, LAN + custom port
 termote container up --mux herdr           # container, Herdr inside it instead of tmux
 termote container up --mux zellij          # container, Zellij inside it (any host)
 termote start --user alice                 # native, log in as alice instead of admin
-termote show-password                      # print the saved username and password
+termote restart --fresh                    # forgot the password: a new one, shown once (in your own terminal)
 termote machine add pi                     # reach another Termote over SSH (Machines in the sidebar)
 termote machine update pi                  # update that machine's Termote to the latest release (--version pins)
 termote link / unlink                      # create/remove the 'termote' global command
@@ -184,16 +184,16 @@ uninstall [--purge]  Remove the service, the command, the install, caches and th
                      put Claude's status line back and remove its question hook (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
 logs [service]       View logs (server, all, follow, clean [--json]: empties them); --lines, --max-bytes read each log's end
 link / unlink        Create or remove the 'termote' command in ~/.local/bin
-show-password        Show the saved username and passwords (native, container); --json: {user, native, container},
-                     what the desktop app reads after its own dialog
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove [--yes |
                      --keep-remote-key], status [--json], update <id|label> [--version --yes] (its own termote update over your
                      ssh, server/cli_machine_update.go), import --herdr, user-key [--create] [--json] (the user's own public key);
-                     without a terminal (the desktop app): add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
+                     without a terminal: add --scan-host-key --json, then --host-key=<fp> [--dry-run --json]
                      with --allow-key, --allow-install=<v>, --allow-update=<v>, one flag per question (server/cli_machine_consent.go)
 bridge               The forced command another termote's key runs here (never by hand)
 desktop-link         What the desktop app runs to reach the desktop socket (never by hand; one long-lived process,
                      a yamux session over stdio, server/cli_desktop_link.go)
+socket-request       What the host's CLI runs in the container, over `<runtime> exec`, to reach its server's CLI socket
+                     (never by hand; a fixed list of routes, server/cli_socket_request.go, server/cli_container_request.go)
 statusline           What Claude Code's status line runs once the PWA turned plan limits' status line source on (never by
                      hand; runs the user's own line, reports the limits over the local socket, server/cli_statusline.go)
 claude-hook          What Claude Code runs for a question once the PWA turned Claude Code questions on (never by hand;
@@ -232,12 +232,17 @@ serve                Run the server in the foreground (what the service runs)
 (no command)         Interactive menu
 ```
 
-There is no `install` command in 1.0 (it prints the replacement above).
+There is no `install` command in 1.0 (it prints the replacement above). `show-password` is gone from help and
+the menu: Termote keeps only an argon2id hash of each password (`server/password_hash.go`), so it only names
+`termote restart --fresh`/`--password-stdin` and exits 1.
 
 `help agent` prints `server/agent-guide.md`, embedded in the binary; the website build copies the same
 file to `/agents.md` (a test checks that every command and flag it names is in `termote help`). A new
 password from `start`/`container up` is printed only when stdout is a terminal (not to an agent or a
-pipe, nor in a Herdr plugin action): the username and `termote show-password` instead.
+pipe, nor in a Herdr plugin action), and only then: otherwise the username and the commands the user runs in
+their own terminal, not through an agent (`termote restart --password-stdin`, or `termote url --open` to sign in).
+No CLI command sends the password: the native server is reached over its local socket (required with sign-in
+on), the container through `socket-request`.
 
 `start` options (saved in the config; a flag not given keeps its saved value; a boolean is
 turned off with `=false`): `--port <port>` (default 7680, Windows 7690), `--lan[=false]`,
@@ -257,7 +262,7 @@ refused with 409 `too_many_tabs`), `--user <name>` (default `admin`, shared with
 password is not: each has its own), `--fresh` (a new password for that side only), `--dry-run [--json]` (every check up to where
 the running server would stop, Tailscale's without publishing; prints the options, `hasService`, `devicesWillSignOut` and `availableMuxes`, never a
 password, saves nothing; `restart --dry-run` too). `restart` takes the same options and saves them the same way, but never registers
-the service again (`planStart`/`stopAndSave` in `server/cli_start.go`); the desktop app changes options only through it.
+the service again (`planStart`/`stopAndSave` in `server/cli_start.go`).
 `update` takes `--version <X.Y.Z>` and `--force`.
 `container up` additionally takes `--workspace <dir>` and `--build`. `url` prints `http://127.0.0.1:<port>` for this machine (never `localhost`, whose `::1` another
 user could hold), and takes `--herdr` (ids from
@@ -319,7 +324,9 @@ gets an entry in the file of its area, and its name in the README's list, not he
   not); psmux differs (no `=` before an index, no `#{n:}`)
 - git only through the files routes' `gitRunner` (hooks, filters, fsmonitor off; `GIT_*`/`TERMOTE_*` stripped)
 - Internal errors are logged only; never return OS, git or Herdr text to a client
-- The password never goes into argv, a service unit/plist/task, a log or an `audit:` line; never `sudo`
+- The password never goes into argv, a service unit/plist/task, a log or an `audit:` line; never `sudo`. The config
+  keeps only its argon2id hash; no command shows or sends it, and an agent never runs `--password-stdin`, `--fresh` or
+  `pair` for the user
 - `serve` ignores `TERMOTE_*` when a saved config exists and strips them from its environment
 - Every E2E spec imports `test` from `pwa/e2e/fixtures.ts` (fails a test on any CSP violation)
 
@@ -357,20 +364,21 @@ make test-install     # Test install.sh (fake curl)
 make test-termote-plugins # Test the termote-plugins marketplace generator
 make test-entrypoints # Test Docker entrypoints
 make test-git-hooks   # Test the git hooks installer (prepare)
-make test-desktop     # The desktop app's tests (not in make test: needs GTK 4 + WebKitGTK 6.0 on Linux,
-                      # Xcode tools on macOS; TERMOTE_DESKTOP_TEST_BIN=<termote> adds a real-server test)
-make build-desktop    # The desktop app (desktop/termote-desktop); scripts/package-desktop.sh <os> <arch>
-                      # <version> <out> builds and packages one platform as the release does
+make build-gpui-mac   # The GPUI desktop app for macOS (desktop-gpui/dist/Termote.app), on a Mac
 
 # Manual checks
 pnpm --filter termote exec tsc --noEmit     # Type check
 curl http://127.0.0.1:7680/api/mux/health   # Test API
 
-# E2E tests (requires running server)
-make start                      # or: ./scripts/termote.sh start
-pnpm --filter termote test:e2e              # Run Playwright tests
-pnpm --filter termote test:e2e:ui           # Run with UI debugger
+# E2E tests (require a running throwaway server: its own HOME and XDG dirs, no saved config)
+TERMOTE_PASS=<pw> ./server/termote-dev serve &   # or TERMOTE_NO_AUTH=true; never your own server
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e     # Run Playwright tests
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e:ui  # Run with UI debugger
 ```
+
+The specs need `TERMOTE_PASS` (or `TERMOTE_NO_AUTH=true`): `pwa/playwright.config.ts` fails without either, since
+Termote keeps only a hash of a saved password and nothing reads it back. `serve` ignores `TERMOTE_*` while a
+saved config exists, so the server must run without one (CI's `e2e` jobs in `.github/workflows/ci.yml` do the same).
 
 `pwa/e2e/worktrees.spec.ts` skips unless `TERMOTE_E2E_HERDR=1` (with `TERMOTE_E2E_REPO`): CI's
 `e2e-herdr` job runs it against a headless Herdr 0.9.5 (sha256 pinned) on its own socket,

@@ -23,7 +23,7 @@ termote/
 │   │   ├── contexts/           # Theme provider
 │   │   ├── types/              # Group/Tab/Pane/AgentStatus types
 │   │   ├── demo/               # The interactive demo (--mode demo only): /api/mux and the stream answered in the browser
-│   │   ├── desktop-init.ts     # The desktop app's build (--mode desktop, build:desktop → dist-desktop): runs first
+│   │   ├── desktop-init.ts     # --mode desktop only (the removed Wails app's webview build; no build uses it now)
 │   │   └── utils/              # Pure helpers: terminal bridge, highlighting, Markdown, uploads, deep links
 │   ├── scripts/                # check-i18n.mjs: interface text outside t() (none allowed)
 │   └── e2e/                    # Playwright specs; every spec imports `test` from fixtures.ts (CSP check);
@@ -50,18 +50,12 @@ termote/
 │   ├── install_layout.go, release_tags.go, tailscale.go # Install layout, release tags, tailscale serve
 │   ├── testdata/               # Recorded agent screens and transcript fixtures
 │   └── webui/                  # Embeds the built PWA into the binary
-├── desktop/                    # Desktop app (Wails v3, its own Go module): the PWA's desktop build in a webview,
-│   │                           #   reaching the server through `termote desktop-link` (desktop/README.md)
-│   ├── main.go                 # Wails wiring: window, menu, dialogs, notifications
-│   ├── internal/core/          # Proxy, transport, Streams relay, pairing, targets, web toggle, notifications
-│   ├── build/                  # App icon, macOS Info.plist and icons.icns, Linux .desktop entry
-│   └── winres/                 # Windows manifest and version info (built into rsrc_windows_*.syso)
+├── desktop-gpui/               # Desktop app (Rust + GPUI, its own Cargo workspace), reaching the server through
+│                               #   `termote desktop-link` (desktop-gpui/README.md)
 ├── herdr-plugin/               # Herdr plugin manifest (every command runs `Termote ...`)
 ├── scripts/                    # Release installers (install.sh/.ps1), checkout-only dev shims (termote.sh/.ps1),
 │                               #   termote-plugins.sh (the plugin marketplace at each stable release),
-│                               #   package-desktop.sh (the desktop app's release packages),
 │                               #   dev/ (Android phone testing, docs/android-device-testing.md)
-│                               #   perf/ (RAM and CPU before a release, docs/performance-measurement.md)
 ├── tests/                      # Shell/PowerShell tests (dev shim, installers, entrypoints, Herdr plugin)
 │   └── fixtures/               # Stand-in Claude Code and Codex for the Chat view E2E (Linux)
 ├── website/                    # Documentation site (Astro Starlight, EN + VI)
@@ -141,8 +135,8 @@ never drifts from behavior.
 
 **Commands:** `start [options]`, `stop`, `restart`, `status`/`health`, `url`, `panel`,
 `container <cmd>` (`up`/`down`/`logs`/`status`), `update [--version X.Y.Z] [--force]`,
-`uninstall [--purge]`, `logs [server|all|follow|clean]`, `link`, `unlink`, `show-password`,
-`pair`, `devices`, `signins`, `machine <cmd>`, `bridge`, `settings <cmd>`, `agents <cmd>` (the
+`uninstall [--purge]`, `logs [server|all|follow|clean]`, `link`, `unlink`,
+`pair`, `devices`, `signins`, `machine <cmd>`, `bridge`, `socket-request` (what the CLI runs in the container), `settings <cmd>`, `agents <cmd>` (the
 orchestrator's commands, jobs and questions), `skills <cmd>`, `debug profile <kind>`, `version`, `help agent`, `serve`,
 `menu` (no arguments). There is no `install` command in 1.0 (it prints the replacement above).
 
@@ -185,13 +179,12 @@ enforce HTTP methods; invalid requests return 400/404/405/413 JSON errors.
 
 ## CI/CD Workflows
 
-| Workflow             | Trigger                              | Purpose                                                                                                                                                                                                             |
-| -------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`             | Push/PR                              | Build, lint, type check, PWA test, `go test` (Ubuntu/macOS/Windows), the desktop app's vet and test (three OS), Playwright E2E, website build                                                                       |
-| `release-please.yml` | Push to `main` / Manual              | Create/update the release PR (draft release), then start `release.yml` on `main` for the new tag's version (`workflow_dispatch`)                                                                                    |
-| `release.yml`        | Release Please / Manual, on `main`   | Build assets, push the image by digest, sign `checksums.txt` (after approval in the `release` environment), upload to the draft, move the Docker tags, publish, then call `deploy-website.yml` for a stable release |
-| `desktop.yml`        | Called by `ci.yml` and `release.yml` | Package the desktop app (Linux AppImage, macOS zip, Windows zip) with no secret; CI tries the packages on pull requests, the release signs them                                                                     |
-| `deploy-website.yml` | Called by `release.yml` / Manual     | Build + deploy the docs site to GitHub Pages (only after a stable release, not on every push to `main`)                                                                                                             |
+| Workflow             | Trigger                            | Purpose                                                                                                                                                                                                             |
+| -------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`             | Push/PR                            | Build, lint, type check, PWA test, `go test` (Ubuntu/macOS/Windows), Playwright E2E, website build                                                                                                                  |
+| `release-please.yml` | Push to `main` / Manual            | Create/update the release PR (draft release), then start `release.yml` on `main` for the new tag's version (`workflow_dispatch`)                                                                                    |
+| `release.yml`        | Release Please / Manual, on `main` | Build assets, push the image by digest, sign `checksums.txt` (after approval in the `release` environment), upload to the draft, move the Docker tags, publish, then call `deploy-website.yml` for a stable release |
+| `deploy-website.yml` | Called by `release.yml` / Manual   | Build + deploy the docs site to GitHub Pages (only after a stable release, not on every push to `main`)                                                                                                             |
 
 ### Release Flow
 

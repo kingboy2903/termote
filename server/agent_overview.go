@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -157,8 +158,11 @@ func (a *agentAPI) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	var read overviewRead
 	switch {
+	case only == "" && r.URL.Query().Get("only") == "accounts":
+		// The plan limits alone (agent_overview_accounts.go).
+		read = a.overviewAccounts()
 	case only == "":
-		read, _ = a.overview.do("", func() (overviewRead, error) { return a.readOverview(""), nil })
+		read = a.overviewAll()
 	case a.agentPaneInSnapshot(only):
 		read, _ = a.overview.do("pane\x00"+only, func() (overviewRead, error) { return a.readOverview(only), nil })
 	default:
@@ -260,10 +264,16 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 	}
 	results := make(chan result, len(panes))
 	sem := make(chan struct{}, overviewParallel)
+	ids := make([]string, len(panes))
+	for i := range panes {
+		ids[i] = panes[i].PaneID
+	}
+	share := a.sharedSessions(ids)
 	for i := range panes {
 		go func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			share(panes[i].PaneID)
 			sum, err := a.summarizePane(panes[i].PaneID)
 			res := result{i: i, sum: sum, err: err}
 			if err == nil {
@@ -374,11 +384,7 @@ func (a *agentAPI) screenBackground(paneID string, working bool) string {
 	if err != nil || s.Agent != "claude" || (working && s.Status != "working") || s.Status == "blocked" {
 		return ""
 	}
-	screen, err := a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
-		defer cancel()
-		return wr.Capture(ctx, s.Target)
-	})
+	screen, err := a.captureScreen(wr, paneID, s)
 	if err != nil {
 		return ""
 	}
@@ -387,6 +393,95 @@ func (a *agentAPI) screenBackground(paneID string, working bool) string {
 		return ""
 	}
 	return sc.activity.Background
+}
+
+// captureScreen is the screen of paneID, whose session is s, through the
+// capture cache the prompt route uses.
+func (a *agentAPI) captureScreen(wr agentWriter, paneID string, s AgentSession) (string, error) {
+	return a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+		defer cancel()
+		return wr.Capture(ctx, s.Target)
+	})
+}
+
+// menuBlocked is snap with every Claude Code agent whose status says its
+// turn is over (idle, done) but whose screen shows a select menu
+// (AgentPrompt.menu: an onboarding nudge over its input box, which leaves
+// its status idle) marked blocked, so the sidebar, the activity ring, the
+// push alerts and job waits see it waiting on the user. Only those agents'
+// screens are read, through the capture cache the prompt read shares, a few
+// at once; snap itself is never written (Herdr's is shared with its cache).
+func (a *agentAPI) menuBlocked(snap Snapshot) Snapshot {
+	if _, ok := a.m.(agentWriter); !ok || a.loc == nil {
+		return snap
+	}
+	var ids []string
+	for _, g := range snap.Groups {
+		for _, t := range g.Tabs {
+			for _, p := range t.Panes {
+				if ag := p.Agent; ag != nil && ag.Name == "claude" && (ag.Status == "idle" || ag.Status == "done") {
+					ids = append(ids, p.ID)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return snap
+	}
+	menus := make([]bool, len(ids))
+	sem := make(chan struct{}, overviewParallel)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			menus[i] = a.screenMenu(ids[i])
+		}()
+	}
+	wg.Wait()
+	if !slices.Contains(menus, true) {
+		return snap
+	}
+	blocked := map[string]bool{}
+	for i, id := range ids {
+		blocked[id] = menus[i]
+	}
+	out := copySnapshot(snap)
+	for gi := range out.Groups {
+		for ti := range out.Groups[gi].Tabs {
+			for pi := range out.Groups[gi].Tabs[ti].Panes {
+				p := &out.Groups[gi].Tabs[ti].Panes[pi]
+				if p.Agent != nil && blocked[p.ID] {
+					ag := *p.Agent
+					ag.Status, ag.screenMenu = "blocked", true
+					p.Agent = &ag
+				}
+			}
+		}
+	}
+	return out
+}
+
+// screenMenu: the Claude Code pane's session says its turn is over and its
+// screen shows a select menu; a read that fails shows none.
+func (a *agentAPI) screenMenu(paneID string) bool {
+	wr, ok := a.m.(agentWriter)
+	if !ok {
+		return false
+	}
+	s, err := a.session(paneID)
+	if err != nil || !claudeAtRest(s) {
+		return false
+	}
+	screen, err := a.captureScreen(wr, paneID, s)
+	if err != nil {
+		return false
+	}
+	p := readAgentScreen(s.Agent, screen).prompt
+	return p != nil && p.menu
 }
 
 // summarizePane reads the end of the pane's transcript through the cache

@@ -2,20 +2,24 @@
 //! reached through `termote desktop-link` (no web port), and their terminals.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
 mod actions;
+mod app_log;
 mod app_name;
 mod assets;
+mod awake;
 mod chat_view;
 mod files;
 mod git_panel;
 mod image_tokens;
+mod links;
 mod markdown;
 mod panel_resize;
 mod root;
 mod selectable_text;
 mod settings;
+mod shortcuts;
 mod terminal_view;
 mod text_area;
 mod text_input;
@@ -25,7 +29,7 @@ mod threads;
 mod ui;
 mod workspace;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn main() {
     use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
@@ -36,17 +40,16 @@ fn main() {
             eprintln!("{} could not load its fonts: {e}", app_name::APP_NAME);
         }
         theme::Theme::set(&settings, cx);
-        actions::bind_keys(cx);
-        text_input::bind_keys(cx);
-        text_area::bind_keys(cx);
-        selectable_text::bind_keys(cx);
-        files::bind_keys(cx);
+        shortcuts::bind_all(cx, &settings.shortcuts);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
+        #[cfg(target_os = "macos")]
+        actions::set_menus(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions { title: Some(app_name::APP_NAME.into()), ..Default::default() }),
+                // No title: the title bar shows only the app icon.
+                titlebar: Some(TitlebarOptions { title: None, ..Default::default() }),
                 window_min_size: Some(size(px(480.), px(320.))),
                 ..Default::default()
             },
@@ -63,6 +66,7 @@ fn main() {
         cx.on_app_quit(|_| {
             settings::writer::flush();
             threads::store::flush();
+            awake::on_quit();
             async {}
         })
         .detach();
@@ -76,9 +80,9 @@ fn main() {
     });
 }
 
-/// The app runs on Windows; elsewhere this crate only builds (cargo check).
-#[cfg(not(windows))]
+/// The app runs on Windows and macOS; elsewhere this crate only builds (cargo check).
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
-    eprintln!("termote-gpui runs on Windows: build it with desktop-gpui/build-windows.sh");
+    eprintln!("termote-gpui runs on Windows and macOS: build it with desktop-gpui/build-windows.sh or build-macos.sh");
     std::process::exit(2);
 }

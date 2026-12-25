@@ -51,8 +51,10 @@ fn unquote(s: &str) -> &str {
 impl ChatView {
     /// The note above an answer: "Corrected message", then the text or a
     /// "no changes" pill, with a line under it. `entry`: its answer, when a
-    /// selection there can start a thread.
-    pub(super) fn corrected_note(&self, key: String, c: &Corrected<'_>, entry: Option<SharedString>, t: &Theme) -> AnyElement {
+    /// selection there can start a thread. `boxed`: the answer is cut into
+    /// boxes (reply_parts.rs), and the note is a quiet box of its own, with a
+    /// dashed edge and no line.
+    pub(super) fn corrected_note(&self, key: String, c: &Corrected<'_>, entry: Option<SharedString>, boxed: bool, t: &Theme) -> AnyElement {
         let label = div().text_size(u(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.subtle).child("Corrected message");
         let head = div().flex().items_center().gap(u(8.)).child(label).when(*c == Corrected::NoChanges, |d| {
             d.child(
@@ -74,9 +76,13 @@ impl ChatView {
             .flex()
             .flex_col()
             .gap(u(2.))
-            .pb(u(8.))
-            .border_b_1()
-            .border_color(t.border)
+            .map(|d| {
+                if boxed {
+                    d.max_w_full().min_w(u(288.)).px(u(16.)).py(u(8.)).border_1().border_dashed().border_color(t.border_strong).rounded(u(18.))
+                } else {
+                    d.pb(u(8.)).border_b_1().border_color(t.border)
+                }
+            })
             .child(head)
             .when_some(text, |d, s| {
                 d.child(

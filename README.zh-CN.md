@@ -79,7 +79,6 @@
 - **PWA**：可安装到主屏幕，支持离线使用
 - **持久会话**：tmux 保持会话存活
 - **可折叠侧边栏**：桌面端 UI 带可切换的会话侧边栏
-- **桌面应用**（Windows、macOS、Linux；尚未代码签名）：在独立窗口中打开 Termote，无需 Web 端口（`termote start --web=false`），支持系统原生通知，在 Windows 上还能连接 WSL 中的 Termote——参见[桌面应用](https://termote.ohnice.app/installation/desktop/)
 - **全屏模式**：沉浸式终端体验
 - **作为服务运行**：`termote start` 会注册一个在登录时启动的用户服务（systemd、launchd、计划任务）
 - **配置持久化**：`termote start` 会保存其选项，密码加密存储
@@ -176,7 +175,7 @@ termote start
 
 **使用编码智能体：** 把 [Install with an agent](https://termote.ohnice.app/installation/agent/) 中的提示词粘贴到 Claude Code、Codex 或其他智能体。它会按照 [`agents.md`](https://termote.ohnice.app/agents.md) 操作，确认服务器有响应，并让你自己查看密码。
 
-安装程序只需要 `curl`、`tar` 和 `sha256sum`/`shasum`（Windows 上为 PowerShell），不需要 sudo 或管理员权限。它会校验压缩包的校验和，安装 `termote` 命令，但不会启动任何东西。`termote start` 会保存选项，首次运行时创建密码（仅在终端中运行时显示一次，之后可用 `termote show-password` 再次查看），然后注册服务并启动。打开 `http://127.0.0.1:7680`（Windows：`http://127.0.0.1:7690`）。
+安装程序只需要 `curl`、`tar` 和 `sha256sum`/`shasum`（Windows 上为 PowerShell），不需要 sudo 或管理员权限。它会校验压缩包的校验和，安装 `termote` 命令，但不会启动任何东西。`termote start` 会保存选项，首次运行时创建密码（仅在终端中运行时显示一次；Termote 只保存其哈希，忘记时用 `termote restart --fresh` 设置新密码），然后注册服务并启动。打开 `http://127.0.0.1:7680`（Windows：`http://127.0.0.1:7690`）。
 
 需要先安装终端后端：tmux（`sudo apt install tmux`、`brew install tmux`），Windows 上为 psmux（`winget install psmux`），或者 [Herdr](https://termote.ohnice.app/installation/native/)。首次 `start` 会检测使用哪一个。[Zellij](https://zellij.dev/documentation/installation) 0.45.0 或更高版本（Linux、macOS）不会被自动检测，请用 `--mux zellij` 选择。[herdr-core](https://herdr.dev/core/)（`hc` 0.1.16 或更高版本，所有操作系统，仅原生模式）同样不会被检测，请用 `--mux hc` 选择。
 
@@ -200,7 +199,7 @@ termote status                       # What the running server reports
 termote stop                         # Stop (it starts again at the next login)
 termote restart                      # Restart with the saved options
 termote logs follow                  # Tail the logs
-termote show-password                # Print the saved username and password
+termote restart --fresh              # Forgot the password: set a new one, shown once
 termote url --qr                     # The link to open, as a QR code for a phone
 termote pair                         # A one-time code that signs a new device in
 termote devices                      # List the paired devices (devices revoke <id>)
@@ -260,17 +259,6 @@ docker run -d --name termote -p 7680:7680 \
 | `TERMOTE_USER` | 基本认证用户名（默认：`admin`）                                                 |
 | `TERMOTE_PASS` | 基本认证密码（默认：自动生成，保存在 `/home/termote/.config/termote/password`） |
 | `NO_AUTH`      | 设为 `true` 以禁用认证                                                          |
-
-### 桌面应用
-
-桌面应用（Windows、macOS、Linux）需要从[发布页面](https://github.com/lamngockhuong/termote/releases)单独下载：安装脚本和 `termote update` 不会安装或更新它。它需要同一台电脑上的原生服务器，并通过 `termote desktop-link` 而不是网络连接服务器，因此 Web 端口可以保持关闭：
-
-```bash
-termote start --web=false                                # No TCP port: only the CLI and the desktop app reach the server
-termote pair --role full --name Desktop --expires never  # A code for the app's sign-in page
-```
-
-它尚未进行代码签名，所以首次打开时 macOS Gatekeeper 和 Windows SmartScreen 会发出警告：请先用对应的 `.sha256` 校验文件，然后在“系统设置 → 隐私与安全性”中点击 `Open Anyway`，或在 Windows 上点击 `More info` → `Run anyway`。在 Windows 上，它还能连接 WSL 发行版中的 Termote（`Termote → Target → WSL: <distro>`）。详情参见[桌面应用](https://termote.ohnice.app/installation/desktop/)。
 
 ### 从源码构建
 
@@ -382,7 +370,6 @@ termote/
 ├── entrypoint.sh           # Container entrypoint
 ├── docs/                   # Documentation
 │   └── images/screenshots/ # App screenshots
-├── desktop/                # Desktop app (Wails v3), reaches the server through `termote desktop-link`
 ├── pwa/                    # React PWA
 │   └── src/
 │       ├── components/
@@ -410,8 +397,7 @@ termote/
 │   ├── install.ps1         # Windows online installer (irm | iex)
 │   ├── termote.sh          # Unix shim: builds and runs a checkout
 │   ├── termote.ps1         # Windows PowerShell shim: builds and runs a checkout
-│   ├── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
-│   └── package-desktop.sh  # Builds and packages the desktop app for one platform
+│   └── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
 ├── tests/                  # Test suite
 │   ├── test-termote.sh     # Unix shim tests
 │   ├── test-termote.ps1    # Windows shim tests
@@ -431,13 +417,12 @@ make build          # Build the PWA and embed it in server/termote
 make test           # Run all tests
 make health         # Check service health
 make clean          # Stop containers
-make build-desktop  # The desktop app (needs the system libraries in desktop/README.md)
-make test-desktop   # Its tests (not part of make test, same libraries)
 
-# E2E tests (requires running server)
-./scripts/termote.sh start           # Start server first
-pnpm --filter termote test:e2e       # Run Playwright tests
-pnpm --filter termote test:e2e:ui    # Run with UI debugger
+# E2E tests: a throwaway server with no saved config (its own HOME and XDG dirs), never your own;
+# the specs need TERMOTE_PASS (or TERMOTE_NO_AUTH=true): Termote keeps only a hash of a saved password
+TERMOTE_PASS=<pw> ./server/termote-dev serve &          # or TERMOTE_NO_AUTH=true
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e       # Run Playwright tests
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e:ui    # Run with UI debugger
 ```
 
 **手动测试：** 参见[自测清单](docs/self-test-checklist.md)

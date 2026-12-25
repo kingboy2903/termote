@@ -9,11 +9,15 @@ mod attach;
 mod card;
 mod command_card;
 mod corrected;
+mod doc;
 mod drafts;
+mod images;
+mod link_button;
 mod model;
 mod orchestra;
 mod prompt;
 mod question;
+mod reply_parts;
 mod rows;
 mod screen;
 mod scroll;
@@ -43,6 +47,7 @@ use gpui::{
     Window, anchored, deferred, div, prelude::*, px, relative,
 };
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use termote_client::types::{AgentPrompt, Entry, Part, Prompt};
 use termote_client::{ApiError, Client};
@@ -77,6 +82,9 @@ pub enum ChatEvent {
     /// to the pane's terminal while it still shows the view titled `title`
     /// (any screen, for a live copy).
     ScreenKey { key: &'static str, check: termote_term::ScreenCheck },
+    /// ← or → on the model picker card's effort line (chat_view/screen.rs):
+    /// `key` to the pane's terminal while it still shows that picker.
+    PickerKey { key: &'static str, check: termote_term::ScreenCheck },
     /// A row of the view on the pane's terminal screen: the pointer to it,
     /// then Enter.
     ScreenRow(termote_term::RowTarget),
@@ -413,6 +421,9 @@ fn step_line(p: &Part) -> String {
 /// "<agent> is working…" and how long the turn has worked (`working_for`).
 fn running_parts(agent: &str, a: Option<&termote_client::types::Activity>, read_ago: Duration, working_for: Option<Duration>) -> (String, Vec<String>) {
     let mut parts: Vec<String> = Vec::new();
+    // Claude Code 2.1.353 draws no working line under a reply it streams:
+    // the server then sends only the reply being written, no line of its own.
+    let a = a.filter(|a| !(a.label.is_empty() && a.elapsed == 0 && a.phase.is_empty() && a.detail.is_empty() && a.tokens.is_empty() && a.background.is_empty()));
     let Some(a) = a else {
         if let Some(w) = working_for {
             parts.push(duration(w.as_secs() as i64));
@@ -503,6 +514,8 @@ pub struct ChatView {
     copy_on_select: bool,
     /// Answers' leading "Corrected message" line shows as a note above them.
     show_corrected: bool,
+    /// Where each answer drawn is cut into boxes (reply_parts.rs).
+    reply_parts: reply_parts::Cache,
     /// The card of the dialog the agent has open.
     ask: prompt::Ask,
     /// The numbered menu on the pane's terminal screen, while the agent
@@ -521,6 +534,14 @@ pub struct ChatView {
     orch: orchestra::Orchestra,
     /// The images pasted into the composer, for its next message.
     attach: attach::Attachments,
+    /// The conversation's images read, by reference (chat_view/images.rs).
+    pics: std::cell::RefCell<images::Store<images::Shown>>,
+    /// A message's images full window.
+    viewer: Option<images::Viewer>,
+    /// A file a link names, open read only (chat_view/doc.rs), and the
+    /// number of the last one opened.
+    doc: Option<doc::DocViewer>,
+    doc_seq: u64,
     /// What was typed in the other panes' boxes (chat_view/drafts.rs).
     drafts: Drafts,
     /// Commands run from the Chat of a pane with no agent
@@ -547,6 +568,8 @@ pub struct ChatView {
     /// A switch picked from the chip, for this session only: the chip shows
     /// its model until the agent reports one (chat_view/model.rs).
     model_switch: Option<model::Switch>,
+    /// What Claude Code's picker last said Default is ("Opus 5.5").
+    model_default: Option<String>,
     /// The text the reader selected, over the messages' blocks.
     sel: Entity<ChatSelection>,
     /// The message whose copy button was just pressed ("Copied" for a moment).
@@ -676,8 +699,13 @@ impl ChatView {
             enter_sends: false,
             copy_on_select: true,
             show_corrected: true,
+            reply_parts: reply_parts::Cache::default(),
             orch: orchestra::Orchestra::default(),
             attach: attach::Attachments::default(),
+            pics: Default::default(),
+            viewer: None,
+            doc: None,
+            doc_seq: 0,
             drafts: Drafts::default(),
             shell: shell_chat::Shell::default(),
             slash: slash::Slash::default(),
@@ -691,6 +719,7 @@ impl ChatView {
             model_custom_on: false,
             model_custom_err: None,
             model_switch: None,
+            model_default: None,
             sel,
             copied: None,
             threads: Default::default(),
@@ -714,6 +743,9 @@ impl ChatView {
             self.stash_draft(cx);
             self.pane = pane;
             self.restore_draft(cx);
+            // Its images are another conversation's.
+            self.viewer = None;
+            self.doc = None;
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.answered_at = None;
@@ -722,6 +754,7 @@ impl ChatView {
             self.model_menu = false;
             self.model_custom_on = false;
             self.model_switch = None;
+            self.model_default = None;
             self.start(cx);
             // A command still running in this pane is read again.
             self.shell_resume(cx);
@@ -1181,7 +1214,9 @@ impl ChatView {
         self.sends += 1;
         let send = self.sends;
         let after = said_ids(&self.entries).pop();
-        self.pending.push(Pending { text: text.clone(), after });
+        // The images go with their message until the transcript has it.
+        let pics = self.attach.shown(&images);
+        self.pending.push(Pending { text: text.clone(), after, pics });
         self.stick = true;
         self.scroll.scroll_to_bottom();
         let (client, pane, cursor, generation) = (self.client.clone(), self.pane.clone(), self.cursor.clone(), self.generation);
@@ -1264,6 +1299,11 @@ impl ChatView {
                 }
                 if let (Err(e), Some(notice)) = (&r, failed.clone()) {
                     this.pending.retain(|p| p.text != text);
+                    // The screen is not the input box: it may wait for
+                    // Enter only, which the Chat can offer.
+                    if e.code.as_deref() == Some("input_not_ready") {
+                        this.watch_confirm(slash_screen::REFUSED_WATCH, cx);
+                    }
                     let why = notice.text.clone();
                     match restore {
                         Restore::Composer => {
@@ -1274,7 +1314,9 @@ impl ChatView {
                         }
                         Restore::NewAgent(task) => this.new_agent_failed(task, why, cx),
                         Restore::Nothing => {
-                            this.error = Some(why);
+                            // A notice: the error line goes at the next
+                            // transcript read, a moment later.
+                            this.notice = Some(send_notice::command_notice(notice));
                             this.model_send_failed(cx);
                         }
                     }
@@ -1342,12 +1384,13 @@ impl ChatView {
         }
     }
 
-    /// The button is up: a link click opens it; a selection made by the
-    /// gesture goes to the clipboard when copy-on-select is on.
-    fn selection_mouse_up(&mut self, cx: &mut Context<Self>) {
+    /// The button is up: a link click opens it (an http(s) link on any
+    /// click, a file on Ctrl+Click); a selection made by the gesture goes to
+    /// the clipboard when copy-on-select is on.
+    fn selection_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (link, selected) = self.sel.update(cx, |s, _| s.end_gesture());
-        if let Some(url) = link {
-            cx.open_url(&url);
+        if let Some(click) = link {
+            self.open_link(click, window, cx);
         }
         if let Some(text) = copy_on_release(self.copy_on_select, selected) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -1559,6 +1602,77 @@ impl ChatView {
     }
 
     fn user_bubble(&self, id: SharedString, text: String, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let body = vec![self.text(format!("{id}-t"), text.clone()).autolink(t).into_any_element()];
+        self.user_bubble_with(id, text, body, pending, t, cx)
+    }
+
+    /// A user's message with images: each at its "[Image #n]" token, the
+    /// others after the text (chat-message.tsx's userRuns).
+    fn user_bubble_images(&self, id: SharedString, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::image_tokens::{UserRun, image_numbers, user_runs};
+        let text = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+        let numbers = image_numbers(&e.parts);
+        let group = Rc::new(images::Group { pics: e.parts.iter().filter(|p| p.kind == "image").map(images::Pic::of).collect() });
+        // Part index -> its place among the images.
+        let image_index: Vec<usize> = e.parts.iter().enumerate().filter(|(_, p)| p.kind == "image").map(|(i, _)| i).collect();
+        let nth = |pi: usize| image_index.iter().position(|&i| i == pi).unwrap_or(0);
+        let numbers_by_image: Vec<Option<u32>> = image_index.iter().map(|&i| numbers[i]).collect();
+        // A thread's first message shows only its question: the images after it.
+        let shown = self.bubble_text(e, text.clone());
+        let runs = if shown == text {
+            user_runs(&e.parts, &numbers)
+        } else {
+            let mut runs = vec![UserRun::Text(shown)];
+            runs.push(UserRun::Images(image_index.clone()));
+            runs
+        };
+        let mut body = Vec::with_capacity(runs.len());
+        for (k, run) in runs.into_iter().enumerate() {
+            match run {
+                UserRun::Text(s) => body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s).autolink(t).into_any_element()),
+                UserRun::Images(list) => {
+                    let list: Vec<usize> = list.into_iter().map(nth).collect();
+                    body.push(self.thumb_run(&id, &list, &numbers_by_image, &group, t, cx));
+                }
+            }
+        }
+        self.user_bubble_with(id, text, body, false, t, cx)
+    }
+
+    /// A message being sent with images pasted here, placed as the
+    /// transcript will place them.
+    fn pending_bubble(&self, id: SharedString, p: &Pending, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::image_tokens::{Segment, image_segments};
+        let group = Rc::new(images::Group { pics: p.pics.iter().map(|(_, s)| images::Pic::Local(s.clone())).collect() });
+        let numbers: Vec<Option<u32>> = p.pics.iter().map(|(n, _)| Some(*n)).collect();
+        let of = |n: u32| p.pics.iter().position(|(m, _)| *m == n);
+        let mut placed = Vec::new();
+        let mut body = Vec::new();
+        let mut run: Vec<usize> = Vec::new();
+        let segs = image_segments(&p.text, |n| of(n).is_some());
+        for (k, seg) in segs.into_iter().enumerate() {
+            match seg {
+                Segment::Image(n) => {
+                    let i = of(n).unwrap_or(0);
+                    placed.push(i);
+                    run.push(i);
+                }
+                Segment::Text(s) => {
+                    if !run.is_empty() {
+                        body.push(self.thumb_run(&id, &std::mem::take(&mut run), &numbers, &group, t, cx));
+                    }
+                    body.push(self.text(if k == 0 { format!("{id}-t") } else { format!("{id}-t{k}") }, s.to_string()).autolink(t).into_any_element());
+                }
+            }
+        }
+        run.extend((0..p.pics.len()).filter(|i| !placed.contains(i)));
+        if !run.is_empty() {
+            body.push(self.thumb_run(&id, &run, &numbers, &group, t, cx));
+        }
+        self.user_bubble_with(id, p.text.clone(), body, true, t, cx)
+    }
+
+    fn user_bubble_with(&self, id: SharedString, text: String, body: Vec<AnyElement>, pending: bool, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let border = t.accent.opacity(0.45);
         let group = SharedString::from(format!("msg-{id}"));
         let copy = self.copy_button(id.clone(), group.clone(), text.clone(), t, cx);
@@ -1586,51 +1700,95 @@ impl ChatView {
                     .rounded_bl(u(14.))
                     .rounded_br(u(4.))
                     .text_color(t.text)
-                    .child(self.text(format!("{id}-t"), text)),
+                    .flex()
+                    .flex_col()
+                    .gap(u(8.))
+                    .children(body),
             )
             .into_any_element()
     }
 
     fn agent_card(&self, i: usize, e: &Entry, title: String, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let style = self.md_style(t);
-        let mut body: Vec<AnyElement> = Vec::new();
         let tools = self.block_tools(e, t, cx);
         let wrap = |n: usize, el: AnyElement| match &tools {
             Some(tools) => tools.wrap(n, el),
             None => el,
         };
+        // Numbered on across the parts as across the whole text: a thread's
+        // mark stays on its block (reply_parts.rs keeps only such cuts).
         let mut blocks = tools.as_ref().map(|tools| markdown::Blocks { next: 0, wrap: &wrap, entry: tools.selectable() });
         // By the answer's id: earlier messages loaded above it move its
         // place in the list, not what is selected in it.
         let at = if e.id.is_empty() { format!("e{i}") } else { format!("e-{}-", e.id) };
         let first_text = e.parts.iter().position(|p| p.kind == "text");
+        // The answer cut where its subject changes: each part a box of its
+        // own (the PWA's bubbles layout), when any of its texts is cut.
+        let mut note: Option<corrected::Corrected<'_>> = None;
+        let mut parts: Vec<Vec<AnyElement>> = Vec::new();
+        let mut cut = false;
+        let numbers = crate::image_tokens::image_numbers(&e.parts);
+        let group = Rc::new(images::Group { pics: e.parts.iter().filter(|p| p.kind == "image").map(images::Pic::of).collect() });
+        let mut image_i = 0;
         for (pi, p) in e.parts.iter().enumerate() {
             match p.kind.as_str() {
-                "text" if first_text == Some(pi) => {
-                    let (corrected, rest) = corrected::split_corrected(&p.text);
-                    if let Some(c) = corrected.filter(|_| self.show_corrected) {
-                        body.push(self.corrected_note(format!("{at}p{pi}-c"), &c, tools.as_ref().and_then(|tools| tools.selectable()), t));
+                "text" => {
+                    let rest = if first_text == Some(pi) {
+                        let (corrected, rest) = corrected::split_corrected(&p.text);
+                        note = corrected.filter(|_| self.show_corrected);
+                        rest
+                    } else {
+                        &p.text
+                    };
+                    let ranges = self.reply_parts.get(rest);
+                    cut |= ranges.len() > 1;
+                    for (k, r) in ranges.iter().enumerate() {
+                        let id = if k == 0 { format!("{at}p{pi}") } else { format!("{at}p{pi}s{k}") };
+                        let els = markdown::render(&rest[r.clone()], &style, &id, blocks.as_mut());
+                        if !els.is_empty() {
+                            parts.push(els);
+                        }
                     }
-                    body.extend(markdown::render(rest, &style, &format!("{at}p{pi}"), blocks.as_mut()));
                 }
-                "text" => body.extend(markdown::render(&p.text, &style, &format!("{at}p{pi}"), blocks.as_mut())),
-                "image" => body.push(div().text_color(t.muted).child("[image]").into_any_element()),
+                "image" => {
+                    let el = self.thumb(&at, image_i, numbers[pi], &group, t, cx);
+                    image_i += 1;
+                    match parts.last_mut() {
+                        Some(last) => last.push(el),
+                        None => parts.push(vec![el]),
+                    }
+                }
                 _ => {}
             }
         }
-        if body.is_empty() {
+        if parts.is_empty() && note.is_none() {
             return div().into_any_element();
         }
-        body.extend(tools.as_ref().and_then(|tools| tools.last_chips()));
+        let entry = tools.as_ref().and_then(|tools| tools.selectable());
+        let note = note.map(|c| self.corrected_note(format!("{at}p{}-c", first_text.unwrap_or(0)), &c, entry, cut, t));
+        let chips = tools.as_ref().and_then(|tools| tools.last_chips());
         let key = SharedString::from(if e.id.is_empty() { format!("a{i}") } else { format!("a-{}", e.id) });
         let group = SharedString::from(format!("msg-{key}"));
         let raw = e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let copy = self.copy_button(key, group.clone(), raw, t, cx);
-        let card = div()
-            .group(group)
-            .flex()
-            .child(
-                div()
+        let label = div().min_w_0().text_size(u(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.accent_text_sel).child(title.to_uppercase());
+        let card = if cut {
+            // The answer's own box goes: its title over the first part, its
+            // threads' chips in the last.
+            let mut parts = parts;
+            if let Some(last) = parts.last_mut() {
+                last.extend(chips);
+            }
+            let count = parts.len();
+            // Each box in a full-width row, as the uncut card's: under
+            // items_start, Taffy measures a box's height with its content as
+            // wide as the column, then draws it at its own, narrower width,
+            // where table cells wrap to more lines, and the table (overflow
+            // hidden, so free to shrink) lost its last rows. In a row the
+            // box's width is settled before its height.
+            let boxes = parts.into_iter().enumerate().map(|(k, els)| {
+                let last = k + 1 == count;
+                let part = div()
                     .max_w_full()
                     .min_w(u(288.))
                     .flex()
@@ -1642,30 +1800,52 @@ impl ChatView {
                     .border_1()
                     .border_color(t.border_strong)
                     .bg(t.ai_msg_bg)
-                    .rounded_tl(u(18.))
-                    .rounded_tr(u(18.))
-                    .rounded_br(u(18.))
-                    .rounded_bl(u(4.))
-                    .line_height(relative(1.65))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(u(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(u(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.accent_text_sel)
-                                    .child(title.to_uppercase()),
-                            )
-                            .child(copy),
-                    )
-                    .children(body),
-            )
-            .into_any_element();
+                    .rounded(u(18.))
+                    .when(last, |d| d.rounded_bl(u(4.)))
+                    .children(els);
+                div().w_full().flex().child(part)
+            });
+            div()
+                .group(group)
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(u(8.))
+                .line_height(relative(1.65))
+                .child(div().max_w_full().flex().items_center().gap(u(8.)).px(u(4.)).child(label).child(copy))
+                .children(note)
+                .children(boxes)
+                .into_any_element()
+        } else {
+            let mut body: Vec<AnyElement> = note.into_iter().collect();
+            body.extend(parts.into_iter().flatten());
+            body.extend(chips);
+            div()
+                .group(group)
+                .flex()
+                .child(
+                    div()
+                        .max_w_full()
+                        .min_w(u(288.))
+                        .flex()
+                        .flex_col()
+                        .gap(u(8.))
+                        .pt(u(10.))
+                        .px(u(16.))
+                        .pb(u(12.))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.ai_msg_bg)
+                        .rounded_tl(u(18.))
+                        .rounded_tr(u(18.))
+                        .rounded_br(u(18.))
+                        .rounded_bl(u(4.))
+                        .line_height(relative(1.65))
+                        .child(div().flex().items_center().gap(u(8.)).child(label.flex_1()).child(copy))
+                        .children(body),
+                )
+                .into_any_element()
+        };
         match &tools {
             Some(tools) => tools.card(card),
             None => card,
@@ -1848,6 +2028,9 @@ impl ChatView {
                     let e = &self.entries[i];
                     let what = What::Entry { i, step: step + 1, run };
                     let mut hash = e.parts.iter().fold(seed, |h, p| rows::mix(rows::mix(h, p.text.len() as u64), p.kind.len() as u64));
+                    if e.parts.iter().any(|p| p.kind == "image") {
+                        hash = self.images_hash(hash, &e.parts);
+                    }
                     match side(e) {
                         Side::User => {
                             (step, run) = (0, None);
@@ -1856,7 +2039,9 @@ impl ChatView {
                                 continue;
                             }
                             let said = |p: &Part| p.kind == "image" || (p.kind == "text" && !p.text.trim().is_empty());
-                            if !e.parts.iter().any(said) {
+                            // "/model" that Claude Code's note answers: the
+                            // note's line tells the switch by itself.
+                            if !e.parts.iter().any(said) || model::model_command_answered(&self.entries, i) {
                                 continue;
                             }
                             // A thread's first message shows only a part.
@@ -1910,6 +2095,9 @@ impl ChatView {
         match side(e) {
             Side::User => {
                 let id = if e.id.is_empty() { format!("u{i}") } else { format!("u-{}", e.id) };
+                if e.parts.iter().any(|p| p.kind == "image") {
+                    return self.user_bubble_images(SharedString::from(id), e, t, cx);
+                }
                 self.user_bubble(SharedString::from(id), self.user_text(e), false, t, cx)
             }
             Side::Agent => {
@@ -2231,8 +2419,16 @@ impl Render for ChatView {
         }
         let mut plans = if unread { Vec::new() } else { self.plan_entries() };
         let mut last: Vec<AnyElement> = Vec::new();
-        for (pi, p) in self.pending.iter().enumerate() {
-            last.push(self.user_bubble(SharedString::from(format!("pending{pi}")), p.text.clone(), true, &t, cx));
+        // A bare "/model" opens the agent's picker: the chip, or the picker's
+        // card, stands for it meanwhile, and the note its line once it is done.
+        for (pi, p) in self.pending.iter().enumerate().filter(|(_, p)| p.text.trim() != "/model") {
+            let id = SharedString::from(format!("pending{pi}"));
+            let el = if p.pics.is_empty() {
+                self.user_bubble(id, p.text.clone(), true, &t, cx)
+            } else {
+                self.pending_bubble(id, p, &t, cx)
+            };
+            last.push(el);
         }
         if let Some(line) = self.running_line(&t).filter(|_| !unread) {
             last.push(line);
@@ -2298,20 +2494,22 @@ impl Render for ChatView {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if this.end_bar_drag() {
                     cx.notify();
                     return;
                 }
-                this.selection_mouse_up(cx)
+                this.selection_mouse_up(window, cx)
             }))
-            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if this.end_bar_drag() {
                     cx.notify();
                     return;
                 }
-                this.selection_mouse_up(cx)
+                this.selection_mouse_up(window, cx)
             }))
+            // Ctrl (Cmd) held or let go: a file link's pointer follows it.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .relative()
             .size_full()
             .flex()
@@ -2346,6 +2544,8 @@ impl Render for ChatView {
                     .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                         this.scroll.wheel(ev.delta);
                         this.list_scroll.user_moved = true;
+                        // The text moves from under the mouse: so does its link.
+                        this.sel.update(cx, |s, _| s.hover(None));
                         cx.notify();
                     }))
                     // A press outside the text (its blocks stop the press)
@@ -2362,6 +2562,7 @@ impl Render for ChatView {
                     .child(rows),
                     )
                     .children(self.selection_button(cx))
+                    .child(self.link_button(cx))
                     .children(self.scrollbar(&t, cx))
                     .children(self.jump_button(&t, cx)),
             )
@@ -2382,6 +2583,8 @@ impl Render for ChatView {
             })
             .children(self.copied_toast(&t))
             .children(modal)
+            .children(self.image_viewer(window, &t, cx))
+            .children(self.doc_viewer(window, &t, cx))
     }
 }
 
@@ -2478,6 +2681,8 @@ pub(super) fn read_only(q: &Prompt) -> bool {
 struct Pending {
     text: String,
     after: Option<String>,
+    /// Its images pasted here, by token number.
+    pics: Vec<(u32, images::Shown)>,
 }
 
 /// The ids of the user's own messages, in order (a user entry of tool
@@ -2560,6 +2765,10 @@ mod tests {
             running_parts("Codex", Some(&a), s(2), Some(s(99))),
             ("Working…".to_string(), vec!["Thinking".to_string(), "32s".to_string(), "↓ 1.2k tokens".to_string()])
         );
+        // A reply streaming with no working line (the activity has no line of
+        // its own): the turn's own clock, as with none read
+        let lineless = termote_client::types::Activity::default();
+        assert_eq!(running_parts("Claude Code", Some(&lineless), s(2), Some(s(40))), ("Claude Code is working…".to_string(), vec!["40s".to_string()]));
     }
 
     #[test]
@@ -2631,7 +2840,7 @@ mod tests {
 
     #[test]
     fn pending_matches_by_position() {
-        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string) };
+        let p = |t: &str, a: Option<&str>| Pending { text: t.into(), after: a.map(str::to_string), pics: Vec::new() };
         let said: Vec<String> = ["u1", "u2"].iter().map(|s| s.to_string()).collect();
         // /new sent after u1 comes back as "/clear" (u2): it has arrived.
         assert_eq!(arrived(&[p("/new", Some("u1"))], &said), [true]);

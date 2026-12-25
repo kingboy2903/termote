@@ -140,7 +140,26 @@ func (a *agentAPI) handleSubagents(w http.ResponseWriter, r *http.Request) {
 		a.agentError(w, "subagents", err)
 		return
 	}
+	if isViewOnly(r) {
+		res = viewSubagents(res)
+	}
 	jsonOK(w, res)
+}
+
+// viewSubagents is res as a view-only client reads it: its background
+// commands with no title, which comes from the tool call's input (the command
+// itself, when the call has no description), as viewTranscript leaves out.
+// res is shared by every client through the cache, so the lists are copies.
+func viewSubagents(res subagentsResponse) subagentsResponse {
+	untitled := func(cmds []bgCommand) []bgCommand {
+		out := slices.Clone(cmds)
+		for i := range out {
+			out[i].Title = ""
+		}
+		return out
+	}
+	res.Commands, res.Ended = untitled(res.Commands), untitled(res.Ended)
+	return res
 }
 
 // subagentTree is readSubagents shared by every client asking within
@@ -194,8 +213,10 @@ type subagentSession struct {
 	ends     map[string]subagentEnd
 	// commands: the background commands read (agent_bg_commands.go)
 	commands bgCommands
-	files    map[string]subagentFile
-	metas    map[string]subagentMetaFile
+	// wakeup: when the session goes on by itself (agent_wakeup.go)
+	wakeup time.Time
+	files  map[string]subagentFile
+	metas  map[string]subagentMetaFile
 }
 
 type subagentEnd struct{ status, ts string }
@@ -486,7 +507,7 @@ func (ss *subagentSession) scan(path string) {
 		start = max(0, size-agentTailMax)
 		ss.file, ss.covered, ss.sawQueue = id, start == 0, false
 		ss.ends = map[string]subagentEnd{}
-		ss.commands = bgCommands{}
+		ss.commands, ss.wakeup = bgCommands{}, time.Time{}
 		if start > 0 {
 			// The tail goes on from the head's last whole line
 			start = ss.scanRange(f, max(0, start-bgHeadMax), start, true)
@@ -505,7 +526,8 @@ func (ss *subagentSession) scan(path string) {
 // than the reader's buffer is read from its head: a queue-operation row
 // carries the subagent's whole report after its id and status, so its end
 // row can be far longer than the rest. The rows that start or stop a
-// background command are read too (agent_bg_commands.go). head: a part
+// background command are read too (agent_bg_commands.go), and those that set
+// or end a wakeup (agent_wakeup.go). head: a part
 // before the tail, read for the background commands: its ends are kept only
 // for them (scan) and say nothing of how the transcript writes them.
 func (ss *subagentSession) scanRange(f *os.File, start, end int64, head bool) int64 {
@@ -542,6 +564,7 @@ func (ss *subagentSession) scanRange(f *os.File, start, end int64, head bool) in
 		if n == int64(len(line)) && bgCommandLine(line) {
 			ss.addCommandRow(line)
 		}
+		ss.addWakeupRow(line, n == int64(len(line)))
 	}
 }
 

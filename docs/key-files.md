@@ -99,37 +99,17 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/utils/terminal-webgl.ts`                 | WebGL renderer: load, DOM fallback, CPU renderers, 8 per page       |
 | `pwa/src/utils/spare-stream-token.ts`             | A stream token fetched ahead (full role, or no sign-in)             |
 | `pwa/src/utils/term-transport.ts`                 | Terminal stream: a WebSocket, or a Wails Stream (desktop app)       |
-| `pwa/src/utils/desktop.ts`                        | Desktop build (`build:desktop`): `isDesktop()`, Wails runtime       |
+| `pwa/src/utils/desktop.ts`                        | Desktop build (`--mode desktop`): `isDesktop()`, Wails runtime      |
 | `pwa/src/utils/desktop-net.ts`                    | Desktop: proxy token on every request, links to the browser         |
 | `pwa/src/desktop-init.ts`                         | main.tsx's first import: installs desktop-net.ts in that build      |
 | `pwa/src/utils/desktop-save.ts`                   | Desktop: downloads saved through the app's save dialog              |
 | `pwa/src/utils/desktop-windows.ts`                | Desktop: Open in new / main window through the app's Go side        |
-| `desktop/main.go`                                 | Desktop app: Wails window, menu, dialogs, notifications             |
-| `desktop/windows.go`                              | Desktop: windows Go opens for the page, titles, file drops          |
-| `desktop/internal/core/windows.go`                | Desktop: window and title routes, link grammar, title filter        |
-| `desktop/internal/core/runtime_filter.go`         | Desktop: the Wails runtime calls the page may make                  |
-| `desktop/internal/core/proxy.go`                  | Desktop: token and Origin checks, `/api/*` to the server            |
-| `desktop/internal/core/html_frame.go`             | Desktop: an HTML preview's frame by one-time key, no token          |
-| `desktop/internal/core/opgate.go`                 | Desktop: one change per target (web, update, server)                |
-| `desktop/internal/core/update_page.go`            | Desktop: update routes, its page, the status the PWA reads          |
-| `desktop/internal/core/self_update.go`            | Desktop: the app's own update: download, ready, restart, quit       |
 | `pwa/src/components/update-progress-bar.tsx`      | Desktop: the update's bar in the sidebar or the header              |
-| `desktop/internal/core/server_control.go`         | Desktop: Start, Stop, Restart through the target's CLI              |
-| `desktop/internal/core/server_page.go`            | Desktop: `/desktop/server*` routes, offline Start, its page         |
-| `desktop/internal/core/userpath.go`               | Desktop: the user's shell PATH read before the first start          |
 | `pwa/src/components/server-section.tsx`           | Settings > Termote on this computer (desktop app only)              |
-| `desktop/internal/core/machines.go`               | Desktop: add and remove machines through the target's CLI           |
-| `desktop/internal/core/logs.go`                   | Desktop: the target's logs read from their end, emptied             |
-| `desktop/internal/core/skills.go`                 | Desktop: the orchestrator skill installed per agent                 |
-| `desktop/internal/core/tools_page.go`             | Desktop: `/desktop/machines*`, `/logs*`, `/skills` routes           |
 | `pwa/src/components/machines-section.tsx`         | Settings > Machines: the add, step by step (desktop only)           |
 | `pwa/src/components/logs-section.tsx`             | Settings > Termote on this computer > Logs (desktop app only)       |
 | `pwa/src/components/skills-section.tsx`           | Settings > Skills: install for Claude Code, Codex (desktop)         |
 | `server/cli_machine_consent.go`                   | `machine add` without a terminal: scan, pinned key, user-key        |
-| `desktop/internal/core/transport.go`              | Desktop: the `termote desktop-link` process and its yamux           |
-| `desktop/internal/core/streams.go`                | Desktop: the terminal over Wails Streams                            |
-| `scripts/package-desktop.sh`                      | Desktop: build and package one platform as a release ships it       |
-| `.github/workflows/desktop.yml`                   | Desktop: packages for every platform (CI and release)               |
 | `pwa/src/utils/terminal-probe.ts`                 | E2E only: a terminal's rows read from its buffer                    |
 | `pwa/src/components/chat-view.tsx`                | Chat view of a pane running Claude Code (lazy-loaded)               |
 | `pwa/src/components/chat-composer.tsx`            | Chat view message box                                               |
@@ -193,7 +173,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/overview-dispatch.tsx`        | Overview: one message to the agents picked, with each outcome       |
 | `pwa/src/utils/needs-me-queue.ts`                 | The queue's rules: card on top pinned, answers never move on        |
 | `pwa/src/utils/agent-stuck.ts`                    | A working agent quiet past the setting (stuck hint)                 |
-| `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview` while the overview shows                  |
+| `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview`; closed, only its accounts                |
 | `pwa/src/hooks/use-pane-overview.ts`              | Header chip: polls `/api/mux/overview?pane=` for one pane           |
 | `pwa/src/components/account-usage-strip.tsx`      | Each Claude and Codex account's limits, used or remaining           |
 | `pwa/src/components/plan-limits-chip.tsx`         | Sidebar footer/rail/header chip and its plan limits popover         |
@@ -404,11 +384,13 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent.go`                                 | `/api/mux/panes/{id}/agent/*` routes, transcript reads              |
 | `server/agent_activity.go`                        | Status since and change log of every agent (`/activity`)            |
 | `server/agent_activity_follow.go`                 | Reads the snapshot while a messaged or started agent works          |
+| `server/agent_activity_hold.go`                   | `/activity/hold`: holds `agents wait` until something changes       |
 | `server/system.go`                                | Host stats types, scope (host, WSL VM, container)                   |
 | `server/system_<os>.go`                           | Host stats per OS: CPU, load, memory, swap, disk, battery           |
 | `server/system_parse.go`                          | Pure parsers: /proc, power_supply, pmset, ps, sysctl                |
 | `server/system_sampler.go`                        | One sampler (5 s, 15 min history), `GET /api/mux/system`            |
 | `server/agent_overview.go`                        | `/overview`: each agent's last text, context, git changes           |
+| `server/agent_overview_accounts.go`               | `/overview?only=accounts`: panes read once a minute at most         |
 | `server/agent_context_window.go`                  | Window of a model id, context share, Codex account key              |
 | `server/agent_claude_compact.go`                  | Claude auto-compact window (settings, env, status line report)      |
 | `server/plan_limits.go`                           | Plan limits: dir registry, refresh, source rule, `accounts`         |
@@ -425,6 +407,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_claude_hook_card.go`                | Card of a held question and its answer through the hook             |
 | `server/agent_claude_model.go`                    | Last model a Claude Code transcript names                           |
 | `server/agent_subagents.go`                       | `agent/subagents`: a Claude session's subagent tree                 |
+| `server/agent_wakeup.go`                          | The wakeup a Claude session set itself                              |
+| `server/pending_work.go`                          | `/api/mux/pending-work`: work about to go on, for the desktop app   |
 | `server/agent_subagent_transcript.go`             | `agent/subagents/{agentId}/transcript`: its own file                |
 | `server/agent_image.go`                           | `agent/image`: a pasted image of a Claude/Codex chat, by ref        |
 | `server/agent_claude.go`                          | Claude Code transcript (JSONL) and session file                     |
@@ -464,8 +448,10 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_codex.go`                           | Codex rollout (JSONL): locate, parse, turn status                   |
 | `server/agent_codex_prompt.go`                    | Reads a Codex screen: composer, approval dialogs                    |
 | `server/agent_proc_codex.go`                      | Finds the Codex process holding a rollout (tmux, Herdr)             |
+| `server/agent_proc_clock.go`                      | A process's start as wall time, across clock steps (Codex status)   |
 | `server/files.go`                                 | `/api/mux/panes/{id}/files/*` routes, tree and file contents        |
 | `server/files_root.go`                            | Pane root (git toplevel), safe git runner                           |
+| `server/files_root_proof.go`                      | What shows a kept git answer about a root still holds               |
 | `server/files_places.go`                          | Places: folders allowed with `--allow-path`, served as roots        |
 | `server/files_mentioned.go`                       | One file the pane's agent named, checked in its transcript          |
 | `server/files_git.go`                             | git status and diff for the Changes view                            |
@@ -524,6 +510,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/listener_owner*.go`                       | Saved password sent only to the current user's listener             |
 | `server/peer_user_listener.go`                    | Refuses connections from other local OS users (`peer_user_*`)       |
 | `server/local_socket*.go`                         | CLI ↔ native server over a Unix socket / named pipe                 |
+| `server/peer_cred_decode.go`                      | The OpenBSD and NetBSD peer credential structs (uid, pid)           |
 | `server/bridge_socket.go`                         | Machine bridge socket, `bridgeAuth` (`authMachine`)                 |
 | `server/cli_bridge.go`                            | `bridge`: the forced command another Termote's key runs             |
 | `server/cli_machine.go`                           | `machine add/list/remove/status/import/whereami`                    |
@@ -554,6 +541,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/cli_agents_self.go`                       | `agents list`: which pane the CLI runs in (tmux/Herdr/Zellij)       |
 | `server/cli_agents_jobs.go`                       | `agents jobs`, `job add/show/set`, `wait --job`, start's job        |
 | `server/cli_agents_wait_mine.go`                  | `agents wait --mine`: unfinished jobs made or started here          |
+| `server/cli_agents_wait_hold.go`                  | The pause between two polls of `agents wait`, held by the server    |
 | `server/cli_agents_question.go`                   | A turn that ends with a question: `read` and `wait` say so          |
 | `server/cli_agents_ask.go`                        | `agents ask add/list/close`: the questions for the user             |
 | `server/cli_agents_finish.go`                     | `agents job finish`: checks it can make, the one request            |
@@ -663,11 +651,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/demo/state.ts`                           | Demo state in memory, from `pwa/src/demo/fixtures/`                 |
 | `pwa/src/demo/fake-stream.ts`                     | Demo terminal: recorded Claude Code screens replayed                |
 | `pwa/demo-csp.json`                               | Demo page's meta CSP: the server's, a Go test keeps it equal        |
-| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, app, GitHub)        |
-| `website/src/pages/download.astro`                | `/download/` (`vi/` too): the desktop app's download page           |
-| `website/src/components/DesktopDownload.astro`    | Its buttons per system and table of every file                      |
-| `website/src/desktop-release.mjs`                 | Its links: each file from the newest release that has it            |
-| `website/src/detect-platform.mjs`                 | Its first choice: the visitor's system and architecture             |
+| `website/src/scripts/track-events.js`             | Website GoatCounter events (demo, install copy, GitHub)             |
 | `website/src/download-commands.mjs`               | Its commands (a Go test holds the release key to install.sh)        |
 | `Dockerfile`                                      | Docker mode container                                               |
 | `entrypoint.sh`                                   | Container entrypoint                                                |

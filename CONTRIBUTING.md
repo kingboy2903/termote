@@ -15,7 +15,7 @@ make container-up   # or: make start (native, through the dev shim)
 
 - Node.js 22.22+ or 24.15+
 - pnpm
-- Go 1.27.4+ (an older Go downloads it when `GOTOOLCHAIN` is `auto`, the default)
+- Go 1.27.5+ (an older Go downloads it when `GOTOOLCHAIN` is `auto`, the default)
 - Docker (optional)
 
 ### Workspace Setup
@@ -116,7 +116,9 @@ make test-cli          # tests/test-termote.sh (dev shim behavior)
 make test-install      # tests/test-install.sh (install.sh, fake curl)
 make test-entrypoints  # Docker entrypoint tests
 
-# E2E (requires running server, e.g. `make start`)
+# E2E: a server of its own (HOME and XDG dirs, no saved config: serve
+# ignores TERMOTE_* once one exists), started with TERMOTE_PASS or
+# TERMOTE_NO_AUTH=1, which the specs read too
 pnpm --filter termote test:e2e
 ```
 

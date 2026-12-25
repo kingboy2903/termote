@@ -81,7 +81,6 @@
 - **PWA**: cài được ra màn hình chính, dùng được cả khi offline
 - **Phiên bền vững**: tmux giữ các phiên luôn chạy
 - **Sidebar thu gọn được**: giao diện desktop có sidebar phiên bật/tắt được
-- **Ứng dụng desktop** (Windows, macOS, Linux; chưa ký mã): Termote trong một cửa sổ riêng, không cần cổng web (`termote start --web=false`), có thông báo của hệ điều hành, và trên Windows còn chọn được Termote trong WSL làm đích — xem [Ứng dụng desktop](https://termote.ohnice.app/vi/installation/desktop/)
 - **Chế độ toàn màn hình**: terminal chiếm trọn màn hình
 - **Chạy như một service**: `termote start` đăng ký một service cấp người dùng (systemd, launchd, Scheduled Task), tự chạy khi bạn đăng nhập
 - **Lưu cấu hình**: `termote start` lưu các tùy chọn, còn mật khẩu được lưu ở dạng mã hóa
@@ -178,7 +177,7 @@ termote start
 
 **Cài bằng agent lập trình:** dán prompt ở trang [Cài bằng agent](https://termote.ohnice.app/vi/installation/agent/) vào Claude Code, Codex hoặc agent khác. Agent làm theo [`agents.md`](https://termote.ohnice.app/agents.md), kiểm tra server đã trả lời, và để phần mật khẩu cho bạn tự lo.
 
-Trình cài đặt chỉ cần `curl`, `tar` và `sha256sum`/`shasum` (trên Windows là PowerShell), không cần sudo hay quyền admin. Nó kiểm tra checksum của gói tải về, cài lệnh `termote` và không khởi động gì cả. `termote start` lưu các tùy chọn, tạo mật khẩu ở lần chạy đầu (chỉ in ra một lần, và chỉ khi chạy trong terminal; xem lại bằng `termote show-password`), đăng ký service rồi khởi động nó. Sau đó mở `http://127.0.0.1:7680` (Windows: `http://127.0.0.1:7690`).
+Trình cài đặt chỉ cần `curl`, `tar` và `sha256sum`/`shasum` (trên Windows là PowerShell), không cần sudo hay quyền admin. Nó kiểm tra checksum của gói tải về, cài lệnh `termote` và không khởi động gì cả. `termote start` lưu các tùy chọn, tạo mật khẩu ở lần chạy đầu (chỉ in ra một lần, và chỉ khi chạy trong terminal; Termote chỉ giữ hash của nó, nên quên thì đặt mật khẩu mới bằng `termote restart --fresh`), đăng ký service rồi khởi động nó. Sau đó mở `http://127.0.0.1:7680` (Windows: `http://127.0.0.1:7690`).
 
 Bạn cần cài sẵn một backend terminal: tmux (`sudo apt install tmux`, `brew install tmux`), psmux trên Windows (`winget install psmux`), hoặc [Herdr](https://termote.ohnice.app/vi/installation/native/). Lần `start` đầu tiên tự nhận ra nên dùng backend nào. [Zellij](https://zellij.dev/documentation/installation) 0.45.0 trở lên (Linux, macOS) thì không bao giờ được tự nhận ra: hãy chọn bằng `--mux zellij`. [herdr-core](https://herdr.dev/core/) (`hc` 0.1.16 trở lên, mọi hệ điều hành, chỉ chạy native) cũng vậy: hãy chọn bằng `--mux hc`.
 
@@ -202,7 +201,7 @@ termote status                       # What the running server reports
 termote stop                         # Stop (it starts again at the next login)
 termote restart                      # Restart with the saved options
 termote logs follow                  # Tail the logs
-termote show-password                # Print the saved username and passwords (native, container)
+termote restart --fresh              # Forgot the password: set a new one, shown once
 termote url --qr                     # The link to open, as a QR code for a phone
 termote pair                         # A one-time code that signs a new device in
 termote devices                      # List the paired devices (devices revoke <id>)
@@ -239,7 +238,7 @@ termote container logs -f
 termote container down
 ```
 
-`container up` chạy image `ghcr.io/lamngockhuong/termote` cùng phiên bản với `termote` đã cài, bằng podman (ưu tiên) hoặc docker, trên port 7680, gắn `~/termote-workspace` vào `/workspace`. Lệnh nhận `--port`, `--lan`, `--tailscale`, `--cloudflare`, `--no-auth`, `--mux`, `--allow-host`, `--allow-path`, `--user`, `--fresh`, `--workspace` và `--build` (chỉ trong bản checkout), lưu riêng, tách khỏi các tùy chọn của `start`. Tên đăng nhập dùng chung với server native, nhưng container có mật khẩu riêng (`--fresh` chỉ đổi mật khẩu của container; `termote show-password` hiện cả hai). Docker tự khởi động lại container sau khi máy khởi động lại; Podman chạy rootless không có daemon nào làm điều đó, nên hãy chạy container dưới dạng Quadlet unit.
+`container up` chạy image `ghcr.io/lamngockhuong/termote` cùng phiên bản với `termote` đã cài, bằng podman (ưu tiên) hoặc docker, trên port 7680, gắn `~/termote-workspace` vào `/workspace`. Lệnh nhận `--port`, `--lan`, `--tailscale`, `--cloudflare`, `--no-auth`, `--mux`, `--allow-host`, `--allow-path`, `--user`, `--fresh`, `--workspace` và `--build` (chỉ trong bản checkout), lưu riêng, tách khỏi các tùy chọn của `start`. Tên đăng nhập dùng chung với server native, nhưng container có mật khẩu riêng (`--fresh` chỉ đổi mật khẩu của container). Docker tự khởi động lại container sau khi máy khởi động lại; Podman chạy rootless không có daemon nào làm điều đó, nên hãy chạy container dưới dạng Quadlet unit.
 
 > **Lưu ý bảo mật**: Đừng mount thẳng `$HOME`, vì khi đó container truy cập được các thư mục nhạy cảm như `.ssh`, `.gnupg`. Hãy mount từng thư mục dự án cụ thể.
 
@@ -262,17 +261,6 @@ docker run -d --name termote -p 7680:7680 \
 | `TERMOTE_USER`  | Tên đăng nhập basic auth (mặc định: `admin`)                                            |
 | `TERMOTE_PASS`  | Mật khẩu basic auth (mặc định: tự sinh, lưu ở `/home/termote/.config/termote/password`) |
 | `NO_AUTH`       | Đặt `true` để tắt xác thực                                                              |
-
-### Ứng dụng desktop
-
-Ứng dụng desktop (Windows, macOS, Linux) được tải riêng từ [trang phát hành](https://github.com/lamngockhuong/termote/releases): trình cài đặt và `termote update` không bao giờ cài hay cập nhật nó. Ứng dụng cần server native trên cùng máy và kết nối tới server qua `termote desktop-link` chứ không qua mạng, nên bạn có thể tắt hẳn cổng web:
-
-```bash
-termote start --web=false                  # No TCP port: only the CLI and the desktop app reach the server
-termote pair --role full --expires never   # A code for the app's sign-in page (it names the device after the computer)
-```
-
-Ứng dụng chưa được ký mã, nên lần đầu mở, macOS Gatekeeper và Windows SmartScreen sẽ cảnh báo: hãy đối chiếu file với `.sha256` của nó trước, rồi bấm `Open Anyway` trong `System Settings → Privacy & Security`, hoặc `More info` → `Run anyway`. Trên Windows, ứng dụng còn kết nối được tới Termote chạy trong một bản phân phối WSL (`Termote → Target → WSL: <distro>`). Chi tiết xem ở trang [Ứng dụng desktop](https://termote.ohnice.app/vi/installation/desktop/).
 
 ### Build từ mã nguồn
 
@@ -384,7 +372,6 @@ termote/
 ├── entrypoint.sh           # Container entrypoint
 ├── docs/                   # Documentation
 │   └── images/screenshots/ # App screenshots
-├── desktop/                # Desktop app (Wails v3), reaches the server through `termote desktop-link`
 ├── pwa/                    # React PWA
 │   └── src/
 │       ├── components/
@@ -412,8 +399,7 @@ termote/
 │   ├── install.ps1         # Windows online installer (irm | iex)
 │   ├── termote.sh          # Unix shim: builds and runs a checkout
 │   ├── termote.ps1         # Windows PowerShell shim: builds and runs a checkout
-│   ├── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
-│   └── package-desktop.sh  # Builds and packages the desktop app for one platform
+│   └── termote-plugins.sh  # Writes the termote-plugins marketplace at each stable release
 ├── tests/                  # Test suite
 │   ├── test-termote.sh     # Unix shim tests
 │   ├── test-termote.ps1    # Windows shim tests
@@ -433,13 +419,12 @@ make build          # Build the PWA and embed it in server/termote
 make test           # Run all tests
 make health         # Check service health
 make clean          # Stop containers
-make build-desktop  # The desktop app (needs the system libraries in desktop/README.md)
-make test-desktop   # Its tests (not part of make test, same libraries)
 
-# E2E tests (requires running server)
-./scripts/termote.sh start           # Start server first
-pnpm --filter termote test:e2e       # Run Playwright tests
-pnpm --filter termote test:e2e:ui    # Run with UI debugger
+# E2E tests: a throwaway server with no saved config (its own HOME and XDG dirs), never your own;
+# the specs need TERMOTE_PASS (or TERMOTE_NO_AUTH=true): Termote keeps only a hash of a saved password
+TERMOTE_PASS=<pw> ./server/termote-dev serve &          # or TERMOTE_NO_AUTH=true
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e       # Run Playwright tests
+TERMOTE_PASS=<pw> pnpm --filter termote test:e2e:ui    # Run with UI debugger
 ```
 
 **Kiểm thử thủ công:** xem [Danh sách tự kiểm tra](docs/vi/self-test-checklist.md)

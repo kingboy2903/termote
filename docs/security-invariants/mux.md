@@ -17,9 +17,9 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   the pipe object, `checkPipeOwner`: this user, or the default owner this process's token gives
   what it creates, never only the user of the serving PID, which another process may hold by the
   time it is looked up; that user must be one of them too, since every instance of a pipe shares its
-  owner), or on Linux
-  and macOS a Unix socket whose peer (`SO_PEERCRED`, `LOCAL_PEERCRED`) is neither this user nor
-  root (`dialHerdr`, as `HERDR_SOCKET_PATH` in a shared directory could let another user make it
+  owner), or on Linux,
+  macOS and the BSDs a Unix socket whose peer (`SO_PEERCRED`, `LOCAL_PEERCRED`, `LOCAL_PEEREID`) is
+  neither this user nor root (`dialHerdr`, as `HERDR_SOCKET_PATH` in a shared directory could let another user make it
   first), is never treated as missing: it writes an `audit: herdr pipe refused` line (once per reason) and never
   starts Herdr. Not
   within `herdrStartGrace` (15 s) after serve starts; a failed start (not started, no ping within
@@ -88,7 +88,11 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   closed at the next snapshot. The view role runs `subscribe --pane-id terminal_N --ansi -f json`
   (lines ≤ 1 MiB, rows ≤ 64 KiB, size from `list-panes` sent before renders at it; decoding that
   stops early kills it, an exit without `pane_closed` is code -1), never a
-  client, and a view-only client's snapshot only peeks (`main` is made only for a full one).
+  client, and a view-only client's snapshot only peeks (`main` is made only for a full one). On every
+  backend, what such a client is not sent (`withoutMeta`: pane folders, metadata, a blocked agent's reason)
+  is taken out of its own copy only, after the tracker kept the read whole (`observeFor`, `server/stream.go`):
+  the last snapshot serves the other clients and finds jobs' and schedules' repositories, so every route
+  that answers a view-only client from it leaves those out itself.
   `SelectTab` and `MoveGroup` are `errUnsupported`, `Caps.Scroll` false (the viewport is shared
   by every client). New tabs need an attached client (409 `no_client`, upstream #5594); sessions
   of another `contract_version_*` running → 503 `zellij_version_mismatch` before creating.
@@ -295,8 +299,8 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     `\\.\pipe\herdr-core-<USERNAME's ASCII letters and digits>-<session>.sock` (`hcDefaultEndpoint`),
     accepting a connection, and a probe starts nothing. The endpoint counts only when this user
     serves it (`dialHerdr`, as for Herdr): a Windows pipe owned by another user, or on
-    Linux and macOS a Unix socket whose peer (`SO_PEERCRED`, `LOCAL_PEERCRED`) is neither this user
-    nor root (`HC_SOCKET` or `socket` in `config.toml` in a shared directory, or the pipe name every
+    Linux, macOS and the BSDs a Unix socket whose peer (`SO_PEERCRED`, `LOCAL_PEERCRED`,
+    `LOCAL_PEEREID`) is neither this user nor root (`HC_SOCKET` or `socket` in `config.toml` in a shared directory, or the pipe name every
     user shares, made first by another user), is never treated as missing: `hcCoreRunning` returns
     the refusal, and `hc connect` is neither spawned nor started for it; the client gets 503
     `unavailable` (`errHcRefused`, no OS text) and serve writes an `audit: hc socket refused` line
@@ -439,9 +443,13 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   control character is dropped (the pane keeps its process name); a line not led by the nonce, of
   fewer than 6 fields or with a control character before the path stops the read, as a bad length
   does on tmux. Herdr: `pane.process_info`, decoding only pids and names (never `argv`, `argv0`,
-  `cmdline`), through a 5 s cache with one refresher, 4 calls at once within 1.5 s, never under
-  `fetchMu` and never into the cached view; a name whose reads failed for 15 s, or any while an
-  `invalid_request` turned the calls off for 5 minutes, is not served. macOS names are the kernel's short name. The
+  `cmdline`), through a 5 s cache read in the background by one refresher at a time, 4 calls at
+  once within 1.5 s, never under `fetchMu` and never into the cached view; a snapshot never waits
+  for it and serves the names already read (none on the first one), and a read for a pane that left
+  the view is dropped; a name whose reads failed for 15 s, or any while an
+  `invalid_request` turned the calls off for 5 minutes, is not served. The cwd comes from the
+  view (`foreground_cwd`, else `cwd`), never from that read: a pane whose name is not known carries
+  `{name: "", cwd}`, and a view-only client, whose copy drops the cwd, gets no process for it. macOS names are the kernel's short name. The
   snapshot is a same-site read (`crossSiteRejection`, `Sec-Fetch-Site: none` included). The PWA
   shows names in the sessions list and pane strip and adds "Running: …" to the close
   confirmations, each with its hidden characters as `⟨U+XXXX⟩` (`visibleUnsafe`), since a process
@@ -840,8 +848,11 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
     no empty, `.` or `..` part, no `.git` part in any case, no `\` or `:`, no control or hidden
     character, listed once, a symlink not inside or around another item; a command is valid UTF-8, one
     line, without a control or hidden character (`hiddenRune`), any space but the plain one, or more
-    than 8 spaces in a row (`maxSetupSpaces`; a long run would push the rest of a command past the
-    edge of the PWA's one-line view), so the PWA shows what runs. Every read
+    than 8 spaces in a row (`maxSetupSpaces`; a long run would push the rest of a command far from its
+    start). Where the PWA shows a setup to be approved (`SetupDiffTable`: a proposal, of this server or
+    a machine, and a save refused with a conflict), each command is whole: it wraps within the view,
+    nothing is cut or left to a sideways scroll, on any screen width, a hidden character is `⟨U+XXXX⟩`
+    (`visibleUnsafe`), and a rule and the mark's own column tell one command from the next. Every read
     checks a saved entry again: one that fails (the file edited by hand) counts as none, logged by
     repository name only.
   - _Who changes it_: `PUT`/`DELETE` (64 KiB body), the proposal's `apply` and dismiss, and the rerun
@@ -1045,8 +1056,8 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   `/sbin/apk info --who-owns`: fixed absolute paths, argv only, 5 s each); a prefix or an install dir
   is compared as written and with its symlinks resolved (Fedora Atomic's `/home` is `/var/home`);
   a container is `container`
-  with nothing to run. Its version comes from `<bin> -V`/`--version` (5 s, 4 KiB, a strict pattern,
-  else none); the running tmux server's from `display-message -p '#{version}'`, Herdr's from its
+  with nothing to run. Its version comes from `<bin> -V`/`--version` (5 s, then at most 1 s more for a
+  child that keeps its output open, 4 KiB, a strict pattern, else none); the running tmux server's from `display-message -p '#{version}'`, Herdr's from its
   last ping; a binary newer than its server says to restart it, which Termote never does. The newer
   version is read only when the route is asked, never at start, from fixed sources with no cookie
   or credential, 10 s and 1 MiB each, not cut short by the page leaving (a cancelled read would be

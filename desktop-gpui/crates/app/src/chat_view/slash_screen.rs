@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::terminal_view::{LiveRun, NOT_MOVED, SCREEN_CHANGED, ScreenRead};
-use termote_term::{LIVE_MAX, LineKind, RowTarget, ScreenCheck, ScreenView, Step, ViewLine, command_echoes, command_output, live_fingerprint, live_lines, panel_footer, screen_view, view_step};
+use termote_term::{Confirm, LIVE_MAX, LineKind, RowTarget, ScreenCheck, ScreenView, Step, ViewLine, command_echoes, command_output, live_fingerprint, live_lines, panel_footer, screen_view, view_step};
 
 /// How long the screen is read after a slash command was sent, for what it
 /// opens or prints.
@@ -38,6 +38,16 @@ const KEY_SETTLE: Duration = Duration::from_millis(1200);
 const STEP_WAIT: Duration = Duration::from_secs(3);
 const STEP_TICK: Duration = Duration::from_millis(120);
 const STEP_LIMIT: usize = 120;
+
+/// After "/login": how long the screen is read for its last step, a screen
+/// waiting for Enter ("✓ Login successful. Press Enter to continue"), which
+/// the agent's status may not show as a question. Signing in in a browser
+/// takes a while.
+const LOGIN_WATCH: Duration = Duration::from_secs(10 * 60);
+
+/// After a message was refused because the screen is not the input box: how
+/// long the screen is read for one waiting for Enter.
+pub(super) const REFUSED_WATCH: Duration = Duration::from_secs(2 * 60);
 
 /// A command's output read off the screen.
 pub(super) struct SlashOutput {
@@ -85,6 +95,12 @@ pub(super) struct SlashScreen {
     parsed: Parsed,
     /// The live copy's lines, as one number (ScreenCheck::Live).
     live_fp: u64,
+    /// The screen waits for Enter only (term::confirm_screen): a card with
+    /// one button for it.
+    confirm: Option<Confirm>,
+    /// Until then the screen is read for such a screen, though the agent's
+    /// status says it asks nothing (after "/login", or a refused message).
+    confirm_until: Option<Instant>,
     /// The view was first missing at this screen, then.
     missing: Option<(u64, Instant)>,
     notice: Option<SharedString>,
@@ -99,13 +115,14 @@ struct Parsed {
     panel: bool,
     live: Vec<Vec<LiveRun>>,
     live_fp: u64,
+    confirm: Option<Confirm>,
 }
 
 impl Parsed {
     fn of(read: &ScreenRead) -> Parsed {
         let lines: Vec<String> = read.text.lines().map(str::to_string).collect();
         let r = live_lines(&lines, LIVE_MAX);
-        Parsed { view: screen_view(&read.text), panel: panel_footer(&read.text), live: read.rows.get(r).map(<[_]>::to_vec).unwrap_or_default(), live_fp: live_fingerprint(&read.text) }
+        Parsed { view: screen_view(&read.text), panel: panel_footer(&read.text), live: read.rows.get(r).map(<[_]>::to_vec).unwrap_or_default(), live_fp: live_fingerprint(&read.text), confirm: termote_term::confirm_screen(&read.text) }
     }
 }
 
@@ -142,6 +159,34 @@ impl ChatView {
         // next.
         self.answered_at = None;
         self.slash_timer(WATCH, cx);
+        if command.split_whitespace().next() == Some("/login") {
+            self.watch_confirm(LOGIN_WATCH, cx);
+        }
+    }
+
+    /// The screen is read for one waiting for Enter for `wait`, whatever
+    /// the agent's status says.
+    pub(super) fn watch_confirm(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let until = Instant::now() + wait;
+        if self.sv.confirm_until.is_some_and(|u| u >= until) {
+            return;
+        }
+        self.sv.confirm_until = Some(until);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sv.confirm_until.is_some_and(|u| Instant::now() >= u) {
+                    this.sv.confirm_until = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn confirm_watching(&self) -> bool {
+        self.sv.confirm_until.is_some_and(|u| Instant::now() < u)
     }
 
     /// The server submitted the message: if it is the command waited for,
@@ -184,7 +229,7 @@ impl ChatView {
     /// The screen is read for the slash card: a command's wait, or a view
     /// or menu it opened, still open.
     pub(super) fn wants_slash_screen(&self) -> bool {
-        self.slash_watching() || self.sv.view_held || self.sv.menu_held || self.sv.panel
+        self.slash_watching() || self.sv.view_held || self.sv.menu_held || self.sv.panel || self.confirm_watching() || self.sv.confirm.is_some()
     }
 
     /// The card shows the view read off the screen.
@@ -207,12 +252,18 @@ impl ChatView {
     /// terminal shows and nothing else reads it, or a panel opened after a
     /// command.
     fn slash_live_shown(&self) -> bool {
-        !self.sv.live.is_empty() && self.sv.view.is_none() && (self.needs_terminal() || self.sv.panel) && self.slash_may_show()
+        !self.sv.live.is_empty() && self.sv.view.is_none() && (self.needs_terminal() || self.sv.panel) && self.slash_may_show() && !self.confirm_shown()
+    }
+
+    /// The card asks for Enter only: the screen waits for it (Claude Code's
+    /// "✓ Login successful. Press Enter to continue").
+    fn confirm_shown(&self) -> bool {
+        self.sv.confirm.is_some() && self.sv.view.is_none() && self.agent_status() != "working" && self.slash_may_show()
     }
 
     /// The slash card is drawn, in the composer's place.
     pub fn slash_shown(&self) -> bool {
-        !self.menu_shown() && !self.picker_quiet() && !self.updating() && (self.slash_view_shown() || self.slash_live_shown())
+        !self.menu_shown() && !self.picker_quiet() && !self.updating() && (self.slash_view_shown() || self.slash_live_shown() || self.confirm_shown())
     }
 
     /// The pane's screen was read (the workspace's terminal; a thread's
@@ -223,9 +274,10 @@ impl ChatView {
         let Some(read) = read.filter(|r| !r.scrolled) else {
             self.sv.parsed_rev = None;
             self.sv.missing = None;
-            if self.sv.view.is_some() || !self.sv.live.is_empty() {
+            if self.sv.view.is_some() || !self.sv.live.is_empty() || self.sv.confirm.is_some() {
                 self.sv.view = None;
                 self.sv.view_held = false;
+                self.sv.confirm = None;
                 self.sv.live.clear();
                 self.sv.panel = false;
                 cx.notify();
@@ -293,6 +345,16 @@ impl ChatView {
         }
         let panel = (watching || self.sv.panel) && self.model_agent() == "codex" && self.sv.parsed.panel;
         let (live, live_fp) = if view.is_none() && (self.needs_terminal() || panel) { (self.sv.parsed.live.clone(), self.sv.parsed.live_fp) } else { (Vec::new(), 0) };
+        // A screen waiting for Enter: read while the agent asks, while one
+        // is waited for, and while one is shown (until it goes).
+        let confirm = self.sv.parsed.confirm.clone().filter(|_| view.is_none() && (self.needs_terminal() || self.confirm_watching() || self.sv.confirm.is_some()));
+        if confirm != self.sv.confirm {
+            if !self.sv.pressing {
+                self.sv.notice = None;
+            }
+            self.sv.confirm = confirm;
+            cx.notify();
+        }
         if view != self.sv.view || live != self.sv.live || panel != self.sv.panel {
             if !view.as_ref().zip(self.sv.view.as_ref()).is_some_and(|(a, b)| a.same_view(b)) && !self.sv.pressing {
                 self.sv.notice = None;
@@ -365,9 +427,10 @@ impl ChatView {
         if self.sv.pressing || !self.slash_shown() {
             return;
         }
-        let check = match self.sv.view.as_ref().filter(|_| self.slash_view_shown()) {
-            Some(v) => ScreenCheck::of_view(v),
-            None => ScreenCheck::Live(self.sv.live_fp),
+        let check = match (self.sv.view.as_ref().filter(|_| self.slash_view_shown()), self.sv.confirm.as_ref().filter(|_| self.confirm_shown())) {
+            (Some(v), _) => ScreenCheck::of_view(v),
+            (None, Some(c)) => ScreenCheck::Confirm(c.clone()),
+            (None, None) => ScreenCheck::Live(self.sv.live_fp),
         };
         self.sv.pressing = true;
         self.sv.notice = None;
@@ -456,6 +519,9 @@ impl ChatView {
         if !self.slash_shown() {
             return None;
         }
+        if let Some(c) = self.sv.confirm.as_ref().filter(|_| self.confirm_shown()) {
+            return Some(self.confirm_card(c, max_h, t, cx));
+        }
         let agent = self.label();
         let pressing = self.sv.pressing;
         let mut middle: Vec<AnyElement> = Vec::new();
@@ -534,6 +600,60 @@ impl ChatView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowTerminal))),
             );
         Some(self.card_frame("slash-card", max_h, vec![header], middle, actions.into_any_element(), t, cx))
+    }
+
+    /// The card of a screen waiting for Enter: its lines, and one button
+    /// that presses Enter while the screen still shows them.
+    fn confirm_card(&self, c: &Confirm, max_h: gpui::Pixels, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let pressing = self.sv.pressing;
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .text_size(u(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.accent_text_sel)
+            .child(icon("square-terminal", 16., t.accent))
+            .child(format!("{} waits for Enter in its terminal", self.label()))
+            .into_any_element();
+        let mut middle: Vec<AnyElement> = Vec::new();
+        if let Some(title) = &c.title {
+            middle.push(div().text_size(u(15.)).font_weight(FontWeight::MEDIUM).child(visible_unsafe(title)).into_any_element());
+        }
+        middle.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(2.))
+                .text_size(u(13.))
+                .children(c.lines.iter().map(|l| if l.is_empty() { div().h(u(6.)) } else { div().text_color(t.text).child(visible_unsafe(l)) }))
+                .child(div().pt(u(4.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(visible_unsafe(&c.prompt)))
+                .into_any_element(),
+        );
+        if let Some(why) = self.sv.notice.clone() {
+            middle.push(div().text_size(u(12.)).text_color(t.danger).child(why).into_any_element());
+        }
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(u(6.))
+            .pt(u(10.))
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                button("confirm-enter", "Continue (Enter)", Kind::Primary, cx)
+                    .when(pressing, |d| d.opacity(0.6))
+                    .on_click(cx.listener(|this, _, _, cx| this.slash_key("enter", cx))),
+            )
+            .when(pressing, |d| d.child(div().text_size(u(12.)).text_color(t.muted).child("Sending…")))
+            .child(div().flex_1())
+            .child(
+                button("confirm-open-terminal", "Open terminal", Kind::Plain, cx)
+                    .child(icon("square-terminal", 14., t.muted))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowTerminal))),
+            );
+        self.card_frame("confirm-card", max_h, vec![header], middle, actions.into_any_element(), t, cx)
     }
 
     /// One line of a view: a row as a choice (clicked when it only shows
