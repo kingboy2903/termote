@@ -423,9 +423,9 @@ func TestMessageRedrawRefusals(t *testing.T) {
 		code     string
 		msg      string
 	}{
-		{"settles into a dialog", dialog, nil, "input_not_ready", "a dialog is open"},
+		{"settles into a dialog", dialog, nil, "agent_blocked", "the agent waits for an answer to a dialog"},
 		{"pane changed during the redraw", boxScreen(""), []AgentSession{labSession, moved}, "session_changed", "the pane runs another session now"},
-		{"agent asks something during the redraw", boxScreen(""), []AgentSession{labSession, blocked}, "input_not_ready", "the agent is waiting for an answer"},
+		{"agent asks something during the redraw", boxScreen(""), []AgentSession{labSession, blocked}, "agent_blocked", "the agent waits for an answer to a dialog"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -462,9 +462,9 @@ func TestMessageRefusals(t *testing.T) {
 		{"session changed", nil, cursorFor("99999999-2222-4333-8444-555555555555"), 409, "session_changed", false, false},
 		{"cursor from before a restart", nil, "forged.cursor", 409, "session_changed", false, false},
 		{"agent gone", func(f *fakeWriter) { f.found = false }, "", 409, "target_changed", false, false},
-		{"waiting on a dialog", func(f *fakeWriter) { f.session = blocked }, "", 409, "input_not_ready", false, false},
+		{"waiting on a dialog", func(f *fakeWriter) { f.session = blocked }, "", 409, "agent_blocked", false, false},
 		{"draft in the box", func(f *fakeWriter) { f.screen = boxScreen("half typed") }, "", 409, "input_has_draft", false, false},
-		{"dialog open", func(f *fakeWriter) { f.screen = fixtureScreen(t, "2.1.286-permission-bash") }, "", 409, "input_not_ready", false, false},
+		{"dialog open", func(f *fakeWriter) { f.screen = fixtureScreen(t, "2.1.286-permission-bash") }, "", 409, "agent_blocked", false, false},
 		{"unknown screen", func(f *fakeWriter) { f.screen = "$ ls\nfile\n$ " }, "", 409, "input_not_ready", false, false},
 		{"paste never shows", func(f *fakeWriter) { f.onPaste = nil }, "", 409, "paste_not_confirmed", true, false},
 		// Read again right before the paste: an agent that exited since the
@@ -494,6 +494,35 @@ func TestMessageRefusals(t *testing.T) {
 			}
 			if (len(f.pasted) > 0) != tt.pasted || (len(f.keys) > 0) != tt.enter {
 				t.Errorf("pasted=%v keys=%v", f.pasted, f.keys)
+			}
+		})
+	}
+}
+
+// Under a light theme Claude Code 2.1.355 draws its suggestion and a fresh
+// session's example in grey, not faint: a message goes over either, as over
+// an empty box, while text the user typed (the default colour) stays a draft.
+func TestMessageOverLightThemeSuggestion(t *testing.T) {
+	shortConfirm(t)
+	for _, tt := range []struct {
+		screen string
+		status int
+		code   string
+	}{
+		{"2.1.355-idle-suggestion-light", http.StatusNoContent, ""},
+		{"2.1.355-idle-fresh-light", http.StatusNoContent, ""},
+		{"2.1.355-idle-fresh-light-ansi", http.StatusNoContent, ""},
+		{"2.1.355-draft-light", http.StatusConflict, "input_has_draft"},
+	} {
+		t.Run(tt.screen, func(t *testing.T) {
+			f := newFakeWriter()
+			f.screen = fixtureScreen(t, tt.screen)
+			code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "hello", "cursor": cursorFor(testSessionID)})
+			if code != tt.status || (tt.code != "" && body["code"] != tt.code) {
+				t.Fatalf("POST = %d %v, want %d %s", code, body, tt.status, tt.code)
+			}
+			if sent := len(f.pasted) == 1 && f.pasted[0] == "hello"; sent != (tt.code == "") {
+				t.Errorf("pasted %q", f.pasted)
 			}
 		})
 	}
@@ -1610,7 +1639,7 @@ func TestMessageImagesRecheckAfterRedraw(t *testing.T) {
 	f.sessions = []AgentSession{labSession, blocked}
 	mux, ids, _ := imageMux(t, f, 1)
 	code, body := postMessage(t, mux, "hello", ids)
-	if code != http.StatusConflict || body["code"] != "input_not_ready" {
+	if code != http.StatusConflict || body["code"] != "agent_blocked" {
 		t.Errorf("POST = %d %v", code, body)
 	}
 	if len(f.pasted) != 0 || len(f.keys) != 0 {
@@ -1813,7 +1842,7 @@ func TestMessageRechecksDialogBeforePaste(t *testing.T) {
 		f.screens = []string{boxScreen("")}
 		f.screen = dialog
 		code, body := postJSON(t, agentMux(f), "/api/mux/panes/0/agent/message", map[string]string{"text": "2", "cursor": cursorFor(testSessionID)})
-		if code != http.StatusConflict || body["code"] != "input_not_ready" {
+		if code != http.StatusConflict || body["code"] != "agent_blocked" {
 			t.Errorf("POST = %d %v", code, body)
 		}
 		if len(f.pasted) != 0 || len(f.keys) != 0 {

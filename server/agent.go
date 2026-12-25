@@ -683,6 +683,7 @@ func newAgentAPI(m Mux) *agentAPI {
 	}
 	a.follower = newActivityFollower(a.activity, m)
 	a.holds = newActivityHolds()
+	a.activity.screens = a.menuBlocked
 	return a
 }
 
