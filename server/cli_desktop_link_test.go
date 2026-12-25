@@ -34,7 +34,7 @@ func TestCmdDesktopLinkErrors(t *testing.T) {
 	if err := tc.cmdDesktopLink(nil); err == nil || !strings.Contains(err.Error(), "no native Termote here") {
 		t.Errorf("without a saved config: %v", err)
 	}
-	tc.saveConfig(savedConfig{Port: 7680, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7680, PasswordHash: testHash("secret")})
 	old := dialDesktopServer
 	t.Cleanup(func() { dialDesktopServer = old })
 	var gotDir string
@@ -70,7 +70,7 @@ func TestCmdDesktopLinkUnreadableConfig(t *testing.T) {
 // A greeting that cannot be written (the app already gone) ends the link.
 func TestCmdDesktopLinkGreetingWriteFails(t *testing.T) {
 	tc := newTestCLI(t, "linux")
-	tc.saveConfig(savedConfig{Port: 7680, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7680, PasswordHash: testHash("secret")})
 	old := dialDesktopServer
 	t.Cleanup(func() { dialDesktopServer = old })
 	dialDesktopServer = func(string, int) (net.Conn, error) {
@@ -91,7 +91,7 @@ func TestCmdDesktopLinkGreetingWriteFails(t *testing.T) {
 func linkApp(t *testing.T, dial func(string, int) (net.Conn, error)) (*yamux.Session, chan error, io.Closer) {
 	t.Helper()
 	tc := newTestCLI(t, "linux")
-	tc.saveConfig(savedConfig{Port: 7680, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7680, PasswordHash: testHash("secret")})
 	return linkAppCLI(t, tc, dial)
 }
 
@@ -272,7 +272,7 @@ func TestCmdDesktopLinkStreamDialFails(t *testing.T) {
 // socket, and the streams after it go there at once.
 func TestCmdDesktopLinkFollowsPortChange(t *testing.T) {
 	tc := newTestCLI(t, "linux")
-	tc.saveConfig(savedConfig{Port: 7682, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7682, PasswordHash: testHash("secret")})
 	var mu sync.Mutex
 	live := 7682
 	var dialled []int
@@ -304,7 +304,7 @@ func TestCmdDesktopLinkFollowsPortChange(t *testing.T) {
 	if got := read(); got != "7682" {
 		t.Fatalf("before the change: %q", got)
 	}
-	tc.saveConfig(savedConfig{Port: 7680, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7680, PasswordHash: testHash("secret")})
 	mu.Lock()
 	live = 7680
 	dialled = nil
@@ -328,7 +328,7 @@ func TestCmdDesktopLinkFollowsPortChange(t *testing.T) {
 // any more, is not retried: the stream closes unanswered, as before.
 func TestCmdDesktopLinkDialFailsSamePort(t *testing.T) {
 	tc := newTestCLI(t, "linux")
-	tc.saveConfig(savedConfig{Port: 7682, Password: "secret"})
+	tc.saveConfig(savedConfig{Port: 7682, PasswordHash: testHash("secret")})
 	var n atomic.Int32
 	dial := func(string, int) (net.Conn, error) {
 		if n.Add(1) == 1 {

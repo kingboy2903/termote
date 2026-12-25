@@ -158,8 +158,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   through another Termote its CLI, Basic auth, a server without sign-in there or an older Termote naming
   no origin. Turning either off is any full client's, those included (`requireWriteRole`; a view-only
   one never): it only narrows what is read and puts settings.json back. This is the user's say given in
-  the PWA, not a wall against a process of the same OS user, which can read the password
-  (`show-password`) or pair a device and sign in as a browser, as with job grants; such a process can
+  the PWA, not a wall against a process of the same OS user, which can pair a device
+  (`termote pair`) or set a new password and sign in as a browser, as with job grants; such a process can
   read the sign-in files directly anyway. The CLI never needs these routes: `start --fresh` and `uninstall` remove the consent file
   (`revokePlanLimitsConsent`) and `uninstall` puts the status lines back (`restoreStatuslines`) on
   disk, and `termote statusline` only posts the report. The report may carry a session's context
@@ -247,7 +247,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     `/bin/sh` guard that kills that group at end of file on a pipe only the hook writes; Windows: a
     kill-on-close Job Object, the command started suspended until it is in the job), and sends only the
     normalized windows and the session's context share over the local socket within 150 ms, never
-    loading the config (no password decrypted) and never over TCP. `POST /api/mux/plan-limits/report`
+    loading the config (no password read) and never over TCP. `POST /api/mux/plan-limits/report`
     answers 404 off the local socket, and keeps the windows only for a directory the manifest lists: no
     account comes from it alone. The context part is not held to the manifest: any process of the user
     can send one for any session, which only changes the context share the overview shows.
@@ -280,8 +280,12 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   a Workflow with `local_workflow`/`async_launched`; ended by the task's `queue-operation` notice or a
   TaskStop/KillShell answer. Task ids must match `^[A-Za-z0-9_-]{1,64}$`; each is sent as its id, kind
   (shell, monitor, workflow), start time and a title (the call's description, else its command's first
-  line, else the workflow's name: space collapsed, 200 runes at most), which the transcript already
-  sends the same reader; 500 are kept per session, the newest 50 running sent. `ended` lists the
+  line, else the workflow's name: space collapsed, 200 runes at most). The title comes from the tool
+  call's input, which the transcript leaves out for a view-only client (`viewTranscript`), so that
+  client gets every title empty, running and ended (`viewSubagents`, on a copy: the tree is shared by
+  every client through the cache; `TestSubagentCommandTitlesHiddenFromView`), with the id, kind,
+  status and times. Through the machine proxy the machine leaves them out by the role it is sent, so
+  one older than this rule still sends them until it updates. 500 are kept per session, the newest 50 running sent. `ended` lists the
   last 10 to end, with the status (`done`, `stopped`, `error`) and the end time read from the same
   rows (normalized, never passed on as written). The directory is
   `projects/<proj>/<sessionId>/subagents` under the resolved `claudeDir`,
@@ -729,7 +733,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   sheet, the editor, a file shown or the Chat transcript, kept per pane in memory only, never
   from a sensitive file shown (`reveal`), dropped on another server and on sign-out; the Chat
   drafts (`sessionStorage` `termote-chat-draft:*`) are cleared when a sign-out clears this device
-  (Log out and clear this device, Clear cache & reload), and kept by a plain Log out. Limits: native and
+  (Log out and clear this device, Clear cache & reload), in a tab that missed it as the PWA loads
+  there again (each draft has its time, `termote-chat-draft-at:*`; `clearedAt`, Files/Changes state
+  kept on the device in [`files-read.md`](files-read.md)), and kept by a plain Log out. Limits: native and
   container keep separate templates; a name differing only by a look-alike character is another
   name (the import confirmation lists every name); with tmux, a selection in another split of the
   window is kept for the pane shown. The Chat's Quote button (`chat-quote.ts`, `chat-selection.ts`)
@@ -897,7 +903,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   file (Files, the editor) is a draft per pane in `sessionStorage` (`termote-review:<paneId>`,
   `{v:1, comments}`; anything else read as empty, never written over until the review changes),
   following its pane when ids shift and cleared when a sign-out here or in another tab clears this
-  device (kept by a plain Log out); a storage that
+  device, or, in a tab that missed it, as the PWA loads there again (the comments whose `at` is not
+  after the clear, and a record that tells no time; kept by a plain Log out); a storage that
   refuses it keeps it in memory, said once. A file that may contain secrets (its status says so, or
   it was shown after the ask) is commented on with its path and line numbers only: the lines are
   never quoted, neither in the message nor in storage (`addReviewComment` drops a `quote` given
@@ -1442,10 +1449,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   component printable ASCII without `~`, `:` or `\` and not ending in a dot or a space (no Windows
   short name or stream, nothing case folding or Windows maps onto another name), not a
   denied name or directory whatever the user wrote (`.git` anywhere, `.claude`, `.codex`,
-  `.opencode`, `.agents`, `.gemini`, `.cursor`, `.devcontainer`, `.husky`, `.githooks`, `.lefthook`,
+  `.opencode`, `.agents`, `.gemini`, `.cursor`, `.devcontainer`, `.devcontainer.json`, `.husky`, `.githooks`, `.lefthook`,
   `.vscode`, `.idea`, `.cargo`, `.circleci`, `.mise`, `.config/mise`, `.config/mise.toml`, `.yarn` (Yarn Berry runs
   the release in `.yarn/releases` its config names for every yarn command, and the plugins in `.yarn/plugins`),
-  `.gitlab-ci.yml`, `Jenkinsfile`, `rust-toolchain`, `rust-toolchain.toml`, `mise.local.toml`,
+  `.gitlab-ci.yml`, `.gitlab` (whole, its templates too: the pipeline includes files from it by any name),
+  `*.code-workspace` (VS Code's tasks and settings, as `.vscode`), `Jenkinsfile`, `rust-toolchain`, `rust-toolchain.toml`, `mise.local.toml`,
   `.mise.local.toml`, `.vimrc`, `.nvimrc`, `_exrc`, `justfile`, `.justfile`, `Taskfile.yml`,
   `Taskfile.yaml`, `Gemfile`, `Rakefile`,
   `node_modules`, `.github/workflows`, `.github/actions`, `.mcp.json`, `CLAUDE.md`,
@@ -1478,8 +1486,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `delegated` event on the job (the command or path), and logged as `audit: dialog_delegated` with
   the grant, job, pane, path, the command's SHA-256, never the command, `confirmed`, `by` (`socket`)
   and `peer_pid`, the pid of the process at the socket's other end as the kernel gave it when the
-  connection was accepted (`connPeerPID`: `SO_PEERCRED`, `LOCAL_PEERPID`, the named pipe's client;
-  0 when unknown, and the process may have exited since): once the key
+  connection was accepted (`connPeerPID`: `SO_PEERCRED`, `LOCAL_PEERPID`, `LOCAL_PEEREID`, the named
+  pipe's client; 0 when unknown, as on FreeBSD, and the process may have exited since): once the key
   that answers is sent the use is recorded even when the dialog is not seen to close
   (`answer_not_confirmed`, `keySent`), with `confirmed="false"`, since the answer may still take
   effect; a refusal before the key records nothing. Over the local socket, with Basic auth (the

@@ -68,8 +68,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   own headers, so the process can claim a full browser signed in with the password; `canGrant` then
   lets it give grants and confirm a finish, and `cliRequest` is false, so a `!` message and an option
   that stops a dialog asking are no longer refused. Accepted: the bridge cannot tell such a process
-  from `termote bridge`, and a process of the same user can read the password and sign in as a
-  browser anyway (`server/job_grants.go`, `canGrant`). Every other route stays open on the bridge, the machine proxy
+  from `termote bridge`, and a process of the same user can pair a device or set a new password and
+  sign in as a browser anyway (`server/job_grants.go`, `canGrant`). Every other route stays open on the bridge, the machine proxy
   (`/api/machines/<id>/mux/*`) included: a Termote that reaches this one over the bridge also reaches
   the machines this one added, with the role it was signed in with here, so a view role stays view
   (`server/machine_proxy.go`). A full role here can already run commands as this user and use this
@@ -94,7 +94,12 @@ Part of the [security invariants](README.md): other Termote servers reached over
   only `termote machine add|remove|import --herdr` change `machines.json` (config dir, 0600, temp file
   renamed, at most 32, id 16 random hex); a record failing a check (alias
   `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, printable label ≤ 64, remote paths absolute with no quote,
-  backslash, dollar, backtick or control character) fails the whole read. Every ssh/ssh-keygen argv is built in
+  backslash, dollar or backtick) fails the whole read. A remote path also holds no control character (C1
+  included) and no bidi control (`errPathHidden`), since the key's line is printed for the user to copy: a
+  machine's answer or a `--remote-exe` with one is refused, and a machine stored with one is left out
+  alone (`splitMachines`: the server logs it, `machine list` warns, never printing the path) while the
+  others load; `add` and `remove` start from the whole store (`storedMachines`), so it stays there, is not added
+  twice and can be removed (`TestMachineHiddenPathCLI`, `TestMachineManagerLeavesOutHiddenPaths`). Every ssh/ssh-keygen argv is built in
   `machine_ssh_args.go`: the alias always follows `--`, no `-o` takes data, and each ssh overrides the
   alias's config block (`ClearAllForwardings`, `ForwardAgent=no`, `ForwardX11=no`,
   `PermitLocalCommand=no`, `RemoteCommand=none`, `RequestTTY=no`, `Tunnel=no`, `ControlMaster=no`,
@@ -107,7 +112,10 @@ Part of the [security invariants](README.md): other Termote servers reached over
   certificate never names `termote-<id>`) (`seedHostKeys`), so a host whose key the user already
   trusts is checked against that key and a changed one refused. `add` runs the user's ssh at the
   terminal (`StrictHostKeyChecking=ask`: the only TOFU, for a host none of those files knows), asks `termote machine whereami` there for its
-  stable path (Windows: `termote.exe`, never the `.cmd` shim) and socket dir; whereami from a binary the registered
+  stable path (Windows: `termote.exe`, never the `.cmd` shim) and socket dir; the version and OS it reports are
+  kept only as plain words (`reportedVersionRe`, `reportedOSRe` in `parseWhereami`: ASCII letters, digits and,
+  for a version, `.+_-`), else dropped as if not said and the command goes on, since `add` and `update` print
+  the version at the terminal and `add --dry-run` gives both to its caller (`TestParseWhereamiVersionAndOS`); whereami from a binary the registered
   service does not run (an install on PATH while a checkout's dev shim registered the service) runs the registered
   one's `machine whereami` (no shell, fixed words; on Windows only the binary of a `Termote` task whose principal
   is this user, `taskSupervisor.RegisteredExe`, since task names are machine-wide) and passes on its JSON answer, its own only when that one gives
@@ -248,7 +256,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   machine, with `Content-Type: text/html` (`; charset=utf-8` only when the machine sent exactly that);
   `securityHeaders` set the same policy without `X-Frame-Options` on that path already, so the
   machine's copy is dropped and the answer carries it once (`machineInterimDrop.dropSame`); a refusal
-  keeps its JSON type and `svgPolicy` beside this server's preview policy (Previewing an HTML file in
+  keeps its JSON type and `svgPolicy` beside this server's preview policy; the `rootId` its check gave
+  goes back to it in the frame's query as it came, and only that machine can check it (Previewing an HTML file in
   [`files-read.md`](files-read.md)). A client asks
   one machine for at most 16 stream tokens per 30 s (4 for the view role; else 429 `busy`): on the machine
   every forwarded token has the same empty device. A machine that cannot be reached answers 502 `machine_offline|machine_unauthorized|

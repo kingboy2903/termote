@@ -31,7 +31,7 @@ const (
 )
 
 // isCLI reports whether a signed in as the CLI does: Basic auth (with the
-// saved password) or the local socket.
+// password, or the container's CLI socket) or the local socket.
 func isCLI(a authInfo) bool { return a.Kind == authBasic || a.Kind == authLocal }
 
 // authInfo is who basicAuth let a request through as. Basic auth, the
@@ -99,7 +99,8 @@ func requireWriteRole(w http.ResponseWriter, r *http.Request) bool {
 
 // requireAgentRead lets every role read a pane's agent: a view-only client
 // gets the conversation's words only, no tool call and no command output
-// (handleTranscript, viewTranscript); the open dialog's card shows what the
+// (handleTranscript, viewTranscript), and its background commands without
+// their titles (viewSubagents); the open dialog's card shows what the
 // terminal it watches shows.
 func requireAgentRead(http.ResponseWriter, *http.Request) bool { return true }
 

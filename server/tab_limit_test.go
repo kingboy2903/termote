@@ -142,7 +142,7 @@ func TestMaxTabsOption(t *testing.T) {
 
 func TestMaxTabsConfigRoundTrip(t *testing.T) {
 	key := strings.Repeat("ab", 32)
-	data, err := formatUnixConfig(savedConfig{MaxTabs: 50}, key)
+	data, err := formatUnixConfig(savedConfig{MaxTabs: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestMaxTabsConfigRoundTrip(t *testing.T) {
 		t.Fatalf("unix: %+v %v", out, err)
 	}
 	// No limit writes no key, so older configs stay byte for byte
-	if b, _ := formatUnixConfig(savedConfig{}, key); strings.Contains(string(b), "MAX_TABS") {
+	if b, _ := formatUnixConfig(savedConfig{}); strings.Contains(string(b), "MAX_TABS") {
 		t.Fatalf("empty limit written:\n%s", b)
 	}
 	fakeDPAPI(t)
