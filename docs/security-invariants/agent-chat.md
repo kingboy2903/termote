@@ -144,12 +144,26 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   command output, and less than the transcript and dialog card title a view-only client already
   reads for every pane, so both roles get it.
   While a Claude Code turn works (a working line without `background`), `activity.writing` is the reply
-  block drawn right over that line (`server/agent_claude_writing.go`: the nearest row at column 0 above it
-  must start with `●`/`⏺`, never a tool call's head, a folded group of calls or a block with a `⎿` row,
-  nor the reader's `❯` row; its indented rows under it), control characters stripped, at most 80 rows and
-  its last 4000 bytes. It is text the screen already shows and the transcript gets once the block is
-  complete, from the same capture: no capture, no write, nothing from the client, so both roles get it.
-  The PWA shows it as plain text in a box of its own until the transcript holds the block.
+  block drawn right over that line (`server/agent_claude_writing.go`: messages queued under the block are
+  read over as `claudeQueued` reads them (`claudeQueueOver`, from the queue's hint row right over the line),
+  but nothing is read when one of those `❯` rows is the reader's message just sent (`sentAmong`: its text drawn
+  in another colour than its marker, where a queued message's is drawn in the marker's);
+  the nearest row at column 0 above must start with `●`/`⏺`, never a tool call's head (its name and
+  arguments closed on the row), a described command (ending in `· 5s`), a folded group of calls, a
+  background agent's notice (`Agent "…" finished`, `N background agents launched`) or a block with a `⎿`
+  row or such a head two columns in after a blank row (its marker blinking off), nor the reader's `❯` row;
+  its indented rows under it. With no row at column 0 (a reply longer than the pane, its head scrolled
+  off) the rows are read from the top, the text starting with `…`, only when the top one is two columns in
+  and no row is on a background, the reader's message, or under a `⎿`, a tool's result drawn from column 5),
+  control characters stripped, at most 80 rows and its last 4000 bytes. Claude Code 2.1.353 draws no working
+  line under a reply it streams: with no `activity` read at all (no working line, no end line naming background
+  work, no such mode row) and the pane's session status `working`, the block right over the input box's top
+  border is read by the same rules (`claudeWritingLineless`: the nearest row at column 0 must be its `●`/`⏺`
+  head, so the line that ended the turn, a tool call or the reader's `❯` row reads nothing), and `activity` is
+  then that text alone, with an empty `label`; any other status reads nothing of it. It is text the screen already shows
+  and the transcript gets once the block is complete, from the same capture: no extra capture, no write,
+  nothing from the client, so both roles get it. The PWA shows it as plain text in a box of its own until
+  the transcript holds the block.
   `GET agent/prompt` also returns `suggestion`, the message Claude Code proposes in its empty input
   box, read off the same capture (`readInputBox`: the box's text when every character of it is
   faint, never a fresh session's `Try "…"` example, a known placeholder or text while a working
@@ -350,7 +364,20 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   shows the working line (`claudeActivity` without `Background`), else 409 `agent_no_turn`: with its
   answer written and only background agents left ("Waiting for 1 background agent to finish",
   Claude Code 2.1.330) its session file stays busy and Escape stops nothing, so nothing is sent and
-  the route never answers 204 for it; the session is read once more right before
+  the route never answers 204 for it. With no activity read at all (Claude Code 2.1.353 draws no
+  line under a reply it streams, and an idle screen after a short turn draws none either), it sends
+  the key only while the status says `working` and the reply right over the input box
+  (`claudeReplyLineless`, the same block without the Chat view's byte cap) grows between that capture
+  and a second one `agentStreamWait` (800 ms) later, or the second shows the working line
+  (`claudeReplyGrowing`). Growing is text added (`replyGrew`, on the text without whitespace, box
+  drawing or the `…` of a cut head): the second starts with all of the first and is longer, or the
+  last 64 characters of the first are no longer the end of the second, unless both end in a table
+  redrawn at another width (only a resized pane lays one out again) with no character added and
+  after text that ends the same. Never a change of rows: a reply rewrapped by a resized pane,
+  scrolled, cut shorter under a taller input box, or a table redrawn with its cells wrapped otherwise,
+  its top rows scrolled off or not, sends nothing; a table streamed at the same width is growth.
+  A reply standing still or only moved, a dialog on the second capture (`agent_blocked`) or anything else sends nothing, so a status that
+  has not caught up with a turn's end never makes it answer 204; the session is read once more right before
   the key (`sameAgent`: same process, start time and session, else `session_changed`). A pane takes
   no second interrupt for 3 s (409 `interrupt_pending`, nothing sent: a second Escape opens Claude
   Code's rewind or Codex's backtrack); a key that failed does not count. OpenCode gets no key: the
