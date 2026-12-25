@@ -463,7 +463,7 @@ func TestCodexStatusForkIsNotItsParents(t *testing.T) {
 func TestMessageToUnaskedForkNeedsTheComposer(t *testing.T) {
 	shortConfirm(t)
 	for screen, want := range map[string]string{
-		"0.172.0-hooks-review": "input_not_ready", "0.159.3-approval-exec": "input_not_ready", "0.159.3-input-draft": "input_has_draft",
+		"0.172.0-hooks-review": "agent_blocked", "0.159.3-approval-exec": "agent_blocked", "0.159.3-input-draft": "input_has_draft",
 	} {
 		f := newFakeWriter()
 		f.session = AgentSession{Agent: "codex", ID: testSessionID, Status: "idle", Target: "%3", PID: 42, ProcStart: "7", DialogsReadOnly: true}
