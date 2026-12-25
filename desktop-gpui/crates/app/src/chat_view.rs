@@ -8,6 +8,7 @@
 mod attach;
 mod card;
 mod corrected;
+mod doc;
 mod drafts;
 mod images;
 mod link_button;
@@ -530,6 +531,10 @@ pub struct ChatView {
     pics: std::cell::RefCell<images::Store<images::Shown>>,
     /// A message's images full window.
     viewer: Option<images::Viewer>,
+    /// A file a link names, open read only (chat_view/doc.rs), and the
+    /// number of the last one opened.
+    doc: Option<doc::DocViewer>,
+    doc_seq: u64,
     /// What was typed in the other panes' boxes (chat_view/drafts.rs).
     drafts: Drafts,
     /// Commands run from the Chat of a pane with no agent
@@ -691,6 +696,8 @@ impl ChatView {
             attach: attach::Attachments::default(),
             pics: Default::default(),
             viewer: None,
+            doc: None,
+            doc_seq: 0,
             drafts: Drafts::default(),
             shell: shell_chat::Shell::default(),
             slash: slash::Slash::default(),
@@ -730,6 +737,7 @@ impl ChatView {
             self.restore_draft(cx);
             // Its images are another conversation's.
             self.viewer = None;
+            self.doc = None;
             // The last pane's screen menu is not this one's.
             self.screen = screen::ScreenMenu::default();
             self.answered_at = None;
@@ -1362,12 +1370,13 @@ impl ChatView {
         }
     }
 
-    /// The button is up: a link click opens it; a selection made by the
-    /// gesture goes to the clipboard when copy-on-select is on.
-    fn selection_mouse_up(&mut self, cx: &mut Context<Self>) {
+    /// The button is up: a link click opens it (an http(s) link on any
+    /// click, a file on Ctrl+Click); a selection made by the gesture goes to
+    /// the clipboard when copy-on-select is on.
+    fn selection_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (link, selected) = self.sel.update(cx, |s, _| s.end_gesture());
-        if let Some(url) = link.filter(|u| crate::links::safe_url(u)) {
-            cx.open_url(&url);
+        if let Some(click) = link {
+            self.open_link(click, window, cx);
         }
         if let Some(text) = copy_on_release(self.copy_on_select, selected) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -2461,20 +2470,22 @@ impl Render for ChatView {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if this.end_bar_drag() {
                     cx.notify();
                     return;
                 }
-                this.selection_mouse_up(cx)
+                this.selection_mouse_up(window, cx)
             }))
-            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if this.end_bar_drag() {
                     cx.notify();
                     return;
                 }
-                this.selection_mouse_up(cx)
+                this.selection_mouse_up(window, cx)
             }))
+            // Ctrl (Cmd) held or let go: a file link's pointer follows it.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .relative()
             .size_full()
             .flex()
@@ -2549,6 +2560,7 @@ impl Render for ChatView {
             .children(self.copied_toast(&t))
             .children(modal)
             .children(self.image_viewer(window, &t, cx))
+            .children(self.doc_viewer(window, &t, cx))
     }
 }
 

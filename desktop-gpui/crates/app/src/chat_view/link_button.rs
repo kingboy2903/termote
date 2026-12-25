@@ -13,6 +13,16 @@ fn copied_key(url: &str) -> String {
     format!("\u{0}link:{url}")
 }
 
+/// The copy button's tooltip: a file link also says how it opens (a plain
+/// click on it selects text, as on any text).
+fn copy_tip(url: &str) -> &'static str {
+    match crate::links::opens_on_plain_click(url) {
+        true => "Copy link",
+        false if cfg!(target_os = "macos") => "Copy path · Cmd+Click to open",
+        false => "Copy path · Ctrl+Click to open",
+    }
+}
+
 /// Where the button goes (its top left): after the link's last row, centred
 /// on it, kept within the list. None while that row is out of the list.
 fn after_link(last: Bounds<Pixels>, button: Size<Pixels>, list: Bounds<Pixels>, gap: Pixels) -> Option<Point<Pixels>> {
@@ -87,7 +97,7 @@ impl gpui::Element for LinkButton {
             .hover(|s| s.border_color(t.accent))
             .child(icon(if done { "check" } else { "copy" }, 13., if done { t.ok } else { t.muted }))
             .when(done, |d| d.child("Copied"))
-            .when(!done, |d| d.tooltip(tip("Copy link")))
+            .when(!done, |d| d.tooltip(tip(copy_tip(&link.url))))
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                 let key = SharedString::from(copied_key(&url));
@@ -158,6 +168,12 @@ mod tests {
         assert!(over(230., 60.));
         assert!(!over(260., 60.));
         assert!(!over(150., 90.));
+    }
+
+    #[test]
+    fn a_file_link_says_how_it_opens() {
+        assert_eq!(copy_tip("https://a.io"), "Copy link");
+        assert!(copy_tip("/home/u/r.md").contains("+Click to open"));
     }
 
     #[test]

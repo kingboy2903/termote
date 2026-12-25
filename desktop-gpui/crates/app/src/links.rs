@@ -14,6 +14,179 @@ pub fn safe_url(url: &str) -> bool {
     scheme && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// What a link in a message leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// An http(s) URL (safe_url): the browser opens it.
+    Web(String),
+    /// A file path, absolute or relative, as the agent wrote it (decoded,
+    /// its line suffix left out): the Chat opens it read only through the
+    /// server, never the OS.
+    File(String),
+}
+
+/// What a link's target is; None for anything else (another scheme such as
+/// javascript: or data:, another host's file, a same-page anchor).
+pub fn classify(url: &str) -> Option<Target> {
+    if safe_url(url) {
+        return Some(Target::Web(url.to_string()));
+    }
+    file_path(url).map(Target::File)
+}
+
+/// Whether a markdown link's target is one the Chat draws as a link.
+pub fn is_link(url: &str) -> bool {
+    classify(url).is_some()
+}
+
+/// Whether a target opens on a plain click (an http(s) link, as before);
+/// a file opens only on Ctrl+Click (Cmd+Click on macOS).
+pub fn opens_on_plain_click(url: &str) -> bool {
+    safe_url(url)
+}
+
+/// The most a path may be (the server's files/mentioned bound).
+const MAX_PATH: usize = 4096;
+
+/// Whether `s` starts with a Windows drive ("C:\", "C:/").
+fn has_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+}
+
+/// Whether a path is absolute: "/" or a drive at its start.
+pub fn is_absolute(path: &str) -> bool {
+    path.starts_with('/') || path.starts_with('\\') || has_drive(path)
+}
+
+/// "%xx" escapes decoded; None for a bad escape, bytes that are not UTF-8,
+/// or one that decodes to a control character.
+fn percent_decode(s: &str) -> Option<String> {
+    if !s.contains('%') {
+        return Some(s.to_string());
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A line suffix after a path (":12", ":12:5", ":12-20"), left out.
+fn strip_line(s: &str) -> &str {
+    let Some((head, tail)) = s.rsplit_once(':') else { return s };
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    if digits(tail) || tail.split_once('-').is_some_and(|(a, b)| digits(a) && digits(b)) {
+        // ":12:5": the column, then the line.
+        let head = match head.rsplit_once(':') {
+            Some((h, l)) if digits(l) && !h.is_empty() => h,
+            _ => head,
+        };
+        // "C:" alone is a drive, not a path with a line.
+        if head.is_empty() || (head.len() == 1 && head.as_bytes()[0].is_ascii_alphabetic()) {
+            return s;
+        }
+        return head;
+    }
+    s
+}
+
+/// A link's target as a file path, as the PWA's fileRefFromHref reads one
+/// (pwa/src/utils/chat-file-links.ts): an absolute or relative path, or a
+/// file:// URL of this host; its query, "#L12" fragment and line suffix
+/// left out, its escapes decoded. None for a URL of any other scheme,
+/// another host ("//host/x", a "\\\\share"), a home path ("~/x"), an
+/// anchor, or a path holding a control character.
+pub fn file_path(url: &str) -> Option<String> {
+    let s = url.trim();
+    if s.is_empty() || s.len() > MAX_PATH || s.starts_with('#') || s.chars().any(char::is_control) {
+        return None;
+    }
+    let s = match s.get(..7).filter(|h| h.eq_ignore_ascii_case("file://")) {
+        Some(_) => {
+            // file:///x and file://localhost/x name this host; any other
+            // host is another machine's.
+            let rest = &s[7..];
+            let rest = match rest.get(..9).filter(|h| h.eq_ignore_ascii_case("localhost")) {
+                Some(_) => &rest[9..],
+                None => rest,
+            };
+            if !rest.starts_with('/') {
+                return None;
+            }
+            // file:///C:/x: the drive, without the slash before it.
+            if has_drive(&rest[1..]) { &rest[1..] } else { rest }
+        }
+        None => {
+            // A scheme ("https:", "javascript:", "mailto:"), but not a drive.
+            let scheme = s.find(':').is_some_and(|i| {
+                i > 0 && s[..i].chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && s[..i].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            });
+            if scheme && !has_drive(s) && !s.split_once(':').is_some_and(|(_, l)| l.bytes().next().is_some_and(|c| c.is_ascii_digit())) {
+                return None;
+            }
+            s
+        }
+    };
+    if s.starts_with("//") || s.starts_with("\\\\") || s.starts_with('~') {
+        return None;
+    }
+    let s = s.split('#').next().unwrap_or("");
+    let s = s.split('?').next().unwrap_or("");
+    let s = percent_decode(s)?;
+    if s.chars().any(char::is_control) || s.starts_with("//") || s.starts_with("\\\\") {
+        return None;
+    }
+    let s = strip_line(&s).to_string();
+    (!s.is_empty() && !s.ends_with('/')).then_some(s)
+}
+
+/// `path` under `root`, "/"-separated ("" for the root itself), as the
+/// PWA's underRoot: None when it is elsewhere or steps out of it. A
+/// relative path is taken from the root. On Windows (a root with a drive)
+/// "\\" and "/" are the same and case does not matter.
+pub fn under_root(path: &str, root: &str) -> Option<String> {
+    let p = path.replace('\\', "/");
+    let mut rest = p.as_str();
+    if is_absolute(path) {
+        let r = root.replace('\\', "/");
+        let r = r.trim_end_matches('/');
+        if r.is_empty() {
+            return None;
+        }
+        let windows = has_drive(&format!("{r}/"));
+        let same = |a: &str, b: &str| if windows { a.eq_ignore_ascii_case(b) } else { a == b };
+        if same(&p, r) {
+            return Some(String::new());
+        }
+        let head = p.get(..r.len() + 1)?;
+        if !same(head, &format!("{r}/")) {
+            return None;
+        }
+        rest = &p[r.len() + 1..];
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(seg),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// A character that ends a bare link: whitespace, what quotes or brackets
 /// it in text or HTML, and CJK/fullwidth punctuation.
 fn ends_link(c: char) -> bool {
@@ -165,6 +338,71 @@ mod tests {
         let t = "https://ví.dụ/trang?q=tiếng";
         let w = &t[url_word_range(t, 0..t.len(), t.find("tiếng").unwrap() + 1)];
         assert_eq!(w, "tiếng");
+    }
+
+    #[test]
+    fn classifies_link_targets() {
+        let web = |u: &str| Some(Target::Web(u.to_string()));
+        let file = |p: &str| Some(Target::File(p.to_string()));
+        assert_eq!(classify("https://github.com/x"), web("https://github.com/x"));
+        assert_eq!(classify("/home/u/w/tyd/manage/sprint3-ticket-check-2026-12-25.md"), file("/home/u/w/tyd/manage/sprint3-ticket-check-2026-12-25.md"));
+        assert_eq!(classify("docs/report.md"), file("docs/report.md"));
+        assert_eq!(classify("./a b.md"), file("./a b.md"));
+        assert_eq!(classify("../notes/x.md"), file("../notes/x.md"));
+        assert_eq!(classify("report.md"), file("report.md"));
+        assert_eq!(classify("/tmp/a%20b.md"), file("/tmp/a b.md"));
+        assert_eq!(classify("src/main.rs:12"), file("src/main.rs"));
+        assert_eq!(classify("src/main.rs:12:5"), file("src/main.rs"));
+        assert_eq!(classify("src/main.rs#L3-L9"), file("src/main.rs"));
+        assert_eq!(classify("Makefile:3"), file("Makefile"));
+        assert_eq!(classify("file:///home/u/r.md"), file("/home/u/r.md"));
+        assert_eq!(classify("FILE://localhost/home/u/r.md"), file("/home/u/r.md"));
+        assert_eq!(classify("file:///C:/Users/u/r.md"), file("C:/Users/u/r.md"));
+        assert_eq!(classify("C:\\Users\\u\\r.md"), file("C:\\Users\\u\\r.md"));
+        assert_eq!(classify("C:/x.md:4"), file("C:/x.md"));
+    }
+
+    #[test]
+    fn other_targets_are_no_links() {
+        for bad in [
+            "",
+            "#section",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,x",
+            "mailto:a@b.c",
+            "vscode://file/x",
+            "ms-settings:",
+            "file://otherhost/share/x.md",
+            "file:relative",
+            "//host/share/x",
+            "\\\\host\\share\\x.exe",
+            "~/notes.md",
+            "/tmp/a%0a.md",
+            "/tmp/a%zz.md",
+            "/tmp/a\u{0}b",
+            "/tmp/dir/",
+            "%2F%2Fhost/x",
+        ] {
+            assert_eq!(classify(bad), None, "{bad:?}");
+        }
+        assert!(!is_link("javascript:x") && is_link("/a.md") && is_link("https://a.io"));
+        assert!(opens_on_plain_click("https://a.io") && !opens_on_plain_click("/a.md"));
+        assert_eq!(file_path(&format!("/{}", "a".repeat(5000))), None);
+    }
+
+    #[test]
+    fn paths_under_the_root() {
+        assert_eq!(under_root("/home/u/w/a/b.md", "/home/u/w").as_deref(), Some("a/b.md"));
+        assert_eq!(under_root("/home/u/w", "/home/u/w/").as_deref(), Some(""));
+        assert_eq!(under_root("/home/u/wx/b.md", "/home/u/w"), None);
+        assert_eq!(under_root("/etc/passwd", "/home/u/w"), None);
+        assert_eq!(under_root("a/./b/../c.md", "/r").as_deref(), Some("a/c.md"));
+        assert_eq!(under_root("../x.md", "/r"), None);
+        assert_eq!(under_root("/r/a/../../x.md", "/r"), None);
+        assert_eq!(under_root("c:\\Users\\U\\w\\a.md", "C:\\Users\\u\\w").as_deref(), Some("a.md"));
+        assert_eq!(under_root("/R/a.md", "/r"), None);
+        assert!(is_absolute("/a") && is_absolute("C:\\a") && !is_absolute("a/b") && !is_absolute("C:a"));
     }
 
     /// 200 KB of a reply: found once per block built, it must stay far

@@ -2,10 +2,11 @@
 //! (pwa/src/components/chat-message.tsx, chat-cards.css): GFM paragraphs,
 //! headings, lists, quotes, fenced code, tables, inline code, links. The
 //! text is the agent's: no HTML runs (it shows as text), no image loads (an
-//! image is a "[image: host]" link), and only http(s) links open. Every
+//! image is a "[image: host]" link), and only http(s) links open on a click;
+//! a link to a file path opens on Ctrl+Click, read only (chat_view/doc.rs). Every
 //! block of text is selectable (selectable_text.rs).
 
-use crate::links::{find_urls, safe_url};
+use crate::links::{find_urls, is_link};
 use crate::selectable_text::{ChatSelection, SelectableText};
 use crate::theme::{RADIUS_CONTROL, Theme};
 use crate::ui::u;
@@ -288,7 +289,7 @@ impl Builder<'_> {
         let len = text.len();
         let mut highlights: Vec<_> = inline.highlights.into_iter().filter(|(r, _)| r.end <= len).collect();
         let code: Vec<_> = inline.code.into_iter().filter(|r| r.end <= len).map(|r| (r, self.style.mono.clone())).collect();
-        let mut links: Vec<_> = inline.links.into_iter().filter(|(r, u)| r.end <= len && safe_url(u)).collect();
+        let mut links: Vec<_> = inline.links.into_iter().filter(|(r, u)| r.end <= len && is_link(u)).collect();
         bare_links(&text, &code, &mut links, &mut highlights, &self.style.theme);
         let pads: Vec<_> = inline.pads.into_iter().filter(|p| *p < len).collect();
         Some(
@@ -603,7 +604,7 @@ pub fn render(text: &str, style: &Style, id: &str, mut blocks: Option<&mut Block
                 TagEnd::Link => {
                     if let Some((start, url)) = b.inline.link.take() {
                         let end = b.inline.text.len();
-                        if end > start && safe_url(&url) {
+                        if end > start && is_link(&url) {
                             b.inline.links.push((start..end, url));
                         }
                     }
