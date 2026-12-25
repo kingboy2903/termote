@@ -1,6 +1,6 @@
 ---
 title: "Threads in Chat: behaviour specification"
-status: IN REVIEW
+status: APPROVED
 owner: rs_version_maintainer
 approver: rs_version_maintainer
 created: 2026-12-25
