@@ -113,8 +113,9 @@ func machineForbidden(p string, a authInfo) bool {
 	}
 	// An agent's proposal, of PWA settings or of a worktree setup, is for
 	// this machine's own browsers (the snapshot names neither to another
-	// Termote).
-	for _, prefix := range []string{"/api/mux/devices", "/api/mux/signins", "/api/mux/push", "/api/mux/settings", worktreeSetupProposalRoute} {
+	// Termote), and so is what keeps this computer awake for its own
+	// desktop app.
+	for _, prefix := range []string{"/api/mux/devices", "/api/mux/signins", "/api/mux/push", "/api/mux/settings", worktreeSetupProposalRoute, pendingWorkRoute} {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return true
 		}

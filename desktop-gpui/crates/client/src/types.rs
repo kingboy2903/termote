@@ -189,6 +189,18 @@ pub struct Machine {
     pub status: String,
 }
 
+/// Work about to go on by itself while no agent works
+/// (/api/mux/pending-work, server/pending_work.go). `reason` is one of
+/// job, check, wakeup or background; `until`, when there, the RFC 3339 time
+/// the work is over at the latest.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PendingWork {
+    pub pending: bool,
+    pub reason: String,
+    pub until: Option<String>,
+}
+
 /// An event of /api/mux/desktop/events (server/desktop_events.go).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

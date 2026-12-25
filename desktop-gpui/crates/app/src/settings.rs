@@ -50,6 +50,12 @@ pub struct Settings {
     pub new_tab_kind: String,
     /// The header's CPU and memory chip of the machine running Termote.
     pub show_host_chip: bool,
+    /// Keep this computer from sleeping while the server's agents work, and
+    /// a bounded while after as more work is about to run (awake.rs; upstream
+    /// desktop's awake.whileWorking, on by default).
+    pub keep_awake: bool,
+    /// Keep it awake on battery too (upstream's awake.onBattery, off by default).
+    pub keep_awake_on_battery: bool,
     /// Chat: "ctrl-enter" (Enter adds a line) or "enter" (Shift+Enter adds a
     /// line), the PWA's chatSendKey.
     pub chat_send_key: String,
@@ -113,6 +119,8 @@ impl Default for Settings {
             new_tab_view: "chat".into(),
             new_tab_kind: "claude".into(),
             show_host_chip: true,
+            keep_awake: true,
+            keep_awake_on_battery: false,
             chat_send_key: "ctrl-enter".into(),
             chat_text_size: 16,
             // The PWA's default is "wide"; this app's Chat fills the window.
@@ -297,6 +305,8 @@ mod tests {
         assert_eq!((d.new_tab_view.as_str(), d.show_host_chip, d.chat_send_key.as_str()), ("chat", true, "ctrl-enter"));
         assert_eq!((d.chat_text_size, d.chat_width.as_str(), d.poll_seconds), (16, "full", 5));
         assert!(UI_SCALES.contains(&d.ui_scale) && POLL_INTERVALS.contains(&d.poll_seconds));
+        // Kept awake while agents work, not on battery (upstream's defaults).
+        assert!(d.keep_awake && !d.keep_awake_on_battery);
     }
 
     #[test]
@@ -312,6 +322,7 @@ mod tests {
         assert!(s.chat_copy_on_select);
         assert!(s.chat_show_corrected);
         assert_eq!(s.new_tab_kind, "claude");
+        assert!(s.keep_awake && !s.keep_awake_on_battery);
     }
 
     #[test]

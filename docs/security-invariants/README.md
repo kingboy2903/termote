@@ -89,6 +89,7 @@ Covers agent status, overview, subagents, starting and resuming agents, usage, p
 - Held waits
 - Agent overview
 - Plan limits
+- Pending work
 - Agent subagents
 - Starting an agent
 - Agent session history and resume

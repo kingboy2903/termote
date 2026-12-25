@@ -452,6 +452,12 @@ impl Client {
         .map(|_| ())
     }
 
+    /// Whether work is about to go on by itself while no agent works (the
+    /// app keeps the computer awake for it). An older server answers 404.
+    pub async fn pending_work(&self) -> ApiResult<PendingWork> {
+        self.get("/api/mux/pending-work").await
+    }
+
     pub async fn host_stats(&self) -> ApiResult<HostStats> {
         self.get("/api/mux/system").await
     }

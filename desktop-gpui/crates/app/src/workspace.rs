@@ -67,6 +67,11 @@ use termote_client::types::{Device, Group, HostStats, Overview, Snapshot, Tab};
 use termote_client::{ApiError, Client, Target};
 
 /// Where a pane is: its session (group) and tab.
+/// The panes of s whose agent works, in every group.
+fn working_agents(s: &Snapshot) -> usize {
+    s.groups.iter().flat_map(|g| &g.tabs).flat_map(|t| &t.panes).filter(|p| p.agent.as_ref().is_some_and(|a| a.status == "working")).count()
+}
+
 fn pane_location(s: &Snapshot, pane: &str) -> Option<(String, String)> {
     s.groups.iter().find_map(|g| g.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).map(|t| (g.id.clone(), t.id.clone())))
 }
@@ -344,6 +349,8 @@ pub struct Workspace {
     files: files::FilesPanel,
     /// The Chat's threads and their panel (workspace/threads.rs).
     threads: threads::ThreadsPanel,
+    /// Keeps the computer awake while the server's agents work (awake.rs).
+    awake: crate::awake::Awake,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
@@ -460,6 +467,7 @@ impl Workspace {
             shortcut_note: None,
             row_last_shown: HashMap::new(),
             tab_order: HashMap::new(),
+            awake: crate::awake::Awake::new(),
             _subs: subs,
             _tasks: Vec::new(),
         };
@@ -498,7 +506,11 @@ impl Workspace {
                 this.refreshing = false;
                 match r {
                     Ok(s) => this.apply(s, cx),
-                    Err(e) => this.api_failed(e, cx),
+                    Err(e) => {
+                        // The last count no longer tells.
+                        this.awake_check(None, cx);
+                        this.api_failed(e, cx)
+                    }
                 }
                 if std::mem::take(&mut this.refresh_again) {
                     this.refresh(cx);
@@ -567,6 +579,9 @@ impl Workspace {
         } else {
             self.settle_selection(&mut s);
         }
+        // Every agent counts for keeping the computer awake, the threads'
+        // hidden below included.
+        self.awake_check(Some(working_agents(&s)), cx);
         // Before anything else reads the tabs: the threads' are not shown.
         self.hide_threads(&mut s, cx);
         // The tab on screen is gone (closed elsewhere, or its program
@@ -598,6 +613,50 @@ impl Workspace {
             self.drafts.retain(&self.live_panes());
             cx.notify();
         }
+    }
+
+    /// Decides whether to keep the computer awake with the working agents
+    /// of the last snapshot (None: it could not be read), and asks the server
+    /// for pending work when the watcher wants it (awake.rs).
+    pub(super) fn awake_check(&mut self, working: Option<usize>, cx: &mut Context<Self>) {
+        let s = &self.settings;
+        let on_battery = s.keep_awake && crate::awake::on_battery();
+        let i = crate::awake::Inputs { enabled: s.keep_awake, on_battery_too: s.keep_awake_on_battery, on_battery, working };
+        if self.awake.check(i, std::time::SystemTime::now(), std::time::Instant::now()) {
+            self.ask_pending_work(cx);
+        }
+    }
+
+    /// The keep-awake settings changed: decide again with the last count.
+    pub(super) fn awake_settings_changed(&mut self, cx: &mut Context<Self>) {
+        let s = &self.settings;
+        let on_battery = s.keep_awake && crate::awake::on_battery();
+        if self.awake.recheck(s.keep_awake, s.keep_awake_on_battery, on_battery, std::time::SystemTime::now(), std::time::Instant::now()) {
+            self.ask_pending_work(cx);
+        }
+    }
+
+    /// Asks the server whether work is about to go on by itself, within
+    /// awake::ASK_TIMEOUT. A 4xx (an older server's 404) is no pending work;
+    /// unreachable, a 5xx or too slow is no answer.
+    fn ask_pending_work(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let timeout = cx.background_executor().timer(crate::awake::ASK_TIMEOUT);
+        cx.spawn(async move |this, cx| {
+            let ask = std::pin::pin!(client.pending_work());
+            let answer = match futures::future::select(ask, timeout).await {
+                futures::future::Either::Left((Ok(p), _)) => Some(p),
+                futures::future::Either::Left((Err(e), _)) if (400..500).contains(&e.status) => Some(Default::default()),
+                _ => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.awake.answered(answer, std::time::SystemTime::now(), std::time::Instant::now()) {
+                    this.ask_pending_work(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Every pane listed, hidden threads' included.
