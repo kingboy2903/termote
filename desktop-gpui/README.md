@@ -121,7 +121,8 @@ termote start --web=false
   a slash command shows in the terminal shows in the Chat ([docs/slash-screens.md](docs/slash-screens.md)): Claude
   Code's full-screen views (`/mcp`, `/hooks`, `/permissions`, `/config`, `/status`…) as a card with their title, lines
   and rows, where a row that only shows something (a server, its tools, a hook) is clicked, and key buttons (Esc, ↑, ↓,
-  ←, →, Enter, Tab) send one key each; what a command prints (`/context`, `/agents`) as an entry under it. A chip
+  ←, →, Enter, Tab) send one key each; what a command prints (`/context`, `/agents`) as a card, the
+  command over its output. A chip
   under the composer shows the model in use (Claude Code's last "Set model to …", typed in the terminal or picked here,
   until the next answer, then that answer's model; read from the conversation, so it stays after the terminal, another
   tab or a restart, and "Model" when neither is known); for Claude Code it opens a small dropdown over it: All models

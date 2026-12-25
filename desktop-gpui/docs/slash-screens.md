@@ -11,8 +11,8 @@ view · esc to close", is no dialog footer), so `prompt` is null. The Chat had n
 (`term/src/choices.rs`) takes only a numbered menu with exactly one marked option, and `/mcp` has no numbers. All that
 was left was "Claude Code is waiting for you in the terminal" and, after 1.5 s, the terminal in the Chat's place, or
 nothing when the Chat was kept. The transcript gets nothing for a view; Claude Code 2.1.35x writes a command's printed
-output (`/context`, `/agents`) as a `system` row with `subtype: local_command`, which the server does not read, so that
-output never showed either.
+output (`/context`, `/agents`) as a `system` row with `subtype: local_command`, which the server did not read then, so
+that output never showed either.
 
 ## What the Chat does now
 
@@ -43,6 +43,11 @@ What the screen shows decides the card, in the composer's place:
 3. Anything else the agent waits on there (a view taller than the pane, whose footer is off the screen; a trust
    screen without numbers; Codex's `/status` panel after a command): a live copy of the screen's last lines (from
    Claude Code's frame down, at most 40), in the terminal's colours, read only.
+
+A server with `caps.commandOutput` sends Claude Code's command output in the transcript, as a note with a `command`
+(`server/agent_claude_command.go`). The Chat draws it as a card, the command over its output (at most 16 KiB), in place
+of the command's own line (`chat_view/command_card.rs`), also after a reconnect, and no longer reads output off the
+screen. The rest of this section is for a server without it.
 
 A command's printed output (`term::command_output`: the lines under "❯ /cmd" that start with "⎿", once the input box
 follows them) shows as an entry: "Claude Code printed for /context" over the text in a monospace box. It goes right
@@ -135,11 +140,9 @@ installs, `/upgrade`, `/import`), change settings for good (`/fast`, `/autocompa
 `/security-review`, `/compact`, `/recap`, `/btw`, `/background`, `/fork`, `/branch`, `/statusline`). Commands with
 arguments stay in the composer as text; whatever they print or open is read the same way.
 
-## Limits and a server change for later
+## Limits
 
-- Output taller than the screen is not taken: its first line is gone. The server reading Claude Code's `system` /
-  `local_command` rows as notes would give every command's output, whole, in the transcript, also after a reconnect.
-  That is a server change, kept out of this one.
+- From a server without `caps.commandOutput`, output taller than the screen is not taken: its first line is gone.
 - A view's selected tab is drawn in reverse video, which the screen's text does not carry: the card lists the tabs
   without marking one.
 - Codex's outputs and its side panels stay in the terminal.

@@ -495,7 +495,8 @@ impl ChatView {
             return;
         }
         for e in new {
-            let text = || e.parts.iter().filter(|p| p.kind == "text").map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n");
+            // A command's card: its output, not the command line before it.
+            let text = || super::command_card::note_said(e);
             match e.role.as_str() {
                 "note" => match model_note(&text()) {
                     Some(Ok(name)) => {

@@ -4,7 +4,9 @@
 //! row that only shows something moving the pointer there and pressing
 //! Enter; anything else the agent waits on there as a live copy of the
 //! screen with key buttons; and the output a command prints under its own
-//! line (/context, /agents…) as an entry of the conversation.
+//! line (/context, /agents…) as an entry of the conversation, unless the
+//! server sends that output in the transcript (caps.commandOutput,
+//! command_card.rs): then it is never read off the screen, so it shows once.
 //!
 //! The screen is read only while it matters: for a while after a slash
 //! command was sent, and while such a view or question is open and the
@@ -293,8 +295,10 @@ impl ChatView {
                 cx.notify();
             }
         }
-        // What the screen showed of the command before it ran.
-        if let Some(cmd) = self.sv.command.as_deref().filter(|_| self.sv.baseline.is_none() && !self.sv.submitted) {
+        // What the screen showed of the command before it ran (output is
+        // read off the screen only from a server that does not send it).
+        let read_output = !self.command_output;
+        if let Some(cmd) = self.sv.command.as_deref().filter(|_| read_output && self.sv.baseline.is_none() && !self.sv.submitted) {
             self.sv.baseline = Some((command_echoes(&read.text, cmd), command_output(&read.text, cmd)));
         }
         let mut view = self.sv.parsed.view.clone();
@@ -324,7 +328,7 @@ impl ChatView {
                 self.slash_timer(AFTER_VIEW, cx);
             }
         }
-        if let Some(cmd) = self.sv.command.clone().filter(|_| watching && self.sv.submitted && view.is_none()) {
+        if let Some(cmd) = self.sv.command.clone().filter(|_| read_output && watching && self.sv.submitted && view.is_none()) {
             let text = command_output(&read.text, &cmd).filter(|text| output_is_new(self.sv.baseline.as_ref(), command_echoes(&read.text, &cmd), text));
             if let Some(text) = text {
                 self.sv.next_id += 1;
