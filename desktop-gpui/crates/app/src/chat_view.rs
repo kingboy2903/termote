@@ -7,6 +7,7 @@
 
 mod attach;
 mod card;
+mod command_card;
 mod corrected;
 mod drafts;
 mod model;
@@ -510,6 +511,9 @@ pub struct ChatView {
     /// What a slash command shows in the terminal: its view, a live copy,
     /// its output (chat_view/slash_screen.rs).
     sv: slash_screen::SlashScreen,
+    /// The server sends a slash command's output in the transcript
+    /// (caps.commandOutput): it is not read off the screen.
+    command_output: bool,
     /// The session read, and the agent's update after its own menu
     /// (chat_view/update.rs).
     update: update::Update,
@@ -664,6 +668,7 @@ impl ChatView {
             ask: prompt::Ask::default(),
             screen: screen::ScreenMenu::default(),
             sv: slash_screen::SlashScreen::default(),
+            command_output: false,
             update: update::Update::default(),
             text_size: 16.,
             starting: None,
@@ -964,7 +969,13 @@ impl ChatView {
                 // whatever its text (/new comes back as /clear).
                 if grew {
                     let said = said_ids(&self.entries);
-                    let gone = arrived(&self.pending, &said);
+                    let mut gone = arrived(&self.pending, &said);
+                    // A command the transcript keeps no line of (/context):
+                    // its card stands for its message.
+                    if self.command_output {
+                        let noted = command_card::noted(&self.pending, &self.entries);
+                        gone.iter_mut().zip(noted).for_each(|(g, n)| *g |= n);
+                    }
                     let mut i = 0;
                     self.pending.retain(|_| {
                         i += 1;
@@ -1840,6 +1851,10 @@ impl ChatView {
                     match side(e) {
                         Side::User => {
                             (step, run) = (0, None);
+                            // The command card after it shows its line.
+                            if command_card::hides_command_line(&self.entries, i) {
+                                continue;
+                            }
                             let said = |p: &Part| p.kind == "image" || (p.kind == "text" && !p.text.trim().is_empty());
                             if !e.parts.iter().any(said) {
                                 continue;
@@ -1861,8 +1876,11 @@ impl ChatView {
                             let steps = run.take().map_or(0, |(a, b)| self.entries[a..b].iter().map(|e| e.parts.len()).sum());
                             hash = self.threads_hash(&e.id, rows::mix(rows::mix(hash, step as u64), steps as u64));
                         }
-                        Side::Note if note_text(e).trim().is_empty() => continue,
-                        Side::Note => {}
+                        Side::Note => match command_card::command_of(e) {
+                            Some(c) => hash = command_card::card_hash(hash, c, self.open_runs.contains(&command_card::open_key(i, e))),
+                            None if note_text(e).trim().is_empty() => continue,
+                            None => {}
+                        },
                     }
                     out.push(Plan { key: entry_key(i, e), hash, what, find: find == Some(e.id.as_str()) });
                 }
@@ -1909,6 +1927,9 @@ impl ChatView {
                 self.agent_card(i, e, title, t, cx)
             }
             Side::Note => {
+                if let Some(c) = command_card::command_of(e) {
+                    return self.command_card(i, e, c, t, cx);
+                }
                 let key = if e.id.is_empty() { format!("n{i}") } else { format!("n-{}", e.id) };
                 div()
                     .flex()

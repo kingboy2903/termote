@@ -54,6 +54,11 @@ pub struct Caps {
     /// A fork of a session can start read-only (agent/resume readOnly, for
     /// Claude Code and Codex); never for a view-only device.
     pub resume_read_only: bool,
+    /// A Claude Code slash command's output comes in the transcript, as a
+    /// note entry with a command (Entry::command): the Chat need not read
+    /// it off the screen. Absent before the server knew it, and never for a
+    /// view-only device.
+    pub command_output: bool,
 }
 
 impl Caps {
@@ -246,6 +251,30 @@ pub struct Entry {
     /// user, assistant, summary or note.
     pub role: String,
     pub parts: Vec<Part>,
+    /// On a note: the slash command it is the output of
+    /// (server/agent_claude_command.go). Its parts say the same, for a
+    /// client that does not read this.
+    pub command: Option<TranscriptCommand>,
+}
+
+/// A slash command's output as the transcript recorded it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranscriptCommand {
+    /// With its slash ("/context"); empty when the transcript did not name it.
+    pub name: String,
+    pub args: String,
+    /// Plain text (no ANSI codes), cut at 16 KiB.
+    pub output: String,
+    /// The output was cut.
+    pub clipped: bool,
+}
+
+impl TranscriptCommand {
+    /// The command as typed, "/name args"; empty without a name.
+    pub fn label(&self) -> String {
+        if self.name.is_empty() { String::new() } else { format!("{} {}", self.name, self.args).trim().to_string() }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -604,5 +633,24 @@ mod tests {
         let none: AgentPrompt = serde_json::from_str(r#"{"prompt":null}"#).unwrap();
         assert!(none.prompt.is_none());
         assert_eq!((none.suggestion.as_str(), none.suggestion_cut), ("", false));
+    }
+
+    #[test]
+    fn command_output_parses() {
+        let c: Caps = serde_json::from_str(r#"{"agentChat":true,"commandOutput":true}"#).unwrap();
+        assert!(c.command_output);
+        assert!(!serde_json::from_str::<Caps>(r#"{"agentChat":true}"#).unwrap().command_output);
+        let t: Transcript = serde_json::from_str(
+            r#"{"entries":[{"id":"n1","role":"note","parts":[{"kind":"text","text":"Set effort level to low"}],
+            "command":{"name":"/effort","args":"low","output":"Set effort level to low"}},
+            {"id":"n2","role":"note","parts":[{"kind":"text","text":"ok\n…"}],"command":{"output":"ok","clipped":true}},
+            {"id":"n3","role":"note","parts":[{"kind":"text","text":"Plain note"}]}]}"#,
+        )
+        .unwrap();
+        let c = t.entries[0].command.as_ref().unwrap();
+        assert_eq!((c.label().as_str(), c.output.as_str(), c.clipped), ("/effort low", "Set effort level to low", false));
+        let c = t.entries[1].command.as_ref().unwrap();
+        assert_eq!((c.label().as_str(), c.clipped), ("", true));
+        assert!(t.entries[2].command.is_none());
     }
 }

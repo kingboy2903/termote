@@ -726,7 +726,7 @@ mod tests {
 
     fn entry(id: &str, role: &str, text: &str) -> Entry {
         let part = Part { kind: "text".into(), text: text.into(), ..Default::default() };
-        Entry { id: id.into(), role: role.into(), parts: vec![part], ts: "1970-01-01T00:01:00Z".into() }
+        Entry { id: id.into(), role: role.into(), parts: vec![part], ts: "1970-01-01T00:01:00Z".into(), command: None }
     }
 
     fn ids(list: &[&str]) -> HashSet<String> {

@@ -1265,14 +1265,17 @@ impl Workspace {
         .detach();
     }
 
-    /// How every Chat looks and sends, from the settings.
+    /// How every Chat looks and sends, from the settings, and whether the
+    /// server sends slash commands' output in the transcript.
     fn push_chat_style(&self, chat: &Entity<ChatView>, cx: &mut Context<Self>) {
         let (size, width, enter) = (self.settings.chat_text_size, self.settings.chat_width.clone(), self.settings.chat_send_key == "enter");
         let (copy, corrected) = (self.settings.chat_copy_on_select, self.settings.chat_show_corrected);
+        let command_output = self.snapshot.as_ref().is_some_and(|s| s.caps.command_output);
         chat.update(cx, |c, cx| {
             c.set_options(size, &width, enter, cx);
             c.set_copy_on_select(copy);
             c.set_show_corrected(corrected, cx);
+            c.set_command_output(command_output, cx);
         });
     }
 
