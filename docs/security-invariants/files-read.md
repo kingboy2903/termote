@@ -395,6 +395,13 @@ Part of the [security invariants](README.md): Files/Changes, Places, previews, t
   sensitive-name `reveal`, the size limits. In the PWA such a file is a Files tab of its own
   (`FileTab.mentioned` holds the id), pinned: read only (no edit, rename, delete, download, blame, review
   comment or link followed), kept when the pane's root moves, and never kept on the device.
+  The GPUI desktop app (`desktop-gpui/crates/app/src/chat_view/doc.rs`) asks the same way on a
+  Ctrl+Click (Cmd+Click) on a Chat link to a file (`links::file_path`: a path or a `file://` URL of
+  this host; any other scheme, a `//host` or `\\share` path, `~` or a control character is no link):
+  a path under the pane's root through `content` with the pane, else an absolute one through
+  `mentioned` and `content` with its id, shown read only in its own viewer (the first 512 KB; only
+  its http(s) links open, never a file it names); a
+  refusal is a fixed notice, never the server's text. It never hands the path to the OS to open.
 - **HTML in a previewed Markdown file** (`filesHtmlPlugins` in `pwa/src/utils/markdown-html.ts`,
   `pwa/src/components/markdown-preview.tsx`, Files/Changes only, web, PWA and desktop app alike): a
   file's raw HTML is parsed with its markdown into one tree and only an allow list of it is kept;

@@ -185,8 +185,29 @@ pub struct ChatSelection {
     down: Option<Pos>,
     moved: bool,
     down_link: Option<String>,
+    /// Ctrl (Cmd on macOS) was held at the press.
+    down_secondary: bool,
     /// The link under the mouse: its block's key and its number there.
     hover_link: Option<(SharedString, usize)>,
+}
+
+/// A click on a link: its target, and whether Ctrl (Cmd on macOS) was held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkClick {
+    pub url: String,
+    pub secondary: bool,
+}
+
+impl LinkClick {
+    /// What the click opens: an http(s) link on any click, a file only on
+    /// Ctrl+Click (Cmd+Click on macOS); None for anything else.
+    pub fn target(&self) -> Option<crate::links::Target> {
+        let t = crate::links::classify(&self.url)?;
+        match t {
+            crate::links::Target::File(_) if !self.secondary => None,
+            t => Some(t),
+        }
+    }
 }
 
 /// The link under the mouse, as this frame drew it.
@@ -272,6 +293,7 @@ impl ChatSelection {
             down: None,
             moved: false,
             down_link: None,
+            down_secondary: false,
             hover_link: None,
         }
     }
@@ -291,6 +313,7 @@ impl ChatSelection {
             down: None,
             moved: false,
             down_link: None,
+            down_secondary: false,
             hover_link: None,
         }
     }
@@ -465,12 +488,13 @@ impl ChatSelection {
         }
     }
 
-    fn mouse_down(&mut self, key: &SharedString, p: Point<Pixels>, clicks: usize, shift: bool) {
+    fn mouse_down(&mut self, key: &SharedString, p: Point<Pixels>, clicks: usize, shift: bool, secondary: bool) {
         // The block pressed is on screen.
         let Some(b) = self.drawn.iter().find(|b| self.texts.block(b.at).is_some_and(|t| t.key == *key)) else { return };
         let offset = b.offset_at(point(p.x - b.bounds.left(), p.y - b.bounds.top()));
         let link = b.links.iter().find(|(r, _)| r.contains(&offset)).map(|(_, u)| u.clone());
         self.press(key, b.at, offset, link, clicks, shift);
+        self.down_secondary = secondary;
     }
 
     /// A press at `offset` of block `i` (`link`: the link there). Only a
@@ -544,13 +568,14 @@ impl ChatSelection {
     /// click on one), and the text the gesture left selected (a drag, a
     /// double or triple click, a shift-click), for copy-on-select. Nothing
     /// when no gesture began in the text.
-    pub fn end_gesture(&mut self) -> (Option<String>, Option<String>) {
+    pub fn end_gesture(&mut self) -> (Option<LinkClick>, Option<String>) {
         if !self.dragging {
             return (None, None);
         }
+        let secondary = std::mem::take(&mut self.down_secondary);
         let link = self.mouse_up();
         let text = if link.is_none() && self.has_selection() { Some(self.selected_text()) } else { None };
-        (link, text.filter(|t| !t.is_empty()))
+        (link.map(|url| LinkClick { url, secondary }), text.filter(|t| !t.is_empty()))
     }
 
     /// The button is up: the link pressed, when it was a click on one.
@@ -741,8 +766,9 @@ fn wrap_width(known: Option<Pixels>, avail: AvailableSpace) -> Option<Pixels> {
 
 pub struct Prepainted {
     hitbox: Hitbox,
-    /// Over each row of each link: its number and its hitbox.
-    links: Vec<(usize, Hitbox)>,
+    /// Over each row of each link: its number, its hitbox, and whether a
+    /// plain click opens it (an http(s) link; a file wants Ctrl+Click).
+    links: Vec<(usize, Hitbox, bool)>,
     lines: Rc<Vec<Laid>>,
     line_height: Pixels,
 }
@@ -788,20 +814,33 @@ impl Element for SelectableText {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let block = Block { at: *at, len: self.text.len(), bounds, lines: lines.clone(), line_height, links: std::mem::take(&mut self.links) };
         // After the block's own: the pointer wins over the text cursor there.
-        let links = block.links.iter().enumerate().flat_map(|(i, (r, _))| block.rects(r).into_iter().map(move |b| (i, b))).collect::<Vec<_>>();
-        let links = links.into_iter().map(|(i, b)| (i, window.insert_hitbox(b, HitboxBehavior::Normal))).collect();
+        let links = block
+            .links
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (r, u))| {
+                let plain = crate::links::opens_on_plain_click(u);
+                block.rects(r).into_iter().map(move |b| (i, b, plain))
+            })
+            .collect::<Vec<_>>();
+        let links = links.into_iter().map(|(i, b, plain)| (i, window.insert_hitbox(b, HitboxBehavior::Normal), plain)).collect();
         self.sel.update(cx, |s, _| s.drawn.push(block));
         Prepainted { hitbox, links, line_height, lines }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, (_, at): &mut (Metrics, At), state: &mut Prepainted, window: &mut Window, cx: &mut App) {
         window.set_cursor_style(CursorStyle::IBeam, &state.hitbox);
-        for (_, h) in &state.links {
-            window.set_cursor_style(CursorStyle::PointingHand, h);
+        // A file link is text until Ctrl (Cmd) is held: then it points.
+        let secondary = window.modifiers().secondary(cx);
+        for (_, h, plain) in &state.links {
+            if *plain || secondary {
+                window.set_cursor_style(CursorStyle::PointingHand, h);
+            }
         }
         if !state.links.is_empty() {
             // The link under the mouse: the Chat shows its copy button.
-            let (sel, key, links, view) = (self.sel.clone(), self.key.clone(), state.links.clone(), window.current_view());
+            let links: Vec<(usize, Hitbox)> = state.links.iter().map(|(i, h, _)| (*i, h.clone())).collect();
+            let (sel, key, view) = (self.sel.clone(), self.key.clone(), window.current_view());
             window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || ev.pressed_button.is_some() {
                     return;
@@ -854,8 +893,9 @@ impl Element for SelectableText {
             if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || !hitbox.is_hovered(window) {
                 return;
             }
+            let secondary = ev.modifiers.secondary(cx);
             let focus = sel.update(cx, |s, _| {
-                s.mouse_down(&key, ev.position, ev.click_count, ev.modifiers.shift);
+                s.mouse_down(&key, ev.position, ev.click_count, ev.modifiers.shift, secondary);
                 s.focus.clone()
             });
             if let Some(focus) = focus {
@@ -959,6 +999,29 @@ mod tests {
         }
         let opened = s.mouse_up();
         (opened, s.selected_text())
+    }
+
+    #[test]
+    fn a_file_link_opens_only_on_ctrl_click() {
+        use crate::links::Target;
+        let click = |url: &str, secondary| LinkClick { url: url.into(), secondary }.target();
+        let web = Some(Target::Web("https://a.io/x".into()));
+        assert_eq!(click("https://a.io/x", false), web);
+        assert_eq!(click("https://a.io/x", true), web);
+        assert_eq!(click("/home/u/r.md", false), None);
+        assert_eq!(click("/home/u/r.md", true), Some(Target::File("/home/u/r.md".into())));
+        assert_eq!(click("javascript:alert(1)", true), None);
+        // The press keeps whether Ctrl was held, until the release.
+        let mut s = ChatSelection::detached();
+        let key = SharedString::from("b");
+        let text = "see report ok";
+        let at = s.texts.register(BlockText { key: key.clone(), text: text.into(), skip: Vec::new(), part: None, links: vec![4..10] });
+        s.press(&key, at, 6, Some("/r/report.md".into()), 1, false);
+        s.down_secondary = true;
+        let (link, selected) = s.end_gesture();
+        assert_eq!(link, Some(LinkClick { url: "/r/report.md".into(), secondary: true }));
+        assert_eq!(selected, None);
+        assert!(!s.down_secondary);
     }
 
     #[test]
