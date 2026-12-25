@@ -88,7 +88,11 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   closed at the next snapshot. The view role runs `subscribe --pane-id terminal_N --ansi -f json`
   (lines ≤ 1 MiB, rows ≤ 64 KiB, size from `list-panes` sent before renders at it; decoding that
   stops early kills it, an exit without `pane_closed` is code -1), never a
-  client, and a view-only client's snapshot only peeks (`main` is made only for a full one).
+  client, and a view-only client's snapshot only peeks (`main` is made only for a full one). On every
+  backend, what such a client is not sent (`withoutMeta`: pane folders, metadata, a blocked agent's reason)
+  is taken out of its own copy only, after the tracker kept the read whole (`observeFor`, `server/stream.go`):
+  the last snapshot serves the other clients and finds jobs' and schedules' repositories, so every route
+  that answers a view-only client from it leaves those out itself.
   `SelectTab` and `MoveGroup` are `errUnsupported`, `Caps.Scroll` false (the viewport is shared
   by every client). New tabs need an attached client (409 `no_client`, upstream #5594); sessions
   of another `contract_version_*` running → 503 `zellij_version_mismatch` before creating.
@@ -439,9 +443,13 @@ Part of the [security invariants](README.md): tmux, psmux, Herdr, Zellij and her
   control character is dropped (the pane keeps its process name); a line not led by the nonce, of
   fewer than 6 fields or with a control character before the path stops the read, as a bad length
   does on tmux. Herdr: `pane.process_info`, decoding only pids and names (never `argv`, `argv0`,
-  `cmdline`), through a 5 s cache with one refresher, 4 calls at once within 1.5 s, never under
-  `fetchMu` and never into the cached view; a name whose reads failed for 15 s, or any while an
-  `invalid_request` turned the calls off for 5 minutes, is not served. macOS names are the kernel's short name. The
+  `cmdline`), through a 5 s cache read in the background by one refresher at a time, 4 calls at
+  once within 1.5 s, never under `fetchMu` and never into the cached view; a snapshot never waits
+  for it and serves the names already read (none on the first one), and a read for a pane that left
+  the view is dropped; a name whose reads failed for 15 s, or any while an
+  `invalid_request` turned the calls off for 5 minutes, is not served. The cwd comes from the
+  view (`foreground_cwd`, else `cwd`), never from that read: a pane whose name is not known carries
+  `{name: "", cwd}`, and a view-only client, whose copy drops the cwd, gets no process for it. macOS names are the kernel's short name. The
   snapshot is a same-site read (`crossSiteRejection`, `Sec-Fetch-Site: none` included). The PWA
   shows names in the sessions list and pane strip and adds "Running: …" to the close
   confirmations, each with its hidden characters as `⟨U+XXXX⟩` (`visibleUnsafe`), since a process

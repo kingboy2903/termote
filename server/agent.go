@@ -104,6 +104,14 @@ type agentSessionLocator interface {
 	AgentSession(ctx context.Context, paneID string) (AgentSession, bool, error)
 }
 
+// agentSessionLister is implemented by backends that can read what every
+// pane's AgentSession needs in one call. The locator it returns answers from
+// that reading, made when ListAgentSessions is called and never from a
+// cache, and reads a pane the reading lacks on its own.
+type agentSessionLister interface {
+	ListAgentSessions(ctx context.Context) (agentSessionLocator, error)
+}
+
 // journalAdapter reads one agent's transcript format. An agent has an adapter
 // and a locator that reports it.
 type journalAdapter interface {
@@ -113,8 +121,59 @@ type journalAdapter interface {
 	// Parse reads complete lines from r, which starts at byte offset start of
 	// the file, and returns their entries plus the offset after the last
 	// complete line. A trailing line without '\n' is still being written and
-	// is left for the next read.
+	// is left for the next read. It is Entries of what Rows returns.
 	Parse(r io.Reader, start int64) ([]TranscriptEntry, int64)
+	// Rows is Parse up to where one line starts to matter to another: each
+	// line decoded on its own, those that can change nothing left out. The
+	// rows of two adjacent ranges, joined, are the rows of the whole range.
+	Rows(r io.Reader, start int64) ([]journalRow, int64)
+	// Entries turns the rows of one range into its entries, leaving the rows
+	// and their parts untouched, so rows can be kept and used again.
+	Entries(rows []journalRow) []TranscriptEntry
+}
+
+// journalRow is one decoded transcript line. entry.off is the line's offset,
+// whatever the kind.
+type journalRow struct {
+	kind   journalRowKind
+	known  bool // Codex: a row in a form the parser knows
+	entry  TranscriptEntry
+	tokens *codexTokenCountRow // rowTokens
+	size   int64               // about what keeping the row costs, in bytes
+}
+
+type journalRowKind uint8
+
+const (
+	rowEntry     journalRowKind = iota
+	rowSilent                   // Codex: known, shows nothing
+	rowTokens                   // Codex: token_count
+	rowTurnStart                // Codex: task_started
+	rowTurnEnd                  // Codex: task_complete
+)
+
+// newJournalRow is the row of a line of n bytes. What an entry holds was
+// decoded from its line and each part is capped, so the smaller of the two
+// bounds its text.
+func newJournalRow(kind journalRowKind, e TranscriptEntry, n int64) journalRow {
+	parts := int64(len(e.Parts))
+	return journalRow{kind: kind, entry: e, size: 512*(1+parts) + min(n, parts*64*1024)}
+}
+
+// lineReader returns a reader of r for ReadSlice, which reports
+// bufio.ErrBufferFull for a line longer than agentMaxLine, and what gives it
+// back. The few lines a transcript grew by do not take an agentMaxLine buffer,
+// which the pool has to allocate again after a garbage collection.
+func lineReader(r io.Reader) (*bufio.Reader, func()) {
+	if s, ok := r.(*io.SectionReader); ok && s.Size() < 64*1024 {
+		return bufio.NewReaderSize(r, int(s.Size())+1), func() {}
+	}
+	br := lineReaders.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br, func() {
+		br.Reset(nil)
+		lineReaders.Put(br)
+	}
 }
 
 var journalAdapters = map[string]journalAdapter{"claude": claudeJournal{}, "codex": codexJournal{}}
@@ -338,6 +397,15 @@ func newTTLCache[V any](ttl time.Duration) *ttlCache[V] {
 }
 
 func (c *ttlCache[V]) do(key string, fn func() (V, error)) (V, error) {
+	return c.doAt(key, func() (V, time.Time, error) {
+		v, err := fn()
+		return v, time.Now(), err
+	})
+}
+
+// doAt is do for an fn that also says when its value was read, so a value
+// read before the call is not kept past ttl from that time.
+func (c *ttlCache[V]) doAt(key string, fn func() (V, time.Time, error)) (V, error) {
 	c.mu.Lock()
 	now := time.Now()
 	if e, ok := c.entries[key]; ok {
@@ -350,6 +418,10 @@ func (c *ttlCache[V]) do(key string, fn func() (V, error)) (V, error) {
 		default:
 			c.mu.Unlock()
 			<-e.done
+			if time.Since(e.at) >= c.ttl {
+				// Read too long before it was done (doAt): this caller's own.
+				return c.doAt(key, fn)
+			}
 			return e.val, e.err
 		}
 	}
@@ -368,10 +440,12 @@ func (c *ttlCache[V]) do(key string, fn func() (V, error)) (V, error) {
 	// Close done even if fn panics, or every later caller of key would wait
 	// forever; they get the error set above.
 	defer func() {
-		e.at = time.Now()
+		if e.at.IsZero() {
+			e.at = time.Now()
+		}
 		close(e.done)
 	}()
-	e.val, e.err = fn()
+	e.val, e.at, e.err = fn()
 	return e.val, e.err
 }
 
@@ -640,6 +714,56 @@ func (a *agentAPI) session(paneID string) (AgentSession, error) {
 	return r.s, nil
 }
 
+// sharedSessions is for a pass that looks up the session of each of panes:
+// the func it returns, called right before a pane's lookups, puts that
+// pane's session in the cache from one reading of every pane, so the
+// backend is not asked again for each. The reading is made at the first
+// call, and counts from before it was asked: like any lookup, it is used
+// for agentCacheTTL at most, after which session reads the pane itself, as
+// it does when the reading failed, for fewer than two panes to look up, or
+// on a backend that has none.
+func (a *agentAPI) sharedSessions(panes []string) func(paneID string) {
+	lister, ok := a.loc.(agentSessionLister)
+	if !ok {
+		return func(string) {}
+	}
+	var at time.Time
+	list := sync.OnceValue(func() agentSessionLocator {
+		missing := 0
+		for _, id := range panes {
+			if _, ok := a.sessions.peek(id); !ok {
+				missing++
+			}
+		}
+		if missing < 2 {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+		defer cancel()
+		at = time.Now()
+		l, err := lister.ListAgentSessions(ctx)
+		if err != nil {
+			return nil
+		}
+		return l
+	})
+	return func(paneID string) {
+		if _, ok := a.sessions.peek(paneID); ok {
+			return // nothing to wait for the list for
+		}
+		l := list()
+		if l == nil || time.Since(at) >= a.sessions.ttl {
+			return
+		}
+		a.sessions.doAt(paneID, func() (agentLookup, time.Time, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+			defer cancel()
+			s, ok, err := l.AgentSession(ctx, paneID)
+			return agentLookup{s, ok}, at, err
+		})
+	}
+}
+
 func (a *agentAPI) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
@@ -899,12 +1023,17 @@ type transcriptPage struct {
 // double from agentTailChunk, parsing each byte once, until it has enough
 // entries or has read agentTailMax.
 func readTail(a journalAdapter, f io.ReaderAt, end int64) (transcriptPage, error) {
+	return tailPage(end, func(lo, hi int64) (transcriptPage, error) { return parseRange(a, f, lo, hi) })
+}
+
+// tailPage is readTail over parse, which is parseRange or answers as it does.
+func tailPage(end int64, parse func(lo, hi int64) (transcriptPage, error)) (transcriptPage, error) {
 	var chunks [][]TranscriptEntry // newest first
 	hi, lo, pageEnd := end, end, int64(-1)
 	var folded []TranscriptEntry
 	for window := int64(agentTailChunk); lo > 0 && end-lo < agentTailMax; window *= 2 {
 		lo = max(0, hi-window, end-agentTailMax)
-		page, err := parseRange(a, f, lo, hi)
+		page, err := parse(lo, hi)
 		if err != nil {
 			return transcriptPage{}, err
 		}
@@ -1001,21 +1130,31 @@ func foldToolResults(entries []TranscriptEntry) []TranscriptEntry {
 // yet folded. A start inside a line skips to the next one; a range in which no
 // line starts returns start = end.
 func parseRange(a journalAdapter, f io.ReaderAt, start, end int64) (transcriptPage, error) {
-	if start > 0 && !atLineStart(f, start) {
-		br := bufio.NewReader(io.NewSectionReader(f, start, end-start))
-		for {
-			b, err := br.ReadSlice('\n')
-			start += int64(len(b))
-			if err == nil {
-				break
-			}
-			if !errors.Is(err, bufio.ErrBufferFull) {
-				return transcriptPage{start: end, end: end}, nil
-			}
-		}
+	start, ok := lineStartIn(f, start, end)
+	if !ok {
+		return transcriptPage{start: end, end: end}, nil
 	}
 	entries, next := a.Parse(io.NewSectionReader(f, start, end-start), start)
 	return transcriptPage{entries: entries, start: start, end: next}, nil
+}
+
+// lineStartIn is the first offset from start on that begins a line, as far as
+// end; ok is false when no line ends in [start, end) for one to begin after.
+func lineStartIn(f io.ReaderAt, start, end int64) (at int64, ok bool) {
+	if start <= 0 || atLineStart(f, start) {
+		return start, true
+	}
+	br := bufio.NewReader(io.NewSectionReader(f, start, end-start))
+	for {
+		b, err := br.ReadSlice('\n')
+		start += int64(len(b))
+		if err == nil {
+			return start, true
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return 0, false
+		}
+	}
 }
 
 // atLineStart reports whether off begins a line: the start of the file, or

@@ -260,10 +260,16 @@ func (a *agentAPI) readOverview(only string) overviewRead {
 	}
 	results := make(chan result, len(panes))
 	sem := make(chan struct{}, overviewParallel)
+	ids := make([]string, len(panes))
+	for i := range panes {
+		ids[i] = panes[i].PaneID
+	}
+	share := a.sharedSessions(ids)
 	for i := range panes {
 		go func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			share(panes[i].PaneID)
 			sum, err := a.summarizePane(panes[i].PaneID)
 			res := result{i: i, sum: sum, err: err}
 			if err == nil {

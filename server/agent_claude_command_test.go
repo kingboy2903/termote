@@ -114,7 +114,8 @@ func TestClaudeCommandOutputNegatives(t *testing.T) {
 	}
 	// A subagent's own file keeps its sidechain rows
 	in := out(`"isSidechain":true,"commandRun":{"command":"model"},`, `"<local-command-stdout>x</local-command-stdout>"`) + "\n"
-	if entries, _ := parseClaudeLines(strings.NewReader(in), 0, true); len(entries) != 1 {
+	rows, _ := parseClaudeRows(strings.NewReader(in), 0, true)
+	if entries := (claudeJournal{}).Entries(rows); len(entries) != 1 {
 		t.Errorf("subagent file: %+v", entries)
 	}
 	// A name that is not a command name is left out, the output kept
