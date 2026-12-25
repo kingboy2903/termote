@@ -9,10 +9,11 @@ updated: 2026-12-25
 
 # Threads in Chat: behaviour specification
 
-What the feature does today, read from the code of `rs_version` at `60ab1098`. Why it was designed this way, and the
+What the feature does today, read from the code of `rs_version` at `60ab1098`, with the two changes decided by
+rs_version_maintainer on 2026-12-25 and built after it: no buttons where no thread can start (section 2), and the user
+chooses before the context gets smaller (section 4.2). Why it was designed this way, and the
 options that were rejected, are in [chat-threads.md](chat-threads.md). Where the two disagree, see
-[Differences from the design](#15-differences-from-the-design). Changes decided but not built yet are only in
-[Decided changes](#17-decided-changes-not-built-yet).
+[Differences from the design](#15-differences-from-the-design).
 
 A thread lets the user ask about one part of an agent's answer without adding to the main conversation. A second agent
 answers in a panel beside the Chat. The main agent is never told.
@@ -47,6 +48,10 @@ The **Reply in thread** buttons show in a Chat only when all of these hold (`wor
 2. The saved threads have been read from disk.
 3. The Chat's pane is not itself a thread's pane, and the Chat is not a thread's panel. There are no nested threads.
 4. The Chat has read a session id, and the answer has an id.
+5. The server can fork a session (`caps.tasks`), or can start a new agent of the parent's kind (`workspace/threads.rs` ›
+   `can_start`). On psmux neither is possible. The check reads what the server says it can do, not the backend's name.
+
+Threads already saved keep their chips and stay readable where condition 5 fails.
 
 A view-only device gets no buttons and no chips, and every thread's tab shows as a normal tab (`hide_threads`,
 `thread_marks`).
@@ -70,7 +75,7 @@ Source: `server/agent_resume.go` › `resumeCommand`, `resumeSession`, `readOnly
 | psmux        | No   | No       | No                        | -                         |
 
 The panel's terminal needs `caps.driveSize`. Codex in "Only this answer" also needs `caps.agentStartCodex`. On psmux the
-buttons still show, but every first question fails: see [Known limits](#14-known-limits).
+buttons don't show.
 Sources: `server/mux_tmux_tasks.go` › `runsTasks`; `Caps` in `server/mux_*.go`; `workspace/new_tab.rs` › `new_tab_kinds`.
 
 ## 3. Starting a thread
@@ -150,12 +155,12 @@ sequenceDiagram
 3. **On success** the thread takes the pane, becomes fresh, and its tab is renamed (see [Tabs](#9-tabs-and-the-agents-list)).
 4. **On failure:**
 
-| Answer                               | What happens                                                               |
-| ------------------------------------ | -------------------------------------------------------------------------- |
-| `session_not_found` or `unsupported` | The mode changes to `answer` and the app follows section 5, without asking |
-| 401                                  | The app goes to sign-in                                                    |
-| No answer (link lost)                | "No answer from the server. A new tab may have opened all the same."       |
-| Anything else, `too_many_tabs` too   | "Not started: <server's message>"                                          |
+| Answer                               | What happens                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------- |
+| `session_not_found` or `unsupported` | Nothing is started, and the user chooses: see [4.2](#42-the-fork-is-refused) |
+| 401                                  | The app goes to sign-in                                                      |
+| No answer (link lost)                | "No answer from the server. A new tab may have opened all the same."         |
+| Anything else, `too_many_tabs` too   | "Not started: <server's message>"                                            |
 
 5. **Deliver the question** once the agent is ready. The app checks after each read:
 
@@ -197,6 +202,23 @@ Source: `threads.rs` › `Cut::find`; `thread_chat.rs` › `cut_thread`.
 Texts are compared with white space evened out. Nothing is looked for before the question may have gone, nor while the
 pane still reports the parent's session. Once found, the message's id is saved as `first_id`, the session as `session`, and
 the thread has started. Earlier entries are dropped and can't be loaded.
+
+### 4.2 The fork is refused
+
+The context never gets smaller without the user picking it. No tab is opened and no agent is started. The panel returns
+to the question's box with the question kept, shows the choice of section 3.3 again, and the chip says "Not sent".
+
+| Answer              | Picked             | Panel says                                                                                 | Button        |
+| ------------------- | ------------------ | ------------------------------------------------------------------------------------------ | ------------- |
+| `session_not_found` | Whole conversation | "The whole conversation can't be used right now. Try again, or ask with only this answer." | **Try again** |
+| `unsupported`       | Nothing            | "This server can't use the whole conversation. Pick Only this answer to go on."            | **Send**      |
+
+- After `session_not_found`, sending again tries the fork again. That is enough when the server's list of sessions,
+  cached for 10 s, was only out of date.
+- After `unsupported`, **Whole conversation** is dimmed and can't be picked, and nothing is sent until the user picks
+  **Only this answer**.
+
+Source: `workspace/threads.rs` › `no_fork`, `fork_thread`; `thread_view.rs` › `picked`, `set_no_fork`.
 
 ## 5. Only this answer
 
@@ -569,10 +591,9 @@ tried again until it works.
 - "Read-only" limits how the agent starts. The user's own shell alias for `claude` or `codex` can undo it, and an agent in
   mode `answer` or OpenCode never has it.
 - Threads are kept on this computer only.
-- **psmux:** the buttons show, but a thread can't start. The fork answers `unsupported`, and the fallback fails with "This
-  server can't start a new agent for this conversation."
-- **Silent change of context:** a fork refused with `session_not_found` becomes "Only this answer" without asking. The server
-  caches its list of sessions for 10 s, so this can happen to a conversation that has just begun.
+- **psmux:** no thread can start, so the buttons don't show.
+- A conversation that has just begun can be refused with `session_not_found`: the server caches its list of sessions for
+  10 s. **Try again** then works.
 - **No answer to a fork:** the tab may have opened. **Try again** then makes a second one, and the first stays as a normal tab.
 - Two copies of the app that write at the same instant can lose one change.
 
@@ -581,8 +602,7 @@ tried again until it works.
 Found while writing this, by comparing [chat-threads.md](chat-threads.md) with the code:
 
 1. It covers closing tabs on psmux in detail, but does not say that threads can't start there.
-2. It says that the app falls back to "Only this answer" on `session_not_found`, giving a moved folder as the cause. The
-   server's 10 s cache is another.
+2. It gives a moved folder as the cause of `session_not_found`. The server's 10 s cache is another.
 
 ## 16. Tests
 
@@ -590,11 +610,12 @@ Found while writing this, by comparing [chat-threads.md](chat-threads.md) with t
 | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
 | Anchors, quote, first message, cut, replies, tab names, hidden tabs, safe close, limit of 300 | `threads.rs`                                 |
 | The file: save, merge of two copies, broken file, `read_only` not saved                       | `threads.rs` › `store`                       |
+| What is picked after a refused fork                                                           | `thread_view.rs`                             |
 | First question: wait, send once, give up, unsure, stuck; last reply                           | `chat_view/thread_chat.rs`                   |
 | Chip text, dot, place of the selection's button                                               | `chat_view/thread_marks.rs`                  |
 | The list: what it holds, counts, texts                                                        | `chat_view/thread_list.rs`                   |
 | Which answers let the agent edit                                                              | `chat_view/prompt.rs`, `chat_view/screen.rs` |
-| Read retries, kept selection, drafts                                                          | `workspace/threads.rs`                       |
+| Where threads can start, which refusals ask the user, read retries, kept selection, drafts    | `workspace/threads.rs`                       |
 
 No automated test covers a whole thread from the button to **Continue**.
 
@@ -608,42 +629,14 @@ No automated test covers a whole thread from the button to **Continue**.
 6. Close the parent's tab with the thread unticked: the thread's tab shows in the tab bar.
 7. Ask a read-only fork to edit a file: it asks first. Approving turns the label into **Can edit files**.
 8. Sign in as a view-only device: no buttons, no chips.
+9. On psmux, no button shows over a block or beside a selection; a saved thread's chip still does.
+10. Fork refused with `session_not_found`: no new tab, the question is still in the box, both choices show. Send again
+    without changing the choice: the fork is tried again.
+11. Then pick **Only this answer** and send: the thread starts, and its header says "This thread knows only this answer".
+12. Fork refused with `unsupported`: nothing is picked, **Whole conversation** can't be, and nothing is sent until **Only
+    this answer** is picked.
 
-## 17. Decided changes, not built yet
-
-Decided by rs_version_maintainer on 2026-12-25. The sections above still describe the code without them.
-
-### 17.1 No thread buttons where no thread can start
-
-- The **Reply in thread** buttons (block and selection) show only if the server can fork a session, or can start a new
-  agent of the parent's kind. On psmux neither is possible, so they don't show.
-- Threads already saved keep their chips and stay readable.
-- The check uses what the server says it can do, not the backend's name, so the buttons come back by themselves if psmux
-  gains support.
-
-### 17.2 The user chooses before the context gets smaller
-
-When the fork is refused with `session_not_found` or `unsupported`, the app no longer changes to "Only this answer" by
-itself:
-
-1. No tab is opened and no agent is started. The panel returns to the question's box, with the question kept.
-2. It shows the same choice as a new thread, **Whole conversation** and **Only this answer**, and says why it asks:
-   "The whole conversation can't be used right now. Try again, or ask with only this answer."
-3. The choice stays on **Whole conversation**. Sending again tries the fork again, which is enough when the server's list
-   of sessions was only out of date.
-4. "Only this answer" is used only if the user picks it, then sends.
-5. With `unsupported`, trying again can't help: **Whole conversation** is disabled, nothing is picked, and the text says
-   "This server can't use the whole conversation. Pick Only this answer to go on."
-6. Until then the chip says "Not sent".
-
-### 17.3 Acceptance checks
-
-1. On psmux, no button shows over a block or beside a selection; a saved thread's chip still does.
-2. Fork refused with `session_not_found`: no new tab, the question is still in the box, both choices show.
-3. Send again without changing the choice: the fork is tried again.
-4. Pick **Only this answer** and send: the thread starts, and its header says "This thread knows only this answer".
-
-## 18. Open questions
+## 17. Open questions
 
 For rs_version_maintainer:
 

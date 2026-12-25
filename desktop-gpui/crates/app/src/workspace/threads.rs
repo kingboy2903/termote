@@ -16,7 +16,7 @@ use crate::threads::{self, Anchor, FRESH, Known, Mode, Thread, closes_all, first
 use crate::ui::{icon, u};
 use std::rc::Rc;
 use std::time::Instant;
-use termote_client::types::Pane;
+use termote_client::types::{Caps, Pane};
 
 /// An agent not seen in its pane this long has ended.
 const GONE: Duration = Duration::from_secs(10);
@@ -145,9 +145,21 @@ pub(super) enum ThreadPlace {
     Alone(gpui::AnyElement),
 }
 
-/// The fork is not possible here, but a new agent may still answer.
-fn no_fork(e: &ApiError) -> bool {
-    matches!(e.code.as_deref(), Some("session_not_found" | "unsupported"))
+/// Whether a thread about a conversation with `agent` can start here: its
+/// session forked, or a new agent of its kind asked.
+fn can_start(caps: &Caps, agent: &str) -> bool {
+    caps.can_write() && (caps.tasks || new_tab::new_tab_kinds(caps).contains(&agent))
+}
+
+/// A refused fork that a new agent may still answer: the user picks that,
+/// it is never done for them. Said in the panel, and whether trying the fork
+/// again may help (the server's list of sessions can be a little old).
+fn no_fork(e: &ApiError) -> Option<(&'static str, bool)> {
+    match e.code.as_deref() {
+        Some("session_not_found") => Some(("The whole conversation can't be used right now. Try again, or ask with only this answer.", true)),
+        Some("unsupported") => Some(("This server can't use the whole conversation. Pick Only this answer to go on.", false)),
+        _ => None,
+    }
 }
 
 /// Makes `pane` the one on screen in its session; false, and nothing done,
@@ -591,7 +603,8 @@ impl Workspace {
         }
         for c in self.chats.values() {
             let threads_pane = self.threads.list.iter().any(|t| t.pane == c.read(cx).pane());
-            let offered = self.threads.loaded && self.can_write() && !threads_pane;
+            let starts = self.snapshot.as_ref().is_some_and(|s| can_start(&s.caps, c.read(cx).agent()));
+            let offered = self.threads.loaded && starts && !threads_pane;
             c.update(cx, |c, cx| c.set_threads(offered, &self.threads.marks, cx));
         }
     }
@@ -1013,7 +1026,7 @@ impl Workspace {
         let Some(t) = self.thread(id).cloned() else { return };
         let Some(message) = first_message(None, &t.anchor.quote, question) else { return };
         let read_only = self.snapshot.as_ref().is_some_and(|s| s.caps.resume_read_only) && matches!(t.agent.as_str(), "claude" | "codex");
-        let (client, question) = (self.client.clone(), question.to_string());
+        let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             // What the parent has just before the fork: the fork copies it,
             // and the thread starts after it.
@@ -1041,13 +1054,14 @@ impl Workspace {
                     this.threads_changed(cx);
                     this.refresh(cx);
                 }
-                Err(e) if no_fork(&e) => {
-                    if let Some(t) = this.thread_mut(&t.id) {
-                        t.mode = Mode::Answer;
-                    }
-                    this.start_answer_thread(&t.id, &question, cx);
-                }
                 Err(e) if e.unauthorized() => cx.emit(WorkspaceEvent::Unauthorized),
+                Err(e) if no_fork(&e).is_some() => {
+                    let Some((why, again)) = no_fork(&e) else { return };
+                    this.thread_failed(&t.id, why, false, cx);
+                    if let Some(v) = this.thread_view(&t.id).filter(|_| !again) {
+                        v.update(cx, |v, cx| v.set_no_fork(cx));
+                    }
+                }
                 Err(e) if e.status == 0 => {
                     this.thread_failed(&t.id, "No answer from the server. A new tab may have opened all the same.", false, cx);
                     this.refresh(cx);
@@ -1575,6 +1589,26 @@ mod tests {
         assert!(r.begin("p", false));
         r.done("p", false, false);
         assert!(r.due.is_empty());
+    }
+
+    #[test]
+    fn threads_start_where_the_server_can_fork_or_start_an_agent() {
+        let caps = |v: serde_json::Value| serde_json::from_value::<Caps>(v).unwrap();
+        // psmux: neither.
+        assert!(!can_start(&caps(serde_json::json!({"files": true})), "claude"));
+        assert!(can_start(&caps(serde_json::json!({"tasks": true})), "codex"));
+        // Only a new agent, of a kind the server starts.
+        let starts = caps(serde_json::json!({"agentStart": true}));
+        assert!(can_start(&starts, "claude") && !can_start(&starts, "codex") && !can_start(&starts, ""));
+        assert!(!can_start(&caps(serde_json::json!({"tasks": true, "agentStart": true, "role": "view"})), "claude"));
+    }
+
+    #[test]
+    fn a_refused_fork_asks_and_only_a_stale_list_is_worth_another_try() {
+        let e = |code: &str| ApiError { status: 404, code: Some(code.into()), message: String::new() };
+        assert_eq!(no_fork(&e("session_not_found")).map(|n| n.1), Some(true));
+        assert_eq!(no_fork(&e("unsupported")).map(|n| n.1), Some(false));
+        assert!(no_fork(&e("too_many_tabs")).is_none() && no_fork(&ApiError { code: None, ..e("") }).is_none());
     }
 
     #[test]

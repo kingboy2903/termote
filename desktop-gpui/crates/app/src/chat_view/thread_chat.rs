@@ -357,6 +357,11 @@ impl ChatView {
         }
     }
 
+    /// The kind of its agent, empty until it is known.
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
     /// The session read from the pane, once it was read.
     pub fn read_session(&self) -> Option<&str> {
         (!self.cursor.is_empty() && !self.no_session && !self.update.session.is_empty()).then_some(self.update.session.as_str())

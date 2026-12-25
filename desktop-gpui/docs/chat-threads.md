@@ -133,10 +133,10 @@ focusing it. The parent's transcript is only read.
 | Codex       | `codex fork --no-daemon <id>`                         | `agent/message` with `starting` while it has no session | `--sandbox read-only`    |
 | OpenCode    | Its service forks, then `opencode --session <new id>` | `agent/message` with the cursor                         | Not in v1                |
 
-B is used when the user picks **Only this answer** in the new-thread panel, or when the fork is refused with
-`session_not_found` or `unsupported`. The panel then says "This thread knows only this answer". B makes a tab in the
-parent's folder (`POST /api/mux/tabs`) and calls `agent/start` with the prompt. OpenCode and Codex follow the New tab
-dialog's rules.
+B is used when the user picks **Only this answer** in the new-thread panel, never by itself: a fork refused with
+`session_not_found` or `unsupported` starts nothing and asks the user, with the question kept. With B the panel says "This
+thread knows only this answer". B makes a tab in the parent's folder (`POST /api/mux/tabs`) and calls `agent/start` with
+the prompt. OpenCode and Codex follow the New tab dialog's rules.
 
 The first message, for A:
 
@@ -272,7 +272,7 @@ read: the panel keeps showing what was said, and a message sent meanwhile goes a
 | The app closes between fork and question                                                                               | The tab shows as a normal tab; the thread wasn't saved as started                                                                                                                                    |
 | Parent used `/clear` or another session                                                                                | Chips show only for the conversation on screen; the list still has the running ones                                                                                                                  |
 | Parent compacted                                                                                                       | Old answers stay in the transcript, so chips stay                                                                                                                                                    |
-| The pane moved to another folder                                                                                       | `session_not_found`: falls back to option B                                                                                                                                                          |
+| The pane moved to another folder                                                                                       | `session_not_found`: the panel asks: try again, or **Only this answer**                                                                                                                              |
 | Tab limit reached                                                                                                      | The server's `too_many_tabs`, shown in the panel; nothing is lost                                                                                                                                    |
 | Server without `caps.resumeReadOnly`                                                                                   | Works, marked **Can edit files**                                                                                                                                                                     |
 | Thread on an item inside a thread                                                                                      | Not offered                                                                                                                                                                                          |

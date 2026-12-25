@@ -51,6 +51,9 @@ pub struct Caps {
     /// Any folder's sub-folders can be listed (GET /api/mux/folders), for
     /// the start-folder picker; never for a view-only device.
     pub folders: bool,
+    /// The backend opens a tab of its own for a command, which resuming or
+    /// forking a session needs (agent/resume): never on psmux.
+    pub tasks: bool,
     /// A fork of a session can start read-only (agent/resume readOnly, for
     /// Claude Code and Codex); never for a view-only device.
     pub resume_read_only: bool,
