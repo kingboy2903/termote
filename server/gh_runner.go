@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -211,6 +212,14 @@ func (g *ghRunner) spend(search bool) bool {
 	return true
 }
 
+type ghCountKey struct{}
+
+// countGhCalls returns ctx with a count of the calls spent under it.
+func countGhCalls(ctx context.Context) (context.Context, *atomic.Int64) {
+	n := new(atomic.Int64)
+	return context.WithValue(ctx, ghCountKey{}, n), n
+}
+
 var ghRateLimitRe = regexp.MustCompile(`(?i)rate limit|abuse detection`)
 var ghAuthRe = regexp.MustCompile(`(?i)gh auth login|not logged in|authentication|HTTP 401|bad credentials`)
 var ghNoPRRe = regexp.MustCompile(`(?i)could not resolve to a pullrequest|no pull requests? found`)
@@ -229,67 +238,73 @@ func (g *ghRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 // pull requests and checks of the jobs are still read meanwhile.
 func (g *ghRunner) runAs(ctx context.Context, search bool, args ...string) ([]byte, error) {
 	key := strings.Join(args, "\x00")
-	return g.same.do(key, func() ([]byte, error) {
-		bin := g.path()
-		if bin == "" {
-			return nil, errGhMissing
-		}
-		if !g.spend(search) {
-			return nil, errCIBusy
-		}
-		select {
-		case g.sem <- struct{}{}:
-		case <-ctx.Done():
-			return nil, errCIBusy
-		}
-		defer func() { <-g.sem }()
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(cctx, bin, slices.Concat(g.prefix, args)...)
-		cmd.Dir = g.dir
-		cmd.Env = ghEnv()
-		cmd.WaitDelay = ghWaitDelay
-		var out limitedBuffer
-		out.max = ghOutputMax
-		var stderr limitedBuffer
-		stderr.max = 4 << 10
-		cmd.Stdout, cmd.Stderr = &out, &stderr
-		err := cmd.Run()
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+	return g.same.do(key, func() ([]byte, error) { return g.exec(ctx, search, args) })
+}
+
+// exec runs gh once with args, under the runner's budget and limits.
+func (g *ghRunner) exec(ctx context.Context, search bool, args []string) ([]byte, error) {
+	bin := g.path()
+	if bin == "" {
+		return nil, errGhMissing
+	}
+	if !g.spend(search) {
+		return nil, errCIBusy
+	}
+	if n, ok := ctx.Value(ghCountKey{}).(*atomic.Int64); ok {
+		n.Add(1)
+	}
+	select {
+	case g.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, errCIBusy
+	}
+	defer func() { <-g.sem }()
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, slices.Concat(g.prefix, args)...)
+	cmd.Dir = g.dir
+	cmd.Env = ghEnv()
+	cmd.WaitDelay = ghWaitDelay
+	var out limitedBuffer
+	out.max = ghOutputMax
+	var stderr limitedBuffer
+	stderr.max = 4 << 10
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		g.mu.Lock()
+		g.bin = ""
+		g.mu.Unlock()
+		return nil, errGhMissing
+	}
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		log.Printf("ci: gh %s: %v: %s", args[0], err, cutRunes(msg, 200))
+		switch {
+		case ghRateLimitRe.MatchString(msg):
 			g.mu.Lock()
-			g.bin = ""
-			g.mu.Unlock()
-			return nil, errGhMissing
-		}
-		if err != nil {
-			msg := strings.TrimSpace(stderr.String())
-			log.Printf("ci: gh %s: %v: %s", args[0], err, cutRunes(msg, 200))
-			switch {
-			case ghRateLimitRe.MatchString(msg):
-				g.mu.Lock()
-				if search {
-					g.searchPaused = g.now().Add(ghRateLimitPause)
-				} else {
-					g.paused = g.now().Add(ghRateLimitPause)
-				}
-				g.mu.Unlock()
-				return nil, errCIBusy
-			case ghAuthRe.MatchString(msg):
-				return nil, errGhAuth
-			case ghNoPRRe.MatchString(msg):
-				return nil, errPRNotFound
-			case args[0] == "api" && ghNotFoundRe.MatchString(msg):
-				return nil, errGhNotFound
-			case ghUnknownFieldRe.MatchString(msg):
-				return nil, errGhUnknownField
+			if search {
+				g.searchPaused = g.now().Add(ghRateLimitPause)
+			} else {
+				g.paused = g.now().Add(ghRateLimitPause)
 			}
-			return nil, errGhFailed
+			g.mu.Unlock()
+			return nil, errCIBusy
+		case ghAuthRe.MatchString(msg):
+			return nil, errGhAuth
+		case ghNoPRRe.MatchString(msg):
+			return nil, errPRNotFound
+		case args[0] == "api" && ghNotFoundRe.MatchString(msg):
+			return nil, errGhNotFound
+		case ghUnknownFieldRe.MatchString(msg):
+			return nil, errGhUnknownField
 		}
-		if out.over {
-			return nil, errGhFailed
-		}
-		return out.Bytes(), nil
-	})
+		return nil, errGhFailed
+	}
+	if out.over {
+		return nil, errGhFailed
+	}
+	return out.Bytes(), nil
 }
 
 // limitedBuffer keeps the first max bytes written and notes the rest.

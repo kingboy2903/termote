@@ -157,8 +157,11 @@ func (a *agentAPI) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	var read overviewRead
 	switch {
+	case only == "" && r.URL.Query().Get("only") == "accounts":
+		// The plan limits alone (agent_overview_accounts.go).
+		read = a.overviewAccounts()
 	case only == "":
-		read, _ = a.overview.do("", func() (overviewRead, error) { return a.readOverview(""), nil })
+		read = a.overviewAll()
 	case a.agentPaneInSnapshot(only):
 		read, _ = a.overview.do("pane\x00"+only, func() (overviewRead, error) { return a.readOverview(only), nil })
 	default:
@@ -380,11 +383,7 @@ func (a *agentAPI) screenBackground(paneID string, working bool) string {
 	if err != nil || s.Agent != "claude" || (working && s.Status != "working") || s.Status == "blocked" {
 		return ""
 	}
-	screen, err := a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
-		defer cancel()
-		return wr.Capture(ctx, s.Target)
-	})
+	screen, err := a.captureScreen(wr, paneID, s)
 	if err != nil {
 		return ""
 	}
@@ -393,6 +392,16 @@ func (a *agentAPI) screenBackground(paneID string, working bool) string {
 		return ""
 	}
 	return sc.activity.Background
+}
+
+// captureScreen is the screen of paneID, whose session is s, through the
+// capture cache the prompt route uses.
+func (a *agentAPI) captureScreen(wr agentWriter, paneID string, s AgentSession) (string, error) {
+	return a.input.captures.do(paneID+"\x00"+s.Target, func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+		defer cancel()
+		return wr.Capture(ctx, s.Target)
+	})
 }
 
 // summarizePane reads the end of the pane's transcript through the cache

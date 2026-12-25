@@ -522,6 +522,9 @@ type agentAPI struct {
 	// follower reads the snapshot while an agent given a message or just
 	// started works, so its turn is in the activity ring.
 	follower *activityFollower
+	// holds are the requests of termote agents wait the server holds until
+	// something they wait on changes.
+	holds *activityHolds
 	// nester nests linked worktrees by git in the snapshot (tmux, Zellij,
 	// herdr-core); nil leaves the snapshot as the backend gives it.
 	nester *gitNester
@@ -561,6 +564,7 @@ type agentAPI struct {
 	// overview shares one summary of every agent between clients; changes
 	// holds their directories' changes, read in the background.
 	overview *ttlCache[overviewRead]
+	accounts *keptAccounts // agent_overview_accounts.go
 	changes  *overviewChanges
 	// subagents shares one read of a session's subagent tree between
 	// clients; subagentState keeps how far each transcript was read.
@@ -665,6 +669,7 @@ func newAgentAPI(m Mux) *agentAPI {
 		starts:   newAgentStarts(),
 		activity: newActivityTracker(time.Now, overlayBackend(backend), backend == "tmux"),
 		overview: newTTLCache[overviewRead](overviewTTL),
+		accounts: newKeptAccounts(),
 		changes:  newOverviewChanges(),
 
 		usageJobs: newOverviewUsageJobs(),
@@ -677,6 +682,7 @@ func newAgentAPI(m Mux) *agentAPI {
 		claudeHook:     newClaudeHookStore(),
 	}
 	a.follower = newActivityFollower(a.activity, m)
+	a.holds = newActivityHolds()
 	return a
 }
 

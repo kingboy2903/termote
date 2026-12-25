@@ -7,7 +7,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   watcher's tick, and `server/agent_activity_follow.go`: after `agent/message` or `agent/start`
   succeeded, a peek of the snapshot, which makes nothing, every 2 s while that agent works, one
   loop for every followed pane, each let go once it stops working, shows no work within a minute,
-  or after 2 h); the tracker never reads tmux, Herdr or Zellij itself and never runs a command, so
+  or after 2 h; the same loop reads while a wait is held, see Held waits); the tracker never reads tmux, Herdr or Zellij itself and never runs a command, so
   `/activity` costs no mux call. The one change recorded without a read: after `agent/answer`
   answered 204 (the screen moved on), `leftDialog` moves that pane, only if the tracker shows it
   `blocked`, to `working` with a `blocked` → `working` event, and makes every read begun before
@@ -44,6 +44,25 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   client of a session whose slot is held (a client starting), and counts every pane of the tab
   holding a client's pane (`panesOfTabsShowing`); sessions are listed 4 at a time. A
   failed listing counts no one and is logged once until it works again. No pid, tty or client id reaches the snapshot JSON (`viewers` is unexported)
+- **Held waits** (`server/agent_activity_hold.go`, `GET /api/mux/activity/hold`; the CLI's side
+  `server/cli_agents_wait_hold.go`): between two polls `termote agents wait` asks the server to hold its
+  request until what it waits on may have changed. Only a request on the CLI local socket is answered:
+  over TCP, the desktop socket or the machine bridge the route is 404, so no browser, paired device or
+  other Termote can hold a connection with it. It is a read (`requireMethod(GET)`) that decides and
+  returns nothing but a mark, 128 bits of a SHA-256 over the activity's number, the panes' agents and
+  statuses, the background work and the dialog the screens of the named panes and jobs show, the
+  ledger file's time and size and what each named job's agent does; a random word of this server's run is in it, so a mark never outlives a
+  restart. No name, text or path is returned, no prompt id is issued, and no git read is queued.
+  Bounds: at most 32 requests held or reading their mark (429 past it, before any read, and the wait
+  polls), 64 panes and jobs named, 25 s a hold, under `requestReadTimeout`. A mark's reads that a slow
+  backend keeps never keep the request past its end or the server's stop; they keep its slot until
+  they end, so they stay bounded too. However many are held, the backend's snapshot is read by the
+  follower's one loop, a peek that makes nothing every 2 s, which ends with the last hold; a failed
+  read answers the holds at once. A client that leaves frees its hold, and the server's shutdown ends
+  every one (`RegisterOnShutdown`), so none holds `srv.Shutdown`. The CLI takes each mark before the
+  poll that follows it, so a change that poll missed ends the next hold at once; only its polls say
+  what ended. It never polls sooner than every 2 s, and polls that often a server that answers 404 (an
+  older one) or refuses, and every machine.
 - **Agent overview** (`server/agent_overview.go`, `GET /api/mux/overview`): `requireMethod(GET)`,
   `crossSiteRejection`, `requireAgentRead`; internal errors are logged only. It summarizes the
   panes with an agent in the activity tracker's last snapshot (64 at most) and never reads the
@@ -83,7 +102,11 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   regular files of at most 1 MiB; only the window is kept, nothing of them is returned or logged) and
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the process's environment, read with the process during the
   walk (only that value is kept), and nothing is written; the logins plan limits read are read only after the
-  consent, outside this request, and only for a request with `?limits=1`. `?pane=<id>` (the header's usage chip) reads
+  consent, outside this request, and only for a request with `?limits=1`. `?only=accounts` (the plan limits chip while
+  the overview is closed, `server/agent_overview_accounts.go`) passes the same guards and email rule and
+  answers `panes: []` with the accounts of the last read of every pane, which it makes again once that is
+  a minute old (`overviewAccountsEvery`; a read that left a transcript unread is made again sooner, 3 times
+  at most until one is whole); any other value of `only` is ignored, and `?pane=` wins over it. `?pane=<id>` (the header's usage chip) reads
   that pane alone and queues no changes for it; `sessionUsage` (a session's token total, its
   subagents' share and the estimated cost) comes only from a background worker that reads one
   session at a time as `GET .../agent/usage` does (see Agent usage and cost), every 15 s at most,
@@ -190,7 +213,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
     limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Usage > Plan limits is
     not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
     account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
-    kept. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
+    kept. `?only=accounts` changes neither rule: it only leaves the panes out. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
     a provider is being asked for at that moment, nothing else (no key, path or email); the PWA then
     reads the overview again within 1 s instead of a poll later, asking nothing new (a read in flight
     is not started twice), and shows a loading frame only for an agent with no account yet. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
@@ -1496,8 +1519,15 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   write that succeeded queues a Web Push (`job_ci_failed`, `job_merged`) with the job id only.
   The first read of a job only sets the mark; a failed read (an attached number gh says does not exist aside, which is left out) keeps the pull requests read before, and one cut short (the server stopping, a refresh's client gone) writes nothing; a ledger a newer Termote wrote stops the poller.
   The route: `requireMethod(POST)`, `requireWriteRole`, the global `writeGuard`, a 1 KB body,
-  `action` `refresh` (the read's result, ci codes included; one per job every 10 s, 30 a minute
-  for the server, `ci_busy` beyond) or `send`. A send (the route's, the CLI's over the socket, or
+  `action` `refresh` (the read's result, ci codes included; one per job every 10 s; for the
+  server, 30 `gh` calls a minute and 400 an hour (`ciRefreshShare`, a third of the 1200), `ci_busy` beyond:
+  a refresh reserves the most calls it may make before it reads (one for the branch, one per pull request
+  attached to the job it then reads, and `ciRefreshSpare` for the hosts, the login, the default branch and a
+  retry for an older gh), holds them while it runs, and gives back those it did not make; those it made count
+  from its end, so refreshes alone never spend the calls the poller follows every job with,
+  `TestCIRefreshCountsGhCalls`, `TestCIRefreshHourShare`, `TestCIRefreshHeldWhileRunning`,
+  `TestCIRefreshReservesEveryCall`, `TestCIRefreshReadsTheJobReserved`;
+  the read of `job finish` is a refresh too) or `send`. A send (the route's, the CLI's over the socket, or
   the server's own) takes the pane's lock, reads the session and a fresh snapshot, and sends only
   while the pane still runs the job's agent (`jobAgent.matches`, `job_no_agent` otherwise); it
   records the set as sent (and a grant's round) in the ledger before the paste and gives both back
