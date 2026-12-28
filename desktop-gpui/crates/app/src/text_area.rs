@@ -9,7 +9,7 @@ use crate::actions::sec;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Size, Style, TextAlign,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Size, Style, TextAlign,
     TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, size,
 };
 use unicode_segmentation::*;
@@ -128,6 +128,14 @@ pub struct TextArea {
     history_keys: bool,
     /// Up, Down, Enter and Tab go to the owner's list (MenuUp, …).
     menu_keys: bool,
+    /// The scroll box around the text, when its owner tracks it with
+    /// `track_scroll(&area.scroll_handle())`: after an edit or a caret move,
+    /// it scrolls just enough for the caret's line to show.
+    scroll: ScrollHandle,
+    /// The selection and length the caret was last kept in view for: any
+    /// other means an edit or a caret move to follow, while a scroll by the
+    /// wheel changes neither and is left alone.
+    revealed: Option<(Range<usize>, usize)>,
 }
 
 impl EventEmitter<TextAreaEvent> for TextArea {}
@@ -151,7 +159,15 @@ impl TextArea {
             enter_sends: false,
             history_keys: false,
             menu_keys: false,
+            scroll: ScrollHandle::new(),
+            revealed: None,
         }
+    }
+
+    /// The handle the owner's scroll box around this text tracks, so that the
+    /// caret stays in view as the text grows past the box's height.
+    pub fn scroll_handle(&self) -> ScrollHandle {
+        self.scroll.clone()
     }
 
     /// While on, Up, Down, Enter and Tab emit MenuUp, MenuDown, MenuPick.
@@ -616,13 +632,36 @@ fn lay_out(text: &str, runs_for: impl Fn(usize, usize) -> Vec<TextRun>, font_siz
     out
 }
 
+/// How far a scroll box should be scrolled (down from its top, 0..=max) for
+/// the caret's line, `line_top..line_bottom` in the box's content, to show in
+/// its `view_h` high view: unchanged while it shows, else moved the least. On
+/// the text's first line the space above the text (`text_top`) shows too, and
+/// on its last line, an empty one after a trailing line break included, the
+/// space under it (`text_bottom` to the content's end).
+fn reveal_scroll(scroll: f32, view_h: f32, max: f32, line_top: f32, line_bottom: f32, text_top: f32, text_bottom: f32) -> f32 {
+    let max = max.max(0.);
+    let top = if line_top - text_top < 0.5 { 0. } else { line_top };
+    let bottom = if text_bottom - line_bottom < 0.5 { view_h + max } else { line_bottom };
+    let to = if top < scroll {
+        top
+    } else if bottom > scroll + view_h {
+        // A line taller than the view shows its top.
+        (bottom - view_h).min(top)
+    } else {
+        scroll
+    };
+    to.clamp(0., max)
+}
+
 struct AreaElement {
     area: Entity<TextArea>,
 }
 
 impl Element for AreaElement {
     type RequestLayoutState = ();
-    type PrepaintState = (Vec<PaintQuad>, Option<PaintQuad>);
+    /// The selection, the caret and the bounds drawn in (moved by a scroll
+    /// that keeps the caret in view this frame).
+    type PrepaintState = (Vec<PaintQuad>, Option<PaintQuad>, Bounds<Pixels>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -683,6 +722,9 @@ impl Element for AreaElement {
         let laid = lay_out(&text, runs_for, font_size, line_height, bounds.size.width, window);
         let sel = area.selected_range.clone();
         let cursor = area.cursor_offset();
+        let len = area.content.len();
+        let follow = area.revealed.as_ref() != Some(&(sel.clone(), len));
+        let mut bounds = bounds;
         self.area.update(cx, |a, _| {
             if empty {
                 a.last_layout = Vec::new();
@@ -692,6 +734,34 @@ impl Element for AreaElement {
                 a.placeholder_layout = Vec::new();
             }
             a.line_height = line_height;
+            if follow {
+                a.revealed = Some((sel.clone(), len));
+                // The scroll box laid its child out with its offset already:
+                // the new one moves this frame's drawing, and the box takes it
+                // from the next frame on.
+                let p = if empty { Some(point(px(0.), px(0.))) } else { a.position_for(cursor) };
+                let view = a.scroll.bounds();
+                if let Some(p) = p.filter(|_| view.size.height > px(0.)) {
+                    let offset = a.scroll.offset();
+                    let content_top = view.top() + offset.y;
+                    let max = a.scroll.max_offset().y;
+                    let line_top = bounds.top() + p.y - content_top;
+                    let to = reveal_scroll(
+                        f32::from(-offset.y),
+                        f32::from(view.size.height),
+                        f32::from(max),
+                        f32::from(line_top),
+                        f32::from(line_top + line_height),
+                        f32::from(bounds.top() - content_top),
+                        f32::from(bounds.bottom() - content_top),
+                    );
+                    if (to + f32::from(offset.y)).abs() > 0.01 {
+                        let y = px(-to);
+                        a.scroll.set_offset(point(offset.x, y));
+                        bounds.origin.y += y - offset.y;
+                    }
+                }
+            }
             a.last_bounds = Some(bounds);
         });
         let area = self.area.read(cx);
@@ -717,10 +787,11 @@ impl Element for AreaElement {
         } else {
             None
         };
-        (quads, caret)
+        (quads, caret, bounds)
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), state: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: Bounds<Pixels>, _: &mut (), state: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        let bounds = state.2;
         let focus = self.area.read(cx).focus_handle.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.area.clone()), cx);
         for q in state.0.drain(..) {
@@ -790,5 +861,67 @@ impl Render for TextArea {
 impl Focusable for TextArea {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::reveal_scroll;
+
+    // A 100px high view over 300px of content: 12px above the text, lines of
+    // 20px from 12 to 292, 8px under it.
+    const VIEW: f32 = 100.;
+    const MAX: f32 = 200.;
+    const TOP: f32 = 12.;
+    const BOTTOM: f32 = 292.;
+
+    fn at(scroll: f32, line: f32) -> f32 {
+        let top = TOP + line * 20.;
+        reveal_scroll(scroll, VIEW, MAX, top, top + 20., TOP, BOTTOM)
+    }
+
+    #[test]
+    fn a_caret_in_view_keeps_the_scroll() {
+        assert_eq!(at(0., 2.), 0.);
+        assert_eq!(at(50., 3.), 50.);
+        // Its line just fits at the bottom.
+        assert_eq!(at(0., 3.), 0.);
+    }
+
+    #[test]
+    fn a_caret_under_the_view_scrolls_down_the_least() {
+        // Line 5 spans 112..132: the view ends at 132.
+        assert_eq!(at(0., 5.), 32.);
+        assert_eq!(at(10., 6.), 52.);
+    }
+
+    #[test]
+    fn a_caret_above_the_view_scrolls_up_to_its_line() {
+        assert_eq!(at(150., 4.), 92.);
+        assert_eq!(at(150., 2.), 52.);
+    }
+
+    #[test]
+    fn the_first_line_shows_the_space_above_the_text() {
+        assert_eq!(at(150., 0.), 0.);
+        assert_eq!(at(5., 0.), 0.);
+    }
+
+    #[test]
+    fn the_last_line_after_a_trailing_line_break_shows_the_bottom() {
+        // Line 13 (272..292) is the empty line after the last break.
+        assert_eq!(at(0., 13.), MAX);
+        assert_eq!(at(100., 13.), MAX);
+    }
+
+    #[test]
+    fn a_box_that_does_not_scroll_stays_put() {
+        assert_eq!(reveal_scroll(0., 100., 0., 12., 32., 12., 32.), 0.);
+        assert_eq!(reveal_scroll(0., 100., -3., 40., 60., 12., 80.), 0.);
+    }
+
+    #[test]
+    fn a_line_taller_than_the_view_shows_its_top() {
+        assert_eq!(reveal_scroll(0., 30., 200., 100., 140., 12., 200.), 100.);
     }
 }

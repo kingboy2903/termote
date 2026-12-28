@@ -625,6 +625,8 @@ impl ChatView {
             a.set_accepts_images(true);
             a
         });
+        // The composer keeps its caret in view through this handle.
+        let composer_scroll = composer.read(cx).scroll_handle();
         let sub = cx.subscribe(&composer, |this: &mut Self, _, ev: &TextAreaEvent, cx| match ev {
             TextAreaEvent::Submit => this.send(cx),
             TextAreaEvent::Changed => {
@@ -724,7 +726,7 @@ impl ChatView {
             copied: None,
             threads: Default::default(),
             thread,
-            composer_scroll: ScrollHandle::new(),
+            composer_scroll,
             _sub: sub,
             _model_sub: model_sub,
             _tasks: Vec::new(),

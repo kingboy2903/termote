@@ -540,6 +540,8 @@ impl ThreadView {
                             .pb(u(4.))
                             .max_h(u(200.))
                             .overflow_y_scroll()
+                            // The question keeps its caret in view.
+                            .track_scroll(&self.input.read(cx).scroll_handle())
                             .text_size(u(15.))
                             .line_height(relative(1.5))
                             .child(self.input.clone()),
