@@ -13,8 +13,8 @@ import { USAGE_STALE_MS, windowLabel, windowRunning } from './usage-format'
 // How the plan limits read, on this device (Settings → Usage): every
 // place showing a limit (the sidebar's chip, its popover, the overview's
 // accounts, the header chip) shows the share used or the share left, or
-// nothing (off hides them; it takes no consent back). The sidebar's chip
-// shows the weekly or the session window.
+// nothing (off hides them; it leaves the status line as it is). The
+// sidebar's chip shows the weekly or the session window.
 
 export const PLAN_LIMITS_MODES = ['off', 'used', 'remaining'] as const
 export type PlanLimitsMode = (typeof PLAN_LIMITS_MODES)[number]
@@ -60,7 +60,7 @@ const KIND_LABEL: Record<
 
 // A window's name: "Session", "Weekly", "Weekly · Fable", a provider's own
 // label ("GPT-5.3-Codex-Spark · 5h"). A model and a label come from a
-// provider or a status line report: their invisible and bidi characters
+// transcript or a status line report: their invisible and bidi characters
 // show as ⟨U+XXXX⟩.
 export function windowName(w: UsageWindow, t: Translate<MessageKey>): string {
   if (w.label)
@@ -122,7 +122,7 @@ export function resetIn(
   return t('shell.planLimits.resetsIn', { span })
 }
 
-// The docs section on plan limits: what is read, where, and the risks. The
+// The docs section on plan limits: where the numbers come from. The
 // anchor is an explicit id in both pages (plan-limits.test.ts checks it).
 export const PLAN_LIMITS_DOCS_URL = {
   en: 'https://termote.ohnice.app/usage/overview/#plan-limits',
@@ -135,12 +135,11 @@ export function planLimitsDocsUrl(locale: Locale): string {
 }
 
 // What a refused plan limits write tells the user: errors.<code>, the
-// generic failure for anything but a coded refusal, nothing for a refresh
-// asked again too soon (the numbers shown are a minute old at most).
+// generic failure for anything but a coded refusal.
 export function planLimitsErrorText(
   err: unknown,
   t: Translate<MessageKey>,
-): string | null {
+): string {
   const code = err instanceof PlanLimitsError ? err.code : 'plan_limits_failed'
-  return code === 'plan_limits_throttled' ? null : t(errorKey(code))
+  return t(errorKey(code))
 }

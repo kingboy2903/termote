@@ -146,7 +146,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/prompt-form.tsx`              | OpenCode form on that card: its fields, checked, sent at once       |
 | `pwa/src/components/prompt-choice.tsx`            | The card's answer rows (numbered keys) and question tabs            |
 | `pwa/src/components/prompt-draft.ts`              | What a question's card holds, kept per pane while it is asked       |
-| `pwa/src/components/claude-hook-section.tsx`      | Settings: Claude Code questions through its hook, consent           |
+| `pwa/src/components/claude-hook-section.tsx`      | Settings: Claude Code questions through its hook, pane dirs         |
 | `pwa/src/components/overview-screen.tsx`          | Agent overview: Agents and Plan tabs, sections by status            |
 | `pwa/src/components/overview-tabs.tsx`            | Overview tabs with counts; the last tab kept on the device          |
 | `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening totals and limits          |
@@ -177,7 +177,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/hooks/use-pane-overview.ts`              | Header chip: polls `/api/mux/overview?pane=` for one pane           |
 | `pwa/src/components/account-usage-strip.tsx`      | Each Claude and Codex account's limits, used or remaining           |
 | `pwa/src/components/plan-limits-chip.tsx`         | Sidebar footer/rail/header chip and its plan limits popover         |
-| `pwa/src/components/plan-limits-section.tsx`      | Settings: consent to read sign-ins, the status line source          |
+| `pwa/src/components/plan-limits-section.tsx`      | Settings: the status line source and its pane dirs                  |
 | `pwa/src/components/sidebar-footer.tsx`           | The desktop sidebar's footer (expanded and rail)                    |
 | `pwa/src/utils/plan-limits.ts`                    | Plan limits modes, window names, reset countdown, docs link         |
 | `pwa/src/components/usage-totals-strip.tsx`       | Overview, history: tokens and cost today and in 7 days              |
@@ -393,12 +393,9 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/agent_overview_accounts.go`               | `/overview?only=accounts`: panes read once a minute at most         |
 | `server/agent_context_window.go`                  | Window of a model id, context share, Codex account key              |
 | `server/agent_claude_compact.go`                  | Claude auto-compact window (settings, env, status line report)      |
-| `server/plan_limits.go`                           | Plan limits: dir registry, refresh, source rule, `accounts`         |
-| `server/plan_limits_claude.go`                    | Claude login (file, Keychain), usage API, `limits[]` parser         |
-| `server/plan_limits_codex.go`                     | Codex `auth.json`, usage API, window parser                         |
-| `server/plan_limits_consent.go`                   | `<stateDir>/plan-limits/consent.json`, revoked by uninstall         |
+| `server/plan_limits.go`                           | Plan limits: dir registry, status line reports, `accounts`          |
 | `server/plan_limits_routes.go`                    | `/api/mux/plan-limits` routes                                       |
-| `server/statusline.go`                            | Status line wrapper: manifest, install, restore, settings.json      |
+| `server/statusline.go`                            | Status line wrapper: install, restore, `rate_limits` parser         |
 | `server/cli_statusline.go`                        | `termote statusline`: runs the user's line, reports the limits      |
 | `server/claude_hook.go`                           | Claude Code questions held for its hook, their release, answer      |
 | `server/claude_hook_routes.go`                    | `/api/mux/claude-hook` routes (hook relay, state, settings)         |

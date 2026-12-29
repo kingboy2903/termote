@@ -10,7 +10,6 @@ vi.mock('./use-mux-api', async (orig) => ({
 
 import {
   followOverview,
-  OVERVIEW_LOADING_POLL,
   OVERVIEW_POLL,
   resetAgentOverview,
   useAgentOverview,
@@ -64,88 +63,12 @@ describe('useAgentOverview', () => {
     expect(mockFetchOverview).toHaveBeenCalledTimes(2)
   })
 
-  it('reads at once when its readers start showing the plan limits', async () => {
+  it('reads the panes and the accounts, never asking for anything more', async () => {
     mockFetchOverview.mockResolvedValue(page('one'))
-    const r = renderHook(({ on }) => useAgentOverview(OVERVIEW_POLL, on), {
-      initialProps: { on: false },
-    })
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenCalledTimes(1)
-    r.rerender({ on: true })
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenCalledTimes(2)
-    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, true)
-    r.unmount()
-  })
-
-  it('asks for the plan limits once the read under way ends', async () => {
-    let finish: (v: unknown) => void = () => {}
-    mockFetchOverview
-      .mockImplementationOnce(() => new Promise((res) => (finish = res)))
-      .mockResolvedValue(page('two'))
-    const r = renderHook(({ on }) => useAgentOverview(OVERVIEW_POLL, on), {
-      initialProps: { on: false },
-    })
-    await act(async () => {})
-    r.rerender({ on: true })
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenCalledTimes(1)
-    await act(async () => finish(page('one')))
-    expect(mockFetchOverview).toHaveBeenCalledTimes(2)
-    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, true)
-    r.unmount()
-  })
-
-  it('reads again soon while the server is still asking for the limits', async () => {
-    mockFetchOverview
-      .mockResolvedValueOnce({ ...page('one'), accountsLoading: ['claude'] })
-      .mockResolvedValue(page('two'))
-    const r = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
-    await act(async () => {})
-    expect(r.result.current.accountsLoading).toEqual(['claude'])
-    await act(async () => {
-      vi.advanceTimersByTime(OVERVIEW_LOADING_POLL)
-    })
-    expect(mockFetchOverview).toHaveBeenCalledTimes(2)
-    expect(r.result.current.accountsLoading).toEqual([])
-    // Nothing loading: back to the poll's period
-    await act(async () => {
-      vi.advanceTimersByTime(OVERVIEW_LOADING_POLL)
-    })
-    expect(mockFetchOverview).toHaveBeenCalledTimes(2)
-    r.unmount()
-  })
-
-  it('ignores the limits still loading when its readers do not show them', async () => {
-    mockFetchOverview.mockResolvedValue({
-      ...page('one'),
-      accountsLoading: ['claude'],
-    })
     const r = renderHook(() => useAgentOverview(OVERVIEW_POLL))
     await act(async () => {})
-    expect(r.result.current.accountsLoading).toEqual([])
-    await act(async () => {
-      vi.advanceTimersByTime(OVERVIEW_LOADING_POLL)
-    })
-    expect(mockFetchOverview).toHaveBeenCalledTimes(1)
+    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, false)
     r.unmount()
-  })
-
-  it('asks for the plan limits only while its readers show them', async () => {
-    mockFetchOverview.mockResolvedValue(page('one'))
-    const off = renderHook(() => useAgentOverview(OVERVIEW_POLL))
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, false)
-    off.unmount()
-    const on = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, true)
-    on.unmount()
-    resetAgentOverview()
-    const again = renderHook(() => useAgentOverview(OVERVIEW_POLL))
-    await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenLastCalledWith(undefined, false)
-    again.unmount()
   })
 
   it('keeps the accounts, none when the server sends none', async () => {
@@ -320,8 +243,8 @@ describe('useAgentOverview', () => {
   })
 
   describe('while the overview is closed', () => {
-    const FULL = [undefined, true]
-    const ACCOUNTS = [undefined, true, true]
+    const FULL = [undefined, false]
+    const ACCOUNTS = [undefined, true]
     const account = (usedPercent: number) => ({
       key: 'k1',
       agent: 'codex' as const,
@@ -344,19 +267,17 @@ describe('useAgentOverview', () => {
     ])(
       'reads the accounts alone, everything while it is open: %s',
       async (_, answer) => {
-        mockFetchOverview.mockImplementation(
-          async (_pane, _limits, only = false) => ({
-            ...answer(only, `read ${calls().length}`),
-            accounts: [account(calls().length)],
-          }),
-        )
+        mockFetchOverview.mockImplementation(async (_pane, only = false) => ({
+          ...answer(only, `read ${calls().length}`),
+          accounts: [account(calls().length)],
+        }))
         const chip = renderHook(() => useOverviewAccounts())
         await act(async () => {})
         expect(calls()).toEqual([ACCOUNTS])
         expect(chip.result.current.accounts).toEqual([account(1)])
 
         // Opened: the panes at once, and those reads only
-        const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
+        const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL))
         expect(screen.result.current.loaded).toBe(false)
         expect(screen.result.current.panes.size).toBe(0)
         await act(async () => {})
@@ -375,7 +296,7 @@ describe('useAgentOverview', () => {
 
         // Opened again: the panes last read are still there until the new
         // ones land
-        const again = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
+        const again = renderHook(() => useAgentOverview(OVERVIEW_POLL))
         expect(again.result.current.loaded).toBe(true)
         expect(again.result.current.panes.get('p1')?.lastText).toBe('read 3')
         await act(async () => {})
@@ -393,7 +314,7 @@ describe('useAgentOverview', () => {
         .mockImplementationOnce(() => new Promise((ok) => (finish = ok)))
         .mockResolvedValue(page('two'))
       const chip = renderHook(() => useOverviewAccounts())
-      const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
+      const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL))
       await act(async () => {})
       expect(calls()).toEqual([ACCOUNTS])
       await act(async () => finish(newer(true, '')))
@@ -411,13 +332,13 @@ describe('useAgentOverview', () => {
       const chip = renderHook(() => useOverviewAccounts())
       await act(async () => finish(newer(true, '')))
       // Opened and closed in one go
-      const flash = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
+      const flash = renderHook(() => useAgentOverview(OVERVIEW_POLL))
       flash.unmount()
       await act(async () => {})
       expect(calls()).toHaveLength(1)
       // Every reader gone while the panes waited for the read under way
       await tick()
-      const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL, true))
+      const screen = renderHook(() => useAgentOverview(OVERVIEW_POLL))
       await act(async () => {})
       screen.unmount()
       chip.unmount()
@@ -426,27 +347,19 @@ describe('useAgentOverview', () => {
       expect(calls()).toEqual([ACCOUNTS, ACCOUNTS])
     })
 
-    it('polls soon while a provider is asked, and never while hidden', async () => {
-      mockFetchOverview
-        .mockResolvedValueOnce({
-          ...newer(true, ''),
-          accountsLoading: ['claude'],
-        })
-        .mockResolvedValue(newer(true, ''))
+    it('never polls while hidden', async () => {
+      mockFetchOverview.mockResolvedValue(newer(true, ''))
       const chip = renderHook(() => useOverviewAccounts())
       await act(async () => {})
-      expect(chip.result.current.accountsLoading).toEqual(['claude'])
-      await tick(OVERVIEW_LOADING_POLL)
-      expect(calls()).toEqual([ACCOUNTS, ACCOUNTS])
-      expect(chip.result.current.accountsLoading).toEqual([])
+      expect(calls()).toEqual([ACCOUNTS])
       setHidden(true)
       await tick(OVERVIEW_POLL * 3)
-      expect(calls()).toHaveLength(2)
+      expect(calls()).toHaveLength(1)
       setHidden(false)
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'))
       })
-      expect(calls()).toHaveLength(3)
+      expect(calls()).toHaveLength(2)
       chip.unmount()
     })
 
@@ -460,7 +373,7 @@ describe('useAgentOverview', () => {
       )
       const follower = vi.fn(async () => {})
       const screen = renderHook(() => {
-        useAgentOverview(OVERVIEW_POLL, true)
+        useAgentOverview(OVERVIEW_POLL)
         useEffect(() => followOverview(follower), [])
       })
       await act(async () => {})

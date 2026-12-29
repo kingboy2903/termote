@@ -354,10 +354,6 @@ export default {
     'Thư mục socket của Zellij không phải của riêng người dùng này',
   'errors.zellij_version_mismatch':
     'Zellij được nâng cấp trong lúc các phiên vẫn đang chạy. Hãy khởi động lại chúng hoặc Termote',
-  'errors.plan_limits_off':
-    'Tùy chọn đọc thông tin đăng nhập để lấy giới hạn gói đang tắt',
-  'errors.plan_limits_throttled':
-    'Giới hạn gói vừa được làm mới cách đây chưa tới một phút',
   'errors.plan_limits_statusline_native_only':
     'Chỉ server chạy native mới nhận được status line',
   'errors.plan_limits_statusline_settings_unreadable':

@@ -48,23 +48,30 @@ describe('AccountUsageStrip', () => {
   })
 
   it('says where numbers of no known time come from, in the popover only', () => {
-    const a = account({
-      updatedAt: undefined,
-      source: 'api',
-      email: 'a@example.test',
-    })
+    const a = account({ updatedAt: undefined, source: 'transcript' })
     const { unmount } = render(
       <AccountUsageStrip accounts={[a]} now={NOW} layout="stack" />,
     )
     const strip = screen.getByRole('region', { name: 'Accounts' })
-    expect(strip).toHaveTextContent('from the usage API')
-    expect(strip).toHaveTextContent('a@example.test')
+    expect(strip).toHaveTextContent('from the transcript')
     expect(strip).not.toHaveTextContent('updated')
     unmount()
     render(<AccountUsageStrip accounts={[a]} now={NOW} />)
     expect(
       screen.getByRole('region', { name: 'Accounts' }),
-    ).not.toHaveTextContent('from the usage API')
+    ).not.toHaveTextContent('from the transcript')
+  })
+
+  it('shows no email nor state an older server may still send', () => {
+    const a = {
+      ...account(),
+      email: 'a@example.test',
+      state: 'expired',
+    } as OverviewAccount
+    render(<AccountUsageStrip accounts={[a]} now={NOW} layout="stack" />)
+    const strip = screen.getByRole('region', { name: 'Accounts' })
+    expect(strip).not.toHaveTextContent('a@example.test')
+    expect(within(strip).queryByRole('note')).toBeNull()
   })
 
   it('shows nothing without an account', () => {
@@ -151,24 +158,5 @@ describe('AccountUsageStrip', () => {
     expect(old).toHaveTextContent('updated 31 min ago')
     expect(bad).toHaveAttribute('data-stale', 'true')
     expect(bad).not.toHaveTextContent('updated')
-  })
-
-  it('shows a loading row for an agent still being asked, none for one shown', () => {
-    const { container, unmount } = render(
-      <AccountUsageStrip
-        accounts={[account()]}
-        now={NOW}
-        loading={['claude', 'codex']}
-      />,
-    )
-    const rows = screen.getAllByRole('status', { name: 'Loading plan limits' })
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveAttribute('data-agent', 'claude')
-    expect(rows[0]).toHaveTextContent('Claude Code')
-    unmount()
-    // Nothing loading and no account: nothing at all
-    const empty = render(<AccountUsageStrip accounts={[]} now={NOW} />)
-    expect(empty.container).toBeEmptyDOMElement()
-    expect(container).toBeEmptyDOMElement()
   })
 })

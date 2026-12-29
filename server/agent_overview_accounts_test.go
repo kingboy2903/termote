@@ -12,8 +12,7 @@ import (
 )
 
 // accountsOnlyFixture serves an overview with two Codex panes on one
-// CODEX_HOME, plan limits read with the user's consent, and a clock for the
-// accounts kept.
+// CODEX_HOME, plan limits, and a clock for the accounts kept.
 type accountsOnlyFixture struct {
 	mux   *http.ServeMux
 	agent *agentAPI
@@ -35,7 +34,6 @@ func newAccountsOnlyFixture(t *testing.T) *accountsOnlyFixture {
 		s: AgentSession{Agent: "codex", ID: testCodexID, CodexHome: f.home, Rollout: rollout}, found: true}
 	f.mux, f.agent = newOverviewServer(t, f.m)
 	f.agent.accounts.now = func() time.Time { return f.now }
-	f.plan.p.setConsent(true, nil)
 	f.agent.planLimits = f.plan.p
 	return f
 }
@@ -76,7 +74,7 @@ func TestOverviewAccountsOnlyReadsPanesOnceAMinute(t *testing.T) {
 	key := accountKey(f.home)
 	poll := func(want int32, when string) {
 		t.Helper()
-		res, body := f.get(t, "?only=accounts&limits=1")
+		res, body := f.get(t, "?only=accounts")
 		if !strings.Contains(body, `"panes":[]`) || !hasAccount(res, key) {
 			t.Fatalf("%s: %s", when, body)
 		}
@@ -106,35 +104,18 @@ func TestOverviewAccountsOnlyReadsPanesOnceAMinute(t *testing.T) {
 	poll(3*one, "after a full read")
 	f.now = f.now.Add(time.Second)
 	poll(4*one, "a minute after the full read")
-	f.plan.p.wait()
 }
 
-// ?only=accounts keeps the overview's guards, its email rule and what
-// ?limits=1 means; ?pane= is as without it.
+// ?only=accounts keeps the overview's guards; ?pane= is as without it.
 func TestOverviewAccountsOnlyGuards(t *testing.T) {
 	f := newAccountsOnlyFixture(t)
 	f.snapshot()
-	f.get(t, "?only=accounts")
-	f.plan.p.wait()
-	if n := f.plan.api.count(); n != 0 {
-		t.Fatalf("without limits=1 the providers were asked %d times", n)
-	}
-	if res, _ := f.get(t, "?only=accounts&limits=1"); strings.Join(res.AccountsLoading, ",") != "claude,codex" {
-		t.Errorf("accountsLoading = %v", res.AccountsLoading)
-	}
-	f.plan.p.wait()
-	if n := f.plan.api.count(); n != 2 {
-		t.Fatalf("with limits=1 the providers were asked %d times", n)
-	}
-	const url = "/api/mux/overview?only=accounts&limits=1"
-	if _, body := f.get(t, "?only=accounts&limits=1"); !strings.Contains(body, "@example.test") || strings.Contains(body, f.home) {
+	const url = "/api/mux/overview?only=accounts"
+	if _, body := f.get(t, "?only=accounts"); strings.Contains(body, f.home) {
 		t.Errorf("full client: %s", body)
 	}
-	if res, body := f.do(t, asView(httptest.NewRequest(http.MethodGet, url, nil))); len(res.Accounts) != 3 || strings.Contains(body, "@example.test") {
-		t.Errorf("view-only client: %s", body)
-	}
-	if _, body := f.do(t, asBridge(httptest.NewRequest(http.MethodGet, url, nil), roleFull, "socket")); strings.Contains(body, "@example.test") {
-		t.Errorf("another Termote's CLI: %s", body)
+	if res, _ := f.do(t, asView(httptest.NewRequest(http.MethodGet, url, nil))); !hasAccount(res, accountKey(f.home)) {
+		t.Errorf("view-only client: %+v", res)
 	}
 	cross := httptest.NewRequest(http.MethodGet, url, nil)
 	cross.Header.Set("Sec-Fetch-Site", "cross-site")

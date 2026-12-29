@@ -11,7 +11,6 @@ import type {
   HostStats,
   OverviewAccount,
   OverviewPane,
-  PlanLimitsStatus,
 } from '../hooks/use-mux-api'
 
 const { mockFetch, agentReads, paneReads, hostReads, state } = vi.hoisted(
@@ -40,11 +39,7 @@ vi.mock('../hooks/use-agent-overview', () => ({
 vi.mock('../hooks/use-pane-overview', () => ({
   usePaneOverview: (...a: unknown[]) => {
     paneReads(...a)
-    // The accounts come only when the limits are asked for, as the server
-    // sends them
-    return a[2]
-      ? { panes: state.panes, accounts: a[3] ? state.accounts : undefined }
-      : undefined
+    return a[2] ? { panes: state.panes, accounts: state.accounts } : undefined
   },
 }))
 vi.mock('../hooks/use-host-stats', () => ({
@@ -88,12 +83,6 @@ const STATS: HostStats = {
   sampledAt: '2026-11-01T00:00:00Z',
   history: [],
 }
-const STATUS: PlanLimitsStatus = {
-  os: 'linux',
-  full: true,
-  consent: { available: true, enabled: true, pendingDirs: [], dirs: [] },
-  statusline: { available: true, installed: [] },
-}
 
 const button = () => screen.getByTestId('header-status-menu')
 const popover = () => screen.queryByRole('dialog', { name: 'Status' })
@@ -110,7 +99,6 @@ beforeEach(() => {
   state.accounts = [CODEX]
   state.panes = [PANE]
   state.stats = STATS
-  mockFetch.mockResolvedValue(STATUS)
 })
 afterEach(() => {
   cleanup()
@@ -142,10 +130,10 @@ describe('HeaderStatusMenu', () => {
     const pop = popover() as HTMLElement
     expect(pop).toHaveTextContent('CPU 23%, RAM 61%')
     expect(pop).toHaveTextContent('ctx 72% · 7d 95%')
-    expect(
-      within(pop).getByRole('button', { name: 'Refresh' }),
-    ).toBeInTheDocument()
-    expect(mockFetch).toHaveBeenCalled()
+    expect(pop).toHaveTextContent('Plan limits')
+    // The plan limits read no status of their own: nothing to refresh
+    expect(within(pop).queryByRole('button', { name: 'Refresh' })).toBeNull()
+    expect(mockFetch).not.toHaveBeenCalled()
     fireEvent.click(
       within(pop).getByRole('button', { name: /^Agent usage: .*overview$/ }),
     )
@@ -206,7 +194,7 @@ describe('HeaderStatusMenu', () => {
     render(<HeaderStatusMenu paneId="p1" hasAgent pollInterval={5000} />)
     expect(agentReads).not.toHaveBeenCalled()
     // The pane's overview is read without the limits
-    expect(paneReads).toHaveBeenCalledWith('p1', 5000, true, false)
+    expect(paneReads).toHaveBeenCalledWith('p1', 5000, true)
     // The context alone colours it (72%), not the 95% limit
     expect(button()).toHaveAttribute('data-level', 'warning')
     await act(async () => fireEvent.click(button()))
@@ -220,7 +208,7 @@ describe('HeaderStatusMenu', () => {
     render(<HeaderStatusMenu paneId="p1" hasAgent pollInterval={5000} />)
     expect(screen.queryByTestId('header-status-menu')).toBeNull()
     expect(hostReads).toHaveBeenLastCalledWith(false)
-    expect(paneReads).toHaveBeenLastCalledWith('p1', 5000, false, true)
+    expect(paneReads).toHaveBeenLastCalledWith('p1', 5000, false)
   })
 
   it('shows for the host alone, without an agent in the pane', async () => {

@@ -383,9 +383,6 @@ export default {
     'The window the chip at the bottom of the sidebar shows',
   'settings.planLimitsWindow.weekly': 'Weekly',
   'settings.planLimitsWindow.session': 'Session',
-  'settings.planLimitsRead': 'Read the sign-ins for plan limits',
-  'settings.planLimitsReadDesc':
-    "Termote reads the sign-in tokens of Claude Code and Codex on the server's machine and asks each provider's usage API. Off until you turn it on.",
   'settings.planLimitsFullOnly':
     'Only a device with full access can change this',
   'settings.planLimitsSignInOnly':
@@ -407,25 +404,11 @@ export default {
   'settings.planLimitsStatusline.changed':
     'Not put back in {name}: the status line was changed after Termote set it',
   'settings.planLimitsStatusline.lastAt': 'Last report {ago}',
-  'settings.planLimitsDocs': 'What is read, and the risks',
-  'settings.planLimitsConsent.title':
-    'Read the sign-ins of Claude Code and Codex?',
-  'settings.planLimitsConsent.intro':
-    'Termote will read the sign-in tokens on the machine that runs the server ({os}), here and nowhere else:',
-  'settings.planLimitsConsent.introMachine':
-    'Termote will read the sign-in tokens on {machine} ({os}), the machine open now, here and nowhere else:',
-  'settings.planLimitsConsent.send':
-    "The tokens go only to each provider's own usage API (api.anthropic.com, chatgpt.com). Termote does not save, log or renew them, and writes no sign-in file.",
-  'settings.planLimitsConsent.risks': 'Risks:',
-  'settings.planLimitsConsent.risk.server':
-    'Whoever takes over the Termote server, or the account that runs it, can use the tokens too.',
-  'settings.planLimitsConsent.risk.api':
-    "These APIs are not public: they can change at any time, or go against the provider's terms.",
-  'settings.planLimitsConsent.risk.keychain':
-    'On macOS, choosing "Always Allow" in Keychain lets every program of yours read the token without asking: choose "Allow", or use the status line instead.',
-  'settings.planLimitsConsent.risk.panes':
-    'A directory an agent in a pane names is read only after you confirm it on its own.',
-  'settings.planLimitsConsent.confirm': 'Read the sign-ins',
+  'settings.planLimitsStatusline.pending': 'Claude Code in a pane uses {dir}',
+  'settings.planLimitsStatusline.pendingAnon':
+    'Claude Code in a pane uses another folder',
+  'settings.planLimitsStatusline.confirmDir': 'Set it there too',
+  'settings.planLimitsDocs': 'Where the limits come from',
   'settings.planLimitsStatuslineConfirm.title':
     "Make Termote Claude Code's status line?",
   'settings.planLimitsStatuslineConfirm.body':

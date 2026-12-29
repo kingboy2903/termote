@@ -246,9 +246,7 @@ func TestMachineForbidden(t *testing.T) {
 		// takes a signed-in browser there (planMayChange), and the report
 		// answers 404 off the local socket.
 		"/api/mux/plan-limits":            false,
-		"/api/mux/plan-limits/consent":    false,
 		"/api/mux/plan-limits/statusline": false,
-		"/api/mux/plan-limits/refresh":    false,
 		"/api/mux/plan-limits/report":     false,
 		"/api/mux/usage":                  false,
 		// The other Termote's CLI finishes a job, never gives a grant or

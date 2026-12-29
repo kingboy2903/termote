@@ -95,13 +95,10 @@ describe('plan limits', () => {
     expect(planLimitsDocsUrl('en')).toBe(PLAN_LIMITS_DOCS_URL.en)
   })
 
-  it('tells a refusal by its code, and nothing for a refresh too soon', () => {
-    expect(planLimitsErrorText(new PlanLimitsError('plan_limits_off'), t)).toBe(
-      'Reading the sign-ins for plan limits is off',
-    )
+  it('tells a refusal by its code', () => {
     expect(
-      planLimitsErrorText(new PlanLimitsError('plan_limits_throttled'), t),
-    ).toBeNull()
+      planLimitsErrorText(new PlanLimitsError('plan_limits_browser_only'), t),
+    ).toContain('Plan limits are turned on only from a browser signed in')
     expect(planLimitsErrorText(new Error('network'), t)).toBe(
       'Plan limits could not be changed',
     )
@@ -146,7 +143,6 @@ describe('the plan limits docs link', () => {
         `../../../website/src/content/docs${url.pathname.replace(/\/$/, '')}.mdx`
       ]
     expect(page).toContain(`<a id="${url.hash.slice(1)}"></a>`)
-    expect(page).toContain('.credentials.json')
-    expect(page).toContain('auth.json')
+    expect(page).toContain('statusLine')
   })
 })

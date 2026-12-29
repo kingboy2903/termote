@@ -354,16 +354,9 @@ func TestUninstallRestoresStatusline(t *testing.T) {
 	if err := s.install(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := savePlanConsent(s.dir, planConsent{Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
 	tc.restoreStatuslines()
-	tc.revokePlanLimits()
 	if c := statusLineCommand(json.RawMessage(mustMember(t, filepath.Join(claude, "settings.json"), "statusLine"))); isStatuslineWrapper(c) {
 		t.Fatal("uninstall left the wrapper")
-	}
-	if loadPlanConsent(s.dir).Enabled {
-		t.Fatal("uninstall left the consent")
 	}
 	if !strings.Contains(tc.stdout.String(), "Put back Claude Code's status line") {
 		t.Fatalf("stdout = %s", tc.stdout.String())

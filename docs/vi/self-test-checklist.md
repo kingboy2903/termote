@@ -466,6 +466,10 @@ Mở từ nút lưới trên thanh bên (máy tính) hoặc mục "Tổng quan a
 - [ ] Tỉ lệ trên thẻ Codex khớp với "% context left" của chính Codex (100 trừ số đó, sai lệch trong 1%)
 - [ ] Có một pane Codex dùng gói ChatGPT thì dải Tài khoản hiện cửa sổ 5h và 7d, thời điểm mỗi cửa sổ
       đặt lại và "cập nhật N phút trước"; mờ đi sau 30 phút; mất đi khi không còn pane Codex nào
+- [ ] Cài đặt → Mức sử dụng → Giới hạn gói không còn công tắc đọc thông tin đăng nhập, popover không còn
+      Làm mới; khi status line của Claude Code đang bật, pane chạy Claude Code với `CLAUDE_CONFIG_DIR` riêng
+      được liệt kê dưới công tắc kèm nút xác nhận; xác nhận thì status line được đặt ở đó, và tài khoản đó
+      hiện ra khi status line báo số liệu; không có request nào tới `api.anthropic.com` hay `chatgpt.com`
 - [ ] Chip trên thanh tiêu đề hiện `ctx N%` cho pane đang chạy agent (và cửa sổ Codex đầy nhất); trên
       điện thoại chỉ hiện phần đầy hơn, shell thường thì không hiện gì; chip mở màn hình tổng quan và focus vào thẻ của pane đó, viền
       màu nhấn cho tới khi focus rời đi; tắt Cài đặt →

@@ -5,8 +5,7 @@ import type { OverviewAccount, OverviewPane } from '../hooks/use-mux-api'
 const { mockFetchOverview } = vi.hoisted(() => ({ mockFetchOverview: vi.fn() }))
 vi.mock('../hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('../hooks/use-mux-api')>()),
-  fetchOverview: (pane?: string, limits?: boolean) =>
-    mockFetchOverview(pane, limits),
+  fetchOverview: (pane?: string) => mockFetchOverview(pane),
 }))
 
 import { OVERVIEW_POLL } from '../hooks/use-agent-overview'
@@ -248,15 +247,16 @@ describe('HeaderUsageChip', () => {
   it('reads the overview and shows the open pane', async () => {
     render(chip())
     await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenCalledExactlyOnceWith('p1', true)
+    expect(mockFetchOverview).toHaveBeenCalledExactlyOnceWith('p1')
     expect(screen.getByRole('note')).toHaveTextContent('ctx 72% · 7d 95%')
   })
 
-  it('never asks for the plan limits while they are off', async () => {
+  it('leaves the plan limits out while they are off', async () => {
     writeSettingsPatch({ planLimitsMode: 'off' })
     render(chip())
     await act(async () => {})
-    expect(mockFetchOverview).toHaveBeenCalledExactlyOnceWith('p1', false)
+    expect(mockFetchOverview).toHaveBeenCalledExactlyOnceWith('p1')
+    expect(screen.getByRole('note')).not.toHaveTextContent('7d')
     writeSettingsPatch({ planLimitsMode: 'used' })
   })
 

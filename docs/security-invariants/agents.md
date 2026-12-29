@@ -93,7 +93,7 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   Codex rate limits (`primary`/`secondary`, `plan_type`) of the `token_count` rows already read,
   keyed by an HMAC of the `CODEX_HOME` with the process-lifetime cursor key (`accountKey`, 12 hex),
   never the path; `limit_id`, `credits` and the rest are not sent; merged per request with the plan
-  limits' accounts (Claude and Codex, see Plan limits), whose `email` a view-only client never gets.
+  limits' accounts (Claude, from its status line, see Plan limits); no account carries an email.
   A Claude pane gets the `accountKey` of its config dir's account (`claudeAccountKey`, prefix
   `claude-dir`) only when that account is in `accounts`. The panes' summaries read no file beyond
   the transcript and, for a Claude pane, the settings that set its auto-compact window
@@ -101,9 +101,9 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `settings.local.json`, absolute paths only, the cwd from the transcript row, opened nonblocking,
   regular files of at most 1 MiB; only the window is kept, nothing of them is returned or logged) and
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the process's environment, read with the process during the
-  walk (only that value is kept), and nothing is written; the logins plan limits read are read only after the
-  consent, outside this request, and only for a request with `?limits=1`. `?only=accounts` (the plan limits chip while
-  the overview is closed, `server/agent_overview_accounts.go`) passes the same guards and email rule and
+  walk (only that value is kept), and nothing is written; no request reads an agent's login or calls a
+  provider's usage API. `?only=accounts` (the plan limits chip while
+  the overview is closed, `server/agent_overview_accounts.go`) passes the same guards and
   answers `panes: []` with the accounts of the last read of every pane, which it makes again once that is
   a minute old (`overviewAccountsEvery`; a read that left a transcript unread is made again sooner, 3 times
   at most until one is whole); any other value of `only` is ignored, and `?pane=` wins over it. `?pane=<id>` (the header's usage chip) reads
@@ -147,88 +147,55 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   card shows the background work to it, and `agent/interrupt`, the one route that takes the cursor
   to act, is `requireWriteRole`.
 - **Plan limits** (`server/plan_limits*.go`, `server/statusline.go`, `server/cli_statusline.go`,
-  `GET /api/mux/plan-limits`, `POST /api/mux/plan-limits/{refresh,consent,statusline,report}`): the
-  rate limit windows of the Claude and Codex accounts of the server's machine, sent in the overview's
-  `accounts`. Another Termote reaches every route but the report (the Machine proxy forwards the GET,
-  `refresh`, `consent` and `statusline`): its full client could read the same files in a terminal of
-  this machine. Turning the consent or the status line on must come from a full browser signed in
-  (`planMayChange`, which is `canGrant`): here a password session or a paired device; over the bridge
-  `X-Termote-Origin-Auth` `password` or `device`. Anything else is 403 `plan_limits_browser_only`:
-  the CLI over the local socket (so an agent in a pane) or Basic auth, a server without sign-in, and
-  through another Termote its CLI, Basic auth, a server without sign-in there or an older Termote naming
-  no origin. Turning either off is any full client's, those included (`requireWriteRole`; a view-only
-  one never): it only narrows what is read and puts settings.json back. This is the user's say given in
-  the PWA, not a wall against a process of the same OS user, which can pair a device
+  `GET /api/mux/plan-limits`, `POST /api/mux/plan-limits/{statusline,report}`): the rate limit windows
+  of the Claude and Codex accounts of the server's machine, sent in the overview's `accounts`, from two
+  sources only: a Claude config dir's status line report (`source: statusline`, `state: ok`, no plan or
+  email) and the Codex `token_count` rows of its transcripts (`source: transcript`). Termote never reads
+  an agent's login (no `.credentials.json`, `auth.json` or Keychain read) and never calls a provider's
+  usage API; there is no consent, refresh or `?limits=1` any more (a `consent` or `refresh` POST is 404,
+  and the machine proxy does not forward them). A `<stateDir>/plan-limits/consent.json` an older Termote
+  left is removed once when the server starts (`removeLegacyPlanConsent`, best effort). Another Termote
+  reaches the GET and `statusline` (the Machine proxy forwards them), never the report: its full client
+  could change the same settings.json in a terminal of this machine. Turning the status line on must come
+  from a full browser signed in (`planMayChange`, which is `canGrant`): here a password session or a
+  paired device; over the bridge `X-Termote-Origin-Auth` `password` or `device`. Anything else is 403
+  `plan_limits_browser_only`: the CLI over the local socket (so an agent in a pane) or Basic auth, a
+  server without sign-in, and through another Termote its CLI, Basic auth, a server without sign-in there
+  or an older Termote naming no origin. Turning it off is any full client's, those included
+  (`requireWriteRole`; a view-only one never): it only puts settings.json back. This is the user's say
+  given in the PWA, not a wall against a process of the same OS user, which can pair a device
   (`termote pair`) or set a new password and sign in as a browser, as with job grants; such a process can
-  read the sign-in files directly anyway. The CLI never needs these routes: `start --fresh` and `uninstall` remove the consent file
-  (`revokePlanLimitsConsent`) and `uninstall` puts the status lines back (`restoreStatuslines`) on
-  disk, and `termote statusline` only posts the report. The report may carry a session's context
-  (`context`: a session id, its tokens, `used_percentage` and model window, all range checked, else
-  the whole report is 400), kept in memory for 10 minutes per session, at most 256 sessions; it only
-  changes the context share the overview shows for that session, never an account. The GET's `full` is `planMayChange`;
-  `browserOnly` marks a full client that is not a signed-in browser (a server without sign-in, the CLI,
-  or through another Termote one of those there): the PWA lets it turn things off only, and says why. The paths, and the overview's emails, go to a full client here (the CLI
-  included) and through another Termote to a browser signed in there only (`planMaySee`), in the GET and in
-  the `statusline` POST's results alike, which name a dir by its key only otherwise, also when another
-  Termote's CLI turns the status line off (`TestPlanLimitsStatuslineOffHidesPaths`); a refresh is
-  any full role's. The GET is `requireMethod(GET)`, `crossSiteRejection`, `Cache-Control: no-store`;
-  every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the report 16 KiB), errors as
-  `codedError` codes (`plan_limits_off`, `plan_limits_throttled`, `plan_limits_statusline_*`,
-  `plan_limits_too_large`, `plan_limits_failed`, `plan_limits_browser_only`); an OS, HTTP or provider text is logged only.
-  - Consent: off by default; only a signed-in full browser turns it on (`planMayChange`), in the PWA after a dialog listing every
-    place below and the risks. It is `<stateDir>/plan-limits/consent.json` (`writeStateFile`):
-    `enabled`, `at`, a random salt and the HMACs of the confirmed pane directories, never a path; who
-    changed it goes to an `audit: plan_limits_consent` line, never into the file. Off forgets every
-    confirm and every reading, but keeps when each account was last asked, refreshed and told to
-    wait: turning it on again asks no provider within 15 minutes of the last request, and an answer
-    that arrives after the consent was taken back is dropped. `start --fresh` and `uninstall` remove the file (`revokePlanLimitsConsent`);
-    `uninstall --purge` removes the state dir.
-  - Directories come from the server only, never a client: the default ones (`CLAUDE_CONFIG_DIR` and
-    `CODEX_HOME` of the shell running `start`, saved in the config; else `~/.claude`, `~/.codex`) and
-    the ones the panes' agents run with (`AgentSession.ClaudeDir`, a Codex process's `CODEX_HOME`),
-    kept in a registry of at most 16 for 24 h. A process in a pane can name any directory, so a pane
-    directory is read only after the user confirmed it on its own (`consent.dirs`); until then the
-    GET lists it as pending, its path to a full client only. A client confirms by account key, never
-    by path. Absolute paths only; UNC and device paths are refused.
-  - Where a login is read, and only there: Claude `<dir>/.credentials.json`
-    (`claudeAiOauth.accessToken`, `expiresAt`, `subscriptionType`); on macOS first the Keychain item
-    `Claude Code-credentials` (suffixed `-<8 hex of sha256(CLAUDE_CONFIG_DIR)>` for a dir other than
-    `~/.claude`, account `$USER`, an overflow item `…-overflow-a|b` decrypted with AES-256-GCM under
-    the key the first item holds) through `/usr/bin/security find-generic-password` by argv with a
-    5 s timeout, a refusal or timeout reading as `unreadable` and never retried until a refresh
-    (an unreadable or refused file: until its mtime changes);
-    the email from `oauthAccount.emailAddress` of `<dir>/.claude.json` (`$HOME/.claude.json` for
-    `~/.claude`); Codex `<CODEX_HOME>/auth.json` (`tokens.access_token`, `tokens.account_id`, the email
-    and plan from the unverified claims of `tokens.id_token`). A login in Codex's OS keyring reads
-    as absent. Files are opened through `os.Root` of the directory with its symlinks resolved first
-    (a symlinked `~/.claude` reads; a symlink inside pointing out is refused), nonblocking, regular
-    files only, at most 64 KiB (`.claude.json` 16 MiB, only the email decoded).
-  - The token is read again for each request and dropped after it: it goes in `Authorization` to
-    `https://api.anthropic.com/api/oauth/usage` or `https://chatgpt.com/backend-api/wham/usage`
-    (fixed in the code), with a client of its own: 10 s timeout, no redirect followed, 64 KiB answer
-    at most, the default TLS; never into a log, an `audit:` line, argv or a response. Termote never
-    renews a token and never writes a login file: an expired `expiresAt` sends nothing; a 401/403 reads
-    as `expired` and sends nothing again until the login file's mtime changes or a client refreshes;
-    a 429 waits `Retry-After`, 5 minutes at least. A provider is asked only when a client that shows the
-    limits asks for the overview with `?limits=1` (the PWA sends it only while Settings > Usage > Plan limits is
-    not off, from a visible page; the sidebar chip polls nothing while off), every 15 minutes per
-    account at most (`planRefreshEvery`); any other read of the overview, and the GET, get only what is
-    kept. `?only=accounts` changes neither rule: it only leaves the panes out. A `?limits=1` read also gets `accountsLoading`, the agents (`claude`, `codex`) of the accounts
-    a provider is being asked for at that moment, nothing else (no key, path or email); the PWA then
-    reads the overview again within 1 s instead of a poll later, asking nothing new (a read in flight
-    is not started twice), and shows a loading frame only for an agent with no account yet. Turning the consent on starts the first reads; a refresh reads each account once a minute at most.
-    A read scheduled before the consent was taken back reads nothing (`mayRead`). Account keys are
-    HMACs with the process-lifetime key, never a path; no response carries a token or an account id;
-    the email goes to a full client of this server, and through the machine bridge only to a full role
-    whose origin is a browser signed in there (`password` or `device`, `planMayChange`, as for a consent
-    or status line change), never to a view-only one, nor to the other Termote's CLI (`socket`), Basic
-    auth, a server without sign-in there (`none`) or an older Termote naming no origin. A model or label a report names is shown through `visibleUnsafe`. `start`
-    keeps the saved default directories when its shell sets neither variable.
-  - Status line: a Claude dir whose status line reported within 30 minutes is not read through the API.
+  edit settings.json directly anyway. The CLI never needs these routes: `uninstall` puts the status lines
+  back (`restoreStatuslines`) on disk, and `termote statusline` only posts the report. The report may
+  carry a session's context (`context`: a session id, its tokens, `used_percentage` and model window, all
+  range checked, else the whole report is 400), kept in memory for 10 minutes per session, at most 256
+  sessions; it only changes the context share the overview shows for that session, never an account. The
+  GET's `full` is `planMayChange`; `browserOnly` marks a full client that is not a signed-in browser (a
+  server without sign-in, the CLI, or through another Termote one of those there): the PWA lets it turn
+  the status line off only, and says why. The paths go to a full client here (the CLI included) and
+  through another Termote to a browser signed in there only (`planMaySee`), in the GET (`default`,
+  `installed`, `pendingDirs`) and in the `statusline` POST's results alike, which name a dir by its key
+  only otherwise, also when another Termote's CLI turns the status line off
+  (`TestPlanLimitsStatuslineOffHidesPaths`). The GET is `requireMethod(GET)`, `crossSiteRejection`,
+  `Cache-Control: no-store`; every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the
+  report 16 KiB), errors as `codedError` codes (`plan_limits_statusline_*`, `plan_limits_too_large`,
+  `plan_limits_failed`, `plan_limits_browser_only`); an OS text is logged only.
+  - Directories come from the server only, never a client: the default Claude config dir
+    (`CLAUDE_CONFIG_DIR` of the shell running `start`, saved in the config; else `~/.claude`) and the
+    ones the panes' agents run with (`AgentSession.ClaudeDir`, and a Codex process's `CODEX_HOME`),
+    kept in a registry of at most 16 for 24 h (`planLimits.seen`, `claudePaneDirs`, shared with Claude
+    Code questions). A process in a pane can name any directory, so the status line goes into a pane's
+    Claude config dir only when a signed-in browser names it, by account key, in the `statusline` POST
+    (the Claude Code questions model): the GET lists the panes' dirs it is not installed in as
+    `statusline.pendingDirs`, their paths to a client `planMaySee` allows only, and the PWA offers each
+    with a confirm. A key the registry does not hold names nothing; a client never sends a path. Absolute
+    paths only; UNC and device paths are refused. `start` keeps the saved default directories when its
+    shell sets neither variable. A model or label a report names is shown through `visibleUnsafe`.
+  - Status line: a Claude dir's account shows while its status line reported within 30 minutes.
     The PWA (full client, native server only, an install `installKind` calls release, homebrew or checkout:
     `settingsMayRunExe`)
     puts `'<stableExe>' statusline` in `statusLine.command` of the default Claude dir's `settings.json`
-    and of pane dirs the user confirmed (an unconfirmed key is ignored); what it replaced is written first to
+    and of the pane dirs the browser named from `pendingDirs` (any other key is ignored); what it replaced is written first to
     `<stateDir>/plan-limits/statusline.json` (`writeStateFile`), verbatim. Only the `statusLine` key
     changes, the other keys keep their order; a symlinked `settings.json` has its target written,
     through a temporary file in the target's directory renamed over it, its mode kept, after checking

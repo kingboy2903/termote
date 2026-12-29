@@ -666,11 +666,6 @@ func (c *cli) stopAndSave(p *startPlan) error {
 		return fmt.Errorf("save config: %w", err)
 	}
 	c.auditToServerLog(c.startOptionsAudit(p.cmd, saved, o, p.given, p.devicesWillSignOut))
-	if o.fresh {
-		// A new password takes back the consent to read the agents'
-		// logins: whoever had the old one gave it.
-		c.revokePlanLimits()
-	}
 	if p.auth.newPass() {
 		c.pruneDevices(o.user, hashVerifier(p.auth.hash).genSecret())
 	}
@@ -1718,7 +1713,6 @@ func (c *cli) cmdUninstall(args []string) error {
 		c.removeInstalledSkills()
 		c.restoreStatuslines()
 		c.restoreClaudeHooks()
-		c.revokePlanLimits()
 	}
 	if purge && !otherInstall {
 		// Before the install: on Windows the state dir sits in the install

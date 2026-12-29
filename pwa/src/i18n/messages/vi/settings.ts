@@ -377,9 +377,6 @@ export default {
     'Chip ở chân sidebar hiện giới hạn theo phiên hay theo tuần',
   'settings.planLimitsWindow.weekly': 'Tuần',
   'settings.planLimitsWindow.session': 'Phiên',
-  'settings.planLimitsRead': 'Đọc thông tin đăng nhập để lấy giới hạn',
-  'settings.planLimitsReadDesc':
-    'Termote đọc token đăng nhập của Claude Code và Codex trên máy chạy server rồi gọi API usage của từng nhà cung cấp. Mặc định tắt, chỉ chạy khi bạn bật.',
   'settings.planLimitsFullOnly':
     'Chỉ thiết bị có toàn quyền mới đổi được mục này',
   'settings.planLimitsSignInOnly':
@@ -401,25 +398,12 @@ export default {
   'settings.planLimitsStatusline.changed':
     'Chưa khôi phục ở {name}: status line đã bị sửa sau khi Termote đặt',
   'settings.planLimitsStatusline.lastAt': 'Lần báo gần nhất {ago}',
-  'settings.planLimitsDocs': 'Termote đọc những gì và rủi ro ra sao',
-  'settings.planLimitsConsent.title':
-    'Đọc thông tin đăng nhập của Claude Code và Codex?',
-  'settings.planLimitsConsent.intro':
-    'Termote sẽ đọc token đăng nhập trên máy chạy server ({os}), chỉ ở những nơi sau:',
-  'settings.planLimitsConsent.introMachine':
-    'Termote sẽ đọc token đăng nhập trên {machine} ({os}), máy đang mở, chỉ ở những nơi sau:',
-  'settings.planLimitsConsent.send':
-    'Token chỉ được gửi tới API usage của chính nhà cung cấp (api.anthropic.com, chatgpt.com). Termote không lưu, không ghi log, không làm mới token và không ghi file đăng nhập nào.',
-  'settings.planLimitsConsent.risks': 'Rủi ro:',
-  'settings.planLimitsConsent.risk.server':
-    'Ai chiếm được server Termote, hoặc tài khoản đang chạy nó, cũng dùng được các token này.',
-  'settings.planLimitsConsent.risk.api':
-    'Các API này không công khai: chúng có thể đổi bất kỳ lúc nào, và việc dùng chúng có thể trái điều khoản của nhà cung cấp.',
-  'settings.planLimitsConsent.risk.keychain':
-    'Trên macOS, chọn "Always Allow" trong Keychain sẽ cho mọi chương trình của bạn đọc token mà không hỏi: hãy chọn "Allow", hoặc dùng status line.',
-  'settings.planLimitsConsent.risk.panes':
-    'Thư mục do agent trong pane khai báo chỉ được đọc sau khi bạn đồng ý riêng cho nó.',
-  'settings.planLimitsConsent.confirm': 'Cho phép đọc',
+  'settings.planLimitsStatusline.pending':
+    'Claude Code trong một pane đang dùng {dir}',
+  'settings.planLimitsStatusline.pendingAnon':
+    'Claude Code trong một pane đang dùng một thư mục khác',
+  'settings.planLimitsStatusline.confirmDir': 'Đặt luôn ở đó',
+  'settings.planLimitsDocs': 'Giới hạn được lấy từ đâu',
   'settings.planLimitsStatuslineConfirm.title':
     'Đặt Termote làm status line của Claude Code?',
   'settings.planLimitsStatuslineConfirm.body':

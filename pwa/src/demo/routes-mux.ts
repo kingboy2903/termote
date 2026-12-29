@@ -115,8 +115,6 @@ function demoAccounts(state: DemoState) {
     {
       key: 'demo-claude',
       agent: 'claude',
-      plan: 'max',
-      state: 'ok',
       source: 'statusline',
       updatedAt: at(-60_000),
       windows: [
@@ -155,9 +153,6 @@ function demoAccounts(state: DemoState) {
   ]
 }
 
-// The demo's plan limits: the status line reports, reading the sign-ins
-// is off and turns on for show, nothing is ever read
-let demoConsent = false
 // Settings > Claude Code questions: whether the demo's hook is on
 let demoClaudeHook = false
 
@@ -168,42 +163,22 @@ const claudeHookState = (): ClaudeHookState => ({
   dirs: [{ key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` }],
   pendingDirs: [],
 })
+// The demo's plan limits: the status line reports, nothing is ever read
 const planLimits = () =>
   json({
     os: 'linux',
     full: true,
-    consent: {
-      available: true,
-      enabled: demoConsent,
-      pendingDirs: [],
-      dirs: [
-        { key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` },
-        { key: 'demo-codex', agent: 'codex', name: `${DEMO_HOME}/.codex` },
-      ],
-    },
-    places: [
-      {
-        agent: 'claude',
-        where: `${DEMO_HOME}/.claude/.credentials.json`,
-        fields: 'claudeAiOauth.accessToken, expiresAt, subscriptionType',
-      },
-      {
-        agent: 'claude',
-        where: `${DEMO_HOME}/.claude.json`,
-        fields: 'oauthAccount.emailAddress',
-      },
-      {
-        agent: 'codex',
-        where: `${DEMO_HOME}/.codex/auth.json`,
-        fields:
-          'tokens.access_token, tokens.account_id, tokens.id_token (email, plan)',
-      },
-    ],
     statusline: {
       available: true,
+      default: {
+        key: 'demo-claude',
+        agent: 'claude',
+        name: `${DEMO_HOME}/.claude`,
+      },
       installed: [
         { key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` },
       ],
+      pendingDirs: [],
     },
   })
 
@@ -454,10 +429,6 @@ export const MUX_ROUTES: Record<string, Handler> = {
       action: 'none',
       warnings: [],
     }),
-  'POST /plan-limits/consent': ({ body }) => {
-    demoConsent = !!(body as { enabled?: boolean } | undefined)?.enabled
-    return planLimits()
-  },
   'POST /plan-limits/statusline': () =>
     json({
       results: [
@@ -468,7 +439,6 @@ export const MUX_ROUTES: Record<string, Handler> = {
         },
       ],
     }),
-  'POST /plan-limits/refresh': () => json({ ok: true }),
   'GET /claude-hook/state': () => json(claudeHookState()),
   'POST /claude-hook/settings': ({ body }) => {
     demoClaudeHook = !!(body as { enabled?: boolean } | undefined)?.enabled

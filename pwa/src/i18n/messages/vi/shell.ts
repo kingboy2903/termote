@@ -441,10 +441,6 @@ export default {
   'shell.planLimits.chipPartUsed': '{agent} ({window}): đã dùng {percent}',
   'shell.planLimits.chipPartLeft': '{agent} ({window}): còn {percent}',
   'shell.planLimits.chipNone': 'chưa có số liệu',
-  'shell.planLimits.chipLoading': 'đang tải',
-  'shell.planLimits.loading': 'Đang tải giới hạn gói',
-  'shell.planLimits.refresh': 'Làm mới',
-  'shell.planLimits.refreshing': 'Đang làm mới…',
   'shell.planLimits.window.session': 'Phiên',
   'shell.planLimits.window.weekly': 'Tuần',
   'shell.planLimits.window.monthly': 'Tháng',
@@ -452,19 +448,6 @@ export default {
   'shell.planLimits.span.hm': '{h} giờ {m} phút',
   'shell.planLimits.span.m': '{m} phút',
   'shell.planLimits.resetsIn': 'đặt lại sau {span}',
-  'shell.planLimits.state.expired': 'Đã đăng xuất: mở {agent} để đăng nhập lại',
-  'shell.planLimits.state.unreadable':
-    'Không đọc được thông tin đăng nhập (trên macOS, hãy cho phép trong Keychain)',
-  'shell.planLimits.state.unavailable':
-    'Nhà cung cấp không trả lời; đây là số liệu đọc được gần nhất',
-  'shell.planLimits.source.api': 'từ API usage',
   'shell.planLimits.source.statusline': 'từ status line',
   'shell.planLimits.source.transcript': 'từ transcript',
-  'shell.planLimits.pending': 'Chưa xác nhận: {name}',
-  'shell.planLimits.pendingHidden': 'Một pane dùng thư mục {agent} khác',
-  'shell.planLimits.confirm': 'Xác nhận',
-  'shell.planLimits.confirmDir.title': 'Đọc thông tin đăng nhập trong {name}?',
-  'shell.planLimits.confirmDir.body':
-    'Agent trong một pane đang chạy với thư mục này, và bất kỳ chương trình nào trong pane cũng tự khai báo được thư mục. Chỉ đồng ý với thư mục bạn biết: sau đó Termote đọc thông tin đăng nhập trong đó như với thư mục mặc định.',
-  'shell.planLimits.confirmDir.confirm': 'Đọc thư mục này',
 } satisfies Translation<typeof en>

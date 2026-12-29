@@ -57,19 +57,10 @@ Server và lệnh `termote` chỉ kết nối ra ngoài trong những trường 
 
 ## Giới hạn gói
 
-Giới hạn gói cho biết gói Claude hay ChatGPT của bạn còn lại bao nhiêu. Tính năng này tắt cho tới khi một thiết bị có
-toàn quyền bật nó trong PWA. Khi đã bật, server đọc thông tin đăng nhập mà Claude Code hoặc Codex vốn đã lưu trên máy
-bạn:
-
-- **Claude Code:** `~/.claude/.credentials.json` (hoặc thư mục mà `CLAUDE_CONFIG_DIR` chỉ tới), hoặc trên macOS là mục
-  Keychain nơi Claude Code cất nó; email của tài khoản lấy từ `.claude.json`.
-- **Codex:** `~/.codex/auth.json` (hoặc `CODEX_HOME`); Termote không đọc thông tin đăng nhập mà Codex cất trong
-  keyring của hệ điều hành.
-
-Token chỉ dùng cho đúng request này và chỉ được gửi tới chính dịch vụ đã cấp nó: Anthropic (`api.anthropic.com`) với Claude
-Code, OpenAI (`chatgpt.com`) với Codex, kèm `User-Agent: termote/<phiên bản>`. Dịch vụ đó biết tài khoản của bạn vừa
-hỏi mức sử dụng, từ địa chỉ IP của server. Termote không lưu token. Tắt giới hạn gói, chạy `termote start --fresh`
-hoặc `termote uninstall` đều rút lại sự đồng ý.
+Giới hạn gói cho biết gói Claude hay ChatGPT của bạn còn lại bao nhiêu, từ những gì đã có sẵn trên máy bạn:
+hạn mức mà Codex ghi trong transcript, và hạn mức mà Claude Code truyền cho status line của nó khi một thiết
+bị có toàn quyền đặt Termote làm status line đó trong PWA. Termote không đọc thông tin đăng nhập hay token nào
+của Claude Code hoặc Codex cho việc này và không gửi gì tới Anthropic hay OpenAI.
 
 ## Thông báo
 

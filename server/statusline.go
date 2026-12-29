@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -550,9 +551,130 @@ func (c *cli) restoreStatuslines() {
 	}
 }
 
-// revokePlanLimits takes back the consent to read the agents' logins.
-func (c *cli) revokePlanLimits() {
-	if err := revokePlanLimitsConsent(filepath.Join(c.stateDir(), "plan-limits")); err != nil {
-		c.warnf("Could not take back the consent to read the agents' logins: %v", err)
+// claudeLimitRow is one row of the status line's rate limits:
+// kind is session, weekly_all or weekly_scoped (classified on it, never on a
+// label), percent 0-100, resets_at ISO 8601 or null.
+type claudeLimitRow struct {
+	Kind     string          `json:"kind"`
+	Percent  *float64        `json:"percent"`
+	ResetsAt json.RawMessage `json:"resets_at"`
+	Scope    *struct {
+		Model *struct {
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+	} `json:"scope"`
+}
+
+// claudeLegacyWindow is a five_hour/seven_day* window: used_percentage from
+// an older status line (utilization, the same share, is read too).
+type claudeLegacyWindow struct {
+	Utilization    *float64        `json:"utilization"`
+	UsedPercentage *float64        `json:"used_percentage"`
+	ResetsAt       json.RawMessage `json:"resets_at"`
+}
+
+type claudeUsageJSON struct {
+	Limits         []claudeLimitRow    `json:"limits"`
+	FiveHour       *claudeLegacyWindow `json:"five_hour"`
+	SevenDay       *claudeLegacyWindow `json:"seven_day"`
+	SevenDayOpus   *claudeLegacyWindow `json:"seven_day_opus"`
+	SevenDaySonnet *claudeLegacyWindow `json:"seven_day_sonnet"`
+}
+
+// claudeWindowsOf reads a status line's rate_limits: limits[] when it has
+// any, else the five_hour/seven_day keys. Unknown keys and rows are skipped.
+func claudeWindowsOf(u claudeUsageJSON, now time.Time) []usageWindow {
+	out := []usageWindow{}
+	for _, r := range u.Limits {
+		if r.Percent == nil {
+			continue
+		}
+		w := usageWindow{UsedPercent: clampPercent(*r.Percent), ResetsAt: claudeResetsAt(r.ResetsAt, now)}
+		switch r.Kind {
+		case "session":
+			w.Kind, w.WindowMinutes = "session", 300
+		case "weekly_all":
+			w.Kind, w.WindowMinutes = "weekly", 7*24*60
+		case "weekly_scoped":
+			if r.Scope == nil || r.Scope.Model == nil || r.Scope.Model.DisplayName == "" {
+				continue
+			}
+			w.Kind, w.WindowMinutes, w.Model = "weekly", 7*24*60, cutRunes(r.Scope.Model.DisplayName, 40)
+		default:
+			continue
+		}
+		out = append(out, w)
 	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, l := range []struct {
+		w       *claudeLegacyWindow
+		kind    string
+		minutes int
+		model   string
+	}{
+		{u.FiveHour, "session", 300, ""},
+		{u.SevenDay, "weekly", 7 * 24 * 60, ""},
+		{u.SevenDayOpus, "weekly", 7 * 24 * 60, "Opus"},
+		{u.SevenDaySonnet, "weekly", 7 * 24 * 60, "Sonnet"},
+	} {
+		if l.w == nil {
+			continue
+		}
+		pct := l.w.Utilization
+		if pct == nil {
+			pct = l.w.UsedPercentage
+		}
+		if pct == nil {
+			continue
+		}
+		out = append(out, usageWindow{UsedPercent: clampPercent(*pct), WindowMinutes: l.minutes, Kind: l.kind,
+			Model: l.model, ResetsAt: claudeResetsAt(l.w.ResetsAt, now)})
+	}
+	return out
+}
+
+// claudeResetsAt reads a reset time: an ISO 8601 string or epoch seconds,
+// "" when null, unreadable or not within a year.
+func claudeResetsAt(raw json.RawMessage, now time.Time) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var t time.Time
+	var s string
+	var n float64
+	switch {
+	case json.Unmarshal(raw, &s) == nil:
+		parsed, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return ""
+		}
+		t = parsed
+	case json.Unmarshal(raw, &n) == nil:
+		if n <= 0 || n > 1e11 {
+			return ""
+		}
+		t = time.Unix(int64(n), 0)
+	default:
+		return ""
+	}
+	if t.After(now.Add(366 * 24 * time.Hour)) {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// clampPercent keeps a share within 0-100, one decimal.
+func clampPercent(v float64) float64 {
+	if math.IsNaN(v) || v < 0 {
+		return 0
+	}
+	return min(math.Round(v*10)/10, 100)
+}
+
+// isUNCOrDevice reports a Windows UNC or device path (\\server\share,
+// \\?\, \\.\), never read: opening one can reach the network.
+func isUNCOrDevice(p string) bool {
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
 }
