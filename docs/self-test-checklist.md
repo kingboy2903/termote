@@ -467,6 +467,10 @@ Open it from the sidebar's grid button (desktop) or the view menu's "Agent overv
 - [ ] A Codex card's share matches Codex's own "% context left" (100 minus it, within 1%)
 - [ ] With a Codex pane on a ChatGPT plan, the Accounts strip shows its 5h and 7d windows, when each
       resets and "updated N min ago"; dimmed after 30 minutes; gone with no Codex pane
+- [ ] Settings → Usage → Plan limits has no switch to read sign-ins and the popover no Refresh; with
+      Claude Code's status line on, a pane running Claude Code with its own `CLAUDE_CONFIG_DIR` is
+      listed under it with a confirm button; confirming sets the status line there, and that account
+      shows once its status line reports; no request goes to `api.anthropic.com` or `chatgpt.com`
 - [ ] The header chip shows `ctx N%` for a pane running an agent (and the fullest Codex window), only
       the fuller part on a phone, nothing on a plain shell; it opens the overview with focus on that pane's card, bordered in
       accent until focus leaves it; Settings →

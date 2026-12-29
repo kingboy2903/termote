@@ -68,19 +68,12 @@ function StatusMenu({
   const [hostOpen, setHostOpen] = useState(false)
   // Where the open popover hangs from; null while it is closed
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
-  const [hold, setHold] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const stats = useHostStats(settings.showHostChip || hostOpen)
   const usageOn = settings.showUsageChip && !!hasAgent && !!paneId
-  const overview = usePaneOverview(
-    paneId,
-    pollInterval,
-    usageOn,
-    mode !== 'off',
-  )
+  const overview = usePaneOverview(paneId, pollInterval, usageOn)
   const close = useCallback(() => {
     setAnchor(null)
-    setHold(false)
     buttonRef.current?.focus()
   }, [])
   const now = Date.now()
@@ -153,7 +146,6 @@ function StatusMenu({
           anchor={anchor}
           placement="below"
           label={t('shell.statusMenu.title')}
-          hold={hold}
           testId="header-status-popover"
           onClose={close}
         >
@@ -217,7 +209,7 @@ function StatusMenu({
                 ))}
             </div>
           )}
-          {plan && <PlanLimitsBody accounts={accounts} onHold={setHold} />}
+          {plan && <PlanLimitsBody accounts={accounts} />}
         </HeaderPopover>
       )}
       {sheet}

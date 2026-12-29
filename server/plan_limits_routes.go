@@ -13,22 +13,23 @@ import (
 )
 
 // The plan limits routes. The limits themselves go out in the overview's
-// accounts (agent_overview.go); these say what is on, and turn it on or off:
+// accounts (agent_overview.go); these say whether Claude Code's status line
+// reports them, and turn it on or off:
 //
-//   - GET  /api/mux/plan-limits: the consent, the panes' directories waiting
-//     for a confirm, where the logins are read and the status line's state.
-//     A directory's path and the places read go to a full client only.
-//   - POST /api/mux/plan-limits/refresh: read every account now.
-//   - POST /api/mux/plan-limits/consent: {enabled, dirs?: [key]}.
-//   - POST /api/mux/plan-limits/statusline: {enabled, dirs?: [key]}.
+//   - GET  /api/mux/plan-limits: the status line's state, the Claude config
+//     dirs it is installed in and the panes' dirs it is not yet. A
+//     directory's path goes to a client planMaySee lets see it only.
+//   - POST /api/mux/plan-limits/statusline: {enabled, dirs?: [key]}; with
+//     enabled, dirs names the panes' Claude config dirs the browser
+//     confirms (from pendingDirs), the default dir always included.
 //   - POST /api/mux/plan-limits/report: the status line hook's report, over
 //     the local socket only.
 //
-// The consent and the status line are turned on only from a browser signed
-// in, here or through another Termote (planMayChange): never the CLI over the
-// local socket or Basic auth (so never an agent in a pane), nor a server
-// without sign-in. Any full client turns them off, which only narrows what is
-// read. Another Termote reaches all but the report (the local socket's only).
+// The status line is turned on only from a browser signed in, here or
+// through another Termote (planMayChange): never the CLI over the local
+// socket or Basic auth (so never an agent in a pane), nor a server without
+// sign-in. Any full client turns it off. Another Termote reaches all but the
+// report (the local socket's only).
 
 const (
 	planLimitsBody   = 4 << 10
@@ -38,22 +39,21 @@ const (
 
 var errPlanTooLarge = &codedError{"plan_limits_too_large", "the request body is too large", http.StatusRequestEntityTooLarge}
 
-// errPlanBrowserOnly: the consent or the status line turned on from the CLI,
+// errPlanBrowserOnly: the status line turned on from the CLI,
 // Basic auth or a server without sign-in, here or on another Termote.
 var errPlanBrowserOnly = &codedError{"plan_limits_browser_only",
 	"plan limits are turned on from a browser signed in with the password or a paired device only", http.StatusForbidden}
 
-// planMayChange: the client may turn the consent or the status line on: a
-// full browser signed in here (a password session or a paired device), or
-// through another Termote one signed in there (canGrant). Reading this
-// machine's logins, or changing Claude's settings.json, is the user's say in
-// the PWA, never an agent's: the CLI over the local socket or Basic auth,
-// which any process of the user's can reach, and a server without sign-in
-// never turn it on. Turning either off is any full client's
-// (requireWriteRole): it only narrows what is read.
+// planMayChange: the client may turn the status line (or the Claude hook)
+// on: a full browser signed in here (a password session or a paired
+// device), or through another Termote one signed in there (canGrant).
+// Changing Claude's settings.json is the user's say in the PWA, never an
+// agent's: the CLI over the local socket or Basic auth, which any process of
+// the user's can reach, and a server without sign-in never turn it on.
+// Turning it off is any full client's (requireWriteRole).
 func planMayChange(r *http.Request) bool { return canGrant(r) }
 
-// planMaySee: the client sees the paths and the accounts' emails: a full one
+// planMaySee: the client sees the config dirs' paths: a full one
 // here (the CLI included, whose user can read the same files), and through
 // another Termote a browser signed in there.
 func planMaySee(r *http.Request) bool {
@@ -64,9 +64,8 @@ func planMaySee(r *http.Request) bool {
 	return (a.Kind != authMachine && !isBridge(r.Context())) || signedInBrowserOrigin(a.OriginAuth)
 }
 
-// planChangeAllowed refuses, with plan_limits_browser_only, the consent or
-// the status line turned on from anything but a signed-in browser; turning
-// either off passes.
+// planChangeAllowed refuses, with plan_limits_browser_only, the status line
+// turned on from anything but a signed-in browser; turning it off passes.
 func planChangeAllowed(w http.ResponseWriter, r *http.Request, on bool) bool {
 	if on && !planMayChange(r) {
 		writeCoded(w, errPlanBrowserOnly)
@@ -77,8 +76,6 @@ func planChangeAllowed(w http.ResponseWriter, r *http.Request, on bool) bool {
 
 func (a *agentAPI) registerPlanLimitsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/mux/plan-limits", a.handlePlanLimits)
-	mux.HandleFunc("/api/mux/plan-limits/refresh", a.handlePlanLimitsRefresh)
-	mux.HandleFunc("/api/mux/plan-limits/consent", a.handlePlanLimitsConsent)
 	mux.HandleFunc("/api/mux/plan-limits/statusline", a.handlePlanLimitsStatusline)
 	mux.HandleFunc("/api/mux/plan-limits/report", a.handlePlanLimitsReport)
 }
@@ -89,12 +86,6 @@ type planDirView struct {
 	Name  string `json:"name,omitempty"`
 }
 
-type planPlaceView struct {
-	Agent  string `json:"agent"`
-	Where  string `json:"where"`
-	Fields string `json:"fields"`
-}
-
 type planLimitsView struct {
 	OS string `json:"os"`
 	// Full: the client may turn things on or off (planMayChange).
@@ -103,18 +94,16 @@ type planLimitsView struct {
 	// server without sign-in, the CLI, or through another Termote one of
 	// those there): it turns things off, never on.
 	BrowserOnly bool `json:"browserOnly,omitempty"`
-	Consent     struct {
-		Available   bool          `json:"available"`
-		Enabled     bool          `json:"enabled"`
-		PendingDirs []planDirView `json:"pendingDirs"`
-		Dirs        []planDirView `json:"dirs"`
-	} `json:"consent"`
-	Places     []planPlaceView `json:"places,omitempty"`
-	Statusline struct {
-		Available bool          `json:"available"`
-		Reason    string        `json:"reason,omitempty"`
+	Statusline  struct {
+		Available bool   `json:"available"`
+		Reason    string `json:"reason,omitempty"`
+		// Default: the Claude config dir turning it on always writes.
+		Default   *planDirView  `json:"default,omitempty"`
 		Installed []planDirView `json:"installed"`
-		LastAt    string        `json:"lastAt,omitempty"`
+		// PendingDirs: the panes' Claude config dirs it is not installed
+		// in, for a signed-in browser to confirm.
+		PendingDirs []planDirView `json:"pendingDirs"`
+		LastAt      string        `json:"lastAt,omitempty"`
 	} `json:"statusline"`
 }
 
@@ -144,7 +133,7 @@ func (a *agentAPI) planView(r *http.Request) planLimitsView {
 func (p *planLimits) view(full bool) planLimitsView {
 	var v planLimitsView
 	v.OS, v.Full = runtime.GOOS, full
-	v.Consent.PendingDirs, v.Consent.Dirs, v.Statusline.Installed = []planDirView{}, []planDirView{}, []planDirView{}
+	v.Statusline.Installed, v.Statusline.PendingDirs = []planDirView{}, []planDirView{}
 	if p == nil {
 		v.Statusline.Reason = "unavailable"
 		return v
@@ -156,118 +145,35 @@ func (p *planLimits) view(full bool) planLimitsView {
 		}
 		return ""
 	}
+	def := p.claudeDefaultDir()
+	v.Statusline.Default = &planDirView{Key: claudeAccountKey(def), Agent: "claude", Name: name(def)}
 	p.mu.Lock()
-	v.Consent.Available = p.stateDir != ""
-	v.Consent.Enabled = p.consent.Enabled
-	for _, d := range p.pendingDirs() {
-		v.Consent.PendingDirs = append(v.Consent.PendingDirs, planDirView{Key: d.key(), Agent: d.agent, Name: name(d.path)})
-	}
-	for _, d := range p.readDirs() {
-		v.Consent.Dirs = append(v.Consent.Dirs, planDirView{Key: d.key(), Agent: d.agent, Name: name(d.path)})
-	}
-	if !v.Consent.Enabled {
-		v.Consent.Dirs = append(v.Consent.Dirs[:0], planDirView{Key: p.defaultDirs()[0].key(), Agent: "claude", Name: name(p.defaultDirs()[0].path)},
-			planDirView{Key: p.defaultDirs()[1].key(), Agent: "codex", Name: name(p.defaultDirs()[1].path)})
-	}
 	v.Statusline.LastAt = p.lastReport()
 	p.mu.Unlock()
-	if full {
-		v.Places = p.places()
-	}
 	switch s := p.statusline; {
 	case s == nil:
 		v.Statusline.Reason = "native_only"
+		return v
 	case !settingsMayRunExe(s.kind):
 		v.Statusline.Reason = "unstable_install"
 	default:
 		v.Statusline.Available = true
 	}
-	if p.statusline != nil {
-		for _, dir := range p.statusline.installedDirs() {
-			v.Statusline.Installed = append(v.Statusline.Installed, planDirView{Key: claudeAccountKey(dir), Agent: "claude", Name: name(dir)})
+	installed := p.statusline.installedDirs()
+	for _, dir := range installed {
+		v.Statusline.Installed = append(v.Statusline.Installed, planDirView{Key: claudeAccountKey(dir), Agent: "claude", Name: name(dir)})
+	}
+	for _, dir := range p.claudePaneDirs() {
+		if !slices.Contains(installed, dir) {
+			v.Statusline.PendingDirs = append(v.Statusline.PendingDirs, planDirView{Key: claudeAccountKey(dir), Agent: "claude", Name: name(dir)})
 		}
 	}
 	return v
 }
 
-// places are where the logins of the default directories are read, for the
-// consent dialog: exactly what plan_limits_claude.go and plan_limits_codex.go
-// open.
-func (p *planLimits) places() []planPlaceView {
-	d := p.defaultDirs()
-	claudeDir, codexDir := d[0].path, d[1].path
-	var out []planPlaceView
-	if p.goos == "darwin" {
-		out = append(out, planPlaceView{Agent: "claude", Where: "Keychain: " + p.keychainService(d[0]),
-			Fields: "claudeAiOauth.accessToken, expiresAt, subscriptionType"})
-	}
-	out = append(out, planPlaceView{Agent: "claude", Where: filepath.Join(claudeDir, claudeCredFile),
-		Fields: "claudeAiOauth.accessToken, expiresAt, subscriptionType"})
-	email := filepath.Join(claudeDir, claudeStateFile)
-	if p.isHomeClaude(claudeDir) {
-		email = filepath.Join(p.home, claudeStateFile)
-	}
-	out = append(out, planPlaceView{Agent: "claude", Where: email, Fields: "oauthAccount.emailAddress"},
-		planPlaceView{Agent: "codex", Where: filepath.Join(codexDir, codexAuthFile),
-			Fields: "tokens.access_token, tokens.account_id, tokens.id_token (email, plan)"})
-	return out
-}
-
-func (a *agentAPI) handlePlanLimitsRefresh(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) || !requireWriteRole(w, r) {
-		return
-	}
-	var in struct{}
-	if !decodePlanBody(w, r, &in, planLimitsBody) {
-		return
-	}
-	if a.planLimits == nil {
-		writeCoded(w, errPlanOff)
-		return
-	}
-	if err := a.planLimits.refresh(); err != nil {
-		writePlanError(w, err)
-		return
-	}
-	jsonOK(w, map[string]bool{"ok": true})
-}
-
 type planToggleInput struct {
 	Enabled *bool    `json:"enabled"`
 	Dirs    []string `json:"dirs"`
-}
-
-func (a *agentAPI) handlePlanLimitsConsent(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) || !requireWriteRole(w, r) {
-		return
-	}
-	var in planToggleInput
-	if !decodePlanBody(w, r, &in, planLimitsBody) {
-		return
-	}
-	if in.Enabled == nil || len(in.Dirs) > planRegistryMax {
-		jsonError(w, "enabled is required, with at most 16 dirs", http.StatusBadRequest)
-		return
-	}
-	if !planChangeAllowed(w, r, *in.Enabled) {
-		return
-	}
-	if a.planLimits == nil {
-		writeCoded(w, errPlanOff)
-		return
-	}
-	n, err := a.planLimits.setConsent(*in.Enabled, in.Dirs)
-	if err != nil {
-		writePlanError(w, err)
-		return
-	}
-	by, via := auditWho(r)
-	auditf("plan_limits_consent", "enabled", *in.Enabled, "confirmed_dirs", n, "by", by, "via", via)
-	if *in.Enabled {
-		// The first reads start now; the next overview shows them.
-		a.planLimits.accountsFor(nil, true, true)
-	}
-	jsonOK(w, a.planView(r))
 }
 
 type planStatuslineResult struct {
@@ -308,10 +214,12 @@ func (a *agentAPI) handlePlanLimitsStatusline(w http.ResponseWriter, r *http.Req
 	}
 	var results []planStatuslineResult
 	if *in.Enabled {
-		dirs := []string{p.defaultDirs()[0].path}
-		for _, k := range in.Dirs {
-			if d, ok := p.planDirOfKey("claude", k); ok && p.confirmed(d) && !slices.Contains(dirs, d.path) {
-				dirs = append(dirs, d.path)
+		// The default dir, and the panes' dirs the browser confirmed by
+		// their keys: only ones the server itself saw a pane run with.
+		dirs := []string{p.claudeDefaultDir()}
+		for _, dir := range p.claudePaneDirs() {
+			if slices.Contains(in.Dirs, claudeAccountKey(dir)) && !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
 			}
 		}
 		for _, dir := range dirs {

@@ -58,14 +58,15 @@ type serveConfig struct {
 	// HcEnv is the core's session (HC_SESSION, HC_SOCKET): saved by start,
 	// else (no saved config) the environment's.
 	HcEnv hcEnv
-	// ClaudeConfigDir and CodexHome are the default directories plan limits
-	// read: saved by start, else (no saved config) the environment's; ""
-	// is ~/.claude, ~/.codex.
+	// ClaudeConfigDir and CodexHome are the default agent directories (the
+	// status line's default Claude config dir, Codex's default home): saved
+	// by start, else (no saved config) the environment's; "" is ~/.claude,
+	// ~/.codex.
 	ClaudeConfigDir string
 	CodexHome       string
-	// PlanLimitsDir holds the plan limits' consent and the status line's
-	// manifest (<stateDir>/plan-limits); empty: the consent cannot be
-	// given. StatuslineExe and StatuslineInstall are the stable executable
+	// PlanLimitsDir holds the status line's manifest
+	// (<stateDir>/plan-limits); empty: the status line cannot be turned on.
+	// StatuslineExe and StatuslineInstall are the stable executable
 	// and the install kind the status line wrapper runs (installKind).
 	PlanLimitsDir     string
 	StatuslineExe     string

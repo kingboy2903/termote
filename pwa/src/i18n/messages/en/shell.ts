@@ -501,10 +501,6 @@ export default {
   'shell.planLimits.chipPartUsed': '{agent} {window} {percent} used',
   'shell.planLimits.chipPartLeft': '{agent} {window} {percent} left',
   'shell.planLimits.chipNone': 'no numbers yet',
-  'shell.planLimits.chipLoading': 'loading',
-  'shell.planLimits.loading': 'Loading plan limits',
-  'shell.planLimits.refresh': 'Refresh',
-  'shell.planLimits.refreshing': 'Refreshing…',
   'shell.planLimits.window.session': 'Session',
   'shell.planLimits.window.weekly': 'Weekly',
   'shell.planLimits.window.monthly': 'Monthly',
@@ -512,19 +508,6 @@ export default {
   'shell.planLimits.span.hm': '{h}h {m}m',
   'shell.planLimits.span.m': '{m}m',
   'shell.planLimits.resetsIn': 'resets in {span}',
-  'shell.planLimits.state.expired': 'Signed out: open {agent} to sign in again',
-  'shell.planLimits.state.unreadable':
-    'The sign-in could not be read (on macOS, allow it in Keychain)',
-  'shell.planLimits.state.unavailable':
-    'The provider did not answer; these are the last numbers read',
-  'shell.planLimits.source.api': 'from the usage API',
   'shell.planLimits.source.statusline': 'from the status line',
   'shell.planLimits.source.transcript': 'from the transcript',
-  'shell.planLimits.pending': 'Not confirmed: {name}',
-  'shell.planLimits.pendingHidden': 'A pane uses another {agent} directory',
-  'shell.planLimits.confirm': 'Confirm',
-  'shell.planLimits.confirmDir.title': 'Read the sign-in in {name}?',
-  'shell.planLimits.confirmDir.body':
-    "An agent in a pane runs with this directory, and any program in a pane can name one. Confirm only a directory you know: Termote then reads the sign-in in it as it reads your default one's.",
-  'shell.planLimits.confirmDir.confirm': 'Read this directory',
 } as const

@@ -2,47 +2,39 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlanLimitsStatus } from '../hooks/use-mux-api'
 
-const { mockFetch, mockConsent, mockStatusline } = vi.hoisted(() => ({
+const { mockFetch, mockStatusline } = vi.hoisted(() => ({
   mockFetch: vi.fn(),
-  mockConsent: vi.fn(),
   mockStatusline: vi.fn(),
 }))
 vi.mock('../hooks/use-mux-api', async (orig) => ({
   ...(await orig<typeof import('../hooks/use-mux-api')>()),
   fetchPlanLimits: () => mockFetch(),
-  setPlanLimitsConsent: (...a: unknown[]) => mockConsent(...a),
   setPlanLimitsStatusline: (...a: unknown[]) => mockStatusline(...a),
 }))
 
 import { PlanLimitsError } from '../hooks/use-mux-api'
 import { PlanLimitsSection } from './plan-limits-section'
 
-const status = (over: Partial<PlanLimitsStatus> = {}): PlanLimitsStatus => ({
+const DEFAULT_DIR = {
+  key: 'c',
+  agent: 'claude' as const,
+  name: '/Users/u/.claude',
+}
+
+const status = (
+  over: Partial<PlanLimitsStatus> = {},
+  statusline: Partial<PlanLimitsStatus['statusline']> = {},
+): PlanLimitsStatus => ({
   os: 'darwin',
   full: true,
-  consent: {
-    available: true,
-    enabled: false,
-    pendingDirs: [],
-    dirs: [
-      { key: 'c', agent: 'claude', name: '/Users/u/.claude' },
-      { key: 'x', agent: 'codex', name: '/Users/u/.codex' },
-    ],
-  },
-  places: [
-    {
-      agent: 'claude',
-      where: 'Keychain: Claude Code-credentials',
-      fields: 'claudeAiOauth.accessToken',
-    },
-    {
-      agent: 'codex',
-      where: '/Users/u/.codex/auth.json',
-      fields: 'tokens.access_token',
-    },
-  ],
-  statusline: { available: true, installed: [] },
   ...over,
+  statusline: {
+    available: true,
+    default: DEFAULT_DIR,
+    installed: [],
+    pendingDirs: [],
+    ...statusline,
+  },
 })
 
 beforeEach(() => {
@@ -60,63 +52,31 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const readSwitch = () =>
-  screen.getByRole('switch', { name: 'Read the sign-ins for plan limits' })
-const statuslineSwitch = () =>
-  screen.getByRole('switch', {
-    name: "Read Claude's limits from its status line",
-  })
+const SWITCH = "Read Claude's limits from its status line"
+const statuslineSwitch = () => screen.getByRole('switch', { name: SWITCH })
 
 // Waits for the section to load, then flips the switch
-async function clickSwitch(name: string) {
-  const sw = await screen.findByRole('switch', { name })
+async function clickSwitch() {
+  const sw = await screen.findByRole('switch', { name: SWITCH })
   await act(async () => fireEvent.click(sw))
 }
 
 describe('PlanLimitsSection', () => {
-  it('asks before reading the sign-ins, naming every place and the risks', async () => {
-    mockFetch.mockResolvedValue(status())
-    mockConsent.mockResolvedValue(
-      status({ consent: { ...status().consent, enabled: true } }),
-    )
+  it('offers no switch to read the sign-ins, nor any of an older server', async () => {
+    mockFetch.mockResolvedValue({
+      ...status(),
+      consent: { available: true, enabled: true, pendingDirs: [], dirs: [] },
+    })
     render(<PlanLimitsSection />)
-    await clickSwitch('Read the sign-ins for plan limits')
-    const dialog = screen.getByTestId('plan-limits-consent')
-    expect(dialog).toHaveTextContent('machine that runs the server (macOS)')
-    expect(dialog).toHaveTextContent('Keychain: Claude Code-credentials')
-    expect(dialog).toHaveTextContent('/Users/u/.codex/auth.json')
-    expect(dialog).toHaveTextContent('api.anthropic.com, chatgpt.com')
-    expect(dialog).toHaveTextContent('Always Allow')
-    expect(dialog).toHaveTextContent('confirm it on its own')
-    expect(mockConsent).not.toHaveBeenCalled()
-    await act(async () =>
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Read the sign-ins' }),
-      ),
-    )
-    expect(mockConsent).toHaveBeenCalledWith(true)
-    expect(readSwitch()).toBeChecked()
+    await screen.findByRole('switch', { name: SWITCH })
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(screen.queryByText(/sign-in tokens/)).toBeNull()
   })
 
-  it('turns reading off at once', async () => {
-    mockFetch.mockResolvedValue(
-      status({ consent: { ...status().consent, enabled: true } }),
-    )
-    mockConsent.mockResolvedValue(status())
+  it('leaves a view-only device the switch as it is', async () => {
+    mockFetch.mockResolvedValue(status({ full: false }))
     render(<PlanLimitsSection />)
-    await clickSwitch('Read the sign-ins for plan limits')
-    expect(mockConsent).toHaveBeenCalledWith(false)
-  })
-
-  it('leaves a view-only device the switches as they are', async () => {
-    mockFetch.mockResolvedValue(status({ full: false, places: undefined }))
-    render(<PlanLimitsSection />)
-    expect(
-      await screen.findByRole('switch', {
-        name: 'Read the sign-ins for plan limits',
-      }),
-    ).toBeDisabled()
-    expect(statuslineSwitch()).toBeDisabled()
+    expect(await screen.findByRole('switch', { name: SWITCH })).toBeDisabled()
     expect(
       screen.getByText(/Only a device with full access/),
     ).toBeInTheDocument()
@@ -128,7 +88,7 @@ describe('PlanLimitsSection', () => {
       { key: 'c', name: '/Users/u/.claude', outcome: 'installed' },
     ])
     render(<PlanLimitsSection />)
-    await clickSwitch("Read Claude's limits from its status line")
+    await clickSwitch()
     expect(screen.getByRole('dialog')).toHaveTextContent('/Users/u/.claude')
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'settings.json.termote-bak',
@@ -138,87 +98,103 @@ describe('PlanLimitsSection', () => {
         screen.getByRole('button', { name: 'Change settings.json' }),
       ),
     )
-    expect(mockStatusline).toHaveBeenCalledWith(true)
+    expect(mockStatusline).toHaveBeenCalledWith(true, [])
 
     mockFetch.mockResolvedValue(
-      status({
-        statusline: {
-          available: true,
-          installed: [{ key: 'c', agent: 'claude' }],
-        },
-      }),
+      status({}, { installed: [{ key: 'c', agent: 'claude' }] }),
     )
     mockStatusline.mockResolvedValue([
       { key: 'c', name: '/Users/u/.claude', outcome: 'changed' },
     ])
     cleanup()
     render(<PlanLimitsSection />)
-    await clickSwitch("Read Claude's limits from its status line")
-    expect(mockStatusline).toHaveBeenLastCalledWith(false)
+    await clickSwitch()
+    expect(mockStatusline).toHaveBeenLastCalledWith(false, [])
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Not put back in /Users/u/.claude',
     )
   })
 
-  it('names an unknown OS as the server does, and the last status line report', async () => {
+  it('shows the last status line report', async () => {
     mockFetch.mockResolvedValue(
-      status({
-        os: 'freebsd',
-        statusline: {
-          available: true,
+      status(
+        {},
+        {
           installed: [{ key: 'c', agent: 'claude' }],
           lastAt: new Date(Date.now() - 120_000).toISOString(),
         },
-      }),
+      ),
     )
     render(<PlanLimitsSection />)
     expect(await screen.findByText(/Last report 2 min ago/)).toBeInTheDocument()
-    await clickSwitch('Read the sign-ins for plan limits')
-    expect(screen.getByTestId('plan-limits-consent')).toHaveTextContent(
-      '(freebsd)',
+  })
+
+  it("sets the status line in a pane's dir only once it is confirmed", async () => {
+    const pane = { key: 'p', agent: 'claude' as const, name: '/work/.claude' }
+    mockFetch.mockResolvedValue(
+      status(
+        {},
+        { installed: [{ key: 'c', agent: 'claude' }], pendingDirs: [pane] },
+      ),
     )
+    mockStatusline.mockResolvedValue([
+      { key: 'p', name: '/work/.claude', outcome: 'installed' },
+    ])
+    render(<PlanLimitsSection />)
+    expect(await screen.findByTestId('plan-limits-pending')).toHaveTextContent(
+      'Claude Code in a pane uses /work/.claude',
+    )
+    expect(mockStatusline).not.toHaveBeenCalled()
     await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' })),
+      fireEvent.click(screen.getByRole('button', { name: 'Set it there too' })),
     )
-    expect(mockConsent).not.toHaveBeenCalled()
+    expect(mockStatusline).toHaveBeenCalledWith(true, ['p'])
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers no pane dir while the status line is off, nor to a client that may not change it', async () => {
+    const pane = { key: 'p', agent: 'claude' as const, name: '/work/.claude' }
+    mockFetch.mockResolvedValue(status({}, { pendingDirs: [pane] }))
+    render(<PlanLimitsSection />)
+    await screen.findByRole('switch', { name: SWITCH })
+    expect(screen.queryByTestId('plan-limits-pending')).toBeNull()
+    cleanup()
+    mockFetch.mockResolvedValue(
+      status(
+        { full: false, browserOnly: true },
+        { installed: [{ key: 'c', agent: 'claude' }], pendingDirs: [pane] },
+      ),
+    )
+    render(<PlanLimitsSection />)
+    await screen.findByRole('switch', { name: SWITCH })
+    expect(screen.queryByTestId('plan-limits-pending')).toBeNull()
   })
 
   it('cancels the status line, and names a dir the server did not', async () => {
     mockFetch.mockResolvedValue(status())
     render(<PlanLimitsSection />)
-    await clickSwitch("Read Claude's limits from its status line")
+    await clickSwitch()
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' })),
     )
     expect(mockStatusline).not.toHaveBeenCalled()
     cleanup()
     mockFetch.mockResolvedValue(
-      status({
-        statusline: {
-          available: true,
-          installed: [{ key: 'c', agent: 'claude' }],
-        },
-      }),
+      status({}, { installed: [{ key: 'c', agent: 'claude' }] }),
     )
     mockStatusline.mockResolvedValue([{ key: 'c', outcome: 'changed' }])
     render(<PlanLimitsSection />)
-    await clickSwitch("Read Claude's limits from its status line")
+    await clickSwitch()
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Not put back in :',
     )
   })
 
-  it('shows a failed consent, and nothing when the state cannot be read', async () => {
-    mockFetch.mockResolvedValue(status())
-    mockConsent.mockRejectedValue(new PlanLimitsError('plan_limits_off'))
+  it('names ~/.claude when the server names no dir, and nothing when the state cannot be read', async () => {
+    mockFetch.mockResolvedValue(status({}, { default: undefined }))
     render(<PlanLimitsSection />)
-    await clickSwitch('Read the sign-ins for plan limits')
-    await act(async () =>
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Read the sign-ins' }),
-      ),
-    )
-    expect(await screen.findByRole('alert')).toHaveTextContent('is off')
+    await clickSwitch()
+    expect(screen.getByRole('dialog')).toHaveTextContent('~/.claude')
     cleanup()
     mockFetch.mockRejectedValue(new Error('down'))
     const { container } = render(<PlanLimitsSection />)
@@ -228,16 +204,10 @@ describe('PlanLimitsSection', () => {
 
   it('locks the status line with its reason, and shows a refusal by its code', async () => {
     mockFetch.mockResolvedValue(
-      status({
-        statusline: { available: false, reason: 'native_only', installed: [] },
-      }),
+      status({}, { available: false, reason: 'native_only' }),
     )
     render(<PlanLimitsSection />)
-    expect(
-      await screen.findByRole('switch', {
-        name: "Read Claude's limits from its status line",
-      }),
-    ).toBeDisabled()
+    expect(await screen.findByRole('switch', { name: SWITCH })).toBeDisabled()
     expect(screen.getByText(/not the container/)).toBeInTheDocument()
     cleanup()
     mockFetch.mockResolvedValue(status())
@@ -245,7 +215,7 @@ describe('PlanLimitsSection', () => {
       new PlanLimitsError('plan_limits_statusline_managed'),
     )
     render(<PlanLimitsSection />)
-    await clickSwitch("Read Claude's limits from its status line")
+    await clickSwitch()
     await act(async () =>
       fireEvent.click(
         screen.getByRole('button', { name: 'Change settings.json' }),
@@ -256,23 +226,13 @@ describe('PlanLimitsSection', () => {
     )
   })
 
-  it('names the machine open, whose sign-ins and settings.json it changes', async () => {
+  it('names the machine open, whose settings.json it changes', async () => {
     mockFetch.mockResolvedValue(status())
-    mockConsent.mockResolvedValue(status())
     render(<PlanLimitsSection machine={'pi\u202e'} />)
     expect(await screen.findByTestId('plan-limits-machine')).toHaveTextContent(
       'The plan limits of pi⟨U+202E⟩, the machine open now',
     )
-    await clickSwitch('Read the sign-ins for plan limits')
-    const dialog = screen.getByTestId('plan-limits-consent')
-    expect(dialog).toHaveTextContent(
-      'on pi⟨U+202E⟩ (macOS), the machine open now',
-    )
-    expect(dialog).not.toHaveTextContent('machine that runs the server')
-    await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' })),
-    )
-    await clickSwitch("Read Claude's limits from its status line")
+    await clickSwitch()
     expect(
       screen.getByText(
         /changes the files on pi⟨U\+202E⟩, the machine open now/,
@@ -280,33 +240,33 @@ describe('PlanLimitsSection', () => {
     ).toBeInTheDocument()
   })
 
-  it('tells a server without sign-in that a signed-in browser turns them on', async () => {
+  it('tells a server without sign-in that a signed-in browser turns it on', async () => {
     mockFetch.mockResolvedValue(status({ full: false, browserOnly: true }))
     render(<PlanLimitsSection />)
     expect(
       await screen.findByText(/this server runs without sign-in/),
     ).toBeInTheDocument()
-    expect(readSwitch()).toBeDisabled()
     expect(statuslineSwitch()).toBeDisabled()
   })
 
-  it('lets a server without sign-in turn them off', async () => {
-    const on = status({ full: false, browserOnly: true })
-    on.consent.enabled = true
-    on.statusline.installed = [{ key: 'claude-dir:x', agent: 'claude' }]
-    mockFetch.mockResolvedValue(on)
-    mockConsent.mockResolvedValue(on)
+  it('lets a server without sign-in turn it off', async () => {
+    mockFetch.mockResolvedValue(
+      status(
+        { full: false, browserOnly: true },
+        { installed: [{ key: 'claude-dir:x', agent: 'claude' }] },
+      ),
+    )
+    mockStatusline.mockResolvedValue([])
     render(<PlanLimitsSection />)
     expect(
       await screen.findByText(/can only be turned off here/),
     ).toBeInTheDocument()
-    expect(readSwitch()).toBeEnabled()
     expect(statuslineSwitch()).toBeEnabled()
-    await clickSwitch('Read the sign-ins for plan limits')
-    expect(mockConsent).toHaveBeenCalledWith(false)
+    await clickSwitch()
+    expect(mockStatusline).toHaveBeenCalledWith(false, [])
   })
 
-  it('tells another machine reached from a server without sign-in that it only turns them off', async () => {
+  it('tells another machine reached from a server without sign-in that it only turns it off', async () => {
     mockFetch.mockResolvedValue(status({ full: false, browserOnly: true }))
     render(<PlanLimitsSection machine="pi" />)
     expect(
@@ -314,27 +274,27 @@ describe('PlanLimitsSection', () => {
     ).toBeInTheDocument()
   })
 
-  it('tells a client that may not change them on another machine who may', async () => {
-    mockFetch.mockResolvedValue(status({ full: false, places: undefined }))
+  it('tells a client that may not change it on another machine who may', async () => {
+    mockFetch.mockResolvedValue(status({ full: false }))
     render(<PlanLimitsSection machine="pi" />)
     expect(
       await screen.findByText(
         /On another machine, only a browser signed in with the password/,
       ),
     ).toBeInTheDocument()
-    expect(readSwitch()).toBeDisabled()
+    expect(statuslineSwitch()).toBeDisabled()
   })
 
   it('shows a refusal of another Termote by its code', async () => {
     mockFetch.mockResolvedValue(status())
-    mockConsent.mockRejectedValue(
+    mockStatusline.mockRejectedValue(
       new PlanLimitsError('plan_limits_browser_only'),
     )
     render(<PlanLimitsSection machine="pi" />)
-    await clickSwitch('Read the sign-ins for plan limits')
+    await clickSwitch()
     await act(async () =>
       fireEvent.click(
-        screen.getByRole('button', { name: 'Read the sign-ins' }),
+        screen.getByRole('button', { name: 'Change settings.json' }),
       ),
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -345,9 +305,7 @@ describe('PlanLimitsSection', () => {
   it('says nothing of a machine on this server', async () => {
     mockFetch.mockResolvedValue(status())
     render(<PlanLimitsSection machine="" />)
-    await screen.findByRole('switch', {
-      name: 'Read the sign-ins for plan limits',
-    })
+    await screen.findByRole('switch', { name: SWITCH })
     expect(screen.queryByTestId('plan-limits-machine')).toBeNull()
   })
 })

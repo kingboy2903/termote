@@ -944,7 +944,7 @@ Use `127.0.0.1` rather than `localhost`: Termote does not listen on IPv6 `::1`, 
 
 1. **Picks the backend** the first time: Herdr when its server answers on its socket (`$HERDR_SOCKET_PATH`, else `herdr.sock` in Herdr’s config directory: `$XDG_CONFIG_HOME/herdr`, or `~/.config/herdr`; on Windows `%APPDATA%\herdr`, reached as a named pipe), tmux (psmux on Windows) when it is installed. When both are there it asks, or, without a terminal to ask in, picks tmux and prints how to switch. When neither is there it takes the first of Herdr (installed, not running: Termote starts it), Zellij and herdr-core that `--mux` would accept, and prints how to switch; with none of them it stops with install hints for each. The choice is saved and not detected again unless you pass `--mux`. Choose another one with `--mux`, or the menu (`termote` with no command).
 
-2. **Creates the admin password** the first time (or with `--fresh`): type one, or press Enter to generate one. Without a terminal, `--password-stdin` takes it from the first line of standard input instead (at least 8 characters), as the desktop app does. It is printed once, and only when `start` runs in a terminal: run by a coding agent, a script or into a pipe, `start` prints the username alone. Termote saves only an argon2id hash of it, so nothing shows it again: see [Forgot the password](/usage/security/#forgot-the-password).
+2. **Creates the admin password** the first time (or with `--fresh`): type one, or press Enter to generate one. Without a terminal, `--password-stdin` takes it from the first line of standard input instead (at least 8 characters). It is printed once, and only when `start` runs in a terminal: run by a coding agent, a script or into a pipe, `start` prints the username alone. Termote saves only an argon2id hash of it, so nothing shows it again: see [Forgot the password](/usage/security/#forgot-the-password).
 
 3. **Checks the port and Tailscale first.** If anything fails, a server that is already running is left running, so a mistake does not cut the connection you may be using.
 
@@ -992,7 +992,6 @@ Every option is saved. A flag you leave out keeps its saved value, so `termote s
 | `--max-tabs <n>`                  | Refuse a new tab past `n` tabs in all (default 0: no limit)                                   |
 | `--user <name>`                   | Login username (default `admin`; shared with the container)                                   |
 | `--fresh`                         | Set a new password                                                                            |
-| `--password-stdin`                | Set the new password to the first line of stdin (implies `--fresh`)                           |
 
 ```bash
 termote start --lan                  # also reachable from the LAN (saved)
@@ -1212,7 +1211,7 @@ termote logs server     # last server log lines
 | Port in use                                 | `start` names the port; stop the other program or choose `termote start --port <port>`                                                                     |
 | Host rejected (403)                         | Run the `termote start --allow-host <name>` the error names                                                                                                |
 | Reverse proxy gets no answer                | The log shows `local-user-refused`: run the `termote start --allow-local-user <name>` it names                                                             |
-| Saved password cannot be decrypted          | The `secret` file was removed or replaced: `termote start --fresh`                                                                                         |
+| Saved password cannot be used               | An edited hash, or an old encrypted one whose `secret` file is gone: `termote start --fresh`                                                               |
 | Stops when you log out (Linux)              | `loginctl enable-linger $USER`                                                                                                                             |
 | Not running after a reboot (WSL2)           | No user systemd there: `termote start` again, or enable systemd in WSL                                                                                     |
 | No sessions, `mux command failed` (Windows) | `psmux list-windows -t main` prints nothing while `psmux ls` lists it: a filter is intercepting localhost traffic. In AdGuard, turn off “Filter localhost” |
@@ -1405,12 +1404,7 @@ The server and the command connect out only for the following:
 
 [Section titled “Plan Limits”](#plan-limits)
 
-Plan limits shows how much of your Claude or ChatGPT plan is left. It is off until someone with full access turns it on in the PWA. Once on, the server reads the login that Claude Code or Codex already keeps on your machine:
-
-* **Claude Code:** `~/.claude/.credentials.json` (or the directory `CLAUDE_CONFIG_DIR` names), or on macOS the Keychain item Claude Code keeps it in; the account’s email comes from `.claude.json`.
-* **Codex:** `~/.codex/auth.json` (or `CODEX_HOME`); a login Codex keeps in the OS keyring is not read.
-
-The token goes, for that one request, only to the service it came from: Anthropic (`api.anthropic.com`) for Claude Code, OpenAI (`chatgpt.com`) for Codex, with `User-Agent: termote/<version>`. That service learns that your account asked for its usage, from your server’s IP address. The token is not saved by Termote. Turning plan limits off, `termote start --fresh` or `termote uninstall` takes the consent back.
+Plan limits shows how much of your Claude or ChatGPT plan is left, from what is already on your machine: the rate limits Codex records in its transcripts, and the ones Claude Code passes to its status line once someone with full access makes Termote that status line in the PWA. Termote reads no sign-in or token of Claude Code or Codex for it and sends nothing to Anthropic or OpenAI.
 
 ## Notifications
 
@@ -1483,8 +1477,9 @@ Setting it up from scratch? Follow [Control Claude Code from your phone](/guides
 [Section titled “What the Chat View Shows”](#what-the-chat-view-shows)
 
 * The whole conversation of the current session, read from the transcript Claude Code writes to disk: your messages, replies rendered as markdown, and tool calls. A command shows as `$ command` with its output folded behind `Output · N lines` (opened, the last 10 lines; a failed one is open already). The agent’s steps in a row, a single command too, fold into one line such as `Worked for 15s · 3 commands, 2 reads · 1 failed`, the count of failures never cut. The steps the agent is running now stay open on the newest ones under `Working… · 15s`, counting the seconds (`Needs you`, the count stopped, while the agent waits on a permission or a question for you), and fold once the turn ends while you are at the bottom of the conversation; reading further up, they wait until you are back, and a group you clicked or focused in stays open. A tap on that line folds them at once; the next tap opens every step of the group. Opened, each step is one line, such as `Ran npm test`, that a tap opens to its full card. A skill Claude Code runs is never folded into a group: it shows between them as a chip with its name and `Skill invoked`, so you see which one took the turn and can stop a wrong one; a tap on the chip shows what the skill was asked to do.
+* The progress updates Claude Code writes between its steps (labelled `summary` in the terminal) show as messages between the groups, never folded into them.
 * New turns within about two seconds. After `/clear` or a resume, the view switches to the new session without mixing the two.
-* While a turn runs, a row under the conversation shows what the terminal’s working line says: the agent’s word for it (`Incubating…`, `Working…`), whether it is thinking or running hooks, how long the turn has run and the tokens received. The agent writes a reply to its transcript only once the reply is complete, and never writes its thinking, so this row is what moves until then. When the line cannot be read, the row still says the agent is working and for how long.
+* While a turn runs, a row under the conversation shows what the terminal’s working line says: the agent’s word for it (`Incubating…`, `Working…`), whether it is thinking or running hooks, how long the turn has run and the tokens received. The agent writes a reply to its transcript only once the reply is complete, and its thinking is usually left out, so this row is what moves until then. When the line cannot be read, the row still says the agent is working and for how long.
 * What still runs beside the conversation shows as one chip among the composer’s buttons (`● 1 shell · 2 subagents`): the commands a finished Claude Code turn left running in the background (`shell`, `monitor`, `workflow`, as the terminal counts them) and the subagents of a Claude Code or OpenCode session at work. Tap it for a card above the composer: each command’s description or command, its kind and how long it has run, then the subagents as the terminal lists them (each one’s type, description, the last tool it called, how long it has run and the tokens of its last request, a subagent started by another indented under it). Esc, the card’s close button or the chip closes it; once nothing runs, the chip stays, dimmed (`3 ended`), and its card says so, then lists the last 10 commands and subagents to end, each with its status and how long it ran. While a dialog or the waiting card takes the composer’s place, the chip sits just above it. A command is named once Claude Code has answered its call (`run_in_background`, Ctrl+B, or a call moved to the background past its timeout) and is left out once its end is written. With Settings → Chat → **Running work in the composer** turned off, a row at the end of the conversation says what is left (`Turn done · 2 shells still running`) until the commands finish, and a strip above the composer lists the running subagents and background commands (tap it to fold it). The [overview](/usage/overview/) lists finished ones too. Tap a Claude Code subagent, here or in an overview card’s history, to read its own conversation, read only: it follows the subagent while it runs and stays open when it ends. OpenCode’s subagents and a view-only device do not have it.
 * Each message’s time and a Copy button: under the agent’s messages (at the right, over the steps that follow, when the agent goes on), to the left of yours. With a mouse they show when you hover over or focus the message; on a phone the Copy button is always there under the answer that ends a turn, and the time shows at the start of each turn.
 * A long message of yours (more than 12 lines, counting a long line as the lines it wraps over) is folded to its first lines; **Show more** opens it and **Show less** folds it again.
@@ -1942,7 +1937,7 @@ A view-only device can watch the terminal, the Chat view and Files/Changes, and 
 * **Terminal:** it cannot type, resize or scroll the shared view. With tmux it follows each session’s active window; with Herdr it picks tabs on its own device but cannot scroll the history.
 * **Needs tmux 3.2 or later:** with an older tmux, or psmux, the terminal is not available to a view-only device and the banner says so. Chat and Files still work.
 * **Files:** only for a pane inside a git repository that is not your home dir (or above it), only the files git tracks (never one nobody has `git add`ed yet, nor one git ignores, such as a `.env.local` or a log; a file just added shows up to 30 seconds late), and never a file marked as sensitive (`.env`, keys, and so on). Changes lists only the changes of tracked files.
-* **Chat:** it reads what you and the agent wrote and any open dialog, but cannot answer it. Tool calls and command output are left out altogether: no command, file, input or result of any tool, and no output of a `!` command. An open dialog’s card still shows what the terminal shows.
+* **Chat:** it reads what you and the agent wrote and any open dialog, but cannot answer it. Tool calls and command output are left out altogether: no command, file, input or result of any tool, and no output of a `!` command. A command running in the background shows only its kind and how long it has run. An open dialog’s card still shows what the terminal shows.
 * **Everything the agent printed is readable.** Pair a view-only device only with someone you would let look over your shoulder.
 * No push notifications, and at most 2 open terminals per view-only device.
 
@@ -3168,17 +3163,6 @@ With a tab of the header’s tab bar focused:
 
 These keys are fixed, not listed in **Settings > Shortcuts**. A view-only device has only the first two rows.
 
-## The Shortcuts List
-
-[Section titled “The Shortcuts List”](#the-shortcuts-list)
-
-**Help > Shortcuts** in the ⋯ menu, or `?` while you are not typing in the terminal, a text box or the editor, lists every key of the app in one place:
-
-* each command with the key it answers to now, the same as in **Settings > Shortcuts**: a key you set is marked **changed**, with its default after it, and a command without a key says so;
-* the fixed keys of the palette, the terminal, the session tabs, finding in a file, going to a definition and the editor, every key of the editor’s own keymap included (not Vim mode’s).
-
-Type in its box to filter by name or by key. The list is read only: **Change keys in Settings** opens **Settings > Shortcuts**. On a desktop it is the guide’s first tab; on a touch device it comes after Gestures and lists only the fixed keys.
-
 ## Changing Keys
 
 [Section titled “Changing Keys”](#changing-keys)
@@ -3259,7 +3243,7 @@ The Plan tab of the [Overview](/usage/overview/#plan) shows the open machine’s
 
 An [orchestrator](/usage/orchestrator/#agents-on-your-machines) on this computer can drive the agents of your machines too, with `termote agents --machine <machine>`; a machine never drives this computer.
 
-[Plan limits](/usage/overview/#plan-limits) (in Settings and the chip), the token totals of the Overview and a repository’s [worktree setup](/usage/sessions/#setup-and-teardown) are the open machine’s too. Turning plan limits on there, making Termote its status line, or changing a worktree setup takes a browser signed in here with the password or a paired device with full access, as on that machine itself, and only such a browser or device sees the account emails; a view-only device only reads them. A settings or worktree setup proposal an agent makes there shows on that machine’s own Termote only.
+[Plan limits](/usage/overview/#plan-limits) (in Settings and the chip), the token totals of the Overview and a repository’s [worktree setup](/usage/sessions/#setup-and-teardown) are the open machine’s too. Making Termote its status line, or changing a worktree setup, takes a browser signed in here with the password or a paired device with full access, as on that machine itself; a view-only device only reads them. A settings or worktree setup proposal an agent makes there shows on that machine’s own Termote only.
 
 What stays on this computer whatever machine is open: signing out, Web Push, [paired devices](/usage/devices/) and signed-in browsers, and the app’s version check. A notification from an agent on another machine opens the app on that machine.
 
@@ -3281,7 +3265,7 @@ termote machine status                  # what the running server sees: online, 
 | Host key changed        | The computer’s host key is not the one saved          | If you expected it, `remove`, remove the old key from your own `known_hosts` (`ssh-keygen -R <host>`), and `add` again |
 | Another Termote release | The two Termotes speak different API versions         | Update both to the same release ([`termote machine update`](#update-a-machine))                                        |
 
-After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `Termote machine status` and the sidebar show why. To try at once, without that wait (the computer is back on, or the VPN connected again), press **Retry** under the machine in the sidebar, or beside it in **Settings > Machines** of the desktop app. While a machine keeps failing, the server log repeats why at most every 10 minutes, and after each Retry: `termote logs server`.
+After a failure the server waits before trying again (5 seconds, doubling up to 5 minutes); `Termote machine status` and the sidebar show why.
 
 ## Update a machine
 
@@ -3470,15 +3454,12 @@ The orchestrator asks each question one way only. When its agent has a dialog of
 
 You do not have to open the overview to see that a question waits: its button in the sidebar carries the count of open questions (on a phone, a dot on the view menu and the count beside **Agent overview** in it), and the overview then opens on the Plan tab, whose label counts them too. The chat of the orchestrator that asked also lists its own open questions above the message box, with the same buttons, so you can answer without leaving it. While that agent has a dialog open, the box waits, as an answer cannot reach the agent until the dialog closes. It shows the oldest one; **Show N more questions** beside its title unfolds the others, and an arrow at the bottom of the box scrolls to the ones below. **Hide for now** leaves only the title and the count, to give a phone’s screen back to the conversation; **Show N questions** brings them back, and so does a new question.
 
-You can answer here in the conversation, in an agent’s tab, or in the Plan tab of the [Overview](/usage/overview/#plan): its “Waiting on you” section shows each open question with the pane that asked (tap it to open that pane while it still runs), its job, and a button for each choice or a box for your own words. Termote keeps your answer first, then types it into the asker’s input box as `Q3 answered in the PWA: ...` (or `Q3 answered in the PWA (choice 2): ...`), and the agent closes the question with `termote agents ask close Q3`. A draft you left in that input box is never replaced, and an agent that is busy, shows a dialog or no longer runs does not lose the answer: Termote types it in once the agent is at rest, trying again a few times over about a quarter of an hour, and the Plan lists it under the questions until then (or says it could not be typed in, so you tell the agent in its terminal). An answer can arrive twice; the agent handles each question once.
+You can answer here in the conversation, in an agent’s tab, or in the Plan tab of the [Overview](/usage/overview/#plan): its “Waiting on you” section shows each open question with the pane that asked (tap it to open that pane while it still runs), its job, and a button for each choice or a box for your own words. Termote types your answer into the orchestrator’s input box as `Answer to Q3: ...` (or `Answer to Q3 (choice 2): ...`), and the orchestrator closes the question with `termote agents ask close Q3`. A draft you left in the orchestrator’s input box is never replaced: the answer is refused and the question stays open until you send or clear the draft. When the orchestrator that asked no longer runs, the PWA says so: answer it in its terminal, or dismiss it.
 
-A question you do not want to answer can be dismissed: **Dismiss** on its card, in the Plan or in the chat, asks you to confirm on the card itself, then takes it off the list, whether its orchestrator still runs or has exited. The agent is told the same way as for an answer (`Q3 dismissed in the PWA: ...`, also once in `termote agents wait --mine`), and it does not ask that question again. A dismissed question no longer counts as waiting. While a question about a job is open, the job waits on you: the Plan marks it **Waits on you**, `termote agents jobs --ready` leaves it out, no agent starts it, and it cannot be finished. A view-only device sees how many questions wait and their ids, never their text. A machine open through [Machines](/usage/machines/) shows its own questions, and you answer or dismiss them from the browser; another Termote’s command line cannot.
-
-The agent a job was given to can ask about that job too, and either it or the orchestrator can ask you to review files of the job’s worktree, a plan or a design for example, before going on. The card lists the files; each opens below it, read only. **Approve**, or **Request changes** with a note, answers it. The agent is told only that Q3 was answered, and reads your answer from Termote itself, so a line another program types into its box cannot pass for your approval. Your answer approves the files as the agent asked about them: when one changed since, the card names it, shows it again, and refuses your answer. The agent is not told: dismiss the card, which the agent sees, and tell it to ask again about the new version. Only a browser signed in to Termote answers a review: never a command, nor a server started with `--no-auth`. Through Machines you answer another machine’s review, but its files open only in that machine’s own Termote.
+A question you do not want to answer can be dismissed: **Dismiss** on its card, in the Plan or in the chat, asks you to confirm on the card itself, then takes it off the list, whether its orchestrator still runs or has exited. Nothing is typed into the orchestrator’s input box: the next `termote agents wait --mine` tells it once (`Q3 dismissed in the PWA`), and it does not ask that question again. A dismissed question no longer counts as waiting, and no longer holds a job’s finish. A view-only device sees how many questions wait and their ids, never their text. A machine open through [Machines](/usage/machines/) shows its own questions, and you answer or dismiss them from the browser; another Termote’s command line cannot.
 
 ```bash
 termote agents ask add --text 'Merge PR #12 now?' --choice Yes --choice Later --job <id>
-termote agents ask add --job <id> --review docs/plan.md --text 'Is this plan right?'
 termote agents ask list
 termote agents ask close Q3 --answer 'Later'
 ```
@@ -3746,7 +3727,7 @@ The card of a working agent that takes messages from Termote (Claude Code, Codex
 
 For Claude Code the window follows the model it runs, as its transcript records it at start and on each `/model` switch: 1M for the models that have it of their own (every model from Claude 5 on, Opus from 4.7) and for a `[1m]` model, 200k for any other. When no model can be read, the window is assumed to be 200k and the share is marked `~`, until the context grows past 200k. For Codex the share is the one Codex reports itself (“% context left”, turned into the share used). For OpenCode the context is the tokens of its last answer, and the window the one OpenCode’s own list of models gives that model; a model the list does not have shows its tokens without a share.
 
-With a Codex pane signed in to a ChatGPT plan, an **Accounts** strip behind the header’s token button (see [Tokens and cost](#tokens-and-cost)) shows that account’s limits: a bar for the session and the weekly window, when each resets, and when Codex last recorded them. Numbers older than 30 minutes are dimmed, since the account may have been used elsewhere since. Claude Code accounts, and Codex accounts read from their own sign-in, join the strip once [plan limits](#plan-limits) are on.
+With a Codex pane signed in to a ChatGPT plan, an **Accounts** strip behind the header’s token button (see [Tokens and cost](#tokens-and-cost)) shows that account’s limits: a bar for the session and the weekly window, when each resets, and when Codex last recorded them. Numbers older than 30 minutes are dimmed, since the account may have been used elsewhere since. Claude Code accounts join the strip once Claude Code’s status line reports them (see [plan limits](#plan-limits)).
 
 The header also shows a small chip for the pane you have open, such as `ctx 72% · 7d 95%` (the limit once its account has limits). Tap it to open the overview on that pane’s card. Turn it off in **Settings > Usage > Agent usage in the header**. A phone’s header has no room for every chip: one gauge button, its dot coloured by the fullest, opens the host, this pane’s usage and the plan limits together.
 
@@ -3756,40 +3737,16 @@ The header also shows a small chip for the pane you have open, such as `ctx 72% 
 
 [Section titled “Plan limits”](#plan-limits)
 
-The chip at the bottom of the sidebar shows how much of your Claude and Codex plans you have used: one bar per agent for the weekly or the session window. Click it for every account, with a bar per window (session, weekly, and a weekly window of one model such as **Weekly · Opus** when the plan has one), when each resets, its plan and email, and a **Refresh** button. With the sidebar collapsed the chip is an icon with a coloured dot; in a focus window it sits in the header, and on a phone behind the header’s gauge button. **Settings > Usage > Plan limits** chooses **Off**, **Used** or **Remaining** for every place a limit shows (Off hides them, it takes nothing back), and the window the chip shows.
+The chip at the bottom of the sidebar shows how much of your Claude and Codex plans you have used: one bar per agent for the weekly or the session window. Click it for every account, with a bar per window (session, weekly, and a weekly window of one model such as **Weekly · Opus** when the plan has one), and when each resets. With the sidebar collapsed the chip is an icon with a coloured dot; in a focus window it sits in the header, and on a phone behind the header’s gauge button. **Settings > Usage > Plan limits** chooses **Off**, **Used** or **Remaining** for every place a limit shows (Off hides them, it takes nothing back), and the window the chip shows.
 
-The numbers come from three places:
+The numbers come from two places, and neither reads a sign-in or asks a provider’s API:
 
-* **The transcript** (Codex): what its rows record, always on, as above.
-* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. No sign-in is read. It needs a native server (not the container) installed with the installer or Homebrew (or run from a checkout), and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). While it reported in the last 30 minutes, the usage API below is not asked for that account.
-* **The usage API**: turn on **Read the sign-ins for plan limits**. Termote then reads the sign-in tokens of Claude Code and Codex on the server’s machine and asks each provider’s own usage API. It asks at most every 15 minutes per account, and only while a browser that shows plan limits is open and visible; opening the chip or the overview shows the numbers kept from the last answer. **Refresh** asks at once (once a minute at most). With **Settings > Usage > Plan limits** set to **Off**, that browser makes the server ask nothing.
+* **The transcript** (Codex): what its rows record, always on, as above. While the overview is closed, the chip can show them up to a minute late.
+* **Claude’s status line**: turn on **Read Claude’s limits from its status line**. Termote becomes Claude Code’s status line, runs yours exactly as before and takes the limits Claude Code passes it. It needs a native server (not the container) installed with the installer or Homebrew (or run from a checkout), and it changes `statusLine` in Claude Code’s `settings.json` (a copy of the first one stays as `settings.json.termote-bak` until your status line is put back and Termote’s hook for Claude Code questions is off there). An account shows while its status line reported in the last 30 minutes.
 
-#### Where the sign-ins are read
+The status line is set in `CLAUDE_CONFIG_DIR` as it was in the shell that ran `termote start`, else `~/.claude`; after changing it, run `termote start` again. An agent in a pane can run with another directory, and any program in a pane can name one, so such a directory is listed under the switch with a **Confirm** button, and Termote’s status line goes there only once you confirm it. A view-only device sees the bars, never a path.
 
-[Section titled “Where the sign-ins are read”](#where-the-sign-ins-are-read)
-
-Only here, and only after you turned it on:
-
-| Agent       | System         | Read from                                                                                                  | Kept                                                                                |
-| ----------- | -------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Claude Code | Linux, Windows | `<dir>/.credentials.json`                                                                                  | `claudeAiOauth.accessToken`, `expiresAt`, `subscriptionType`                        |
-| Claude Code | macOS          | the Keychain item `Claude Code-credentials` (with a suffix for a `CLAUDE_CONFIG_DIR`), else the file above | the same                                                                            |
-| Claude Code | any            | `~/.claude.json`, or `<dir>/.claude.json` for a `CLAUDE_CONFIG_DIR`                                        | `oauthAccount.emailAddress`                                                         |
-| Codex       | any            | `<CODEX_HOME>/auth.json`, by default `~/.codex/auth.json`                                                  | `tokens.access_token`, `tokens.account_id`, the email and plan of `tokens.id_token` |
-
-`<dir>` is `CLAUDE_CONFIG_DIR` and `CODEX_HOME` as they were in the shell that ran `termote start`, else `~/.claude` and `~/.codex`; after changing either, run `termote start` again. An agent in a pane can run with another directory, and any program in a pane can name one, so such a directory shows in the popover as not confirmed, and its sign-in is read only once you confirm it. A Codex sign-in kept in the system keyring (`cli_auth_credentials_store`) has no file and reads as unavailable.
-
-Termote sends a token only to its provider’s usage API (`api.anthropic.com`, `chatgpt.com`), reads it again for each request and keeps it no longer. It never saves, logs or renews a token, never writes a sign-in file and never sends a token anywhere else. An expired sign-in shows as signed out until Claude Code or Codex signs in again. The service does not use the `HTTPS_PROXY` of your shell. A view-only device sees the bars, never an email or a path.
-
-#### Risks
-
-[Section titled “Risks”](#risks)
-
-* Whoever takes over the Termote server, or the account running it, can use the tokens too.
-* These usage APIs are not public: they can change at any time, and calling them may go against a provider’s terms.
-* On macOS, choosing **Always Allow** when Keychain asks lets every program of yours read the token without asking. Choose **Allow**, or use the status line instead.
-
-Only a browser signed in with the password or a paired device with full access turns either switch on: never the `termote` command, so never an agent in a pane, nor a server started with `--no-auth`. Any device with full access turns them off. To take it back, turn the switches off in Settings. `termote uninstall` takes the consent back and puts your status line back (one you changed since is left alone); turn the status line off before `brew uninstall`, which does not run it. With [another machine](/usage/machines/) open, plan limits are that machine’s: its sign-ins, its status line and its consent, which a browser signed in here with the password or a paired device with full access turns on or off.
+Only a browser signed in with the password or a paired device with full access turns the status line on or confirms a directory: never the `termote` command, so never an agent in a pane, nor a server started with `--no-auth`. Any device with full access turns it off. `termote uninstall` puts your status line back (one you changed since is left alone); turn the status line off before `brew uninstall`, which does not run it. With [another machine](/usage/machines/) open, plan limits are that machine’s: its transcripts and its status line, which a browser signed in here with the password or a paired device with full access turns on or off.
 
 ## Tokens and cost
 
@@ -4543,8 +4500,6 @@ A group shows only where it can do something: the desktop app’s own groups are
 
 | Group                     | What it holds                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
-| **Permissions**           | The mode each agent starts in, where the server takes one ([Agent chat](/usage/agent-chat/))  |
-| **Starting agents**       | The extra flags each agent starts with, in the [desktop app](/installation/desktop/)          |
 | **Usage**                 | The agent usage chip in the header, the [estimated cost](#estimated-cost) and the plan limits |
 | **Claude Code questions** | Whether Claude Code’s questions reach the app                                                 |
 | **Prompt templates**      | The server’s [prompt templates](#prompt-templates)                                            |

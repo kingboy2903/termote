@@ -58,17 +58,10 @@ The server and the command connect out only for the following:
 
 ## Plan Limits
 
-Plan limits shows how much of your Claude or ChatGPT plan is left. It is off until someone with full access turns it
-on in the PWA. Once on, the server reads the login that Claude Code or Codex already keeps on your machine:
-
-- **Claude Code:** `~/.claude/.credentials.json` (or the directory `CLAUDE_CONFIG_DIR` names), or on macOS the
-  Keychain item Claude Code keeps it in; the account's email comes from `.claude.json`.
-- **Codex:** `~/.codex/auth.json` (or `CODEX_HOME`); a login Codex keeps in the OS keyring is not read.
-
-The token goes, for that one request, only to the service it came from: Anthropic (`api.anthropic.com`) for Claude
-Code, OpenAI (`chatgpt.com`) for Codex, with `User-Agent: termote/<version>`. That service learns that your account
-asked for its usage, from your server's IP address. The token is not saved by Termote. Turning plan limits off,
-`termote start --fresh` or `termote uninstall` takes the consent back.
+Plan limits shows how much of your Claude or ChatGPT plan is left, from what is already on your
+machine: the rate limits Codex records in its transcripts, and the ones Claude Code passes to its status
+line once someone with full access makes Termote that status line in the PWA. Termote reads no sign-in
+or token of Claude Code or Codex for it and sends nothing to Anthropic or OpenAI.
 
 ## Notifications
 

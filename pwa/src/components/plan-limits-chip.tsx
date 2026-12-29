@@ -1,4 +1,4 @@
-import { Gauge, RefreshCw } from 'lucide-react'
+import { Gauge } from 'lucide-react'
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -12,29 +12,19 @@ import {
 } from 'react'
 import { agentLabel } from '../chat-agents'
 import { useOverviewAccounts } from '../hooks/use-agent-overview'
-import {
-  fetchPlanLimits,
-  type OverviewAccount,
-  type PlanLimitsStatus,
-  refreshPlanLimits,
-  setPlanLimitsConsent,
-} from '../hooks/use-mux-api'
+import type { OverviewAccount } from '../hooks/use-mux-api'
 import { useSettings } from '../hooks/use-settings'
 import { useT } from '../i18n/i18n-context'
 import {
   accountStale,
   type PlanLimitsMode,
   pickWindow,
-  planLimitsErrorText,
   shownPercent,
   windowName,
 } from '../utils/plan-limits'
-import { visibleUnsafe } from '../utils/unsafe-chars'
 import { percentLabel, usageLevel } from '../utils/usage-format'
 import { AccountUsageStrip } from './account-usage-strip'
 import { FOCUS_RING } from './ui/button'
-import { ConfirmDialog } from './ui/confirm-dialog'
-import { Skeleton } from './ui/skeleton'
 import { UsageMeter } from './usage-meter'
 
 const DOT: Record<string, string> = {
@@ -86,11 +76,9 @@ export function planChipParts(
 
 // The plan limits of every Claude and Codex account: a chip with the chosen
 // window (Settings: weekly or session) of each agent, used or left, that
-// opens a popover with every account's windows, a refresh, and the panes'
-// directories waiting for a confirm. While the server is still asking a
-// provider for an agent's account, a loading frame stands in for it. Hidden
-// when plan limits are off or no account has any; off, it reads nothing either (no overview poll, so the
-// server never asks the providers for this browser).
+// opens a popover with every account's windows. Hidden when plan limits are
+// off or no account has any; off, it reads nothing either (no overview
+// poll).
 export function PlanLimitsChip(props: Props) {
   const { settings } = useSettings()
   if (settings.planLimitsMode === 'off') return null
@@ -100,19 +88,14 @@ export function PlanLimitsChip(props: Props) {
 function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
   const { t } = useT()
   const { settings } = useSettings()
-  const { accounts, accountsLoading } = useOverviewAccounts(pollInterval)
+  const { accounts } = useOverviewAccounts(pollInterval)
   const mode = settings.planLimitsMode
-  // The agents still being asked for, with no account of theirs to show yet
-  const loading = accountsLoading.filter(
-    (agent) => !accounts.some((a) => a.agent === agent),
-  )
-  const busy = loading.length > 0
   // Where the open popover hangs from; null while it is closed
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const open = anchor !== null
   const buttonRef = useRef<HTMLButtonElement>(null)
   const now = Date.now()
-  if (accounts.length === 0 && !busy) return null
+  if (accounts.length === 0) return null
   const { shown, parts, level } = planChipParts(
     accounts,
     settings.planLimitsWindow,
@@ -132,19 +115,8 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
           },
         ),
       )
-      .join(', ') ||
-    t(busy ? 'shell.planLimits.chipLoading' : 'shell.planLimits.chipNone')
+      .join(', ') || t('shell.planLimits.chipNone')
   const label = t('shell.planLimits.chipLabel', { summary })
-  // One row per agent in the full chip: its account, else a loading frame
-  const rows = (['claude', 'codex'] as const).flatMap(
-    (
-      agent,
-    ): { agent: OverviewAccount['agent']; row?: (typeof shown)[number] }[] => {
-      const row = shown.find((s) => s.a.agent === agent)
-      if (row) return [{ agent, row }]
-      return loading.includes(agent) ? [{ agent }] : []
-    },
-  )
   const toggle = (e: MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     setAnchor((a) => (a ? null : rect))
@@ -164,7 +136,6 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
         title={label}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-busy={busy || undefined}
         data-testid="plan-limits-chip"
         data-level={level}
         className={`relative flex size-10 items-center justify-center rounded-control text-fg-muted hover:bg-surface-raised pointer-coarse:size-touch ${FOCUS_RING}`}
@@ -172,7 +143,7 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
         <Gauge size={18} aria-hidden="true" />
         <span
           aria-hidden="true"
-          className={`absolute right-1.5 top-1.5 size-2 rounded-full ${DOT[level]} ${busy && parts.length === 0 ? 'motion-safe:animate-pulse' : ''}`}
+          className={`absolute right-1.5 top-1.5 size-2 rounded-full ${DOT[level]}`}
         />
       </button>
     ) : variant === 'header' ? (
@@ -184,7 +155,6 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
         title={label}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-busy={busy || undefined}
         data-testid="plan-limits-chip"
         data-level={level}
         // The frame and size of the usage chip beside it, so both line up
@@ -197,9 +167,6 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
               {percentLabel(shownPercent(p.w.usedPercent, mode))}
             </span>
           ))}
-          {loading.map((agent) => (
-            <Skeleton key={agent} className="h-3 w-7" />
-          ))}
         </span>
       </button>
     ) : (
@@ -210,31 +177,13 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
         aria-label={label}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-busy={busy || undefined}
         data-testid="plan-limits-chip"
         data-level={level}
         className={`flex w-full flex-col gap-1 rounded-control px-2 py-1.5 text-left text-[12px] hover:bg-surface-raised ${FOCUS_RING}`}
       >
-        {rows.map(({ agent, row }) =>
-          row ? (
-            <ChipRow key={row.a.key} {...row} mode={mode} />
-          ) : (
-            <span
-              key={`loading-${agent}`}
-              data-agent={agent}
-              data-loading="true"
-              className="flex min-w-0 flex-col gap-0.5"
-            >
-              <span className="flex min-w-0 items-baseline justify-between gap-2">
-                <span className="truncate text-fg-muted">
-                  {agentLabel(agent)}
-                </span>
-                <Skeleton className="h-3 w-8 shrink-0" />
-              </span>
-              <Skeleton className="h-1" />
-            </span>
-          ),
-        )}
+        {shown.map((row) => (
+          <ChipRow key={row.a.key} {...row} mode={mode} />
+        ))}
       </button>
     )
   return (
@@ -243,7 +192,6 @@ function ShownPlanLimitsChip({ variant, pollInterval }: Props) {
       {anchor && (
         <PlanLimitsPopover
           accounts={accounts}
-          loading={loading}
           anchor={anchor}
           placement={variant === 'header' ? 'below' : 'above'}
           onClose={close}
@@ -299,31 +247,22 @@ function ChipRow({
 
 interface PopoverProps {
   accounts: readonly OverviewAccount[]
-  loading: readonly OverviewAccount['agent'][]
   anchor: DOMRect
   placement: 'above' | 'below'
   onClose: () => void
 }
 
-// The chip's popover: every account's windows, a refresh, and the panes'
-// directories waiting for a confirm.
-function PlanLimitsPopover({
-  accounts,
-  loading,
-  onClose,
-  ...at
-}: PopoverProps) {
+// The chip's popover: every account's windows.
+function PlanLimitsPopover({ accounts, onClose, ...at }: PopoverProps) {
   const { t } = useT()
-  const [hold, setHold] = useState(false)
   return (
     <HeaderPopover
       {...at}
       label={t('shell.planLimits.title')}
-      hold={hold}
       testId="plan-limits-popover"
       onClose={onClose}
     >
-      <PlanLimitsBody accounts={accounts} loading={loading} onHold={setHold} />
+      <PlanLimitsBody accounts={accounts} />
     </HeaderPopover>
   )
 }
@@ -335,8 +274,6 @@ interface HeaderPopoverProps {
   anchor: DOMRect
   placement: 'above' | 'below'
   label: string
-  // A dialog of its own is open over it: a tap outside does not close it
-  hold?: boolean
   testId: string
   onClose: () => void
   children: ReactNode
@@ -349,7 +286,6 @@ export function HeaderPopover({
   anchor,
   placement,
   label,
-  hold = false,
   testId,
   onClose,
   children,
@@ -366,13 +302,12 @@ export function HeaderPopover({
   }, [])
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
-      if (hold) return
       if (panelRef.current?.contains(e.target as Node)) return
       onClose()
     }
     document.addEventListener('pointerdown', onDown)
     return () => document.removeEventListener('pointerdown', onDown)
-  }, [onClose, hold])
+  }, [onClose])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
@@ -431,133 +366,20 @@ export function HeaderPopover({
 
 interface BodyProps {
   accounts: readonly OverviewAccount[]
-  // The agents still being asked for, with no account to show yet
-  loading?: readonly OverviewAccount['agent'][]
-  // A confirm dialog opened or closed over the popover
-  onHold: (hold: boolean) => void
 }
 
-// Every account's windows, a refresh, and the panes' directories waiting for
-// a confirm. Reads the plan limits status when it mounts.
-export function PlanLimitsBody({ accounts, loading, onHold }: BodyProps) {
+// Every account's windows, under the plan limits' title.
+export function PlanLimitsBody({ accounts }: BodyProps) {
   const { t } = useT()
-  const [status, setStatus] = useState<PlanLimitsStatus | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [confirmDir, setConfirmDir] = useState<{
-    key: string
-    name: string
-  } | null>(null)
   const now = Date.now()
-
-  useEffect(() => {
-    fetchPlanLimits()
-      .then(setStatus)
-      .catch(() => setStatus(null))
-  }, [])
-  useEffect(() => {
-    onHold(confirmDir !== null)
-  }, [confirmDir, onHold])
-
-  const refresh = async () => {
-    setRefreshing(true)
-    setError(null)
-    try {
-      await refreshPlanLimits()
-    } catch (err) {
-      setError(planLimitsErrorText(err, t))
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
-  const full = status?.full ?? false
-  const pending = status?.consent.pendingDirs ?? []
   return (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-fg-muted">
-          {t('shell.planLimits.title')}
-        </span>
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={refreshing}
-          aria-busy={refreshing || undefined}
-          className={`flex h-7 items-center gap-1.5 rounded-control px-2 text-fg-muted hover:bg-surface-raised disabled:opacity-60 ${FOCUS_RING}`}
-        >
-          <RefreshCw
-            size={14}
-            aria-hidden="true"
-            className={refreshing ? 'animate-spin' : ''}
-          />
-          {refreshing
-            ? t('shell.planLimits.refreshing')
-            : t('shell.planLimits.refresh')}
-        </button>
-      </div>
-      {error && (
-        <p role="alert" className="m-0 text-danger">
-          {error}
-        </p>
-      )}
+      <span className="font-semibold text-fg-muted">
+        {t('shell.planLimits.title')}
+      </span>
       <div className="[&>section]:mb-0 [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0 [&>section]:gap-3">
-        <AccountUsageStrip
-          accounts={accounts}
-          now={now}
-          layout="stack"
-          loading={loading}
-        />
+        <AccountUsageStrip accounts={accounts} now={now} layout="stack" />
       </div>
-      {pending.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-border p-0 pt-2.5">
-          {pending.map(({ key, agent, name }) => (
-            <li
-              key={key}
-              data-testid="plan-limits-pending"
-              className="flex min-w-0 items-center justify-between gap-2"
-            >
-              <span className="min-w-0 truncate text-fg-muted">
-                {name
-                  ? t('shell.planLimits.pending', {
-                      name: visibleUnsafe(name),
-                    })
-                  : t('shell.planLimits.pendingHidden', {
-                      agent: agentLabel(agent),
-                    })}
-              </span>
-              {full && name && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDir({ key: key, name: name })}
-                  className={`h-7 shrink-0 rounded-control border border-border px-2 text-fg hover:bg-surface-raised ${FOCUS_RING}`}
-                >
-                  {t('shell.planLimits.confirm')}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {confirmDir && (
-        <ConfirmDialog
-          isOpen
-          title={t('shell.planLimits.confirmDir.title', {
-            name: visibleUnsafe(confirmDir.name),
-          })}
-          confirmLabel={t('shell.planLimits.confirmDir.confirm')}
-          defaultAction="cancel"
-          onCancel={() => setConfirmDir(null)}
-          onConfirm={() => {
-            setConfirmDir(null)
-            setPlanLimitsConsent(true, [confirmDir.key])
-              .then(setStatus)
-              .catch((err) => setError(planLimitsErrorText(err, t)))
-          }}
-        >
-          {t('shell.planLimits.confirmDir.body')}
-        </ConfirmDialog>
-      )}
     </>
   )
 }

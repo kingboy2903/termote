@@ -356,9 +356,6 @@ export default {
     'The Zellij socket directory is not private to this user',
   'errors.zellij_version_mismatch':
     'Zellij was upgraded while sessions were running. Restart them or Termote',
-  'errors.plan_limits_off': 'Reading the sign-ins for plan limits is off',
-  'errors.plan_limits_throttled':
-    'Plan limits were refreshed less than a minute ago',
   'errors.plan_limits_statusline_native_only':
     'Only a native server can take the status line',
   'errors.plan_limits_statusline_settings_unreadable':

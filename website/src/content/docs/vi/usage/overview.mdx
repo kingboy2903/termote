@@ -173,9 +173,8 @@ phần trăm.
 Khi một pane Codex đăng nhập bằng gói ChatGPT, dải **Tài khoản** sau nút token trên header (xem
 [Token và chi phí](#token-và-chi-phí)) cho biết hạn mức của tài khoản đó: một thanh cho cửa sổ phiên và
 một thanh cho cửa sổ tuần, khi nào mỗi cửa sổ được đặt lại, và lần cuối Codex ghi lại các số này. Số cũ
-hơn 30 phút thì mờ đi, vì từ đó tới giờ tài khoản có thể đã được dùng ở nơi khác. Khi bật
-[giới hạn gói](#plan-limits), dải này có thêm tài khoản Claude Code và các tài khoản Codex đọc từ thông tin
-đăng nhập của chính chúng.
+hơn 30 phút thì mờ đi, vì từ đó tới giờ tài khoản có thể đã được dùng ở nơi khác. Dải này có thêm tài
+khoản Claude Code khi status line của Claude Code báo số liệu (xem [giới hạn gói](#plan-limits)).
 
 Header cũng có một chip nhỏ cho pane đang mở, ví dụ `ctx 72% · 7d 95%` (phần hạn mức chỉ có khi tài khoản
 của pane có hạn mức). Chạm vào chip để mở màn hình tổng quan ngay tại thẻ của pane đó. Muốn tắt chip, vào
@@ -189,69 +188,36 @@ này và giới hạn gói.
 
 Chip ở chân sidebar cho biết bạn đã dùng bao nhiêu trong gói Claude và Codex: mỗi agent một thanh, cho cửa
 sổ tuần hoặc cửa sổ phiên. Bấm vào chip để xem mọi tài khoản, mỗi cửa sổ một thanh (phiên, tuần, và cửa sổ
-tuần riêng của một model như **Tuần · Opus** nếu gói có), khi nào mỗi cửa sổ được đặt lại, gói, email và nút
-**Làm mới**. Khi sidebar thu gọn, chip là một biểu tượng kèm chấm màu; trong cửa sổ focus, chip nằm trên
+tuần riêng của một model như **Tuần · Opus** nếu gói có), và khi nào mỗi cửa sổ được đặt lại. Khi sidebar thu gọn, chip là một biểu tượng kèm chấm màu; trong cửa sổ focus, chip nằm trên
 thanh tiêu đề, còn trên điện thoại thì nằm sau nút đồng hồ đo của thanh tiêu đề. **Cài đặt > Mức sử dụng > Giới hạn gói** cho bạn chọn
 **Tắt**, **Đã dùng** hoặc **Còn lại** cho mọi nơi hiện hạn mức (Tắt chỉ ẩn đi, không thu hồi gì), và cửa sổ
 mà chip hiện.
 
-Số liệu đến từ ba nguồn:
+Số liệu đến từ hai nguồn, và không nguồn nào đọc thông tin đăng nhập hay hỏi API của nhà cung cấp:
 
 - **Transcript** (Codex): những gì các dòng của nó ghi lại, luôn bật, như đã nói ở trên. Khi màn hình
   tổng quan đang đóng, chip có thể hiện các số này chậm tối đa một phút.
 - **Status line của Claude**: bật **Đọc giới hạn của Claude từ status line**. Termote trở thành status line
-  của Claude Code, vẫn chạy status line của bạn y như cũ và lấy hạn mức mà Claude Code truyền vào. Termote
-  không đọc thông tin đăng nhập nào. Nguồn này cần server native (không phải container) cài bằng trình cài
-  đặt hoặc Homebrew (hoặc chạy từ một bản checkout), và nó đổi `statusLine` trong `settings.json` của Claude Code (một bản sao của file gốc
-  được giữ ở `settings.json.termote-bak` cho tới khi status line của bạn được trả lại và hook câu hỏi Claude Code của Termote ở đó đã tắt). Chừng nào nguồn
-  này còn báo số liệu trong 30 phút gần nhất, Termote không hỏi API usage bên dưới cho tài khoản đó.
-- **API usage**: bật **Đọc thông tin đăng nhập để lấy giới hạn**. Khi đó Termote đọc token đăng nhập của
-  Claude Code và Codex trên máy chạy server rồi hỏi API usage của chính từng nhà cung cấp. Mỗi tài khoản được
-  hỏi nhiều nhất 15 phút một lần, và chỉ khi có một trình duyệt hiện giới hạn gói đang mở và đang hiển thị;
-  mở chip hay màn hình tổng quan sẽ hiện số liệu giữ lại từ lần trả lời trước. **Làm mới** hỏi ngay (nhiều
-  nhất một phút một lần). Trình duyệt đặt **Cài đặt > Mức sử dụng > Giới hạn gói** là **Tắt** thì không khiến server hỏi
-  gì.
+  của Claude Code, vẫn chạy status line của bạn y như cũ và lấy hạn mức mà Claude Code truyền vào. Nguồn
+  này cần server native (không phải container) cài bằng trình cài đặt hoặc Homebrew (hoặc chạy từ một bản
+  checkout), và nó đổi `statusLine` trong `settings.json` của Claude Code (một bản sao của file gốc được
+  giữ ở `settings.json.termote-bak` cho tới khi status line của bạn được trả lại và hook câu hỏi Claude
+  Code của Termote ở đó đã tắt). Tài khoản hiện ra chừng nào status line của nó còn báo số liệu trong 30
+  phút gần nhất.
 
-#### Nơi đọc thông tin đăng nhập
+Status line được đặt trong `CLAUDE_CONFIG_DIR` như trong shell đã chạy `termote start`, nếu không có thì là
+`~/.claude`; đổi biến này thì hãy chạy lại `termote start`. Agent trong pane có thể chạy với thư mục khác, và
+chương trình nào trong pane cũng có thể khai báo một thư mục, nên thư mục như vậy được liệt kê dưới công tắc
+kèm nút **Đặt luôn ở đó**, và Termote chỉ đặt status line của mình vào đó sau khi bạn bấm nút này. Thiết bị chỉ xem
+thấy các thanh, không bao giờ thấy đường dẫn.
 
-Chỉ những nơi sau, và chỉ sau khi bạn bật:
-
-| Agent | Hệ điều hành | Đọc ở | Giữ lại |
-| --- | --- | --- | --- |
-| Claude Code | Linux, Windows | `<dir>/.credentials.json` | `claudeAiOauth.accessToken`, `expiresAt`, `subscriptionType` |
-| Claude Code | macOS | mục Keychain `Claude Code-credentials` (có thêm hậu tố khi đặt `CLAUDE_CONFIG_DIR`), nếu không có thì file ở trên | như trên |
-| Claude Code | mọi hệ | `~/.claude.json`, hoặc `<dir>/.claude.json` khi đặt `CLAUDE_CONFIG_DIR` | `oauthAccount.emailAddress` |
-| Codex | mọi hệ | `<CODEX_HOME>/auth.json`, mặc định `~/.codex/auth.json` | `tokens.access_token`, `tokens.account_id`, email và gói trong `tokens.id_token` |
-
-`<dir>` là `CLAUDE_CONFIG_DIR` và `CODEX_HOME` như trong shell đã chạy `termote start`, nếu không có thì là
-`~/.claude` và `~/.codex`; đổi một trong hai biến này thì hãy chạy lại `termote start`. Agent trong pane có
-thể chạy với thư mục khác, và chương trình nào trong pane cũng có thể khai báo một thư mục, nên thư mục như
-vậy hiện trong popover là chưa được xác nhận, và Termote chỉ đọc thông tin đăng nhập trong đó sau khi bạn
-xác nhận. Đăng nhập Codex lưu trong keyring của hệ thống (`cli_auth_credentials_store`) không có file nên
-được báo là không đọc được.
-
-Termote chỉ gửi token tới API usage của đúng nhà cung cấp (`api.anthropic.com`, `chatgpt.com`), đọc lại
-token cho mỗi lần gọi và không giữ lâu hơn. Termote không bao giờ lưu, ghi log hay làm mới token, không ghi
-file đăng nhập nào và không gửi token đi nơi khác. Đăng nhập đã hết hạn hiện là đã đăng xuất cho tới khi
-Claude Code hoặc Codex đăng nhập lại. Service không dùng `HTTPS_PROXY` của shell của bạn. Thiết bị chỉ xem
-thấy các thanh, không bao giờ thấy email hay đường dẫn.
-
-#### Rủi ro
-
-- Ai chiếm được server Termote, hoặc tài khoản đang chạy nó, cũng dùng được các token này.
-- Các API usage này không công khai: chúng có thể đổi bất kỳ lúc nào, và gọi chúng có thể trái điều khoản
-  của nhà cung cấp.
-- Trên macOS, chọn **Always Allow** khi Keychain hỏi sẽ cho mọi chương trình của bạn đọc token mà không hỏi
-  lại. Hãy chọn **Allow**, hoặc dùng status line.
-
-Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới bật được một trong hai
-công tắc này: lệnh `termote` thì không, nên agent trong pane cũng không, và server chạy với `--no-auth` cũng
-không. Thiết bị nào có toàn quyền cũng tắt được. Muốn rút lại, hãy tắt các công tắc trong Cài đặt.
-`termote uninstall` rút lại sự đồng ý và trả lại status line của bạn (status line bạn đã đổi sau đó thì được
-giữ nguyên); hãy tắt status line trước khi chạy `brew uninstall`, vì lệnh đó không làm bước này. Khi đang mở
-[một máy khác](/vi/usage/machines/), giới hạn gói là của máy đó: thông tin đăng nhập, status line và sự đồng
-ý của máy đó, do một trình duyệt đăng nhập ở đây bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền bật
-hay tắt.
+Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới bật được status line hay
+xác nhận một thư mục: lệnh `termote` thì không, nên agent trong pane cũng không, và server chạy với
+`--no-auth` cũng không. Thiết bị nào có toàn quyền cũng tắt được. `termote uninstall` trả lại status line
+của bạn (status line bạn đã đổi sau đó thì được giữ nguyên); hãy tắt status line trước khi chạy
+`brew uninstall`, vì lệnh đó không làm bước này. Khi đang mở [một máy khác](/vi/usage/machines/), giới hạn
+gói là của máy đó: transcript và status line của máy đó, do một trình duyệt đăng nhập ở đây bằng mật khẩu
+hoặc thiết bị đã ghép cặp có toàn quyền bật hay tắt.
 
 ## Token và chi phí
 

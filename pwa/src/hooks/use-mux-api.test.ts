@@ -78,7 +78,6 @@ import {
   REQUEST_TIMEOUT_MS,
   RESUME_REQUEST_TIMEOUT_MS,
   RequestError,
-  refreshPlanLimits,
   removeRecentGroup,
   removeWorktree,
   renameFile,
@@ -102,7 +101,6 @@ import {
   sendAgentMessage,
   sendKeys,
   setClaudeHook,
-  setPlanLimitsConsent,
   setPlanLimitsStatusline,
   signInUrl,
   splitPane,
@@ -777,18 +775,12 @@ describe('fetchOverview', () => {
     expect(calls[0].url).toBe('/api/mux/overview?pane=%253%20x')
   })
 
-  it('asks for the plan limits only when told to', async () => {
+  it('asks for the accounts alone, never for the plan limits to be read', async () => {
     const { calls } = mockFetch({ body: { serverNow: 'now', panes: [] } })
     await fetchOverview(undefined, true)
-    await fetchOverview('p1', true)
-    expect(calls[0].url).toBe('/api/mux/overview?limits=1')
-    expect(calls[1].url).toBe('/api/mux/overview?pane=p1&limits=1')
-  })
-
-  it('asks for the accounts alone', async () => {
-    const { calls } = mockFetch({ body: { serverNow: 'now', panes: [] } })
-    await fetchOverview(undefined, true, true)
-    expect(calls[0].url).toBe('/api/mux/overview?limits=1&only=accounts')
+    await fetchOverview('p1')
+    expect(calls[0].url).toBe('/api/mux/overview?only=accounts')
+    expect(calls[1].url).toBe('/api/mux/overview?pane=p1')
   })
 
   it('throws on a refused read', async () => {
@@ -813,21 +805,18 @@ describe('plan limits', () => {
     expect(await fetchPlanLimits().catch((e) => e)).toBeInstanceOf(RequestError)
   })
 
-  it('posts the consent, the status line and a refresh', async () => {
+  it('posts the status line', async () => {
     const { calls } = mockFetch(
-      { body: { os: 'linux' } },
       { body: { results: [{ key: 'k', outcome: 'installed' }] } },
-      { body: { ok: true } },
+      { body: { results: [] } },
     )
-    expect(await setPlanLimitsConsent(true)).toEqual({ os: 'linux' })
-    expect(await setPlanLimitsStatusline(false, ['k'])).toEqual([
+    expect(await setPlanLimitsStatusline(true, ['k'])).toEqual([
       { key: 'k', outcome: 'installed' },
     ])
-    await refreshPlanLimits()
+    await setPlanLimitsStatusline(false)
     expect(calls.map((c) => [c.url, c.init?.body])).toEqual([
-      ['/api/mux/plan-limits/consent', '{"enabled":true,"dirs":[]}'],
-      ['/api/mux/plan-limits/statusline', '{"enabled":false,"dirs":["k"]}'],
-      ['/api/mux/plan-limits/refresh', '{}'],
+      ['/api/mux/plan-limits/statusline', '{"enabled":true,"dirs":["k"]}'],
+      ['/api/mux/plan-limits/statusline', '{"enabled":false,"dirs":[]}'],
     ])
   })
 
@@ -857,12 +846,15 @@ describe('plan limits', () => {
   })
 
   it('throws a refusal by its code, or the generic one', async () => {
-    mockFetch({ body: { code: 'plan_limits_off', error: 'off' }, status: 409 })
-    const err = await refreshPlanLimits().catch((e) => e)
+    mockFetch({
+      body: { code: 'plan_limits_browser_only', error: 'browser only' },
+      status: 403,
+    })
+    const err = await setPlanLimitsStatusline(true).catch((e) => e)
     expect(err).toBeInstanceOf(PlanLimitsError)
-    expect(err.code).toBe('plan_limits_off')
+    expect(err.code).toBe('plan_limits_browser_only')
     mockFetch({ body: { error: 'invalid JSON body' }, status: 400 })
-    expect((await setPlanLimitsConsent(false).catch((e) => e)).code).toBe(
+    expect((await setPlanLimitsStatusline(false).catch((e) => e)).code).toBe(
       'plan_limits_failed',
     )
   })

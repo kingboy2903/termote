@@ -447,7 +447,7 @@ server, so ask the user first, and it needs `--yes` without a terminal. A Homebr
 there, and a Windows machine, are told how to update by hand.
 Homebrew installs update with `brew upgrade termote && termote restart`. `uninstall` keeps the
 config and the logs; `termote uninstall --purge` removes them too. Both remove the orchestrator
-skill Termote installed, take back the consent to read the agents' sign-ins for plan limits, put
+skill Termote installed, put
 back Claude Code's status line where the PWA set `termote statusline` (unless the user changed it
 since), remove the hook entries the PWA added for Claude Code questions (only those, unless the
 user changed them), and keep the worktrees in `~/.termote/worktrees` (the user's code). Ask before removing

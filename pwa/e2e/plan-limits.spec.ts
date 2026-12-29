@@ -70,16 +70,12 @@ test.describe('plan limits on a desktop', () => {
     await expect(chip(page)).toHaveCount(0)
   })
 
-  test('reading the sign-ins asks first, naming where', async ({ page }) => {
+  test('the status line is the only source to turn on, and no sign-in is read', async ({ page }) => {
     await open(page)
     await openPlanLimitsSettings(page)
-    await page.getByRole('switch', { name: 'Read the sign-ins for plan limits' }).click()
-    const consent = page.getByTestId('plan-limits-consent')
-    await expect(consent).toContainText('.credentials.json')
-    await expect(consent).toContainText('auth.json')
-    await expect(consent).toContainText('Always Allow')
-    await page.getByRole('button', { name: 'Cancel' }).click()
-    await expect(page.getByRole('switch', { name: 'Read the sign-ins for plan limits' })).not.toBeChecked()
+    await expect(page.getByRole('switch', { name: 'Read the sign-ins for plan limits' })).toHaveCount(0)
+    await expect(page.getByRole('switch', { name: "Read Claude's limits from its status line" })).toBeChecked()
+    await expect(page.getByRole('link', { name: 'Where the limits come from' })).toBeVisible()
   })
 
   test('the collapsed sidebar keeps an icon that opens them', async ({ page }) => {

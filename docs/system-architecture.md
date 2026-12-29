@@ -1749,25 +1749,21 @@ what one card does; the overview screen keeps its own full read.
 #### Plan limits
 
 `server/plan_limits.go` adds every Claude and Codex account of the machine to `accounts`, merged per
-request (state `ok|expired|unreadable|unavailable`, source `transcript|api|statusline`, email to a full
-client only; windows carry `kind`, a weekly window of one model its `model`). Three sources, one rule:
-a Claude config dir whose status line reported in the last 30 minutes uses that report and its API is
-not called; otherwise, once the user consented in the PWA (`<stateDir>/plan-limits/consent.json`),
-the provider's usage API with the user's own login (`plan_limits_claude.go`: `.credentials.json` or
-the macOS Keychain, `api.anthropic.com/api/oauth/usage`; `plan_limits_codex.go`: `auth.json`,
-`chatgpt.com/backend-api/wham/usage`); Codex without the API keeps its transcript's limits. The
-directories are the defaults `start` saved (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and those the panes'
-agents run with, each pane one read only after its own confirm. Reads start only from an overview
-request with `?limits=1` (the PWA sends it only while plan limits are not off in that browser), every
-15 minutes per account at most (`planRefreshEvery`), in the background; any other read gets what is
-kept, and a refresh asks at once (once a minute at most). The token is read for each request and
-dropped. The status line source (`statusline.go`, `cli_statusline.go`): the PWA puts
-`<stableExe> statusline` in Claude Code's `statusLine`, keeping the original in
-`<stateDir>/plan-limits/statusline.json`; the hook runs the original and posts the normalized
-`rate_limits` to `POST /api/mux/plan-limits/report` over the local socket within 150 ms; `Termote
-uninstall` puts the original back. Routes: `GET /api/mux/plan-limits` (state),
-`POST /api/mux/plan-limits/{refresh,consent,statusline,report}`. The PWA shows them in the sidebar's
-footer (`plan-limits-chip.tsx`), its popover, the overview's Accounts strip and the header chip, as
+request (state `ok`, source `transcript|statusline`, no email; windows carry `kind`, a weekly window of
+one model its `model`). Two sources, neither of which reads a login or calls a provider: a Claude
+config dir whose status line reported in the last 30 minutes shows that report, and Codex keeps the
+limits its transcripts record. Termote has no usage API reads: an older install's
+`<stateDir>/plan-limits/consent.json` is removed once when the server starts. The status line source
+(`statusline.go`, `cli_statusline.go`): the PWA puts `<stableExe> statusline` in Claude Code's
+`statusLine` of the default Claude config dir (`CLAUDE_CONFIG_DIR` that `start` saved, else
+`~/.claude`), keeping the original in `<stateDir>/plan-limits/statusline.json`; a pane's own Claude
+config dir (from the registry of the dirs the panes' agents run with, shared with Claude Code
+questions) gets it only when the signed-in browser confirms it from the GET's `statusline.pendingDirs`.
+The hook runs the original and posts the normalized `rate_limits` to `POST /api/mux/plan-limits/report`
+over the local socket within 150 ms; `Termote uninstall` puts the original back. Routes:
+`GET /api/mux/plan-limits` (state), `POST /api/mux/plan-limits/{statusline,report}`. The PWA shows
+them in the sidebar's footer (`plan-limits-chip.tsx`), its popover, the overview's Accounts strip and
+the header chip, as
 used or remaining (`planLimitsMode`). Invariants:
 [`security-invariants/agents.md`](security-invariants/agents.md), Plan limits.
 

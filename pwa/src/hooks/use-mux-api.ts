@@ -443,59 +443,46 @@ export interface UsageWindow {
   label?: string
 }
 
-// Where an account's limits came from, and whether they could be read
-export type AccountSource = 'transcript' | 'api' | 'statusline'
-export type AccountState = 'ok' | 'expired' | 'unreadable' | 'unavailable'
+// Where an account's limits came from: a Codex transcript, or a Claude
+// config dir's status line
+export type AccountSource = 'transcript' | 'statusline'
 
 // An account's rate limits: a Codex account's as its newest token_count row
-// recorded them, or a Claude or Codex account's plan limits, at updatedAt.
-// key groups the panes using it; it names no path. email: a full client's
-// only.
+// recorded them, or a Claude account's as its status line reported them, at
+// updatedAt. key groups the panes using it; it names no path.
 export interface OverviewAccount {
   key: string
   agent: 'codex' | 'claude'
   plan?: string
-  email?: string
-  state?: AccountState
   source?: AccountSource
   windows: UsageWindow[]
   updatedAt?: string
 }
 
-// A directory of an agent's logins: the default one, or one a pane's agent
-// runs with (waiting for its own confirm). name: its path, full client only.
+// An agent's config directory: the default one, or one a pane's agent runs
+// with (waiting for its own confirm). name: its path, full client only.
 export interface PlanLimitsDir {
   key: string
   agent: 'claude' | 'codex'
   name?: string
 }
 
-// A place a login is read from, for the consent dialog (full client only)
-export interface PlanLimitsPlace {
-  agent: 'claude' | 'codex'
-  where: string
-  fields: string
-}
-
-// GET /api/mux/plan-limits: what is on. full: this client may change it;
-// browserOnly: it has full access, but turning things on takes a browser
-// signed in with the password or a paired device (a server without sign-in):
-// it turns them off only.
+// GET /api/mux/plan-limits: whether Claude Code's status line reports the
+// limits. full: this client may change it; browserOnly: it has full access,
+// but turning it on takes a browser signed in with the password or a paired
+// device (a server without sign-in): it turns it off only. default: the
+// Claude config dir turning it on writes; pendingDirs: the panes' Claude
+// config dirs it is not set in yet (from a Termote before them: absent).
 export interface PlanLimitsStatus {
   os: string
   full: boolean
   browserOnly?: boolean
-  consent: {
-    available: boolean
-    enabled: boolean
-    pendingDirs: PlanLimitsDir[]
-    dirs: PlanLimitsDir[]
-  }
-  places?: PlanLimitsPlace[]
   statusline: {
     available: boolean
     reason?: 'native_only' | 'unstable_install' | 'unavailable'
+    default?: PlanLimitsDir
     installed: PlanLimitsDir[]
+    pendingDirs?: PlanLimitsDir[]
     lastAt?: string
   }
 }
@@ -601,14 +588,6 @@ async function planLimitsWrite<T>(path: string, body: unknown): Promise<T> {
   return data
 }
 
-// Turns reading the logins on or off; dirs confirms waiting directories.
-export function setPlanLimitsConsent(
-  enabled: boolean,
-  dirs: string[] = [],
-): Promise<PlanLimitsStatus> {
-  return planLimitsWrite('/plan-limits/consent', { enabled, dirs })
-}
-
 // One directory's outcome of turning the status line source on or off
 export interface StatuslineResult {
   key: string
@@ -616,6 +595,8 @@ export interface StatuslineResult {
   outcome: 'installed' | 'restored' | 'changed' | 'missing' | (string & {})
 }
 
+// Turns the status line source on (in the default Claude config dir and the
+// panes' dirs named by their keys) or off (in the dirs named, or all).
 export async function setPlanLimitsStatusline(
   enabled: boolean,
   dirs: string[] = [],
@@ -655,11 +636,6 @@ export function setClaudeHook(
   dirs: string[] = [],
 ): Promise<{ results: StatuslineResult[]; state: ClaudeHookState }> {
   return planLimitsWrite('/claude-hook/settings', { enabled, dirs })
-}
-
-// Reads every account's limits now; the next overview read shows them.
-export async function refreshPlanLimits(): Promise<void> {
-  await planLimitsWrite('/plan-limits/refresh', {})
 }
 
 // One overview card's data beyond the snapshot. lastTs: when the agent last
@@ -705,25 +681,18 @@ export interface Overview {
   serverNow: string
   panes: OverviewPane[]
   accounts?: OverviewAccount[]
-  // With limits: the agents whose accounts a provider is being asked for
-  // now; their numbers come with a later read
-  accountsLoading?: OverviewAccount['agent'][]
 }
 
 // Every agent's summary, in one read for all the overview's cards; with
 // pane, that pane's alone and without its changes (the header's chip).
-// limits: this browser shows plan limits, so the server may ask the
-// providers when its kept numbers are due (never sent with plan limits off).
 // accountsOnly: the accounts without the panes, which the server then reads
 // far less often; one from before it ignores that and sends everything.
 export async function fetchOverview(
   pane?: string,
-  limits = false,
   accountsOnly = false,
 ): Promise<Overview> {
   const params = [
     ...(pane === undefined ? [] : [`pane=${encodeURIComponent(pane)}`]),
-    ...(limits ? ['limits=1'] : []),
     ...(accountsOnly ? ['only=accounts'] : []),
   ]
   const q = params.length ? `?${params.join('&')}` : ''

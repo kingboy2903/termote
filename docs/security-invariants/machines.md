@@ -16,8 +16,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   `password`, `device` or `none` (a browser there) may pick any option, every other origin (its CLI, or
   an older Termote that names none) is held to `cliMayChoose`; and a full role with `password` or
   `device` (a browser signed in there, `signedInBrowserOrigin`) passes `canGrant` (a repository's
-  worktree setup, see Worktree setup), changes plan limits' consent and status line and gets the
-  accounts' emails in the overview (see Plan limits), never `none`, `basic`, `socket` or no origin. The forwarding Termote already holds the
+  worktree setup, see Worktree setup), turns plan limits' status line on (see Plan limits),
+  never `none`, `basic`, `socket` or no origin. The forwarding Termote already holds the
   role and can type any key into the pane, and so run whatever a worktree setup or plan limits would,
   so the header gives it nothing it lacks; the origin keeps those decisions with a person in a
   browser, not an agent there. `isCLI` is false for `authMachine`. On the bridge, sign-in and sign-out
@@ -216,8 +216,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   `jobs/{id}`, `jobs/{id}/ci`, `jobs/{id}/event`, `jobs/{id}/finish`, `jobs/{id}/finish/env` and
   `jobs/{id}/grants*` (the machine decides each by origin on the bridge, Machine bridge), of
   the orchestrator's questions `asks` with `GET`/`HEAD`, `asks/{id}/answer` and `asks/{id}/dismiss` only: the one
-  method check of the allowlist, `machineAsksAdd`; `plan-limits` and its `refresh`, `consent` and
-  `statusline`, never `report`; `hc/restore-screen` and `hc/layout-source` (their `PUT` from a browser
+  method check of the allowlist, `machineAsksAdd`; `plan-limits` and its
+  `statusline`, never `report` (nor the `refresh` and `consent` an older Termote had); `hc/restore-screen` and `hc/layout-source` (their `PUT` from a browser
   signed in where the bridge comes from only, herdr-core restore_screen and herdr-core layout source); `worktree-setup` and its `suggest`, `rerun`, `runs/{id}` and
   `runs/{id}/log`, never `proposal*`),
   hold no `.`/`..` segment, empty segment, `%2F` or `%5C`, else 404

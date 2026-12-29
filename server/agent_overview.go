@@ -53,17 +53,16 @@ type overviewUsage struct {
 }
 
 // overviewAccount is one account's rate limits: a Codex account's as the
-// newest token_count row of any pane using it recorded them, or a Claude or
-// Codex account's plan limits (plan_limits.go). Key is a keyed hash of its
-// CODEX_HOME (accountKey) or Claude config dir (claudeAccountKey), never
-// the path. State says whether the limits could be read (ok, expired,
-// unreadable, unavailable; absent means ok), Source where they came from
-// (transcript, api, statusline). Email is sent to a full client only.
+// newest token_count row of any pane using it recorded them, or a Claude
+// account's as its status line reported them (plan_limits.go). Key is a
+// keyed hash of its CODEX_HOME (accountKey) or Claude config dir
+// (claudeAccountKey), never the path. State is ok for a status line's
+// report (absent means ok), Source where the limits came from (transcript,
+// statusline).
 type overviewAccount struct {
 	Key       string        `json:"key"`
 	Agent     string        `json:"agent"`
 	Plan      string        `json:"plan,omitempty"`
-	Email     string        `json:"email,omitempty"`
 	State     string        `json:"state,omitempty"`
 	Source    string        `json:"source,omitempty"`
 	Windows   []usageWindow `json:"windows"`
@@ -121,9 +120,6 @@ type overviewResponse struct {
 	ServerNow string            `json:"serverNow"`
 	Panes     []overviewPane    `json:"panes"`
 	Accounts  []overviewAccount `json:"accounts,omitempty"`
-	// AccountsLoading: with ?limits=1, the agents whose accounts a provider
-	// is being asked for now (their numbers come with a later read)
-	AccountsLoading []string `json:"accountsLoading,omitempty"`
 }
 
 // overviewRead is one read of the overview, shared by every client.
@@ -169,16 +165,8 @@ func (a *agentAPI) handleOverview(w http.ResponseWriter, r *http.Request) {
 		read = overviewRead{panes: []overviewPane{}}
 	}
 	viewOnly := isViewOnly(r)
-	// A view-only client never gets an account's email, here or through
-	// another Termote; through another Termote a full one gets it only from
-	// a browser signed in there, as plan limits' paths take (planMaySee).
-	noEmail := viewOnly || !planMaySee(r)
-	// ?limits=1: the client shows plan limits, so the reads that are due
-	// may start; any other read gets only what is kept.
-	ask := r.URL.Query().Get("limits") == "1"
-	accs, loading := a.planLimits.accountsWithLoading(read.accounts, noEmail, ask)
 	res := overviewResponse{ServerNow: time.Now().UTC().Format(activityTimeFormat),
-		Panes: make([]overviewPane, len(read.panes)), Accounts: accs, AccountsLoading: loading}
+		Panes: make([]overviewPane, len(read.panes)), Accounts: a.planLimits.accountsFor(read.accounts)}
 	accounts := map[string]bool{}
 	for _, acc := range res.Accounts {
 		accounts[acc.Key] = true

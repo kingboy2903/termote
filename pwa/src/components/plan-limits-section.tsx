@@ -1,34 +1,28 @@
 import { useCallback, useEffect, useState } from 'react'
-import { agentLabel } from '../chat-agents'
 import {
   fetchPlanLimits,
   type PlanLimitsStatus,
-  setPlanLimitsConsent,
   setPlanLimitsStatusline,
 } from '../hooks/use-mux-api'
 import { useT } from '../i18n/i18n-context'
 import { formatAgo } from '../utils/format-ago'
 import { planLimitsDocsUrl, planLimitsErrorText } from '../utils/plan-limits'
 import { visibleUnsafe } from '../utils/unsafe-chars'
+import { Button } from './ui/button'
 import { ConfirmDialog } from './ui/confirm-dialog'
 import { Switch } from './ui/switch'
 
-const OS_NAME: Record<string, string> = {
-  linux: 'Linux',
-  darwin: 'macOS',
-  windows: 'Windows',
-}
-
-// Settings → Usage → Plan limits, the server's part: reading the agents' sign-ins
-// (asked through a dialog that lists every place read and the risks) and
-// Claude's status line as a source (asked through a dialog naming the
-// settings.json changed). Only a full device changes either; a view-only
-// one sees them as they are. machine: the label of the machine open, whose
-// plan limits these are ('' or absent for this server).
+// Settings → Usage → Plan limits, the server's part: Claude Code's status
+// line as the source of Claude's limits (asked through a dialog naming the
+// settings.json changed). A pane's own Claude config dir gets it only when
+// confirmed here, as Claude Code questions does. Only a full device changes
+// it, and only a signed-in browser turns it on; a view-only one sees it as
+// it is. machine: the label of the machine open, whose plan limits these
+// are ('' or absent for this server).
 export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
   const { t, locale } = useT()
   const [status, setStatus] = useState<PlanLimitsStatus | null>(null)
-  const [asking, setAsking] = useState<'consent' | 'statusline' | null>(null)
+  const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notes, setNotes] = useState<string[]>([])
@@ -40,26 +34,13 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
   }, [])
   useEffect(() => load(), [load])
 
-  const fail = (err: unknown) => setError(planLimitsErrorText(err, t))
-
-  const setConsent = async (on: boolean) => {
-    setBusy(true)
-    setError(null)
-    try {
-      setStatus(await setPlanLimitsConsent(on))
-    } catch (err) {
-      fail(err)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const setStatusline = async (on: boolean) => {
+  // On: the default dir and the pane dirs named; off: every dir.
+  const setStatusline = async (on: boolean, dirs: string[] = []) => {
     setBusy(true)
     setError(null)
     setNotes([])
     try {
-      const results = await setPlanLimitsStatusline(on)
+      const results = await setPlanLimitsStatusline(on, dirs)
       setNotes(
         results
           .filter((r) => r.outcome === 'changed')
@@ -69,28 +50,26 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
             }),
           ),
       )
-      load()
     } catch (err) {
-      fail(err)
+      setError(planLimitsErrorText(err, t))
     } finally {
       setBusy(false)
+      load()
     }
   }
 
   if (!status) return null
   const full = status.full
-  // A full client that is not a signed-in browser turns things off only.
+  // A full client that is not a signed-in browser turns it off only.
   const offOnly = !full && !!status.browserOnly
-  const os = OS_NAME[status.os] ?? status.os
   const machineName = machine ? visibleUnsafe(machine) : ''
-  const statuslineOn = status.statusline.installed.length > 0
-  const reason = status.statusline.reason
-  const claudeDirs = status.consent.dirs
-    .filter((d) => d.agent === 'claude' && d.name)
-    .map((d) => d.name as string)
-  const lastAt = status.statusline.lastAt
-    ? Date.parse(status.statusline.lastAt)
-    : Number.NaN
+  const statusline = status.statusline
+  const statuslineOn = statusline.installed.length > 0
+  const reason = statusline.reason
+  // Where turning it on writes: the default Claude config dir
+  const defaultDir = statusline.default?.name
+  const pending = statuslineOn ? (statusline.pendingDirs ?? []) : []
+  const lastAt = statusline.lastAt ? Date.parse(statusline.lastAt) : Number.NaN
   return (
     <div className="flex flex-col gap-3 px-4 py-2.5 ui-native:bg-surface-raised">
       {machineName && (
@@ -104,10 +83,12 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]">
-            {t('settings.planLimitsRead')}
+            {t('settings.planLimitsStatusline')}
           </p>
           <p className="m-0 text-[12px] text-fg-muted">
-            {t('settings.planLimitsReadDesc')}
+            {reason
+              ? t(`settings.planLimitsStatusline.${reason}`)
+              : t('settings.planLimitsStatuslineDesc')}
             {!full &&
               ` ${t(
                 offOnly
@@ -118,30 +99,6 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
                     ? 'settings.planLimitsFullOnlyMachine'
                     : 'settings.planLimitsFullOnly',
               )}`}
-          </p>
-        </div>
-        <Switch
-          label={t('settings.planLimitsRead')}
-          checked={status.consent.enabled}
-          disabled={
-            busy ||
-            !status.consent.available ||
-            (!full && !(offOnly && status.consent.enabled))
-          }
-          onChange={(on) =>
-            on ? setAsking('consent') : void setConsent(false)
-          }
-        />
-      </div>
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="m-0 text-[15px] text-fg ui-terminal:font-label ui-terminal:text-[13px]">
-            {t('settings.planLimitsStatusline')}
-          </p>
-          <p className="m-0 text-[12px] text-fg-muted">
-            {reason
-              ? t(`settings.planLimitsStatusline.${reason}`)
-              : t('settings.planLimitsStatuslineDesc')}
             {statuslineOn &&
               Number.isFinite(lastAt) &&
               ` ${t('settings.planLimitsStatusline.lastAt', {
@@ -154,14 +111,36 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
           checked={statuslineOn}
           disabled={
             busy ||
-            (!status.statusline.available && !statuslineOn) ||
+            (!statusline.available && !statuslineOn) ||
             (!full && !(offOnly && statuslineOn))
           }
-          onChange={(on) =>
-            on ? setAsking('statusline') : void setStatusline(false)
-          }
+          onChange={(on) => (on ? setAsking(true) : void setStatusline(false))}
         />
       </div>
+      {full &&
+        pending.map((d) => (
+          <div
+            key={d.key}
+            data-testid="plan-limits-pending"
+            className="flex items-center gap-3"
+          >
+            <p className="m-0 min-w-0 flex-1 break-words text-[12px] text-fg-muted">
+              {d.name
+                ? t('settings.planLimitsStatusline.pending', {
+                    dir: visibleUnsafe(d.name),
+                  })
+                : t('settings.planLimitsStatusline.pendingAnon')}
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => void setStatusline(true, [d.key])}
+            >
+              {t('settings.planLimitsStatusline.confirmDir')}
+            </Button>
+          </div>
+        ))}
       {error && (
         <p role="alert" className="m-0 text-sm text-danger">
           {error}
@@ -181,65 +160,17 @@ export function PlanLimitsSection({ machine }: { machine?: string } = {}) {
         {t('settings.planLimitsDocs')}
       </a>
       <ConfirmDialog
-        isOpen={asking === 'consent'}
-        title={t('settings.planLimitsConsent.title')}
-        confirmLabel={t('settings.planLimitsConsent.confirm')}
-        defaultAction="cancel"
-        onCancel={() => setAsking(null)}
-        onConfirm={() => {
-          setAsking(null)
-          void setConsent(true)
-        }}
-      >
-        <div className="flex flex-col gap-2" data-testid="plan-limits-consent">
-          <p className="m-0">
-            {machineName
-              ? t('settings.planLimitsConsent.introMachine', {
-                  os,
-                  machine: machineName,
-                })
-              : t('settings.planLimitsConsent.intro', { os })}
-          </p>
-          <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-            {(status.places ?? []).map((p) => (
-              <li key={`${p.agent}-${p.where}`}>
-                {agentLabel(p.agent)}: <code>{visibleUnsafe(p.where)}</code>{' '}
-                <span className="text-fg-subtle">({p.fields})</span>
-              </li>
-            ))}
-          </ul>
-          <p className="m-0">{t('settings.planLimitsConsent.send')}</p>
-          <p className="m-0 font-semibold text-fg">
-            {t('settings.planLimitsConsent.risks')}
-          </p>
-          <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-            <li>{t('settings.planLimitsConsent.risk.server')}</li>
-            <li>{t('settings.planLimitsConsent.risk.api')}</li>
-            <li>{t('settings.planLimitsConsent.risk.keychain')}</li>
-            <li>{t('settings.planLimitsConsent.risk.panes')}</li>
-          </ul>
-          <a
-            href={planLimitsDocsUrl(locale)}
-            target="_blank"
-            rel="noreferrer"
-            className="self-start text-accent underline-offset-2 hover:underline"
-          >
-            {t('settings.planLimitsDocs')}
-          </a>
-        </div>
-      </ConfirmDialog>
-      <ConfirmDialog
-        isOpen={asking === 'statusline'}
+        isOpen={asking}
         title={t('settings.planLimitsStatuslineConfirm.title')}
         confirmLabel={t('settings.planLimitsStatuslineConfirm.confirm')}
-        onCancel={() => setAsking(null)}
+        onCancel={() => setAsking(false)}
         onConfirm={() => {
-          setAsking(null)
+          setAsking(false)
           void setStatusline(true)
         }}
       >
         {t('settings.planLimitsStatuslineConfirm.body', {
-          dirs: claudeDirs.map((d) => visibleUnsafe(d)).join(', '),
+          dirs: defaultDir ? visibleUnsafe(defaultDir) : '~/.claude',
         })}
         {machineName &&
           ` ${t('settings.planLimitsStatuslineConfirm.machine', { machine: machineName })}`}
