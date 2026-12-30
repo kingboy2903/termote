@@ -4,6 +4,7 @@ import {
   AgentRequestError,
   answerAgentPrompt,
   applyChange,
+  ClaudeHookError,
   checkFileDownload,
   closeGroup,
   closePane,
@@ -45,7 +46,6 @@ import {
   fetchMuxUpdate,
   fetchOverview,
   fetchPaneText,
-  fetchPlanLimits,
   fetchSettingsProposal,
   fetchSignins,
   fetchSnapshot,
@@ -73,7 +73,6 @@ import {
   openInWindows,
   openMentionedFile,
   openWorktree,
-  PlanLimitsError,
   previewTemplateImport,
   REQUEST_TIMEOUT_MS,
   RESUME_REQUEST_TIMEOUT_MS,
@@ -101,7 +100,6 @@ import {
   sendAgentMessage,
   sendKeys,
   setClaudeHook,
-  setPlanLimitsStatusline,
   signInUrl,
   splitPane,
   startAgent,
@@ -769,20 +767,6 @@ describe('fetchOverview', () => {
     expect(calls[0].url).toBe('/api/mux/overview')
   })
 
-  it('reads one pane alone', async () => {
-    const { calls } = mockFetch({ body: { serverNow: 'now', panes: [] } })
-    await fetchOverview('%3 x')
-    expect(calls[0].url).toBe('/api/mux/overview?pane=%253%20x')
-  })
-
-  it('asks for the accounts alone, never for the plan limits to be read', async () => {
-    const { calls } = mockFetch({ body: { serverNow: 'now', panes: [] } })
-    await fetchOverview(undefined, true)
-    await fetchOverview('p1')
-    expect(calls[0].url).toBe('/api/mux/overview?only=accounts')
-    expect(calls[1].url).toBe('/api/mux/overview?pane=p1')
-  })
-
   it('throws on a refused read', async () => {
     mockFetch({ body: { error: 'cross-site request rejected' }, status: 403 })
     const err = await fetchOverview().catch((e) => e)
@@ -791,33 +775,10 @@ describe('fetchOverview', () => {
   })
 })
 
-describe('plan limits', () => {
+describe('Claude Code questions', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-  })
-
-  it('reads the state, and throws on a refused read', async () => {
-    const { calls } = mockFetch({ body: { os: 'linux', full: true } })
-    expect(await fetchPlanLimits()).toEqual({ os: 'linux', full: true })
-    expect(calls[0].url).toBe('/api/mux/plan-limits')
-    mockFetch({ body: { error: 'origin not allowed' }, status: 403 })
-    expect(await fetchPlanLimits().catch((e) => e)).toBeInstanceOf(RequestError)
-  })
-
-  it('posts the status line', async () => {
-    const { calls } = mockFetch(
-      { body: { results: [{ key: 'k', outcome: 'installed' }] } },
-      { body: { results: [] } },
-    )
-    expect(await setPlanLimitsStatusline(true, ['k'])).toEqual([
-      { key: 'k', outcome: 'installed' },
-    ])
-    await setPlanLimitsStatusline(false)
-    expect(calls.map((c) => [c.url, c.init?.body])).toEqual([
-      ['/api/mux/plan-limits/statusline', '{"enabled":true,"dirs":["k"]}'],
-      ['/api/mux/plan-limits/statusline', '{"enabled":false,"dirs":[]}'],
-    ])
   })
 
   it("reads and changes Claude Code questions' hook", async () => {
@@ -847,14 +808,14 @@ describe('plan limits', () => {
 
   it('throws a refusal by its code, or the generic one', async () => {
     mockFetch({
-      body: { code: 'plan_limits_browser_only', error: 'browser only' },
+      body: { code: 'claude_hook_browser_only', error: 'browser only' },
       status: 403,
     })
-    const err = await setPlanLimitsStatusline(true).catch((e) => e)
-    expect(err).toBeInstanceOf(PlanLimitsError)
-    expect(err.code).toBe('plan_limits_browser_only')
+    const err = await setClaudeHook(true).catch((e) => e)
+    expect(err).toBeInstanceOf(ClaudeHookError)
+    expect(err.code).toBe('claude_hook_browser_only')
     mockFetch({ body: { error: 'invalid JSON body' }, status: 400 })
-    expect((await setPlanLimitsStatusline(false).catch((e) => e)).code).toBe(
+    expect((await setClaudeHook(false).catch((e) => e)).code).toBe(
       'plan_limits_failed',
     )
   })

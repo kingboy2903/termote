@@ -40,7 +40,7 @@ export default {
     'Data & help, help, updates, version, upgrade, release, welcome, tour',
   'settings.keywords.layout': 'sessions, sidebar, tab groups, header',
   'settings.keywords.notifications': 'alerts, badge, push, stuck',
-  'settings.keywords.usage': 'plan limits, cost, tokens, context',
+  'settings.keywords.usage': 'cost, tokens',
   'settings.keywords.devices':
     'pair, signed-in browsers, log out, sign out, pair again, another user, clear this device',
   'settings.keywords.server': 'logs, start options, service',
@@ -366,56 +366,9 @@ export default {
     'Mark a working agent quiet for {minutes} min in the overview',
   'settings.stuckAfter': 'Stuck agent after',
   'settings.minutes': '{n} min',
-  'settings.usage': 'Agent usage in the header',
-  'settings.usageDesc':
-    "Show how full the open pane's agent context is, and its Codex limits",
   'settings.cost': 'Estimated cost',
   'settings.costDesc':
     'Show the cost of agent tokens at API list prices beside the counts; a subscription is not billed by the token',
-  'settings.planLimits': 'Plan limits',
-  'settings.planLimitsDesc':
-    'How the limits of your Claude and Codex plans show, everywhere: the share used, the share left, or not at all',
-  'settings.planLimits.off': 'Off',
-  'settings.planLimits.used': 'Used',
-  'settings.planLimits.remaining': 'Remaining',
-  'settings.planLimitsWindow': 'Limit in the sidebar',
-  'settings.planLimitsWindowDesc':
-    'The window the chip at the bottom of the sidebar shows',
-  'settings.planLimitsWindow.weekly': 'Weekly',
-  'settings.planLimitsWindow.session': 'Session',
-  'settings.planLimitsFullOnly':
-    'Only a device with full access can change this',
-  'settings.planLimitsSignInOnly':
-    'Only a browser signed in with the password or a paired device with full access can turn this on; this server runs without sign-in, so it can only be turned off here',
-  'settings.planLimitsSignInOnlyMachine':
-    'On another machine, only a browser signed in with the password or a paired device with full access can turn this on; here it can only be turned off',
-  'settings.planLimitsFullOnlyMachine':
-    'On another machine, only a browser signed in with the password or a paired device with full access can change this',
-  'settings.planLimitsMachine':
-    'The plan limits of {machine}, the machine open now: a change here is made there',
-  'settings.planLimitsStatusline': "Read Claude's limits from its status line",
-  'settings.planLimitsStatuslineDesc':
-    "No sign-in is read: Termote becomes Claude Code's status line, runs yours as before and takes the limits Claude Code passes it.",
-  'settings.planLimitsStatusline.native_only':
-    'Only a native server can take the status line, not the container',
-  'settings.planLimitsStatusline.unstable_install':
-    'Only Termote installed with the installer or Homebrew, or run from a checkout, can be the status line',
-  'settings.planLimitsStatusline.unavailable': 'Not available on this server',
-  'settings.planLimitsStatusline.changed':
-    'Not put back in {name}: the status line was changed after Termote set it',
-  'settings.planLimitsStatusline.lastAt': 'Last report {ago}',
-  'settings.planLimitsStatusline.pending': 'Claude Code in a pane uses {dir}',
-  'settings.planLimitsStatusline.pendingAnon':
-    'Claude Code in a pane uses another folder',
-  'settings.planLimitsStatusline.confirmDir': 'Set it there too',
-  'settings.planLimitsDocs': 'Where the limits come from',
-  'settings.planLimitsStatuslineConfirm.title':
-    "Make Termote Claude Code's status line?",
-  'settings.planLimitsStatuslineConfirm.body':
-    "Termote will change statusLine in Claude Code's settings.json in {dirs}, keeping a copy as settings.json.termote-bak. Your status line still shows as before. termote uninstall puts it back; before brew uninstall, turn this off.",
-  'settings.planLimitsStatuslineConfirm.machine':
-    'This changes the files on {machine}, the machine open now.',
-  'settings.planLimitsStatuslineConfirm.confirm': 'Change settings.json',
   'settings.group.claudeQuestions': 'Claude Code questions',
   'settings.claudeHook': 'Answer questions in Termote',
   'settings.claudeHookDesc':

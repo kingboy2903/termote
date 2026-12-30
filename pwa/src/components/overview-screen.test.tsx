@@ -739,28 +739,6 @@ describe('OverviewScreen, loading and failing', () => {
     ).toHaveTextContent('Today7 daysCodex~$1.50~$1.50tokens2.0k2.0k')
   })
 
-  it('shows the Codex accounts behind the header tokens', async () => {
-    mockFetchOverview.mockResolvedValue({
-      serverNow: 'x',
-      panes: [],
-      accounts: [
-        {
-          key: 'k1',
-          agent: 'codex',
-          plan: 'team',
-          windows: [{ usedPercent: 12, windowMinutes: 300 }],
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-    })
-    renderScreen()
-    await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: 'Tokens today: 0' }))
-    expect(screen.getByRole('region', { name: 'Accounts' })).toHaveTextContent(
-      'Codex · teamSession12%updated just now',
-    )
-  })
-
   it('shows one Stop refusal at a time, the latest replacing the one before', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     onTestFinished(() => {

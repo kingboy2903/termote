@@ -1,28 +1,18 @@
 import { useSyncExternalStore } from 'react'
-import {
-  fetchOverview,
-  type OverviewAccount,
-  type OverviewPane,
-} from './use-mux-api'
+import { fetchOverview, type OverviewPane } from './use-mux-api'
 
 // Every agent's summary (/api/mux/overview), polled while the overview is
 // shown and the page is visible: one read for every card, shared by every
-// reader of the store. While only the plan limits chip reads it (the overview
-// is closed), the reads ask for the accounts alone.
+// reader of the store.
 
 export const OVERVIEW_POLL = 5000
 
 // The poll's period: the session list's (Settings), set by the readers.
 let period = OVERVIEW_POLL
-// A read for the panes is wanted once the one under way ends
-let again = false
 
 export interface OverviewState {
   // By pane id, as the last read of the panes gave them
   panes: ReadonlyMap<string, OverviewPane>
-  // The rate limits of every account: the Codex ones the panes use, the
-  // Claude ones their status lines report
-  accounts: readonly OverviewAccount[]
   // The panes were read
   loaded: boolean
   // The last read failed; the panes are the last ones read
@@ -31,15 +21,12 @@ export interface OverviewState {
 
 const INITIAL: OverviewState = {
   panes: new Map(),
-  accounts: [],
   loaded: false,
   error: false,
 }
 
 let state = INITIAL
 const listeners = new Set<() => void>()
-// The readers that show the panes; the others need the accounts alone
-let paneReaders = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let reading = false
 
@@ -56,17 +43,11 @@ async function read() {
   // A hidden page reads nothing; it reads again once shown.
   if (reading || document.hidden) return
   reading = true
-  const withPanes = paneReaders > 0
   try {
-    const o = await fetchOverview(undefined, !withPanes)
+    const o = await fetchOverview()
     state = {
-      // Without them the panes held stay, whatever the server sent (one from
-      // before accounts-only reads sends them all)
-      panes: withPanes
-        ? new Map(o.panes.map((p) => [p.paneId, p]))
-        : state.panes,
-      accounts: o.accounts ?? [],
-      loaded: withPanes || state.loaded,
+      panes: new Map(o.panes.map((p) => [p.paneId, p])),
+      loaded: true,
       error: false,
     }
   } catch {
@@ -76,16 +57,7 @@ async function read() {
   await Promise.all([...followers].map((fn) => fn()))
   reading = false
   emit()
-  const more = again && listeners.size > 0
-  again = false
-  if (more) void read()
-  else schedule()
-}
-
-// Reads now rather than a period away, after the read under way.
-function readNow() {
-  if (reading) again = true
-  else void read()
+  schedule()
 }
 
 // Reads run right after each overview read, while it polls. Each handles
@@ -123,39 +95,12 @@ function subscribe(fn: () => void) {
   }
 }
 
-function subscribePanes(fn: () => void) {
-  paneReaders++
-  // The accounts alone were polled until now: read the panes at once, once
-  // the followers mounted with this reader have run between two reads
-  if (paneReaders === 1 && listeners.size > 0)
-    queueMicrotask(() => {
-      if (paneReaders > 0) readNow()
-    })
-  const stop = subscribe(fn)
-  return () => {
-    paneReaders--
-    stop()
-  }
-}
-
 const get = () => state
 
-function useOverview(sub: typeof subscribe, interval: number): OverviewState {
-  period = interval > 0 ? interval : OVERVIEW_POLL
-  return useSyncExternalStore(sub, get)
-}
-
-// Everything: the panes and the accounts.
+// The panes' summaries, polled every interval ms while mounted.
 export function useAgentOverview(interval = OVERVIEW_POLL): OverviewState {
-  return useOverview(subscribePanes, interval)
-}
-
-// The plan limits' accounts alone: the panes are read only while someone
-// else reads them, and both then share those reads.
-export function useOverviewAccounts(
-  interval = OVERVIEW_POLL,
-): Pick<OverviewState, 'accounts'> {
-  return useOverview(subscribe, interval)
+  period = interval > 0 ? interval : OVERVIEW_POLL
+  return useSyncExternalStore(subscribe, get)
 }
 
 // Forgets what was read (tests).
@@ -165,6 +110,5 @@ export function resetAgentOverview() {
   state = INITIAL
   reading = false
   period = OVERVIEW_POLL
-  again = false
   followers.clear()
 }

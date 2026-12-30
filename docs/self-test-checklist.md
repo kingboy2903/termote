@@ -465,16 +465,12 @@ Open it from the sidebar's grid button (desktop) or the view menu's "Agent overv
       `/model claude-sonnet-4-6` it turns 200k, after `/model claude-sonnet-4-6[1m]` 1M again; the
       share matches the status line and `/context`
 - [ ] A Codex card's share matches Codex's own "% context left" (100 minus it, within 1%)
-- [ ] With a Codex pane on a ChatGPT plan, the Accounts strip shows its 5h and 7d windows, when each
-      resets and "updated N min ago"; dimmed after 30 minutes; gone with no Codex pane
-- [ ] Settings → Usage → Plan limits has no switch to read sign-ins and the popover no Refresh; with
-      Claude Code's status line on, a pane running Claude Code with its own `CLAUDE_CONFIG_DIR` is
-      listed under it with a confirm button; confirming sets the status line there, and that account
-      shows once its status line reports; no request goes to `api.anthropic.com` or `chatgpt.com`
-- [ ] The header chip shows `ctx N%` for a pane running an agent (and the fullest Codex window), only
-      the fuller part on a phone, nothing on a plain shell; it opens the overview with focus on that pane's card, bordered in
-      accent until focus leaves it; Settings →
-      "Agent usage in the header" off hides it
+- [ ] No plan limits anywhere (no Accounts strip, no sidebar chip, no Settings → Usage → Plan limits) and
+      no header `ctx N%` chip; no request goes to `api.anthropic.com` or `chatgpt.com`
+- [ ] An older Termote's status line: with `<stateDir>/plan-limits/statusline.json` listing
+      `~/.claude` and its `settings.json` running `'<exe>' statusline`, restarting the server puts the
+      original `statusLine` back, logs it and removes the `plan-limits` folder; one changed by hand
+      since is left alone
 - [ ] tmux/psmux: the note "Only the active pane of each window is tracked"; Herdr and Zellij: none
 - [ ] A Claude card opens its Chat view (also in another group); its terminal button opens the
       terminal; a card of an agent without Chat opens the terminal
@@ -564,12 +560,10 @@ orchestrator.
 
 ### Host Stats
 
-- [ ] Header shows the Host chip, one value behind an icon on every screen: a gauge with the higher
-      of CPU and RAM, or the battery when it is the worst part; hovering it shows every value
-      (`Host: CPU 23%, RAM 61%, battery 84%`), and the session tabs keep their room
-- [ ] Phone: the Host, agent usage and plan limits chips are one gauge button, its dot coloured by
-      the fullest; tap it for a popover inside the screen with a Host row (opens the Host sheet), a
-      This pane row (opens the overview on its card) and the plan limits; the ⋯ menu stays whole
+- [ ] Header shows the Host chip, one value behind an icon on every screen, phone included: the higher
+      of RAM and CPU with its name (a memory stick and `RAM 61%`, or a chip and `CPU 90%`; `RAM ~38%`
+      when estimated), or the battery when it is the worst part; hovering it shows every value
+      (`Host: CPU 23%, RAM 61%, battery 84%`), and the session tabs keep their room; the ⋯ menu stays whole
 - [ ] Tap the chip: the Host sheet shows the scope ("This machine"), CPU and memory lines filling
       from the right over 15 minutes, load 1/5/15, and meters for memory, swap (when there is
       some), disk and battery

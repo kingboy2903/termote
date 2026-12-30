@@ -12,7 +12,7 @@ vi.mock('../hooks/use-mux-api', async (orig) => ({
   setClaudeHook: (...a: unknown[]) => mockSet(...a),
 }))
 
-import { PlanLimitsError } from '../hooks/use-mux-api'
+import { ClaudeHookError } from '../hooks/use-mux-api'
 import { ClaudeHookSection } from './claude-hook-section'
 
 const state = (over: Partial<ClaudeHookState> = {}): ClaudeHookState => ({
@@ -121,7 +121,7 @@ describe('ClaudeHookSection', () => {
     unmount()
 
     mockFetch.mockResolvedValue(state())
-    mockSet.mockRejectedValue(new PlanLimitsError('claude_hook_managed'))
+    mockSet.mockRejectedValue(new ClaudeHookError('claude_hook_managed'))
     render(<ClaudeHookSection />)
     await flip()
     await act(async () =>

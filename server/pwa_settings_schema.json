@@ -222,34 +222,11 @@
       "description": "Desktop: the tabs of a tab group shown by name (PR 2 before PR 10), whatever their order on the server"
     },
     {
-      "key": "showUsageChip",
-      "store": "settings",
-      "type": "boolean",
-      "default": true,
-      "description": "Header: the open pane's agent context and limits"
-    },
-    {
       "key": "showCost",
       "store": "settings",
       "type": "boolean",
       "default": true,
       "description": "Overview and history: the estimated cost (API list prices) beside token counts"
-    },
-    {
-      "key": "planLimitsMode",
-      "store": "settings",
-      "type": "enum",
-      "values": ["off", "used", "remaining"],
-      "default": "used",
-      "description": "Plan limits: the share used, the share left, or none, everywhere a limit shows"
-    },
-    {
-      "key": "planLimitsWindow",
-      "store": "settings",
-      "type": "enum",
-      "values": ["weekly", "session"],
-      "default": "weekly",
-      "description": "Plan limits: the window the sidebar's chip shows"
     },
     {
       "key": "showHostChip",

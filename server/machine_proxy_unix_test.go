@@ -356,27 +356,27 @@ func TestMachineProxyAsks(t *testing.T) {
 	}
 }
 
-// The usage of every session, plan limits and the worktree setup reach the
-// machine; a change of either takes a browser signed in here (Basic auth
-// is not one), and the status line's report and a setup proposal never
-// leave this server.
-func TestMachineProxySetupLimitsUsage(t *testing.T) {
+// The usage of every session, Claude Code questions' settings and the
+// worktree setup reach the machine; turning one on takes a browser signed in
+// here (Basic auth is not one), and the hook's own route and a setup
+// proposal never leave this server.
+func TestMachineProxySetupHookUsage(t *testing.T) {
 	h, _, id := mainWithMachine(t)
 	base := "/api/machines/" + id + "/mux/"
-	for _, p := range []string{"usage", "plan-limits", "worktree-setup?groupId=x", "worktree-setup/suggest?groupId=x",
+	for _, p := range []string{"usage", "claude-hook/state", "worktree-setup?groupId=x", "worktree-setup/suggest?groupId=x",
 		"worktree-setup/runs/0123456789abcdef", "worktree-setup/runs/0123456789abcdef/log"} {
 		if rec := serve(h, apiRequest("GET", base+p, "")); strings.Contains(rec.Body.String(), "machine_route_forbidden") {
 			t.Errorf("GET %s through the proxy: %d %s", p, rec.Code, rec.Body)
 		}
 	}
-	rec := serve(h, apiRequest("GET", base+"plan-limits", ""))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"statusline"`) {
-		t.Errorf("plan-limits through the proxy: %d %s", rec.Code, rec.Body)
+	rec := serve(h, apiRequest("GET", base+"claude-hook/state", ""))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"pendingDirs"`) {
+		t.Errorf("claude-hook/state through the proxy: %d %s", rec.Code, rec.Body)
 	}
 	// Basic auth here is not a browser: the machine refuses to turn things
 	// on for it, and lets it turn them off.
-	for _, p := range []string{"plan-limits/statusline"} {
-		if rec := serve(h, apiRequest("POST", base+p, `{"enabled":true}`)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "plan_limits_browser_only") {
+	for _, p := range []string{"claude-hook/settings"} {
+		if rec := serve(h, apiRequest("POST", base+p, `{"enabled":true}`)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "claude_hook_browser_only") {
 			t.Errorf("POST %s on as Basic through the proxy: %d %s", p, rec.Code, rec.Body)
 		}
 		if rec := serve(h, apiRequest("POST", base+p, `{"enabled":false}`)); strings.Contains(rec.Body.String(), "browser_only") {
@@ -389,7 +389,7 @@ func TestMachineProxySetupLimitsUsage(t *testing.T) {
 	}
 	// A full paired device is a browser signed in here.
 	full := pairDevice(t, h, "full")
-	for _, p := range []string{"plan-limits/statusline"} {
+	for _, p := range []string{"claude-hook/settings"} {
 		if rec := serve(h, asDevice("POST", base+p, `{"enabled":false}`, full)); strings.Contains(rec.Body.String(), "browser_only") || strings.Contains(rec.Body.String(), "machine_") {
 			t.Errorf("POST %s as a device through the proxy: %d %s", p, rec.Code, rec.Body)
 		}
@@ -399,15 +399,15 @@ func TestMachineProxySetupLimitsUsage(t *testing.T) {
 	}
 	// A view-only device reads, never changes.
 	view := pairDevice(t, h, "view")
-	if rec := serve(h, asDevice("GET", base+"plan-limits", "", view)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"full":false`) {
-		t.Errorf("view plan-limits through the proxy: %d %s", rec.Code, rec.Body)
+	if rec := serve(h, asDevice("GET", base+"claude-hook/state", "", view)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"full":false`) {
+		t.Errorf("view claude-hook/state through the proxy: %d %s", rec.Code, rec.Body)
 	}
-	for _, p := range []string{"plan-limits/statusline", "worktree-setup/rerun"} {
+	for _, p := range []string{"claude-hook/settings", "worktree-setup/rerun"} {
 		if rec := serve(h, asDevice("POST", base+p, `{"enabled":true}`, view)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "view_only") {
 			t.Errorf("view POST %s through the proxy: %d %s", p, rec.Code, rec.Body)
 		}
 	}
-	for _, rt := range []struct{ method, path string }{{"POST", "plan-limits/report"}, {"POST", "plan-limits/consent"}, {"POST", "plan-limits/refresh"}, {"POST", "plan-limits/x"}, {"GET", "plan-limitsx"},
+	for _, rt := range []struct{ method, path string }{{"POST", "claude-hook"}, {"GET", "plan-limits"}, {"POST", "plan-limits/statusline"}, {"POST", "plan-limits/report"}, {"GET", "claude-hook/x"},
 		{"GET", "worktree-setup/proposal"}, {"POST", "worktree-setup/proposal/apply"}, {"DELETE", "worktree-setup/proposal"},
 		{"GET", "worktree-setup/runs"}, {"GET", "worktree-setup/runs/x/log/y"}, {"GET", "usage/x"}, {"GET", "usagex"}} {
 		if rec := serve(h, apiRequest(rt.method, base+rt.path, `{}`)); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "machine_route_forbidden") {

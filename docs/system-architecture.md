@@ -349,7 +349,7 @@ fetched then. A view-only device and a page whose caps are not in yet never keep
 
 ```bash
 GET    /api/mux/snapshot          → {apiVersion, backend, caps, serverNow, groups:[{id,name,worktree?:{linked,branch?},meta?,tabs:[{id,key,name,active,processes?,panes:[{id,active,title,name?,agent?:{name,status,since?,sinceFirstSeen?},process?,meta?:[{key,value}]}]}]}]}   (meta: Herdr, not to a view-only client)
-GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},accountKey?,unavailable?:["transcript"|"changes"],cursor?}], accounts?:[{key,agent:"codex"|"claude",plan?,email?,state?,source?,windows:[{usedPercent,windowMinutes,resetsAt?,kind?,model?,label?}],updatedAt?}]}
+GET    /api/mux/overview[?pane=]  → {serverNow, panes:[{paneId,key,lastText?,lastTs?,branch?,changed?,changedTruncated?,usage?:{contextTokens,model?,contextWindow?,contextPercent?,exact},unavailable?:["transcript"|"changes"],cursor?}]}
 GET    /api/mux/activity?after=   → {events:[{seq,ts,key,groupId,tabId,paneId,agent,from,to}], latest, oldest, reset?, serverNow} | 400 invalid_after
 GET    /api/mux/activity/hold?mark=&ms=[&pane=]...[&jobs=1][&job=]... → {mark} once it is another mark or ms passed   (CLI local socket only, else 404)
 GET    /api/mux/panes/{id}/agent/subagents → {nodes:[{id,type,description?,status:running|done|stopped|error,statusGuessed?,startTs?,endTs?,lastTool?,tokens?,depth,children}], truncated?} | 404
@@ -1706,9 +1706,7 @@ branch and number of changed files. The panes are those of the activity tracker'
 the transcript tail comes through the Chat view's read cache. Branch and changes are read in the
 background, one `git status` at a time, only when a git slot is free and without backing the
 root off, so the Changes view always comes first; until read, a pane answers `unavailable:
-["changes"]`. With `?only=accounts` (the plan limits chip while the overview is closed,
-`server/agent_overview_accounts.go`) it answers the accounts alone and reads the panes once a
-minute at most.
+["changes"]`.
 
 How full the context is (`server/agent_context_window.go`): Claude's transcript records the
 tokens of each request but never the window. Claude Code (from 2.1.270) writes the model it runs as
@@ -1731,41 +1729,27 @@ and measures its own percentage against it, so the share is taken of that window
 the process's environment, read with the process during the walk), else `autoCompactWindow` of
 `<claudeDir>/settings.json`, then `<cwd>/.claude/settings.json` and `settings.local.json` (the cwd of
 the transcript row), per model (`modelSettings.<model>`, where `/autocompact` saves it) or for every
-model; `auto` keeps the model's window. A window Anthropic's server picks for `auto` is in no file:
-when Termote's status line is on, `termote statusline` reports the session's tokens and
-`used_percentage`, and the window is the configured one if that percentage allows it, else the
-roundest number it allows (kept 10 minutes per session). Managed settings are not read. Codex writes an `event_msg`/`token_count` row
+model; `auto` keeps the model's window. A window Anthropic's server picks for `auto` is in no file,
+so the model's window stands then. Managed settings are not read. Codex writes an `event_msg`/`token_count` row
 after each request: `last_token_usage.total_tokens` in `model_context_window`; the share leaves out
 Codex's 12k baseline on both sides, as Codex's own "% context left" does
 (`TokenUsage::percent_of_context_window_remaining`, checked against 0.162.1). The parser puts that
 row on the last assistant entry before it and adds no entry, so the transcript is unchanged.
 
-The same rows carry the account's rate limits (5 h and 7 d windows for a ChatGPT plan), returned
-once per `CODEX_HOME` as `accounts`, the newest row of any pane using it winning; panes name theirs
-by `accountKey`. An API-key login records none, and there is no line. `?pane=<id>`, which the
-header's usage chip polls, reads that pane alone and never queues its changes, so the chip costs
-what one card does; the overview screen keeps its own full read.
+The same rows carry the account's rate limits, which Termote does not read: there are no plan limits
+(no `accounts`, no `/api/mux/plan-limits*`). `?pane=<id>` reads that pane alone and never queues its
+changes; the overview screen keeps its own full read.
 
-#### Plan limits
+#### Old status line
 
-`server/plan_limits.go` adds every Claude and Codex account of the machine to `accounts`, merged per
-request (state `ok`, source `transcript|statusline`, no email; windows carry `kind`, a weekly window of
-one model its `model`). Two sources, neither of which reads a login or calls a provider: a Claude
-config dir whose status line reported in the last 30 minutes shows that report, and Codex keeps the
-limits its transcripts record. Termote has no usage API reads: an older install's
-`<stateDir>/plan-limits/consent.json` is removed once when the server starts. The status line source
-(`statusline.go`, `cli_statusline.go`): the PWA puts `<stableExe> statusline` in Claude Code's
-`statusLine` of the default Claude config dir (`CLAUDE_CONFIG_DIR` that `start` saved, else
-`~/.claude`), keeping the original in `<stateDir>/plan-limits/statusline.json`; a pane's own Claude
-config dir (from the registry of the dirs the panes' agents run with, shared with Claude Code
-questions) gets it only when the signed-in browser confirms it from the GET's `statusline.pendingDirs`.
-The hook runs the original and posts the normalized `rate_limits` to `POST /api/mux/plan-limits/report`
-over the local socket within 150 ms; `Termote uninstall` puts the original back. Routes:
-`GET /api/mux/plan-limits` (state), `POST /api/mux/plan-limits/{statusline,report}`. The PWA shows
-them in the sidebar's footer (`plan-limits-chip.tsx`), its popover, the overview's Accounts strip and
-the header chip, as
-used or remaining (`planLimitsMode`). Invariants:
-[`security-invariants/agents.md`](security-invariants/agents.md), Plan limits.
+A Termote before plan limits were removed could make Claude Code's status line `<stableExe>
+statusline`, keeping the original in `<stateDir>/plan-limits/statusline.json`
+(`server/statusline_restore.go`). The server puts that original back at every start (best effort,
+logged) and `termote uninstall` does too, only while `settings.json` still runs the command that
+Termote wrote; the manifest, an old `consent.json` and the empty directory then go. Until then the
+hidden `termote statusline` (`server/cli_statusline.go`) only runs the user's original line and
+reports nothing. Invariants: [`security-invariants/agents.md`](security-invariants/agents.md), Old
+status line.
 
 When a Claude session has running subagents, `lastTs` is the newest of the transcript's last row
 and those subagents' files, so an agent waiting on its subagents is not taken as stuck. That read

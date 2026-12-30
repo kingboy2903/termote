@@ -9,7 +9,7 @@ use crate::ui::{Kind, agent_logo, ago, avatar, button, icon, icon_btn, parse_tim
 use gpui::{
     Context, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Window, div, prelude::*, px, relative,
 };
-use termote_client::types::{Account, Group, Tab, UsageWindow};
+use termote_client::types::{Group, Tab};
 
 /// The status that speaks for many agents: blocked, working, done, idle.
 pub(super) fn worst<'a>(statuses: impl Iterator<Item = &'a str>) -> Option<String> {
@@ -38,22 +38,6 @@ fn tab_name(t: &Tab) -> String {
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
-/// A window still running: its reset is ahead, or unknown.
-fn running(w: &UsageWindow, now: i64) -> bool {
-    parse_time(&w.resets_at).is_none_or(|t| t > now)
-}
-
-/// "7d", "5h", "30m" (utils/usage-format.ts).
-fn window_label(minutes: u64) -> String {
-    if minutes >= 1440 && minutes % 1440 == 0 {
-        format!("{}d", minutes / 1440)
-    } else if minutes >= 60 && minutes % 60 == 0 {
-        format!("{}h", minutes / 60)
-    } else {
-        format!("{minutes}m")
-    }
 }
 
 /// The colour of a share used: warning from `warn`, danger from `danger`.
@@ -194,7 +178,6 @@ impl Workspace {
                     .children(self.group_rows(cx)),
             )
             .child(self.agents_panel(cx))
-            .children(self.plan_limits(cx))
             .child(self.status_row(cx))
             // The resize handle: 8px over the right edge, an accent line on
             // hover.
@@ -456,60 +439,6 @@ impl Workspace {
             })
     }
 
-    /// Each account's weekly window (the sidebar's plan limits chip).
-    fn plan_limits(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let t = cx.global::<Theme>().clone();
-        let now = now();
-        let accounts: Vec<&Account> = self.overview.as_ref()?.accounts.iter().collect();
-        let mut lines = Vec::new();
-        for a in accounts {
-            let weekly = a
-                .windows
-                .iter()
-                .filter(|w| w.model.is_empty() && (w.kind == "weekly" || (w.kind.is_empty() && w.window_minutes == 10080)))
-                .find(|w| running(w, now));
-            let Some(w) = weekly else { continue };
-            let name = match a.agent.as_str() {
-                "claude" => "Claude Code",
-                "codex" => "Codex",
-                other => other,
-            }
-            .to_string();
-            if lines.iter().any(|(n, _): &(String, f64)| *n == name) {
-                continue;
-            }
-            lines.push((name, w.used_percent));
-        }
-        lines.sort_by_key(|(n, _)| n != "Claude Code");
-        if lines.is_empty() {
-            return None;
-        }
-        Some(div().flex_none().border_t_1().border_color(t.border).px(u(8.)).py(u(6.)).flex().flex_col().gap(u(4.)).text_size(u(12.)).children(
-            lines.into_iter().map(|(name, p)| {
-                let fill = level(p, 70., 90., &t).unwrap_or(t.muted);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(u(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .child(div().flex().child(div().text_color(t.muted).child(name)).child(div().text_color(t.subtle).child(" · Weekly")))
-                            .child(div().text_color(t.text).child(format!("{}%", p.round() as i64))),
-                    )
-                    .child(
-                        div()
-                            .h(u(4.))
-                            .w_full()
-                            .rounded_full()
-                            .bg(t.raised)
-                            .child(div().h_full().w(relative((p / 100.).clamp(0., 1.) as f32)).rounded_full().bg(fill)),
-                    )
-            }),
-        ))
-    }
-
     // --- header ----------------------------------------------------------------
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -722,14 +651,13 @@ impl Workspace {
                     // With the sidebar shown they sit at its bottom instead.
                     .when(!self.settings.sidebar, |d| {
                         d.children(self.host_chip(&t, 28.).filter(|_| self.settings.show_host_chip))
-                            .children(self.usage_chip(&t, 28.))
                             .child(self.connection(&t, 32., cx))
                     }),
             )
     }
 
-    /// The host, usage and connection chips at the sidebar's bottom, under
-    /// the plan limits: one row that wraps when the sidebar is narrow.
+    /// The host and connection chips at the sidebar's bottom: one row that
+    /// wraps when the sidebar is narrow.
     fn status_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         div()
@@ -743,7 +671,6 @@ impl Workspace {
             .items_center()
             .gap(u(4.))
             .children(self.host_chip(&t, 24.).filter(|_| self.settings.show_host_chip))
-            .children(self.usage_chip(&t, 24.))
             .child(self.connection(&t, 24., cx))
     }
 
@@ -775,17 +702,19 @@ impl Workspace {
             )
     }
 
-    /// The host's load: the larger of CPU and memory (host-chip.tsx).
+    /// The host's load: the larger of CPU and memory, named with its icon
+    /// (host-chip.tsx).
     fn host_chip(&self, t: &Theme, height: f32) -> Option<impl IntoElement> {
         let h = self.host.as_ref()?;
         let cpu = h.cpu.as_ref().map(|c| c.percent);
         let mem = h.memory.as_ref().map(|m| (m.percent, m.approx));
-        let (p, approx) = match (cpu, mem) {
-            (Some(c), Some((m, a))) => if m >= c { (m, a) } else { (c, false) },
-            (Some(c), None) => (c, false),
-            (None, Some((m, a))) => (m, a),
+        let (p, approx, ram) = match (cpu, mem) {
+            (Some(c), Some((m, a))) => if m >= c { (m, a, true) } else { (c, false, false) },
+            (Some(c), None) => (c, false, false),
+            (None, Some((m, a))) => (m, a, true),
             (None, None) => return None,
         };
+        let (glyph, label) = if ram { ("memory-stick", "RAM") } else { ("cpu", "CPU") };
         let tone = level(p, 80., 95., t);
         Some(Self::chip(
             t,
@@ -795,34 +724,9 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(u(4.))
-                .child(icon("gauge", 14., tone.unwrap_or(t.muted)))
-                .child(format!("{}{}%", if approx { "~" } else { "" }, p.round() as i64)),
+                .child(icon(glyph, 14., tone.unwrap_or(t.muted)))
+                .child(format!("{label} {}{}%", if approx { "~" } else { "" }, p.round() as i64)),
         ))
-    }
-
-    /// The current pane's context and its account's fullest running window
-    /// (usage-chip.tsx).
-    fn usage_chip(&self, t: &Theme, h: f32) -> Option<impl IntoElement> {
-        let o = self.overview.as_ref()?;
-        let pane = self.current_pane()?;
-        let p = o.panes.iter().find(|p| p.pane_id == pane)?;
-        let now = now();
-        let mut parts = Vec::new();
-        let mut used: f64 = 0.;
-        if let Some(c) = p.usage.as_ref().and_then(|u| u.context_percent.map(|c| (c, u.exact))) {
-            parts.push(format!("ctx {}{}%", if c.1 { "" } else { "~" }, c.0.round() as i64));
-            used = used.max(c.0);
-        }
-        if let Some(a) = o.accounts.iter().find(|a| !p.account_key.is_empty() && a.key == p.account_key) {
-            if let Some(w) = a.windows.iter().filter(|w| running(w, now)).max_by(|a, b| a.used_percent.total_cmp(&b.used_percent)) {
-                parts.push(format!("{} {}%", window_label(w.window_minutes), w.used_percent.round() as i64));
-                used = used.max(w.used_percent);
-            }
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        Some(Self::chip(t, level(used, 70., 90., t), h, parts.join(" · ")))
     }
 
     fn connection(&self, t: &Theme, h: f32, cx: &mut Context<Self>) -> impl IntoElement {

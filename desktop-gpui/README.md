@@ -20,8 +20,8 @@ termote start --web=false
   --expires=never`, named `Desktop GPUI (<computer>)`). After a sign-out, "Pair automatically", a pairing code or the
   password. Cookies are kept per target in `%APPDATA%\Termote GPUI\cookies`.
 - Looks like the PWA's desktop layout (neutral style): the sidebar with the workspaces (avatar, branch, status;
-  worktrees folded under their checkout), the Agents panel, the plan limits and, under them, the host's load, the
-  pane's usage and the connection (in the header while the sidebar is hidden); the header with the tabs (agent
+  worktrees folded under their checkout), the Agents panel and, under it, the host's load (RAM or CPU, whichever
+  is higher) and the connection (in the header while the sidebar is hidden); the header with the tabs (agent
   logo, status, close); the pane strip of a split tab; the
   right-hand rail, whose bottom holds Settings (Devices is one of its pages) and Sign out (after asking). Right
   click a workspace or a tab, or use the pane button, for their actions. The terminal reconnects by itself, with a
@@ -250,7 +250,7 @@ not exist yet:
   base, blame and the "Changed by this session" filter.
 - Tasks and jobs, the orchestrator's questions, and agent start.
 - Machines (other Termotes over SSH).
-- Making or opening a worktree (removing and closing one are there), uploads, plan limits, settings proposals.
+- Making or opening a worktree (removing and closing one are there), uploads, settings proposals.
 - Updating Termote or itself.
 - The PWA's Tasks view (it has no button on the rail).
   The sidebar's search, the overview and the list of hidden workspaces are drawn dimmed.

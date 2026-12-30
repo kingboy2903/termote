@@ -128,7 +128,7 @@ interface Props {
   width?: unknown
   onWidthChange?: (width: number) => void
   onResizingChange?: (resizing: boolean) => void
-  // Desktop: what stays at the bottom of the sidebar (the plan limits),
+  // Desktop: what stays at the bottom of the sidebar (the desktop update),
   // expanded and as the collapsed rail shows it
   footer?: ReactNode
   railFooter?: ReactNode

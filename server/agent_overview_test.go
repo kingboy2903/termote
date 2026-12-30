@@ -41,9 +41,6 @@ func TestSummarizeClaudeTranscript(t *testing.T) {
 	if u := summarizeTranscript(parseUsageFixture(t), claude).usage; u.ContextWindow != claudeWindowLarge || !u.Exact {
 		t.Errorf("share with --model [1m] = %+v", u)
 	}
-	if sum.limits != nil {
-		t.Errorf("claude limits = %+v", sum.limits)
-	}
 	// The error is what the agent last showed.
 	if sum.lastText != "API Error: overloaded" {
 		t.Errorf("lastText = %q", sum.lastText)
@@ -64,7 +61,7 @@ func TestSummarizeCodexTranscript(t *testing.T) {
 	}
 	entries, _ := codexJournal{}.Parse(bytes.NewReader(b), 0)
 	sum := summarizeTranscript(entries, AgentSession{Agent: "codex"})
-	if sum.usage != nil || sum.limits != nil || sum.lastTS == "" || sum.lastText == "" {
+	if sum.usage != nil || sum.lastTS == "" || sum.lastText == "" {
 		t.Errorf("codex = %+v", sum)
 	}
 }
@@ -76,36 +73,9 @@ func TestSummarizeCodexUsage(t *testing.T) {
 		*u.ContextPercent != 15.5 || !u.Exact || u.Model != "" {
 		t.Errorf("usage = %+v", u)
 	}
-	if sum.limits == nil || sum.limits.windows[0].UsedPercent != 3.5 {
-		t.Errorf("limits = %+v", sum.limits)
-	}
-	// A limits-only row on the last entry: the context comes from the one
-	// before it.
-	entries := []TranscriptEntry{
-		{Role: "assistant", usage: &entryUsage{contextTokens: 40_000, window: 100_000}},
-		{Role: "assistant", usage: &entryUsage{noContext: true, limits: &codexLimits{ts: "t"}}},
-	}
-	sum = summarizeTranscript(entries, AgentSession{Agent: "codex"})
-	if sum.usage == nil || sum.usage.ContextTokens != 40_000 || sum.limits == nil || sum.limits.ts != "t" {
-		t.Errorf("limits only last = %+v, %+v", sum.usage, sum.limits)
-	}
 }
 
-func TestGatherAccounts(t *testing.T) {
-	older := &codexLimits{plan: "plus", ts: "2026-10-14T01:00:00.000Z", windows: []usageWindow{{UsedPercent: 1, WindowMinutes: 300}}}
-	newer := &codexLimits{plan: "plus", ts: "2026-10-14T02:00:00.000Z", windows: []usageWindow{{UsedPercent: 9, WindowMinutes: 300}}}
-	other := &codexLimits{plan: "pro", ts: "2026-10-14T00:00:00.000Z", windows: []usageWindow{{UsedPercent: 5, WindowMinutes: 10080}}}
-	if got := gatherAccounts(nil); got != nil {
-		t.Errorf("none = %+v", got)
-	}
-	got := gatherAccounts([]paneLimits{{"a", older}, {"b", other}, {"a", newer}, {"a", older}})
-	if len(got) != 2 || got[0].Key != "a" || got[0].UpdatedAt != newer.ts || got[0].Windows[0].UsedPercent != 9 ||
-		got[0].Agent != "codex" || got[1].Key != "b" || got[1].Plan != "pro" {
-		t.Errorf("accounts = %+v", got)
-	}
-}
-
-func TestOverviewCodexAccounts(t *testing.T) {
+func TestOverviewCodexUsage(t *testing.T) {
 	home := t.TempDir()
 	b, _ := os.ReadFile("testdata/codex/rollout-usage-0.162.1.jsonl")
 	rollout := writeRollout(t, home, testCodexID, string(b))
@@ -119,33 +89,16 @@ func TestOverviewCodexAccounts(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	// Two panes on one CODEX_HOME: one account, named by both.
-	key := accountKey(home)
-	if len(res.Accounts) != 1 || res.Accounts[0].Key != key || res.Accounts[0].Plan != "team" ||
-		res.Accounts[0].UpdatedAt != "2026-10-14T01:06:10.000Z" || len(res.Accounts[0].Windows) != 2 {
-		t.Fatalf("accounts = %+v", res.Accounts)
-	}
 	for _, p := range res.Panes {
-		if p.AccountKey != key || p.Usage == nil || p.Usage.ContextPercent == nil || *p.Usage.ContextPercent != 15.5 {
+		if p.Usage == nil || p.Usage.ContextPercent == nil || *p.Usage.ContextPercent != 15.5 {
 			t.Errorf("pane = %+v", p)
 		}
 	}
-	// Neither the CODEX_HOME, the rollout nor the fields left out are sent.
-	for _, s := range []string{home, filepath.Base(rollout), "limit_id", "credits", "plan_type"} {
+	// Neither the CODEX_HOME, the rollout nor the rate limits are sent.
+	for _, s := range []string{home, filepath.Base(rollout), "limit_id", "credits", "plan_type", "accounts", "accountKey", "windows"} {
 		if strings.Contains(rec.Body.String(), s) {
 			t.Errorf("overview names %s: %s", s, rec.Body)
 		}
-	}
-
-	// A Claude pane has no account, and with no Codex pane the field is
-	// left out.
-	dir := t.TempDir()
-	cb, _ := os.ReadFile("testdata/claude/transcript-usage.jsonl")
-	writeTranscript(t, dir, testSessionID, string(cb))
-	m.s = AgentSession{Agent: "claude", ID: testSessionID, ClaudeDir: dir}
-	rec = serve(mux, httptest.NewRequest(http.MethodGet, "/api/mux/overview", nil))
-	if strings.Contains(rec.Body.String(), "accounts") || strings.Contains(rec.Body.String(), "accountKey") {
-		t.Errorf("claude only = %s", rec.Body)
 	}
 }
 
@@ -491,15 +444,6 @@ func TestOverviewChangesQueue(t *testing.T) {
 	})
 	if _, ok := c.byKey["a"]; ok {
 		t.Error("changes of a pane nobody asked for were kept")
-	}
-}
-
-func TestPaneLimitsOfKeepsPaneOrder(t *testing.T) {
-	a, b := &codexLimits{ts: "a"}, &codexLimits{ts: "b"}
-	panes := []overviewPane{{AccountKey: "k2"}, {}, {AccountKey: "k1"}}
-	got := paneLimitsOf(panes, []*codexLimits{b, nil, a})
-	if len(got) != 2 || got[0].key != "k2" || got[0].limits != b || got[1].key != "k1" || got[1].limits != a {
-		t.Errorf("paneLimitsOf = %+v", got)
 	}
 }
 

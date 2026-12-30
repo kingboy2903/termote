@@ -69,18 +69,18 @@ const TWO_VIEWS = [
   { id: 'chat', label: 'Chat', Icon: MessageSquare },
 ]
 
-describe('AppHeader — usage chip', () => {
+describe('AppHeader — update chip', () => {
   it('shows the chip it is given, on desktop and mobile', () => {
     for (const isMobile of [false, true]) {
       const { unmount } = render(
         <ThemeProvider>
           <AppHeader
             {...headerProps({ isMobile })}
-            usageChip={<span>ctx 72%</span>}
+            updateChip={<span>Updating 72%</span>}
           />
         </ThemeProvider>,
       )
-      expect(screen.getByText('ctx 72%')).toBeInTheDocument()
+      expect(screen.getByText('Updating 72%')).toBeInTheDocument()
       unmount()
     }
   })

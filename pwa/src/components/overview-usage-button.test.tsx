@@ -1,6 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { OverviewAccount } from '../hooks/use-mux-api'
 import { writeSettingsPatch } from '../hooks/use-settings'
 import { OverviewUsageButton } from './overview-usage-button'
 
@@ -19,14 +18,6 @@ const SUMMARY = {
   pricesUpdated: '2026-11-15',
 }
 
-const ACCOUNT: OverviewAccount = {
-  key: 'k1',
-  agent: 'codex',
-  plan: 'team',
-  windows: [{ usedPercent: 12, windowMinutes: 300 }],
-  updatedAt: new Date(NOW).toISOString(),
-}
-
 const button = () => screen.getByRole('button', { name: /^Tokens today/ })
 
 afterEach(() => {
@@ -37,14 +28,7 @@ afterEach(() => {
 describe('OverviewUsageButton', () => {
   it("shows today's tokens of every agent, never a cost", () => {
     writeSettingsPatch({ showCost: true })
-    render(
-      <OverviewUsageButton
-        summary={SUMMARY}
-        accounts={[]}
-        now={NOW}
-        clockOffset={0}
-      />,
-    )
+    render(<OverviewUsageButton summary={SUMMARY} now={NOW} clockOffset={0} />)
     expect(button()).toHaveAccessibleName('Tokens today: 1.5M')
     expect(button()).toHaveTextContent('Today')
     expect(button()).toHaveTextContent('1.5M tokens')
@@ -53,17 +37,10 @@ describe('OverviewUsageButton', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('opens the totals and the accounts, and closes on Esc without letting it out', () => {
-    render(
-      <OverviewUsageButton
-        summary={SUMMARY}
-        accounts={[ACCOUNT]}
-        now={NOW}
-        clockOffset={0}
-      />,
-    )
+  it('opens the totals, and closes on Esc without letting it out', () => {
+    render(<OverviewUsageButton summary={SUMMARY} now={NOW} clockOffset={0} />)
     fireEvent.click(button())
-    const panel = screen.getByRole('dialog', { name: 'Tokens and limits' })
+    const panel = screen.getByRole('dialog', { name: 'Token usage' })
     expect(panel).toHaveFocus()
     expect(button()).toHaveAttribute('aria-expanded', 'true')
     expect(button()).toHaveAttribute('aria-controls', panel.id)
@@ -72,9 +49,6 @@ describe('OverviewUsageButton', () => {
     // Each agent's cost today and in 7 days, its tokens under them
     expect(totals.querySelector('[data-agent="claude"]')).toHaveTextContent(
       'Claude Code~$3.40~$4.40tokens1.2M2.0M',
-    )
-    expect(screen.getByRole('region', { name: 'Accounts' })).toHaveTextContent(
-      'Codex · team',
     )
     // Esc in the panel closes it alone: the overview behind sees it handled
     let seen: boolean | undefined
@@ -103,14 +77,7 @@ describe('OverviewUsageButton', () => {
   })
 
   it('closes on a tap outside, not inside, and on the button again', () => {
-    render(
-      <OverviewUsageButton
-        summary={SUMMARY}
-        accounts={[]}
-        now={NOW}
-        clockOffset={0}
-      />,
-    )
+    render(<OverviewUsageButton summary={SUMMARY} now={NOW} clockOffset={0} />)
     fireEvent.click(button())
     fireEvent.pointerDown(screen.getByRole('region', { name: 'Agent tokens' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -137,12 +104,7 @@ describe('OverviewUsageButton', () => {
         .mockReturnValue(351)
       try {
         render(
-          <OverviewUsageButton
-            summary={SUMMARY}
-            accounts={[]}
-            now={NOW}
-            clockOffset={0}
-          />,
+          <OverviewUsageButton summary={SUMMARY} now={NOW} clockOffset={0} />,
         )
         fireEvent.click(button())
         expect(screen.getByRole('dialog').style.right).toBe(style)
@@ -162,7 +124,6 @@ describe('OverviewUsageButton', () => {
     render(
       <OverviewUsageButton
         summary={SUMMARY}
-        accounts={[]}
         now={NOW + 2 * DAY}
         clockOffset={2 * DAY}
       />,
@@ -170,22 +131,14 @@ describe('OverviewUsageButton', () => {
     expect(button()).toHaveAccessibleName('Tokens today: 1.5M')
   })
 
-  it('shows for a Codex account alone, and not without tokens or accounts', () => {
+  it('shows nothing without a token in the 7 days', () => {
     const { rerender } = render(
-      <OverviewUsageButton accounts={[ACCOUNT]} now={NOW} clockOffset={0} />,
+      <OverviewUsageButton now={NOW} clockOffset={0} />,
     )
-    expect(button()).toHaveAccessibleName('Tokens today: 0')
-    fireEvent.click(button())
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    // The account goes: the button and its panel with it
-    act(() => {
-      rerender(<OverviewUsageButton accounts={[]} now={NOW} clockOffset={0} />)
-    })
     expect(screen.queryByRole('button')).toBeNull()
     rerender(
       <OverviewUsageButton
         summary={{ ...SUMMARY, buckets: [] }}
-        accounts={[]}
         now={NOW}
         clockOffset={0}
       />,
@@ -213,12 +166,7 @@ describe('OverviewUsageButton', () => {
       ],
     }
     const { rerender } = render(
-      <OverviewUsageButton
-        summary={summary}
-        accounts={[]}
-        now={NOW}
-        clockOffset={0}
-      />,
+      <OverviewUsageButton summary={summary} now={NOW} clockOffset={0} />,
     )
     fireEvent.click(button())
     const totals = screen.getByRole('region', { name: 'Agent tokens' })
@@ -232,12 +180,7 @@ describe('OverviewUsageButton', () => {
     expect(totals.getAttribute('title')).toMatch(/Some models have no price/)
     writeSettingsPatch({ showCost: false })
     rerender(
-      <OverviewUsageButton
-        summary={summary}
-        accounts={[]}
-        now={NOW}
-        clockOffset={0}
-      />,
+      <OverviewUsageButton summary={summary} now={NOW} clockOffset={0} />,
     )
     expect(row('claude')).toHaveTextContent('Claude Code1.0k801k')
     expect(totals).not.toHaveAttribute('title')
@@ -258,7 +201,6 @@ describe('OverviewUsageButton', () => {
             { t: at(0), agent: 'codex' as const, tokens: 10, costUsd: 0.01 },
           ],
         }}
-        accounts={[]}
         now={NOW}
         clockOffset={0}
       />,

@@ -424,7 +424,7 @@ func savedAgentDir(saved *savedConfig, claude bool) string {
 }
 
 // shellAgentDir is an agent directory variable of the shell running start
-// (CLAUDE_CONFIG_DIR, CODEX_HOME), for plan limits: "" when unset, relative,
+// (CLAUDE_CONFIG_DIR, CODEX_HOME), the default ones: "" when unset, relative,
 // or holding what the config cannot save.
 func (c *cli) shellAgentDir(key string) string {
 	v := c.getenv(key)

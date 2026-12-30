@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -146,12 +143,4 @@ func codexAccountHome(s AgentSession, getenv func(string) string, home string) s
 		return h
 	}
 	return filepath.Join(home, ".codex")
-}
-
-// accountKey names an account in the overview without its path: a keyed
-// hash, so a client can group panes by it but cannot test a guessed path.
-func accountKey(codexHome string) string {
-	h := hmac.New(sha256.New, agentCursorKey)
-	h.Write([]byte("codex-home\x00" + filepath.Clean(codexHome)))
-	return hex.EncodeToString(h.Sum(nil))[:12]
 }

@@ -59,18 +59,19 @@ type serveConfig struct {
 	// else (no saved config) the environment's.
 	HcEnv hcEnv
 	// ClaudeConfigDir and CodexHome are the default agent directories (the
-	// status line's default Claude config dir, Codex's default home): saved
+	// Claude hook's default Claude config dir, Codex's default home): saved
 	// by start, else (no saved config) the environment's; "" is ~/.claude,
 	// ~/.codex.
 	ClaudeConfigDir string
 	CodexHome       string
-	// PlanLimitsDir holds the status line's manifest
-	// (<stateDir>/plan-limits); empty: the status line cannot be turned on.
-	// StatuslineExe and StatuslineInstall are the stable executable
-	// and the install kind the status line wrapper runs (installKind).
-	PlanLimitsDir     string
-	StatuslineExe     string
-	StatuslineInstall string
+	// LegacyStatuslineDir holds the manifest of the status line an older
+	// Termote set (<stateDir>/plan-limits), put back at start
+	// (statusline_restore.go); empty: nothing to put back.
+	LegacyStatuslineDir string
+	// ClaudeHookExe and ClaudeHookInstall are the stable executable and
+	// the install kind the Claude hook runs (installKind).
+	ClaudeHookExe     string
+	ClaudeHookInstall string
 	// ClaudeHookDir holds the manifest of the hook entries Termote added to
 	// Claude Code's settings.json (<stateDir>/claude-hook); empty: the hook
 	// cannot be turned on.
@@ -660,10 +661,10 @@ func buildServerWith(cfg serveConfig, m Mux) (http.Handler, *streamHub, *pushSto
 	}
 	agent.templates = templates != nil
 	registerTemplateRoutes(mux, templates, allowed)
-	agent.planLimits = newServePlanLimits(cfg)
-	agent.registerPlanLimitsRoutes(mux)
+	agent.claudeDirs = newServeClaudeDirs(cfg)
+	restoreLegacyStatuslines(cfg.LegacyStatuslineDir)
 	if cfg.LocalSocketDir != "" && cfg.ClaudeHookDir != "" {
-		agent.claudeHookInst = newClaudeHookInstaller(cfg.ClaudeHookDir, cfg.StatuslineExe, cfg.StatuslineInstall)
+		agent.claudeHookInst = newClaudeHookInstaller(cfg.ClaudeHookDir, cfg.ClaudeHookExe, cfg.ClaudeHookInstall)
 	}
 	agent.registerClaudeHookRoutes(mux)
 	registerDebugProfileRoute(mux)

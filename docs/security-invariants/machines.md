@@ -16,9 +16,9 @@ Part of the [security invariants](README.md): other Termote servers reached over
   `password`, `device` or `none` (a browser there) may pick any option, every other origin (its CLI, or
   an older Termote that names none) is held to `cliMayChoose`; and a full role with `password` or
   `device` (a browser signed in there, `signedInBrowserOrigin`) passes `canGrant` (a repository's
-  worktree setup, see Worktree setup), turns plan limits' status line on (see Plan limits),
+  worktree setup, see Worktree setup), turns Claude Code questions on (see Claude Code questions),
   never `none`, `basic`, `socket` or no origin. The forwarding Termote already holds the
-  role and can type any key into the pane, and so run whatever a worktree setup or plan limits would,
+  role and can type any key into the pane, and so run whatever a worktree setup or the questions hook would,
   so the header gives it nothing it lacks; the origin keeps those decisions with a person in a
   browser, not an agent there. `isCLI` is false for `authMachine`. On the bridge, sign-in and sign-out
   (`/login`, `/pair`, `/login/link`, `/api/mux/logout`), `login-links`, `devices*`, `signins*`, `push*`,
@@ -33,7 +33,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   CLI's socket and every origin but a signed-in browser, `TestJobGrantsOverTheBridgeByHandler`), and
   the job list's `canGrant` says it. A machine run with `--web=false` has no browser of its own, so its
   user grants and confirms from the browser of the Termote that reaches it; an agent there never does.
-  `plan-limits*` are reached (the report answers 404 off the local socket). The rest of the job ledger
+  `claude-hook/state` and `claude-hook/settings` are reached (the hook's own route answers 404 off the local
+  socket); `plan-limits*` is gone. The rest of the job ledger
   is held as a browser's, except for that CLI (`originCLI`): a view role gets the brief, `PATCH` and
   `DELETE` need `updated` (not from that CLI, which removes a finished job only, as the local CLI does,
   `TestJobRemoveFromOriginCLI`), `/event` is 403 `socket_only` but from that CLI, which names its origin
@@ -216,8 +217,8 @@ Part of the [security invariants](README.md): other Termote servers reached over
   `jobs/{id}`, `jobs/{id}/ci`, `jobs/{id}/event`, `jobs/{id}/finish`, `jobs/{id}/finish/env` and
   `jobs/{id}/grants*` (the machine decides each by origin on the bridge, Machine bridge), of
   the orchestrator's questions `asks` with `GET`/`HEAD`, `asks/{id}/answer` and `asks/{id}/dismiss` only: the one
-  method check of the allowlist, `machineAsksAdd`; `plan-limits` and its
-  `statusline`, never `report` (nor the `refresh` and `consent` an older Termote had); `hc/restore-screen` and `hc/layout-source` (their `PUT` from a browser
+  method check of the allowlist, `machineAsksAdd`; `claude-hook/state` and `claude-hook/settings`, never
+  `claude-hook` itself (nor `plan-limits*`, which is gone); `hc/restore-screen` and `hc/layout-source` (their `PUT` from a browser
   signed in where the bridge comes from only, herdr-core restore_screen and herdr-core layout source); `worktree-setup` and its `suggest`, `rerun`, `runs/{id}` and
   `runs/{id}/log`, never `proposal*`),
   hold no `.`/`..` segment, empty segment, `%2F` or `%5C`, else 404

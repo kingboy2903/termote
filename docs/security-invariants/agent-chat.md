@@ -760,9 +760,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   by `,`) and `annotations` only for a note or a picked option's preview. A `PostToolUse` whose answers differ from
   the ones sent, within `agentConfirmWait`, is 409 `prompt_answered_elsewhere`. Cancel releases the request; the
   terminal keeps its dialog. Permission dialogs never go through the hook. `claude-hook/state` (GET, same-site,
-  `no-store`) names dirs by path only to a client `planMaySee` allows; `claude-hook/settings` (4 KiB) turns the hook
+  `no-store`) names dirs by path only to a client `claudeDirsMaySee` allows; `claude-hook/settings` (4 KiB) turns the hook
   on, in the default Claude config dir and in the pane dirs the request names by key (never by path), only from a
-  browser signed in here or through another Termote (`planMayChange`, else 403 `claude_hook_browser_only`), and off
+  browser signed in here or through another Termote (`claudeSettingsMayChange`, else 403 `claude_hook_browser_only`), and off
   from any full client; an audit line `claude_hook` names whether it was turned on, the number of dirs, who and how,
   never a path or the command. Installing needs a native server (`claude_hook_native_only`), a release,
   Homebrew or checkout install (`settingsMayRunExe`: not a container's or a binary copied by hand, whose path may move;
@@ -780,6 +780,9 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   and whether `hooks` existed, before `settings.json` is written, and is put back when that write fails. Turning it off and `termote uninstall` remove only
   the entries equal to those the manifest lists (an entry the user changed stays), drop an event's array left empty,
   and drop `hooks` only when it did not exist before. The copy `settings.json.termote-bak` goes with the last of
-  Termote's changes there: removing the hook's entries deletes it once the status line's manifest no longer lists the
-  dir, and putting the status line back deletes it once the hook's manifest does not (`statuslineLists`,
-  `claudeHookLists`).
+  Termote's changes there: removing the hook's entries deletes it once the old status line's manifest (see Old status line in
+  agents.md) no longer lists the dir, and putting that status line back deletes it once the hook's manifest does not
+  (`statuslineLists`, `claudeHookLists`). The default and pane dirs come from the server only (`claudeDirs`,
+  `server/claude_dirs.go`: the default `CLAUDE_CONFIG_DIR` that `start` saved, else `~/.claude`, and the dirs the
+  panes' Claude Code runs with, at most 16 for 24 h; absolute paths only, UNC and device paths refused), named to a
+  client by an HMAC key (`claudeDirKey`); a key the registry does not hold names nothing.

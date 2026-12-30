@@ -8,7 +8,7 @@ interface Props {
 }
 
 // The bottom of the desktop sidebar, under the list: what stays in view
-// whatever the list scrolls to (the plan limits, the desktop app's update).
+// whatever the list scrolls to (the desktop app's update).
 // Hidden while what it holds renders nothing. The rail stacks its icons.
 export function SidebarFooter({ rail = false, children }: Props) {
   if (!children) return null

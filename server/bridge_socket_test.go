@@ -242,13 +242,14 @@ func TestMachineForbidden(t *testing.T) {
 		"/api/mux/signins/x":    true,
 		"/api/mux/snapshot":     false,
 		"/api/mux/stream-token": false,
-		// Plan limits are a full client's through the bridge; a change
-		// takes a signed-in browser there (planMayChange), and the report
-		// answers 404 off the local socket.
-		"/api/mux/plan-limits":            false,
-		"/api/mux/plan-limits/statusline": false,
-		"/api/mux/plan-limits/report":     false,
-		"/api/mux/usage":                  false,
+		// Claude Code questions' settings are a full client's through the
+		// bridge; turning them on takes a signed-in browser there
+		// (claudeSettingsMayChange), and the hook's own route answers 404
+		// off the local socket.
+		"/api/mux/claude-hook/state":    false,
+		"/api/mux/claude-hook/settings": false,
+		"/api/mux/claude-hook":          false,
+		"/api/mux/usage":                false,
 		// The other Termote's CLI finishes a job, never gives a grant or
 		// confirms a finish.
 		"/api/mux/jobs/abc/grants":     true,

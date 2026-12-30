@@ -9,7 +9,7 @@ import (
 // which reaches it with `<runtime> exec <container> termote socket-request`
 // (cli_container_request.go) and sends no password. It is the CLI socket
 // only: no machine bridge, no desktop socket, and none of what a native
-// server's socket dir turns on (claude-hook, plan limits, sign-in links'
+// server's socket dir turns on (claude-hook, sign-in links'
 // files). A request on it is signed in as one with the password over TCP
 // was before (authBasic, full role), never as authLocal: every route only
 // the native CLI may use refuses it, as it refused the password. Code

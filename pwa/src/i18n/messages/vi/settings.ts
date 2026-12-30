@@ -36,7 +36,7 @@ export default {
   'settings.keywords.layout': 'phiên, thanh bên, nhóm tab, thanh tiêu đề',
   'settings.keywords.notifications':
     'cảnh báo, huy hiệu, thông báo đẩy, bị kẹt',
-  'settings.keywords.usage': 'giới hạn gói, chi phí, token, ngữ cảnh',
+  'settings.keywords.usage': 'chi phí, token',
   'settings.keywords.devices':
     'ghép, trình duyệt đã đăng nhập, đăng xuất, ghép cặp lại, người dùng khác, xóa dữ liệu thiết bị',
   'settings.keywords.server': 'log, tùy chọn khởi động, dịch vụ',
@@ -360,57 +360,9 @@ export default {
     'Trang tổng quan đánh dấu agent đang chạy mà im lặng quá {minutes} phút',
   'settings.stuckAfter': 'Coi là bị kẹt sau',
   'settings.minutes': '{n} phút',
-  'settings.usage': 'Mức dùng của agent trên thanh tiêu đề',
-  'settings.usageDesc':
-    'Mức đầy context của agent trong pane đang mở, kèm hạn mức Codex',
   'settings.cost': 'Chi phí ước tính',
   'settings.costDesc':
     'Hiện chi phí token của agent theo giá API niêm yết cạnh số token; gói thuê bao không tính tiền theo token',
-  'settings.planLimits': 'Giới hạn gói',
-  'settings.planLimitsDesc':
-    'Cách hiện giới hạn của gói Claude và Codex ở mọi nơi: phần đã dùng, phần còn lại, hoặc ẩn đi',
-  'settings.planLimits.off': 'Tắt',
-  'settings.planLimits.used': 'Đã dùng',
-  'settings.planLimits.remaining': 'Còn lại',
-  'settings.planLimitsWindow': 'Giới hạn ở sidebar',
-  'settings.planLimitsWindowDesc':
-    'Chip ở chân sidebar hiện giới hạn theo phiên hay theo tuần',
-  'settings.planLimitsWindow.weekly': 'Tuần',
-  'settings.planLimitsWindow.session': 'Phiên',
-  'settings.planLimitsFullOnly':
-    'Chỉ thiết bị có toàn quyền mới đổi được mục này',
-  'settings.planLimitsSignInOnly':
-    'Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới bật được mục này; server này chạy không cần đăng nhập nên ở đây chỉ tắt được',
-  'settings.planLimitsSignInOnlyMachine':
-    'Trên máy khác, chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới bật được mục này; ở đây chỉ tắt được',
-  'settings.planLimitsFullOnlyMachine':
-    'Trên máy khác, chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới đổi được mục này',
-  'settings.planLimitsMachine':
-    'Giới hạn gói của {machine}, máy đang mở: thay đổi ở đây sẽ áp dụng trên máy đó',
-  'settings.planLimitsStatusline': 'Đọc giới hạn của Claude từ status line',
-  'settings.planLimitsStatuslineDesc':
-    'Không đọc thông tin đăng nhập nào: Termote đóng vai status line của Claude Code, vẫn chạy status line của bạn như cũ và lấy giới hạn mà Claude Code truyền vào.',
-  'settings.planLimitsStatusline.native_only':
-    'Chỉ server chạy native mới nhận được status line, container thì không',
-  'settings.planLimitsStatusline.unstable_install':
-    'Chỉ khi Termote được cài bằng trình cài đặt hoặc Homebrew, hoặc chạy từ bản checkout, thì mới làm status line được',
-  'settings.planLimitsStatusline.unavailable': 'Server này không hỗ trợ',
-  'settings.planLimitsStatusline.changed':
-    'Chưa khôi phục ở {name}: status line đã bị sửa sau khi Termote đặt',
-  'settings.planLimitsStatusline.lastAt': 'Lần báo gần nhất {ago}',
-  'settings.planLimitsStatusline.pending':
-    'Claude Code trong một pane đang dùng {dir}',
-  'settings.planLimitsStatusline.pendingAnon':
-    'Claude Code trong một pane đang dùng một thư mục khác',
-  'settings.planLimitsStatusline.confirmDir': 'Đặt luôn ở đó',
-  'settings.planLimitsDocs': 'Giới hạn được lấy từ đâu',
-  'settings.planLimitsStatuslineConfirm.title':
-    'Đặt Termote làm status line của Claude Code?',
-  'settings.planLimitsStatuslineConfirm.body':
-    'Termote sẽ sửa statusLine trong settings.json của Claude Code ở {dirs}, giữ một bản sao là settings.json.termote-bak. Status line của bạn vẫn hiện như cũ. termote uninstall sẽ khôi phục lại; nếu gỡ bằng brew uninstall thì hãy tắt mục này trước.',
-  'settings.planLimitsStatuslineConfirm.machine':
-    'Các file này nằm trên {machine}, máy đang mở.',
-  'settings.planLimitsStatuslineConfirm.confirm': 'Sửa settings.json',
   'settings.group.claudeQuestions': 'Câu hỏi của Claude Code',
   'settings.claudeHook': 'Trả lời câu hỏi ngay trong Termote',
   'settings.claudeHookDesc':

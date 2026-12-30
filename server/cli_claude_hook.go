@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -159,4 +162,57 @@ func claudeHookDecisionOK(out []byte) bool {
 	}
 	return v.HookSpecificOutput.HookEventName == "PermissionRequest" &&
 		json.Unmarshal(v.HookSpecificOutput.Decision, &d) == nil && d.Behavior == "allow"
+}
+
+// dialWithin runs dial, giving up when ctx ends first (the connection it
+// makes later is closed).
+func dialWithin(ctx context.Context, dial func() (net.Conn, error)) (net.Conn, error) {
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		c, err := dial()
+		ch <- result{c, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.c != nil {
+				r.c.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// lightSavedPort is the saved port, read from the config file without
+// parsing the rest of it (the password stays encrypted); the default when
+// there is none.
+func (c *cli) lightSavedPort() int {
+	b, err := readSmallRegular(c.configFile(), 64<<10)
+	if err != nil {
+		return c.defaultPort()
+	}
+	if c.goos == "windows" {
+		var f struct {
+			Port int `json:"Port"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &f) == nil && f.Port > 0 {
+			return f.Port
+		}
+		return c.defaultPort()
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), keyPort+"="); ok {
+			if n, err := strconv.Atoi(strings.Trim(v, `"`)); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return c.defaultPort()
 }

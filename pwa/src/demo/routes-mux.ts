@@ -8,7 +8,6 @@ import { gitStatus } from './repo'
 import { lastAssistantText } from './routes-agent'
 import { plainScreen } from './screens'
 import {
-  type DemoState,
   findPane,
   findTab,
   iso,
@@ -103,54 +102,7 @@ const overview: Handler = ({ state, query }) => {
               },
         })
       }
-  return json({ serverNow: iso(state), panes, accounts: demoAccounts(state) })
-}
-
-// The plan limits the demo shows: a Claude account as its status line
-// reports it and a Codex one as its transcript recorded it (made up)
-function demoAccounts(state: DemoState) {
-  const now = state.now()
-  const at = (ms: number) => new Date(now + ms).toISOString()
-  return [
-    {
-      key: 'demo-claude',
-      agent: 'claude',
-      source: 'statusline',
-      updatedAt: at(-60_000),
-      windows: [
-        {
-          usedPercent: 17,
-          windowMinutes: 300,
-          kind: 'session',
-          resetsAt: at(3 * 3600_000),
-        },
-        {
-          usedPercent: 42,
-          windowMinutes: 10080,
-          kind: 'weekly',
-          resetsAt: at(4 * 86_400_000),
-        },
-        {
-          usedPercent: 63,
-          windowMinutes: 10080,
-          kind: 'weekly',
-          model: 'Opus',
-          resetsAt: at(4 * 86_400_000),
-        },
-      ],
-    },
-    {
-      key: 'demo-codex',
-      agent: 'codex',
-      plan: 'plus',
-      source: 'transcript',
-      updatedAt: at(-5 * 60_000),
-      windows: [
-        { usedPercent: 12, windowMinutes: 300, resetsAt: at(2 * 3600_000) },
-        { usedPercent: 33, windowMinutes: 10080, resetsAt: at(5 * 86_400_000) },
-      ],
-    },
-  ]
+  return json({ serverNow: iso(state), panes })
 }
 
 // Settings > Claude Code questions: whether the demo's hook is on
@@ -163,25 +115,6 @@ const claudeHookState = (): ClaudeHookState => ({
   dirs: [{ key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` }],
   pendingDirs: [],
 })
-// The demo's plan limits: the status line reports, nothing is ever read
-const planLimits = () =>
-  json({
-    os: 'linux',
-    full: true,
-    statusline: {
-      available: true,
-      default: {
-        key: 'demo-claude',
-        agent: 'claude',
-        name: `${DEMO_HOME}/.claude`,
-      },
-      installed: [
-        { key: 'demo-claude', agent: 'claude', name: `${DEMO_HOME}/.claude` },
-      ],
-      pendingDirs: [],
-    },
-  })
-
 // The demo's price table date and token usage: today's 15 minutes and two
 // earlier days', every session of the machine (or of a pane's folder)
 const DEMO_PRICES_UPDATED = '2026-11-15'
@@ -409,7 +342,6 @@ export const MUX_ROUTES: Record<string, Handler> = {
   // No agent proposes settings in the demo (its snapshot never names one)
   'GET /settings/proposal': () =>
     json({ error: 'no settings proposal', code: 'not_found' }, 404),
-  'GET /plan-limits': planLimits,
   // The demo's backend is Herdr, not herdr-core: no restore_screen to turn on
   'GET /hc/restore-screen': () =>
     json({ supported: false, readable: false, on: false }),
@@ -428,16 +360,6 @@ export const MUX_ROUTES: Record<string, Handler> = {
       newer: false,
       action: 'none',
       warnings: [],
-    }),
-  'POST /plan-limits/statusline': () =>
-    json({
-      results: [
-        {
-          key: 'demo-claude',
-          name: `${DEMO_HOME}/.claude`,
-          outcome: 'installed',
-        },
-      ],
     }),
   'GET /claude-hook/state': () => json(claudeHookState()),
   'POST /claude-hook/settings': ({ body }) => {

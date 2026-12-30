@@ -500,7 +500,6 @@ export function OverviewScreen({
         <div className="flex items-center gap-0.5">
           <OverviewUsageButton
             summary={usage.summary}
-            accounts={overview.accounts}
             now={now}
             clockOffset={clockOffset}
           />

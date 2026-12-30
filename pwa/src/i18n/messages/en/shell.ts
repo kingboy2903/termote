@@ -182,12 +182,6 @@ export default {
   'shell.timeline.none': 'Last 60 min: no status changes recorded',
   'shell.timeline.window': '60 min',
   'shell.timeline.noData': 'No data yet',
-  // How full an agent is (components/usage-chip.tsx)
-  'shell.usage.context': 'context {percent}',
-  'shell.usage.limit': 'Codex {name} limit {percent}',
-  'shell.usage.label': 'Agent usage: {usage}',
-  'shell.usage.openLabel': 'Agent usage: {usage}. Open the agent overview',
-  'shell.usage.openTitle': 'Agent usage: open the overview',
   // The machine running Termote (components/host-chip.tsx, host-sheet.tsx)
   'shell.host.min': '{m} min',
   'shell.host.h': '{h} h',
@@ -230,14 +224,6 @@ export default {
   'shell.host.onBattery': 'On battery',
   'shell.host.untilFull': '{time} until full',
   'shell.host.left': '{time} left',
-  // The Codex accounts' limits (components/account-usage-strip.tsx)
-  'shell.accounts': 'Accounts',
-  'shell.accounts.limit': '{agent} {name} limit',
-  'shell.accounts.left': '{percent} left',
-  'shell.accounts.leftReset': '{percent} left, {reset}',
-  'shell.accounts.used': '{percent} used',
-  'shell.accounts.usedReset': '{percent} used, {reset}',
-  'shell.accounts.updated': 'updated {ago}',
   // A group of sessions and its New box (components/group-dialog.tsx)
   'shell.group.workspace': 'workspace',
   // herdr-core's terminals of other programs (no workspace of their own)
@@ -491,23 +477,4 @@ export default {
     'An agent proposes {count} settings changes',
   'shell.settingsProposal.view': 'Review',
   'shell.settingsProposal.dismiss': 'Dismiss',
-  // A phone's one button for the host, agent usage and plan limits
-  // (components/header-status-menu.tsx)
-  'shell.statusMenu.title': 'Status',
-  'shell.statusMenu.label': 'Status: {summary}',
-  'shell.statusMenu.pane': 'This pane',
-  'shell.planLimits.title': 'Plan limits',
-  'shell.planLimits.chipLabel': 'Plan limits: {summary}',
-  'shell.planLimits.chipPartUsed': '{agent} {window} {percent} used',
-  'shell.planLimits.chipPartLeft': '{agent} {window} {percent} left',
-  'shell.planLimits.chipNone': 'no numbers yet',
-  'shell.planLimits.window.session': 'Session',
-  'shell.planLimits.window.weekly': 'Weekly',
-  'shell.planLimits.window.monthly': 'Monthly',
-  'shell.planLimits.span.dh': '{d}d {h}h',
-  'shell.planLimits.span.hm': '{h}h {m}m',
-  'shell.planLimits.span.m': '{m}m',
-  'shell.planLimits.resetsIn': 'resets in {span}',
-  'shell.planLimits.source.statusline': 'from the status line',
-  'shell.planLimits.source.transcript': 'from the transcript',
 } as const

@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ViewProps } from '../app-views'
-import { AccountUsageStrip } from '../components/account-usage-strip'
 import { ActivityLog, eventTime } from '../components/activity-log'
 import { AgentCard, statusAge } from '../components/agent-card'
 import { AgentFilterBar } from '../components/agent-filter-bar'
@@ -17,7 +16,6 @@ import { resetAllShortcuts } from '../hooks/use-shortcuts'
 import type { Session, SessionPane } from '../types/session'
 import { type AppCommandContext, buildAppCommands } from '../utils/app-commands'
 import { formatAgo } from '../utils/format-ago'
-import { resetLabel } from '../utils/usage-format'
 import { formatTime } from './format'
 import { tFor } from './i18n-context'
 import { renderWithLocale } from './test-utils'
@@ -472,16 +470,6 @@ describe('agent overview in Vietnamese', () => {
     expect(formatAgo(10_000, tVi)).toBe('vừa xong')
     expect(formatAgo(2 * 3_600_000, tVi)).toBe('2 giờ trước')
     expect(statusAge('2026-10-13T09:09:30Z', true, NOW, tVi)).toBe('vừa xong')
-    const now = new Date(2026, 9, 14, 9, 0).getTime()
-    expect(
-      resetLabel(new Date(2026, 9, 14, 14, 30).toISOString(), now, tVi, 'vi'),
-    ).toBe('làm mới lúc 14:30')
-    expect(resetLabel(new Date(2026, 9, 1).toISOString(), now, tVi, 'vi')).toBe(
-      'làm mới ngay',
-    )
-    expect(
-      resetLabel(new Date(2026, 9, 28, 9, 0).toISOString(), now, tVi, 'vi'),
-    ).toBe('làm mới ngày 28/10')
   })
 
   it('shows the activity log in Vietnamese, its time in the app language', () => {
@@ -525,31 +513,5 @@ describe('agent overview in Vietnamese', () => {
     expect(row).toHaveTextContent('chờ bạn')
     expect(within(row).getByLabelText('sang')).toBeInTheDocument()
     expect(eventTime(ts, 0, 'vi')).toBe(formatTime(Date.parse(ts), 'vi', true))
-  })
-
-  it('shows the Codex limits with their reset in Vietnamese', () => {
-    const now = Date.now()
-    renderWithLocale(
-      <AccountUsageStrip
-        accounts={[
-          {
-            key: 'a',
-            agent: 'codex',
-            updatedAt: new Date(now - 5 * 60_000).toISOString(),
-            windows: [
-              {
-                windowMinutes: 300,
-                usedPercent: 40,
-                resetsAt: new Date(now + 60_000).toISOString(),
-              },
-            ],
-          },
-        ]}
-        now={now}
-      />,
-      'vi',
-    )
-    expect(screen.getByText('cập nhật 5 phút trước')).toBeInTheDocument()
-    expect(screen.getByText(/^làm mới lúc /)).toBeInTheDocument()
   })
 })

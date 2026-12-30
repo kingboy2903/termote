@@ -43,14 +43,6 @@ import {
   type NewTabView,
   resolveNewTabView,
 } from '../utils/new-tab-view'
-import {
-  DEFAULT_PLAN_LIMITS_MODE,
-  DEFAULT_PLAN_LIMITS_WINDOW,
-  type PlanLimitsMode,
-  type PlanLimitsWindow,
-  resolvePlanLimitsMode,
-  resolvePlanLimitsWindow,
-} from '../utils/plan-limits'
 import { hiddenChars } from '../utils/prompt-templates'
 import {
   DEFAULT_SIDEBAR_FILTER,
@@ -330,10 +322,7 @@ export interface Settings {
   appBadge: boolean // the installed app's icon counts the agents waiting on you
   pageTitle: boolean // the page's title names the open tab and marks an agent waiting
   stuckMinutes: number // overview: a working agent quiet this long may be stuck
-  showUsageChip: boolean // header: the open pane's agent's context and limits
   showCost: boolean // overview, history: the estimated cost beside tokens
-  planLimitsMode: PlanLimitsMode // every limit shown: used, left, or none
-  planLimitsWindow: PlanLimitsWindow // the sidebar's chip: weekly or session
   showHostChip: boolean // header: CPU, memory and battery of Termote's machine
   editorFontSize: number // desktop editor (CodeMirror): px, EDITOR_FONT_SIZES
   editorTabSize: EditorTabSize // desktop editor: columns of a tab, one indent
@@ -400,10 +389,7 @@ export const DEFAULTS: Settings = {
   appBadge: true,
   pageTitle: true,
   stuckMinutes: DEFAULT_STUCK_MINUTES,
-  showUsageChip: true,
   showCost: true,
-  planLimitsMode: DEFAULT_PLAN_LIMITS_MODE,
-  planLimitsWindow: DEFAULT_PLAN_LIMITS_WINDOW,
   showHostChip: true,
   editorFontSize: 13,
   editorTabSize: 4,
@@ -508,10 +494,7 @@ export const SETTING_RESOLVERS: {
   appBadge: (v) => resolveBoolean('appBadge', v),
   pageTitle: (v) => resolveBoolean('pageTitle', v),
   stuckMinutes: resolveStuckMinutes,
-  showUsageChip: (v) => resolveBoolean('showUsageChip', v),
   showCost: (v) => resolveBoolean('showCost', v),
-  planLimitsMode: resolvePlanLimitsMode,
-  planLimitsWindow: resolvePlanLimitsWindow,
   showHostChip: (v) => resolveBoolean('showHostChip', v),
   editorFontSize: resolveEditorFontSize,
   editorTabSize: resolveEditorTabSize,

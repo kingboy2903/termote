@@ -89,24 +89,16 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   nonblocking, scanned forward from where the last scan ended, lines over 64 KiB skipped
   undecoded; only the model id is kept), else from the agent process's argv (`--model`),
   read with the process during the walk that finds it (`claudeProcOf`); only the window is kept,
-  argv is never returned or logged. `accounts` are the
-  Codex rate limits (`primary`/`secondary`, `plan_type`) of the `token_count` rows already read,
-  keyed by an HMAC of the `CODEX_HOME` with the process-lifetime cursor key (`accountKey`, 12 hex),
-  never the path; `limit_id`, `credits` and the rest are not sent; merged per request with the plan
-  limits' accounts (Claude, from its status line, see Plan limits); no account carries an email.
-  A Claude pane gets the `accountKey` of its config dir's account (`claudeAccountKey`, prefix
-  `claude-dir`) only when that account is in `accounts`. The panes' summaries read no file beyond
+  argv is never returned or logged. There are no rate limits or accounts in it (the plan limits are
+  gone: no `accounts`, no `accountKey`, no `?only=accounts`, which is ignored like any other `only`;
+  the Codex `token_count` rows' `rate_limits` are not decoded). The panes' summaries read no file beyond
   the transcript and, for a Claude pane, the settings that set its auto-compact window
   (`claudeSettingsLayers`: `<claudeDir>/settings.json`, `<cwd>/.claude/settings.json` and
   `settings.local.json`, absolute paths only, the cwd from the transcript row, opened nonblocking,
   regular files of at most 1 MiB; only the window is kept, nothing of them is returned or logged) and
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the process's environment, read with the process during the
   walk (only that value is kept), and nothing is written; no request reads an agent's login or calls a
-  provider's usage API. `?only=accounts` (the plan limits chip while
-  the overview is closed, `server/agent_overview_accounts.go`) passes the same guards and
-  answers `panes: []` with the accounts of the last read of every pane, which it makes again once that is
-  a minute old (`overviewAccountsEvery`; a read that left a transcript unread is made again sooner, 3 times
-  at most until one is whole); any other value of `only` is ignored, and `?pane=` wins over it. `?pane=<id>` (the header's usage chip) reads
+  provider's usage API. `?pane=<id>` reads
   that pane alone and queues no changes for it; `sessionUsage` (a session's token total, its
   subagents' share and the estimated cost) comes only from a background worker that reads one
   session at a time as `GET .../agent/usage` does (see Agent usage and cost), every 15 s at most,
@@ -146,78 +138,25 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   route gives it the same cursor (paging needs it) and `agent/prompt` the same activity line, the
   card shows the background work to it, and `agent/interrupt`, the one route that takes the cursor
   to act, is `requireWriteRole`.
-- **Plan limits** (`server/plan_limits*.go`, `server/statusline.go`, `server/cli_statusline.go`,
-  `GET /api/mux/plan-limits`, `POST /api/mux/plan-limits/{statusline,report}`): the rate limit windows
-  of the Claude and Codex accounts of the server's machine, sent in the overview's `accounts`, from two
-  sources only: a Claude config dir's status line report (`source: statusline`, `state: ok`, no plan or
-  email) and the Codex `token_count` rows of its transcripts (`source: transcript`). Termote never reads
-  an agent's login (no `.credentials.json`, `auth.json` or Keychain read) and never calls a provider's
-  usage API; there is no consent, refresh or `?limits=1` any more (a `consent` or `refresh` POST is 404,
-  and the machine proxy does not forward them). A `<stateDir>/plan-limits/consent.json` an older Termote
-  left is removed once when the server starts (`removeLegacyPlanConsent`, best effort). Another Termote
-  reaches the GET and `statusline` (the Machine proxy forwards them), never the report: its full client
-  could change the same settings.json in a terminal of this machine. Turning the status line on must come
-  from a full browser signed in (`planMayChange`, which is `canGrant`): here a password session or a
-  paired device; over the bridge `X-Termote-Origin-Auth` `password` or `device`. Anything else is 403
-  `plan_limits_browser_only`: the CLI over the local socket (so an agent in a pane) or Basic auth, a
-  server without sign-in, and through another Termote its CLI, Basic auth, a server without sign-in there
-  or an older Termote naming no origin. Turning it off is any full client's, those included
-  (`requireWriteRole`; a view-only one never): it only puts settings.json back. This is the user's say
-  given in the PWA, not a wall against a process of the same OS user, which can pair a device
-  (`termote pair`) or set a new password and sign in as a browser, as with job grants; such a process can
-  edit settings.json directly anyway. The CLI never needs these routes: `uninstall` puts the status lines
-  back (`restoreStatuslines`) on disk, and `termote statusline` only posts the report. The report may
-  carry a session's context (`context`: a session id, its tokens, `used_percentage` and model window, all
-  range checked, else the whole report is 400), kept in memory for 10 minutes per session, at most 256
-  sessions; it only changes the context share the overview shows for that session, never an account. The
-  GET's `full` is `planMayChange`; `browserOnly` marks a full client that is not a signed-in browser (a
-  server without sign-in, the CLI, or through another Termote one of those there): the PWA lets it turn
-  the status line off only, and says why. The paths go to a full client here (the CLI included) and
-  through another Termote to a browser signed in there only (`planMaySee`), in the GET (`default`,
-  `installed`, `pendingDirs`) and in the `statusline` POST's results alike, which name a dir by its key
-  only otherwise, also when another Termote's CLI turns the status line off
-  (`TestPlanLimitsStatuslineOffHidesPaths`). The GET is `requireMethod(GET)`, `crossSiteRejection`,
-  `Cache-Control: no-store`; every POST is `writeGuard`, `requireWriteRole`, a body limit (4 KiB, the
-  report 16 KiB), errors as `codedError` codes (`plan_limits_statusline_*`, `plan_limits_too_large`,
-  `plan_limits_failed`, `plan_limits_browser_only`); an OS text is logged only.
-  - Directories come from the server only, never a client: the default Claude config dir
-    (`CLAUDE_CONFIG_DIR` of the shell running `start`, saved in the config; else `~/.claude`) and the
-    ones the panes' agents run with (`AgentSession.ClaudeDir`, and a Codex process's `CODEX_HOME`),
-    kept in a registry of at most 16 for 24 h (`planLimits.seen`, `claudePaneDirs`, shared with Claude
-    Code questions). A process in a pane can name any directory, so the status line goes into a pane's
-    Claude config dir only when a signed-in browser names it, by account key, in the `statusline` POST
-    (the Claude Code questions model): the GET lists the panes' dirs it is not installed in as
-    `statusline.pendingDirs`, their paths to a client `planMaySee` allows only, and the PWA offers each
-    with a confirm. A key the registry does not hold names nothing; a client never sends a path. Absolute
-    paths only; UNC and device paths are refused. `start` keeps the saved default directories when its
-    shell sets neither variable. A model or label a report names is shown through `visibleUnsafe`.
-  - Status line: a Claude dir's account shows while its status line reported within 30 minutes.
-    The PWA (full client, native server only, an install `installKind` calls release, homebrew or checkout:
-    `settingsMayRunExe`)
-    puts `'<stableExe>' statusline` in `statusLine.command` of the default Claude dir's `settings.json`
-    and of the pane dirs the browser named from `pendingDirs` (any other key is ignored); what it replaced is written first to
-    `<stateDir>/plan-limits/statusline.json` (`writeStateFile`), verbatim. Only the `statusLine` key
-    changes, the other keys keep their order; a symlinked `settings.json` has its target written,
-    through a temporary file in the target's directory renamed over it, its mode kept, after checking
-    the file did not change since it was read (3 tries, then `plan_limits_statusline_busy`); a first
-    copy is kept once as `settings.json.termote-bak` beside the target, never used to restore and
-    deleted when the original is put back and the questions hook's manifest no longer lists the dir (it
-    may hold the user's secrets); the manifest keeps the
-    original without HTML escaping, so it comes back as written; an unreadable file or a
-    `statusLine` in an administrator's `managed-settings.json` is refused. Removing it (the PWA,
-    `termote uninstall`) puts the original back only while `statusLine.command` is still the one
-    installed; one the user changed since is left alone. A command that already runs a Termote hook
-    is never saved as the original. The hook runs the user's command from the manifest with the same
-    stdin through `/bin/sh -c` (Windows: Git Bash, else `cmd /c`) with `TERMOTE_STATUSLINE=1` (a
-    hook seeing it prints an empty line), keeps its output and exit status, ends the command and what it
-    started when the command returns or the hook ends, killed included (Unix: it runs in the group of a
-    `/bin/sh` guard that kills that group at end of file on a pipe only the hook writes; Windows: a
-    kill-on-close Job Object, the command started suspended until it is in the job), and sends only the
-    normalized windows and the session's context share over the local socket within 150 ms, never
-    loading the config (no password read) and never over TCP. `POST /api/mux/plan-limits/report`
-    answers 404 off the local socket, and keeps the windows only for a directory the manifest lists: no
-    account comes from it alone. The context part is not held to the manifest: any process of the user
-    can send one for any session, which only changes the context share the overview shows.
+- **Old status line** (`server/statusline_restore.go`, `server/cli_statusline.go`): plan limits are
+  gone (no `/api/mux/plan-limits*` route, which the machine proxy does not forward either, no overview
+  `accounts`, no status line report). A Termote before that could put `'<stableExe>' statusline` in
+  Claude Code's `statusLine.command`, with the original kept verbatim in
+  `<stateDir>/plan-limits/statusline.json`. That original is put back at every server start (best
+  effort, logged only: `restoreLegacyStatuslines`) and by `termote uninstall` (`restoreStatuslines`),
+  through the shared settings editor (`editClaudeSettingsKey`, see Claude Code questions: only the
+  `statusLine` key changes, a symlink's target is written, a racing write retried), and only while
+  `statusLine.command` is still the one that Termote wrote; one the user changed since is left alone,
+  and either way the entry leaves the manifest. Once no entry is left, the manifest, an older
+  `consent.json` and the directory (if then empty) are removed; the `settings.json.termote-bak` copy
+  goes once the original is back and the questions hook's manifest no longer lists the dir. Until the
+  restore runs, the hidden `termote statusline` stays a pass-through: it runs the user's original from
+  the manifest (for its `CLAUDE_CONFIG_DIR`, else `~/.claude`) with the same stdin through `/bin/sh -c`
+  (Windows: Git Bash, else `cmd /c`) with `TERMOTE_STATUSLINE=1` (a hook seeing it prints an empty
+  line), keeps its output and exit status, ends the command and what it started when the command
+  returns or the hook ends, killed included (Unix: a `/bin/sh` guard's process group, killed at end of
+  file on a pipe only the hook writes; Windows: a kill-on-close Job Object, the command started
+  suspended until it is in the job), and sends nothing: no socket, no config read, no password.
 
 - **Pending work** (`server/pending_work.go`, `server/agent_wakeup.go`, `GET /api/mux/pending-work`):
   `requireMethod(GET)`, `crossSiteRejection`, `requireWriteRole` (a view-only device gets 403), `no-store`;
