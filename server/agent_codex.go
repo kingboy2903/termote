@@ -308,18 +308,7 @@ type codexTokenCountRow struct {
 			} `json:"last_token_usage"`
 			ModelContextWindow int64 `json:"model_context_window"`
 		} `json:"info"`
-		RateLimits *struct {
-			Primary   *codexLimitWindow `json:"primary"`
-			Secondary *codexLimitWindow `json:"secondary"`
-			PlanType  string            `json:"plan_type"`
-		} `json:"rate_limits"`
 	} `json:"payload"`
-}
-
-type codexLimitWindow struct {
-	UsedPercent   float64 `json:"used_percent"`
-	WindowMinutes int     `json:"window_minutes"`
-	ResetsAt      int64   `json:"resets_at"` // Unix seconds
 }
 
 // parseCodexTokenCount decodes a token_count line, nil when it cannot be read.
@@ -331,7 +320,7 @@ func parseCodexTokenCount(line []byte) *codexTokenCountRow {
 	return &row
 }
 
-// addCodexTokenCount puts a token_count row's context and rate limits on the
+// addCodexTokenCount puts a token_count row's context on the
 // last assistant entry of entries; a later row replaces what an earlier one
 // put. A row that could not be read (nil), or with no assistant entry before
 // it in this read, is skipped: when a tail chunk starts between an entry and its
@@ -351,38 +340,10 @@ func addCodexTokenCount(entries []TranscriptEntry, row *codexTokenCountRow) {
 	if in := row.Payload.Info; in != nil && in.LastTokenUsage != nil && in.ModelContextWindow > 0 {
 		u.contextTokens, u.window, u.noContext = in.LastTokenUsage.TotalTokens, in.ModelContextWindow, false
 	}
-	if l := codexLimitsOf(*row); l != nil {
-		u.limits = l
-	}
-	if u.noContext && u.limits == nil {
+	if u.noContext {
 		return
 	}
 	entries[i].usage = &u
-}
-
-// codexLimitsOf is the row's rate limits, primary window first; nil when it
-// has none (an API key login) or no readable time.
-func codexLimitsOf(row codexTokenCountRow) *codexLimits {
-	rl := row.Payload.RateLimits
-	ts, err := time.Parse(time.RFC3339Nano, row.Timestamp)
-	if rl == nil || err != nil {
-		return nil
-	}
-	l := codexLimits{plan: rl.PlanType, ts: ts.UTC().Format(activityTimeFormat)}
-	for _, w := range []*codexLimitWindow{rl.Primary, rl.Secondary} {
-		if w == nil || w.WindowMinutes <= 0 {
-			continue
-		}
-		uw := usageWindow{UsedPercent: min(max(w.UsedPercent, 0), 100), WindowMinutes: w.WindowMinutes}
-		if w.ResetsAt > 0 {
-			uw.ResetsAt = time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339)
-		}
-		l.windows = append(l.windows, uw)
-	}
-	if len(l.windows) == 0 {
-		return nil
-	}
-	return &l
 }
 
 // codexClippedEntry stands for a completed item too long to decode: a

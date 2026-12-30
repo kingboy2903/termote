@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,16 +12,39 @@ import (
 	"time"
 )
 
-func newTestInstaller(t *testing.T) (*statuslineInstaller, string) {
+const testWrapper = "'/opt/termote/current/bin/termote' statusline"
+
+func newTestRestorer(t *testing.T) (*statuslineRestorer, string) {
 	t.Helper()
 	claude := filepath.Join(t.TempDir(), ".claude")
 	if err := os.MkdirAll(claude, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s := newStatuslineInstaller(filepath.Join(t.TempDir(), "plan-limits"), "/opt/termote/current/bin/termote", "release")
-	s.goos = "linux"
-	s.managed = []string{filepath.Join(t.TempDir(), "managed-settings.json")}
-	return s, canonicalDir(claude)
+	return newStatuslineRestorer(filepath.Join(t.TempDir(), legacyStatuslineDir)), canonicalDir(claude)
+}
+
+// installOldWrapper does what an older Termote did to turn the status line
+// on: the manifest first, then the wrapper in settings.json (which keeps
+// the first copy of it).
+func installOldWrapper(t *testing.T, s *statuslineRestorer, dir string) {
+	t.Helper()
+	err := editClaudeSettingsKey(filepath.Join(dir, claudeSettingsFile), "statusLine", func(old json.RawMessage, exists bool) (json.RawMessage, bool, error) {
+		orig := json.RawMessage("null")
+		if exists {
+			orig = append(json.RawMessage(nil), old...)
+		}
+		s.mu.Lock()
+		err := s.saveManifest(statuslineManifest{Entries: []statuslineEntry{{Dir: dir, StatusLine: orig, InstalledCommand: testWrapper}}})
+		s.mu.Unlock()
+		v, _ := json.Marshal(map[string]string{"type": "command", "command": testWrapper})
+		return v, true, err
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isStatuslineWrapper(statusLineCommand(json.RawMessage(mustMember(t, filepath.Join(dir, claudeSettingsFile), "statusLine")))) {
+		t.Fatal("the wrapper was not written")
+	}
 }
 
 func readTestFile(t *testing.T, path string) string {
@@ -32,6 +54,15 @@ func readTestFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func mustMember(t *testing.T, path, key string) string {
+	t.Helper()
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readTestFile(t, path)), &v); err != nil {
+		t.Fatal(err)
+	}
+	return string(v[key])
 }
 
 const userSettings = `{
@@ -48,90 +79,55 @@ const userSettings = `{
 }
 `
 
-func TestStatuslineInstallAndRestore(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	path := filepath.Join(dir, "settings.json")
+func TestStatuslineRestore(t *testing.T) {
+	s, dir := newTestRestorer(t)
+	path := filepath.Join(dir, claudeSettingsFile)
 	writeFile(t, path, userSettings)
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	got := readTestFile(t, path)
-	var v map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(got), &v); err != nil {
-		t.Fatalf("not JSON after install: %v\n%s", err, got)
-	}
-	if c := statusLineCommand(v["statusLine"]); c != "'/opt/termote/current/bin/termote' statusline" || !isStatuslineWrapper(c) {
-		t.Fatalf("command = %q", c)
-	}
-	// The other keys and their order stay; padding is kept.
-	if i, j, k := strings.Index(got, `"model"`), strings.Index(got, `"permissions"`), strings.Index(got, `"zeta"`); !(i < j && j < k) {
-		t.Fatalf("order changed:\n%s", got)
-	}
-	if !strings.Contains(got, `"padding": 1`) || !strings.Contains(got, `"allow": ["Bash(ls:*)"]`) {
-		t.Fatalf("lost content:\n%s", got)
-	}
-	if bak := readTestFile(t, path+statuslineBackupSuffix); bak != userSettings {
+	installOldWrapper(t, s, dir)
+	if bak := readTestFile(t, path+settingsBackupSuffix); bak != userSettings {
 		t.Fatal("backup is not the original")
 	}
-	// Installing again changes nothing.
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	if again := readTestFile(t, path); again != got {
-		t.Fatalf("second install changed the file:\n%s", again)
-	}
-	if m := loadStatuslineManifest(s.dir); len(m.Entries) != 1 || isStatuslineWrapper(statusLineCommand(m.Entries[0].StatusLine)) {
-		t.Fatalf("manifest = %+v", m)
-	}
-	// Removing puts the original command back, quotes and all.
 	o, err := s.uninstall(dir)
 	if err != nil || o != statuslineRestored {
 		t.Fatalf("= %v, %v", o, err)
 	}
-	json.Unmarshal([]byte(readTestFile(t, path)), &v)
-	var orig map[string]json.RawMessage
+	got := readTestFile(t, path)
+	var v, orig map[string]json.RawMessage
+	json.Unmarshal([]byte(got), &v)
 	json.Unmarshal([]byte(userSettings), &orig)
-	if statusLineCommand(v["statusLine"]) != statusLineCommand(orig["statusLine"]) {
-		t.Fatalf("restored %s", v["statusLine"])
+	if statusLineCommand(v["statusLine"]) != statusLineCommand(orig["statusLine"]) || !strings.Contains(got, `"padding": 1`) {
+		t.Fatalf("restored %s", got)
 	}
-	if len(loadStatuslineManifest(s.dir).Entries) != 0 {
-		t.Fatal("manifest still lists the dir")
+	// The other keys and their order stay.
+	if i, j, k := strings.Index(got, `"model"`), strings.Index(got, `"permissions"`), strings.Index(got, `"zeta"`); !(i < j && j < k) {
+		t.Fatalf("order changed:\n%s", got)
+	}
+	// The last entry gone: the manifest and its directory go too, and so
+	// does the copy of settings.json.
+	if _, err := os.Stat(s.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the manifest's dir stayed: %v", err)
+	}
+	if _, err := os.Stat(path + settingsBackupSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the copy of settings.json stayed")
 	}
 }
 
-func TestStatuslineWithoutSettings(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "settings.json")
-	if !isStatuslineWrapper(statusLineCommand(json.RawMessage(mustMember(t, path, "statusLine")))) {
-		t.Fatal("no wrapper in a new settings.json")
-	}
+func TestStatuslineRestoreWithoutSettings(t *testing.T) {
+	s, dir := newTestRestorer(t)
+	installOldWrapper(t, s, dir)
 	if _, err := s.uninstall(dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(readTestFile(t, path)); got != "{}" {
+	if got := strings.TrimSpace(readTestFile(t, filepath.Join(dir, claudeSettingsFile))); got != "{}" {
 		t.Fatalf("after removing: %s", got)
 	}
 }
 
-func mustMember(t *testing.T, path, key string) string {
-	t.Helper()
-	var v map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(readTestFile(t, path)), &v); err != nil {
-		t.Fatal(err)
-	}
-	return string(v[key])
-}
-
 func TestStatuslineChangedByTheUserIsKept(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	path := filepath.Join(dir, "settings.json")
+	s, dir := newTestRestorer(t)
+	path := filepath.Join(dir, claudeSettingsFile)
 	writeFile(t, path, userSettings)
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
+	installOldWrapper(t, s, dir)
 	mine := `{"statusLine":{"type":"command","command":"my-new-line"}}`
 	writeFile(t, path, mine)
 	o, err := s.uninstall(dir)
@@ -141,73 +137,81 @@ func TestStatuslineChangedByTheUserIsKept(t *testing.T) {
 	if readTestFile(t, path) != mine {
 		t.Fatal("the user's status line was overwritten")
 	}
+	if len(loadStatuslineManifest(s.dir).Entries) != 0 {
+		t.Fatal("the manifest still lists the dir")
+	}
 }
 
-func TestStatuslineSymlinkedSettings(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	dotfiles := t.TempDir()
-	target := filepath.Join(dotfiles, "claude-settings.json")
+func TestStatuslineRestoreSymlinkedSettings(t *testing.T) {
+	s, dir := newTestRestorer(t)
+	target := filepath.Join(t.TempDir(), "claude-settings.json")
 	writeFile(t, target, userSettings)
-	link := filepath.Join(dir, "settings.json")
+	link := filepath.Join(dir, claudeSettingsFile)
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip(err)
 	}
-	if err := s.install(dir); err != nil {
+	installOldWrapper(t, s, dir)
+	if _, err := s.uninstall(dir); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("the symlink was replaced")
 	}
-	if !isStatuslineWrapper(statusLineCommand(json.RawMessage(mustMember(t, target, "statusLine")))) {
-		t.Fatal("the target was not written")
+	if isStatuslineWrapper(statusLineCommand(json.RawMessage(mustMember(t, target, "statusLine")))) {
+		t.Fatal("the target still runs the wrapper")
 	}
 }
 
-func TestStatuslineRefusals(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	writeFile(t, filepath.Join(dir, "settings.json"), `{"broken": `)
-	if err := s.install(dir); !errors.Is(err, errStatuslineUnreadable) {
-		t.Fatalf("unreadable = %v", err)
+// The server's start puts the status line back, and removes an old
+// consent file and the directory once nothing is left.
+func TestRestoreLegacyStatuslinesAtStart(t *testing.T) {
+	s, dir := newTestRestorer(t)
+	path := filepath.Join(dir, claudeSettingsFile)
+	orig := `{"statusLine":{"type":"command","command":"a > b && c"}}`
+	writeFile(t, path, orig)
+	installOldWrapper(t, s, dir)
+	if strings.Contains(readTestFile(t, filepath.Join(s.dir, statuslineManifestFile)), `\u0026`) {
+		t.Fatal("the manifest escaped the user's command")
 	}
-	if len(loadStatuslineManifest(s.dir).Entries) != 0 {
-		t.Fatal("manifest written for a refused install")
+	writeFile(t, filepath.Join(s.dir, planLegacyConsentFile), "{}")
+	restoreLegacyStatuslines(s.dir)
+	if !strings.Contains(readTestFile(t, path), `"a > b && c"`) {
+		t.Fatalf("restored %s", readTestFile(t, path))
 	}
-	writeFile(t, s.managed[0], `{"statusLine":{"type":"command","command":"corp"}}`)
-	if err := s.install(dir); !errors.Is(err, errStatuslineManaged) {
-		t.Fatalf("managed = %v", err)
+	if _, err := os.Stat(s.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the dir stayed: %v", err)
 	}
-	for _, kind := range []string{"unknown", "container"} {
-		s.kind = kind
-		if err := s.install(dir); !errors.Is(err, errStatuslineUnstable) {
-			t.Fatalf("%s = %v", kind, err)
-		}
+	// Nothing to put back: an old consent file alone goes.
+	writeFile(t, filepath.Join(s.dir, planLegacyConsentFile), "{}")
+	restoreLegacyStatuslines(s.dir)
+	if _, err := os.Stat(s.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the consent's dir stayed: %v", err)
 	}
-	// A checkout gets past the install kind (the policy still refuses it).
-	s.kind = "checkout"
-	if err := s.install(dir); !errors.Is(err, errStatuslineManaged) {
-		t.Fatalf("checkout = %v", err)
+	restoreLegacyStatuslines("")
+	restoreLegacyStatuslines(filepath.Join(t.TempDir(), "none"))
+}
+
+func TestUninstallRestoresStatusline(t *testing.T) {
+	tc := newTestCLI(t, "linux")
+	claude := filepath.Join(tc.home, ".claude")
+	writeFile(t, filepath.Join(claude, claudeSettingsFile), userSettings)
+	s := newStatuslineRestorer(filepath.Join(tc.stateDir(), legacyStatuslineDir))
+	installOldWrapper(t, s, canonicalDir(claude))
+	tc.restoreStatuslines()
+	if c := statusLineCommand(json.RawMessage(mustMember(t, filepath.Join(claude, claudeSettingsFile), "statusLine"))); isStatuslineWrapper(c) {
+		t.Fatal("uninstall left the wrapper")
+	}
+	if !strings.Contains(tc.stdout.String(), "Put back Claude Code's status line") {
+		t.Fatalf("stdout = %s", tc.stdout.String())
 	}
 }
 
-func TestStatuslineWrapperWithoutManifest(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	path := filepath.Join(dir, "settings.json")
-	writeFile(t, path, `{"statusLine":{"type":"command","command":"\"/old/termote\" statusline"}}`)
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	m := loadStatuslineManifest(s.dir)
-	if len(m.Entries) != 1 || string(m.Entries[0].StatusLine) != "null" {
-		t.Fatalf("manifest = %+v", m)
-	}
-}
-
-func TestStatuslineRetriesARacingWrite(t *testing.T) {
-	_, dir := newTestInstaller(t)
+func TestClaudeSettingsRetriesARacingWrite(t *testing.T) {
+	_, dir := newTestRestorer(t)
 	path := filepath.Join(dir, "settings.json")
 	writeFile(t, path, `{"a":1}`)
 	tries := 0
-	err := editClaudeSettings(path, func(old json.RawMessage, exists bool) (json.RawMessage, bool, error) {
+	err := editClaudeSettingsKey(path, "statusLine", func(old json.RawMessage, exists bool) (json.RawMessage, bool, error) {
 		tries++
 		if tries == 1 {
 			// Claude Code writes in between.
@@ -223,14 +227,14 @@ func TestStatuslineRetriesARacingWrite(t *testing.T) {
 	if !strings.Contains(readTestFile(t, path), `"a": 2`) {
 		t.Fatalf("the racing write was lost: %s", readTestFile(t, path))
 	}
-	err = editClaudeSettings(path, func(json.RawMessage, bool) (json.RawMessage, bool, error) {
+	err = editClaudeSettingsKey(path, "statusLine", func(json.RawMessage, bool) (json.RawMessage, bool, error) {
 		future := time.Now().Add(time.Duration(tries) * time.Hour)
 		tries++
 		writeFile(t, path, `{"a":3}`)
 		os.Chtimes(path, future, future)
 		return json.RawMessage(`{"command":"x"}`), true, nil
 	}, false)
-	if !errors.Is(err, errStatuslineBusy) {
+	if !errors.Is(err, errSettingsBusy) {
 		t.Fatalf("always racing = %v", err)
 	}
 }
@@ -259,7 +263,7 @@ func TestStatuslineHook(t *testing.T) {
 	claude := filepath.Join(tc.home, ".claude")
 	os.MkdirAll(claude, 0o700)
 	dir := canonicalDir(claude)
-	s := newStatuslineInstaller(filepath.Join(tc.stateDir(), "plan-limits"), "/x/termote", "release")
+	s := newStatuslineRestorer(filepath.Join(tc.stateDir(), legacyStatuslineDir))
 	s.mu.Lock()
 	s.saveManifest(statuslineManifest{Entries: []statuslineEntry{{Dir: dir,
 		StatusLine: json.RawMessage(`{"type":"command","command":"read l; echo \"mine:$l:$TERMOTE_STATUSLINE\"; exit 3"}`)}}})
@@ -278,27 +282,6 @@ func TestStatuslineHook(t *testing.T) {
 	tc.env[statuslineEnvGuard] = "1"
 	if err := tc.cmdStatusline(nil); err != nil || tc.stdout.String() != "\n" {
 		t.Fatalf("guarded = %v %q", err, tc.stdout.String())
-	}
-}
-
-func TestStatuslineHookSendsWithin(t *testing.T) {
-	tc := newTestCLI(t, runtime.GOOS)
-	orig := dialLocalServer
-	t.Cleanup(func() { dialLocalServer = orig })
-	block := make(chan struct{})
-	t.Cleanup(func() { close(block) })
-	dialLocalServer = func(string, int) (net.Conn, error) {
-		<-block
-		return nil, errors.New("closed")
-	}
-	b, _ := os.ReadFile("testdata/plan_limits/claude_statusline.json")
-	tc.in = bufio.NewReader(strings.NewReader(string(b)))
-	start := time.Now()
-	if err := tc.cmdStatusline(nil); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > statuslineReportWait+100*time.Millisecond {
-		t.Fatalf("the hook took %v with a server that never answers", d)
 	}
 }
 
@@ -340,50 +323,6 @@ func TestLightSavedPort(t *testing.T) {
 	writeFile(t, tw.configFile(), "\xef\xbb\xbf{\"Port\": 7811, \"EncryptedPass\": \"x\"}")
 	if p := tw.lightSavedPort(); p != 7811 {
 		t.Fatalf("windows = %d", p)
-	}
-}
-
-func TestUninstallRestoresStatusline(t *testing.T) {
-	tc := newTestCLI(t, "linux")
-	claude := filepath.Join(tc.home, ".claude")
-	writeFile(t, filepath.Join(claude, "settings.json"), userSettings)
-	dir := canonicalDir(claude)
-	s := newStatuslineInstaller(filepath.Join(tc.stateDir(), "plan-limits"), "/x/termote", "release")
-	s.goos = "linux"
-	s.managed = nil
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	tc.restoreStatuslines()
-	if c := statusLineCommand(json.RawMessage(mustMember(t, filepath.Join(claude, "settings.json"), "statusLine"))); isStatuslineWrapper(c) {
-		t.Fatal("uninstall left the wrapper")
-	}
-	if !strings.Contains(tc.stdout.String(), "Put back Claude Code's status line") {
-		t.Fatalf("stdout = %s", tc.stdout.String())
-	}
-}
-
-// The copy of settings.json goes once the original is back, and the
-// user's command comes back byte for byte (& is not escaped).
-func TestStatuslineRestoreRemovesTheCopy(t *testing.T) {
-	s, dir := newTestInstaller(t)
-	path := filepath.Join(dir, "settings.json")
-	orig := `{"statusLine":{"type":"command","command":"a > b && c"}}`
-	writeFile(t, path, orig)
-	if err := s.install(dir); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(readTestFile(t, filepath.Join(s.dir, statuslineManifestFile)), `\u0026`) {
-		t.Fatalf("the manifest escaped the user's command: %s", readTestFile(t, filepath.Join(s.dir, statuslineManifestFile)))
-	}
-	if _, err := s.uninstall(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path + statuslineBackupSuffix); !os.IsNotExist(err) {
-		t.Fatal("the copy of settings.json stayed")
-	}
-	if !strings.Contains(readTestFile(t, path), `"a > b && c"`) {
-		t.Fatalf("restored %s", readTestFile(t, path))
 	}
 }
 

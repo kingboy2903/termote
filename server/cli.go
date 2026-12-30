@@ -283,6 +283,8 @@ func (c *cli) dispatch(cmd string, args []string) error {
 	case "socket-request":
 		return c.cmdSocketRequest(args)
 	case "statusline":
+		// Hidden: what an older Termote's Claude Code status line runs, until
+		// it is put back (statusline_restore.go).
 		return c.cmdStatusline(args)
 	case "claude-hook":
 		return c.cmdClaudeHook(args)
@@ -527,7 +529,8 @@ Commands:
   container <cmd>      Run the server in a container: up, down, logs [-f], status
   update               Update to the latest release
   uninstall [--purge]  Remove the service, the command, the install, caches and the skill,
-                       and put Claude's status line and question hook back
+                       remove Claude's question hook and put back the status line an
+                       older Termote set
                        (config, logs, recent group directories and deleted files stay;
                        --purge removes them too)
   logs [service]       View logs (server, all, follow, clean); --lines <n> (default 50),
@@ -567,8 +570,6 @@ Commands:
   bridge               What another Termote's key runs here over SSH (never by hand)
   desktop-link         What the desktop app runs to reach this server (never by hand)
   socket-request       What the CLI runs in the container to reach its server (never by hand)
-  statusline           What Claude Code's status line runs once the PWA turned it on
-                       (never by hand; uninstall puts the original back)
   claude-hook          What Claude Code runs for a question once the PWA turned Claude Code
                        questions on (never by hand; uninstall removes it)
   (no command)         Interactive menu

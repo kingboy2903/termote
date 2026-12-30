@@ -240,7 +240,7 @@ pub struct Workspace {
     refresh_task: Option<Task<()>>,
     refreshing: bool,
     refresh_again: bool,
-    /// Every agent pane's summary and the kept plan limits (overview).
+    /// Every agent pane's summary (overview).
     overview: Option<Overview>,
     host: Option<HostStats>,
     /// Checkouts whose worktrees are folded away.
@@ -757,8 +757,8 @@ impl Workspace {
         }));
     }
 
-    /// Reads the overview (agents' usage, plan limits) and the host's load
-    /// every 5 s, as the PWA's header and sidebar do.
+    /// Reads the overview (agents' usage) and the host's load every 5 s, as
+    /// the PWA's header and sidebar do.
     fn poll_extras(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self._tasks.push(cx.spawn(async move |this, cx| {

@@ -3,7 +3,7 @@ import { type MouseEvent, useRef, useState } from 'react'
 import type { DesktopUpdate } from '../hooks/use-desktop-update-status'
 import { useT } from '../i18n/i18n-context'
 import { APP_UPDATE_PATH } from '../utils/desktop-update'
-import { HeaderPopover } from './plan-limits-chip'
+import { HeaderPopover } from './header-popover'
 import { FOCUS_RING } from './ui/button'
 
 interface Props {

@@ -266,9 +266,9 @@ func (s *claudeHookInstaller) managedHooks() bool {
 // gave the status line's.
 func hookCodedError(err error) error {
 	switch {
-	case errors.Is(err, errStatuslineUnreadable):
+	case errors.Is(err, errSettingsUnreadable):
 		return errClaudeHookUnreadable
-	case errors.Is(err, errStatuslineBusy):
+	case errors.Is(err, errSettingsBusy):
 		return errClaudeHookBusy
 	}
 	return err
@@ -358,7 +358,7 @@ func (s *claudeHookInstaller) install(dir string) error {
 	err := editClaudeSettingsKey(filepath.Join(dir, claudeSettingsFile), "hooks", func(old json.RawMessage, exists bool) (json.RawMessage, bool, error) {
 		ms, arrays, err := eventArrays(old)
 		if err != nil {
-			return nil, false, errStatuslineUnreadable
+			return nil, false, errSettingsUnreadable
 		}
 		m := loadClaudeHookManifest(s.dir)
 		e, had := m.entry(dir)
@@ -474,16 +474,17 @@ func (s *claudeHookInstaller) uninstall(dir string) (claudeHookOutcome, error) {
 	if err := s.saveManifest(m); err != nil {
 		return "", err
 	}
-	if outcome == claudeHookRemoved && !statuslineLists(filepath.Join(filepath.Dir(s.dir), "plan-limits"), dir) {
+	if outcome == claudeHookRemoved && !statuslineLists(filepath.Join(filepath.Dir(s.dir), legacyStatuslineDir), dir) {
 		// The copy of settings.json goes with the last of Termote's changes.
 		removeSettingsBackup(path)
 	}
 	return outcome, nil
 }
 
-// statuslineLists and claudeHookLists report whether the status line's or
-// the hook's manifest (its dir under the state dir) still lists dir: the
-// copy of its settings.json stays while either does.
+// statuslineLists and claudeHookLists report whether the old status line's
+// manifest (statusline_restore.go) or the hook's (its dir under the state
+// dir) still lists dir: the copy of its settings.json stays while either
+// does.
 func statuslineLists(manifestDir, dir string) bool {
 	return slices.ContainsFunc(loadStatuslineManifest(manifestDir).Entries, func(x statuslineEntry) bool { return x.Dir == dir })
 }
@@ -542,7 +543,7 @@ func (c *cli) restoreClaudeHooks() {
 			c.infof("Left the hooks in %s alone: Termote's entries were changed or removed after they were added", filepath.Join(d, claudeSettingsFile))
 		case claudeHookMissing:
 		default:
-			c.warnf("Could not remove Termote's hook for Claude Code questions from %s (a copy of settings.json is kept beside it as %s)", filepath.Join(d, claudeSettingsFile), claudeSettingsFile+statuslineBackupSuffix)
+			c.warnf("Could not remove Termote's hook for Claude Code questions from %s (a copy of settings.json is kept beside it as %s)", filepath.Join(d, claudeSettingsFile), claudeSettingsFile+settingsBackupSuffix)
 		}
 	}
 }

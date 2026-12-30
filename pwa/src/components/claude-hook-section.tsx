@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  ClaudeHookError,
   type ClaudeHookState,
   fetchClaudeHookState,
   setClaudeHook,
 } from '../hooks/use-mux-api'
 import { useT } from '../i18n/i18n-context'
-import { planLimitsErrorText } from '../utils/plan-limits'
+import { errorKey } from '../utils/server-error'
 import { visibleUnsafe } from '../utils/unsafe-chars'
 import { Button } from './ui/button'
 import { ConfirmDialog } from './ui/confirm-dialog'
@@ -49,7 +50,14 @@ export function ClaudeHookSection({ machine }: { machine?: string } = {}) {
           ),
       )
     } catch (err) {
-      setError(planLimitsErrorText(err, t))
+      // errors.<code>; the generic failure for anything but a coded refusal
+      setError(
+        t(
+          errorKey(
+            err instanceof ClaudeHookError ? err.code : 'plan_limits_failed',
+          ),
+        ),
+      )
       load()
     } finally {
       setBusy(false)

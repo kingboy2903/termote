@@ -354,20 +354,12 @@ export default {
     'Thư mục socket của Zellij không phải của riêng người dùng này',
   'errors.zellij_version_mismatch':
     'Zellij được nâng cấp trong lúc các phiên vẫn đang chạy. Hãy khởi động lại chúng hoặc Termote',
-  'errors.plan_limits_statusline_native_only':
-    'Chỉ server chạy native mới nhận được status line',
   'errors.plan_limits_statusline_settings_unreadable':
     'Không đọc được settings.json của Claude Code; hãy sửa rồi thử lại',
-  'errors.plan_limits_statusline_managed':
-    'Status line đang do chính sách của quản trị viên đặt',
   'errors.plan_limits_statusline_busy':
     'settings.json liên tục thay đổi trong lúc Termote ghi; hãy thử lại',
-  'errors.plan_limits_statusline_unstable_install':
-    'Chỉ khi Termote được cài bằng trình cài đặt hoặc Homebrew, hoặc chạy từ bản checkout, thì mới làm status line được',
   'errors.plan_limits_too_large': 'Yêu cầu quá lớn',
-  'errors.plan_limits_failed': 'Không đổi được giới hạn gói',
-  'errors.plan_limits_browser_only':
-    'Giới hạn gói chỉ bật được từ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp',
+  'errors.plan_limits_failed': 'Không đổi được settings của Claude Code',
   'errors.claude_hook_native_only':
     'Chỉ server chạy native mới nhận được câu hỏi của Claude Code',
   'errors.claude_hook_settings_unreadable':

@@ -502,7 +502,7 @@ Part of the [security invariants](README.md): who gets in and as what: config, s
   `server/cli_container_request.go`): `container up` passes `TERMOTE_CONTAINER_CLI_SOCKET_DIR=/tmp/termote-cli`
   (the container's own `/tmp`, never the state volume, which outlives it), and the container's server
   opens one socket there, `cli.sock`, required with sign-in on. It is the CLI socket only: no machine
-  bridge, no desktop socket, and none of what a native socket dir turns on (claude-hook, plan limits,
+  bridge, no desktop socket, and none of what a native socket dir turns on (claude-hook,
   sign-in link files). A connection there is signed in as Basic auth with the password was (`authBasic`,
   full role), never as `authLocal`, so every route only the native CLI may use refuses it as it refused
   the password; code running in the container can open it, as it could read the password the

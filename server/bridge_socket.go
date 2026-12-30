@@ -102,10 +102,10 @@ func originCLI(r *http.Request) bool {
 // any role and origin. Of the job ledger: a finish only from the other
 // Termote's CLI (originCLIAuth), its env confirm and the grants only from a
 // browser signed in there with a full role (signedInBrowserOrigin): the
-// user's own decisions, made in a browser, there as here. Plan limits and
-// the worktree setup are reached: a full client could type the same in a
-// terminal here, and their changes take a signed-in browser there
-// (canGrant, planMayChange).
+// user's own decisions, made in a browser, there as here. Claude Code
+// questions' settings and the worktree setup are reached: a full client
+// could type the same in a terminal here, and turning them on takes a
+// signed-in browser there (canGrant, claudeSettingsMayChange).
 func machineForbidden(p string, a authInfo) bool {
 	switch p {
 	case loginPath, pairPath, loginLinkPath, logoutPath, loginLinksRoute:

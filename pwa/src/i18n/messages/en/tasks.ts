@@ -74,11 +74,6 @@ export default {
   'tasks.ago.minutes': '{n} min ago',
   'tasks.ago.hours': '{n} h ago',
   'tasks.ago.days': '{n} d ago',
-  // When a rate limit window resets: at {when} "14:30" or "Mon 09:00", on
-  // the day {when} "28/10"
-  'tasks.reset.now': 'resets now',
-  'tasks.reset.at': 'resets {when}',
-  'tasks.reset.on': 'resets {when}',
 
   // The agent overview (components/overview-screen.tsx)
   'tasks.overview.title': 'Agents',
@@ -114,7 +109,7 @@ export default {
   // "12.3k", every agent's tokens today
   'tasks.usage.button': 'Today {tokens}',
   'tasks.usage.buttonName': 'Tokens today: {tokens}',
-  'tasks.usage.panel': 'Tokens and limits',
+  'tasks.usage.panel': 'Token usage',
   'tasks.usage.panelTitle': 'Token usage · every session',
   'tasks.usage.panelHint': "Each agent's own session total stays on its card",
   // The row of the tokens under each agent's cost

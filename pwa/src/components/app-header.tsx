@@ -106,9 +106,8 @@ interface Props {
   // Workspaces hidden from what is drawn: the overview's count leaves out
   // their jobs' asks
   hiddenGroupIds?: ReadonlySet<string>
-  // How full the open pane's agent is (HeaderUsageChip); renders nothing
-  // when it has nothing to show
-  usageChip?: ReactNode
+  // The desktop app's update progress, where no sidebar shows it
+  updateChip?: ReactNode
   // How busy the machine running Termote is (HeaderHostChip), with the Host
   // sheet it opens
   hostChip?: ReactNode
@@ -190,7 +189,7 @@ function MobileHeader(p: Props) {
         <ConnectionIndicator state={p.connectionState} onRetry={p.onRetry} />
       )}
       {p.hostChip}
-      {p.usageChip}
+      {p.updateChip}
       {p.paneMenu}
       <ViewMenu
         views={p.views}
@@ -331,7 +330,7 @@ function DesktopHeader(p: Props) {
         className="mb-0.5 flex shrink-0 items-center gap-1"
       >
         {p.hostChip}
-        {p.usageChip}
+        {p.updateChip}
         {inHeader && (
           <ViewSwitcher
             views={p.views}

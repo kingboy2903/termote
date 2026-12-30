@@ -94,12 +94,6 @@ import {
   notifyWorkerReady,
   requestNotify,
 } from '../utils/notify-permission'
-import {
-  PLAN_LIMITS_MODES,
-  PLAN_LIMITS_WINDOWS,
-  type PlanLimitsMode,
-  type PlanLimitsWindow,
-} from '../utils/plan-limits'
 import { isApplePlatform } from '../utils/platform'
 import { serverErrorText } from '../utils/server-error'
 import { SIDEBAR_LAYOUTS, type SidebarLayout } from '../utils/sidebar-layout'
@@ -120,7 +114,6 @@ import { DesktopAppSection } from './desktop-app-section'
 import { DevicesSection } from './devices-section'
 import { LogsSection } from './logs-section'
 import { MachinesSection } from './machines-section'
-import { PlanLimitsSection } from './plan-limits-section'
 import { PromptTemplatesSection } from './prompt-templates-section'
 import { ServerSection } from './server-section'
 import { SettingsCard } from './settings-card'
@@ -181,8 +174,8 @@ interface Props {
     key: K,
     value: Settings[K],
   ) => void
-  // The label of the machine open, '' or absent for this server: plan
-  // limits are that machine's
+  // The label of the machine open, '' or absent for this server: the
+  // Claude Code questions are that machine's
   machine?: string
   // Shows the welcome screen again (closing Settings)
   onShowWelcome?: () => void
@@ -1087,17 +1080,6 @@ function MarkdownStylePreview({ style }: { style: MarkdownStyle }) {
       </span>
     </span>
   )
-}
-
-const PLAN_LIMITS_MODE_LABEL: Record<PlanLimitsMode, MessageKey> = {
-  off: 'settings.planLimits.off',
-  used: 'settings.planLimits.used',
-  remaining: 'settings.planLimits.remaining',
-}
-
-const PLAN_LIMITS_WINDOW_LABEL: Record<PlanLimitsWindow, MessageKey> = {
-  weekly: 'settings.planLimitsWindow.weekly',
-  session: 'settings.planLimitsWindow.session',
 }
 
 const SIDEBAR_LAYOUT_LABEL: Record<SidebarLayout, MessageKey> = {
@@ -2262,56 +2244,13 @@ export function SettingsModal({
     icon: Gauge,
     keywords: 'settings.keywords.usage',
     rows: (
-      <>
-        <SettingsRow title="settings.usage" desc={t('settings.usageDesc')}>
-          <Switch
-            label={t('settings.usage')}
-            checked={settings.showUsageChip}
-            onChange={(v) => onUpdateSetting('showUsageChip', v)}
-          />
-        </SettingsRow>
-        <SettingsRow title="settings.cost" desc={t('settings.costDesc')}>
-          <Switch
-            label={t('settings.cost')}
-            checked={settings.showCost}
-            onChange={(v) => onUpdateSetting('showCost', v)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="settings.planLimits"
-          desc={t('settings.planLimitsDesc')}
-          layout="stack"
-        >
-          <SegmentedControl
-            label={t('settings.planLimits')}
-            options={PLAN_LIMITS_MODES.map((m) => ({
-              value: m,
-              label: t(PLAN_LIMITS_MODE_LABEL[m]),
-              content: t(PLAN_LIMITS_MODE_LABEL[m]),
-            }))}
-            value={settings.planLimitsMode}
-            onChange={(v) => onUpdateSetting('planLimitsMode', v)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="settings.planLimitsWindow"
-          desc={t('settings.planLimitsWindowDesc')}
-        >
-          <SegmentedControl
-            label={t('settings.planLimitsWindow')}
-            options={PLAN_LIMITS_WINDOWS.map((w) => ({
-              value: w,
-              label: t(PLAN_LIMITS_WINDOW_LABEL[w]),
-              content: t(PLAN_LIMITS_WINDOW_LABEL[w]),
-            }))}
-            value={settings.planLimitsWindow}
-            onChange={(v) => onUpdateSetting('planLimitsWindow', v)}
-          />
-        </SettingsRow>
-        <SearchGate>
-          <PlanLimitsSection machine={machine} />
-        </SearchGate>
-      </>
+      <SettingsRow title="settings.cost" desc={t('settings.costDesc')}>
+        <Switch
+          label={t('settings.cost')}
+          checked={settings.showCost}
+          onChange={(v) => onUpdateSetting('showCost', v)}
+        />
+      </SettingsRow>
     ),
   })
 

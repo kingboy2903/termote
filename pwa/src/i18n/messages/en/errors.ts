@@ -356,20 +356,12 @@ export default {
     'The Zellij socket directory is not private to this user',
   'errors.zellij_version_mismatch':
     'Zellij was upgraded while sessions were running. Restart them or Termote',
-  'errors.plan_limits_statusline_native_only':
-    'Only a native server can take the status line',
   'errors.plan_limits_statusline_settings_unreadable':
     "Claude Code's settings.json could not be read; fix it and try again",
-  'errors.plan_limits_statusline_managed':
-    "An administrator's policy sets the status line",
   'errors.plan_limits_statusline_busy':
     'settings.json kept changing while Termote wrote it; try again',
-  'errors.plan_limits_statusline_unstable_install':
-    'Only Termote installed with the installer or Homebrew, or run from a checkout, can be the status line',
   'errors.plan_limits_too_large': 'The request is too large',
-  'errors.plan_limits_failed': 'Plan limits could not be changed',
-  'errors.plan_limits_browser_only':
-    'Plan limits are turned on only from a browser signed in with the password or a paired device',
+  'errors.plan_limits_failed': "Claude Code's settings could not be changed",
   'errors.claude_hook_native_only':
     'Only a native server takes Claude Code questions',
   'errors.claude_hook_settings_unreadable':

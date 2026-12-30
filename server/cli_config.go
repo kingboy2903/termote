@@ -59,7 +59,7 @@ type savedConfig struct {
 	HcEnv hcEnv
 	// ClaudeConfigDir and CodexHome are the CLAUDE_CONFIG_DIR and CODEX_HOME
 	// of the shell running start: the service has no shell environment, and
-	// plan limits read the accounts of these directories by default.
+	// the Claude hook and Codex panes default to these directories.
 	ClaudeConfigDir string
 	CodexHome       string
 	// User is the Basic auth username, shared by native and container; ""

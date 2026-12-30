@@ -140,8 +140,19 @@ test.describe('chat view of an OpenCode pane', () => {
     await expect(conversation).toContainText('look at this')
     await expect(conversation).toContainText('Done after tool.')
     await expect(conversation).toContainText('PERM please')
-    // The context the last request filled, of the model's window
-    await expect(page.getByRole('button', { name: /^Agent usage: context \d+%/ })).toBeVisible()
+    // The context the last request filled, of the model's window (the
+    // overview's card shows it)
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const res = await fetch('/api/mux/overview')
+            const body = (await res.json()) as { panes: { usage?: { contextPercent?: number } }[] }
+            return body.panes.some((p) => typeof p.usage?.contextPercent === 'number')
+          }),
+        { timeout: 20000 },
+      )
+      .toBe(true)
 
     // The pasted image shows small (no number: the text names none), read
     // from the service, and opens full screen from there

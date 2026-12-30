@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -90,19 +88,6 @@ func TestCodexAccountHome(t *testing.T) {
 	}
 }
 
-func TestAccountKey(t *testing.T) {
-	a, b := accountKey("/home/someone/.codex"), accountKey("/home/someone/.codex-work")
-	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(a) || a == b {
-		t.Errorf("keys = %q, %q", a, b)
-	}
-	if accountKey("/home/someone/.codex/") != a {
-		t.Error("a trailing slash changed the key")
-	}
-	if strings.Contains(a, "someone") {
-		t.Errorf("key names the path: %q", a)
-	}
-}
-
 func parseCodexUsageFixture(t *testing.T) []TranscriptEntry {
 	t.Helper()
 	b, err := os.ReadFile("testdata/codex/rollout-usage-0.162.1.jsonl")
@@ -123,22 +108,9 @@ func TestCodexTokenCountUsage(t *testing.T) {
 	if first == nil || first.contextTokens != 20_120 || first.window != 258_400 || first.noContext {
 		t.Errorf("first = %+v", first)
 	}
-	// The last turn's request, then a limits-only row that keeps it.
+	// The last turn's request, then a row without context that keeps it.
 	if last == nil || last.contextTokens != 50_307 || last.window != 258_400 || last.noContext {
 		t.Fatalf("last = %+v", last)
-	}
-	l := last.limits
-	if l == nil || l.plan != "team" || l.ts != "2026-10-14T01:06:10.000Z" || len(l.windows) != 2 {
-		t.Fatalf("limits = %+v", l)
-	}
-	want := []usageWindow{
-		{UsedPercent: 3.5, WindowMinutes: 300, ResetsAt: "2026-10-14T06:04:30Z"},
-		{UsedPercent: 0.5, WindowMinutes: 10080, ResetsAt: "2026-10-21T01:04:30Z"},
-	}
-	for i, w := range want {
-		if l.windows[i] != w {
-			t.Errorf("window %d = %+v, want %+v", i, l.windows[i], w)
-		}
 	}
 }
 
@@ -177,36 +149,22 @@ func TestAddCodexTokenCount(t *testing.T) {
 		}
 	}
 
-	// Context only, then limits only: the second keeps the first's context.
+	// Context only, then a row with rate limits alone: the second keeps
+	// the first's context.
 	e := fresh()
 	addCodexTokenCount(e, parseCodexTokenCount(row(ctx)))
-	if u := e[0].usage; u == nil || u.contextTokens != 30_000 || u.window != 100_000 || u.limits != nil {
+	if u := e[0].usage; u == nil || u.contextTokens != 30_000 || u.window != 100_000 {
 		t.Fatalf("context = %+v", u)
 	}
 	addCodexTokenCount(e, parseCodexTokenCount(row(`"info":null,`+limits(`"primary":{"used_percent":140,"window_minutes":300,"resets_at":0},"secondary":null`))))
-	u := e[0].usage
-	if u.contextTokens != 30_000 || u.limits == nil || u.limits.plan != "" || len(u.limits.windows) != 1 {
-		t.Fatalf("limits = %+v", u)
+	if u := e[0].usage; u == nil || u.contextTokens != 30_000 || u.noContext {
+		t.Fatalf("after limits = %+v", u)
 	}
-	// Clamped to 100, no reset time when none was recorded.
-	if w := u.limits.windows[0]; w.UsedPercent != 100 || w.ResetsAt != "" {
-		t.Errorf("window = %+v", w)
-	}
-
-	// Limits without context make a usage that names no context.
+	// Rate limits without context make no usage.
 	e = fresh()
-	addCodexTokenCount(e, parseCodexTokenCount(row(`"info":null,`+limits(`"primary":{"used_percent":-3,"window_minutes":300,"resets_at":1}`))))
-	if u := e[0].usage; u == nil || !u.noContext || u.limits.windows[0].UsedPercent != 0 {
+	addCodexTokenCount(e, parseCodexTokenCount(row(`"info":null,`+limits(`"primary":{"used_percent":3,"window_minutes":300,"resets_at":1}`))))
+	if u := e[0].usage; u != nil {
 		t.Errorf("limits only = %+v", u)
-	}
-
-	// A time that cannot be read: no limits, the context still counts.
-	e = fresh()
-	bad := bytes.Replace(row(ctx+","+limits(`"primary":{"used_percent":1,"window_minutes":300,"resets_at":1}`)),
-		[]byte("2026-10-14T01:00:00Z"), []byte("yesterday"), 1)
-	addCodexTokenCount(e, parseCodexTokenCount(bad))
-	if u := e[0].usage; u == nil || u.limits != nil || u.contextTokens != 30_000 {
-		t.Errorf("bad time = %+v", u)
 	}
 }
 

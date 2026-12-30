@@ -92,9 +92,9 @@ func runServe(args []string) int {
 	cfg.RecentGroupsDir = c.recentGroupsDir()
 	cfg.TasksDir = filepath.Join(c.stateDir(), "tasks")
 	cfg.JobsDir = filepath.Join(c.stateDir(), "jobs")
-	cfg.PlanLimitsDir = filepath.Join(c.stateDir(), "plan-limits")
+	cfg.LegacyStatuslineDir = filepath.Join(c.stateDir(), legacyStatuslineDir)
 	cfg.ClaudeHookDir = filepath.Join(c.stateDir(), "claude-hook")
-	cfg.StatuslineExe, cfg.StatuslineInstall = c.stableExe(), serverInstall
+	cfg.ClaudeHookExe, cfg.ClaudeHookInstall = c.stableExe(), serverInstall
 	cfg.WorktreeSetupDir = filepath.Join(c.stateDir(), "worktree-setup")
 	cfg.InstanceDir = c.stateDir()
 	if cfg.LocalSocketDir != "" {

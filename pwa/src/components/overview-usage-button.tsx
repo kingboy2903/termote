@@ -1,11 +1,7 @@
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { agentLabel, reportedCostAgent } from '../chat-agents'
-import type {
-  HistoryAgent,
-  OverviewAccount,
-  UsageSummary,
-} from '../hooks/use-mux-api'
+import type { HistoryAgent, UsageSummary } from '../hooks/use-mux-api'
 import { useSettings } from '../hooks/use-settings'
 import { useT } from '../i18n/i18n-context'
 import {
@@ -15,14 +11,12 @@ import {
   formatTokenCount,
   type UsageTotal,
 } from '../utils/usage-cost'
-import { AccountUsageStrip } from './account-usage-strip'
 import { FOCUS_RING } from './ui/button'
 
 const AGENTS: HistoryAgent[] = ['claude', 'codex', 'opencode']
 
 interface Props {
   summary?: UsageSummary
-  accounts: readonly OverviewAccount[]
   // Server time (ms)
   now: number
   // Server time minus this device's (ms): today is this device's
@@ -30,15 +24,9 @@ interface Props {
 }
 
 // The overview header's tokens: today's, every agent's together, never a
-// cost. It opens a panel with each agent's tokens today and in 7 days and
-// the Codex accounts' rate limits. Nothing without a token in the 7 days or
-// a Codex account.
-export function OverviewUsageButton({
-  summary,
-  accounts,
-  now,
-  clockOffset,
-}: Props) {
+// cost. It opens a panel with each agent's tokens today and in 7 days.
+// Nothing without a token in the 7 days.
+export function OverviewUsageButton({ summary, now, clockOffset }: Props) {
   const { t, locale } = useT()
   const { settings } = useSettings()
   const [open, setOpen] = useState(false)
@@ -49,7 +37,7 @@ export function OverviewUsageButton({
   const deviceNow = now - clockOffset
   const days = summary ? foldBuckets(summary.buckets, deviceNow) : {}
   const totals = Object.values(days)
-  const shown = totals.length > 0 || accounts.length > 0
+  const shown = totals.length > 0
 
   // A tap outside closes the panel; focus moves into it once open
   useEffect(() => {
@@ -229,11 +217,6 @@ export function OverviewUsageButton({
                 </p>
               )}
             </section>
-          )}
-          {accounts.length > 0 && (
-            <div className="border-t border-border pt-2.5 [&>section]:mb-0 [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0">
-              <AccountUsageStrip accounts={accounts} now={now} />
-            </div>
           )}
         </div>
       )}

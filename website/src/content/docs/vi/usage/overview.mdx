@@ -29,8 +29,7 @@ Màn hình tổng quan có hai tab. Tab **Agent** chứa thẻ của các agent;
 màu đỏ cho những agent đang chờ bạn. Tab **Kế hoạch** chứa các việc của một
 [orchestrator](/vi/usage/orchestrator/); nhãn tab đếm số việc đang mở, kèm một số màu đỏ cho những việc
 có agent đang chờ bạn. Nếu server không có sổ việc, chỉ còn phần Agent và không có hàng tab. Màn hình
-tổng quan mở vào tab bạn xem lần trước trên thiết bị này; thông báo của một việc mở tab Kế hoạch, còn chip
-mức dùng trên header mở tab Agent ngay tại thẻ của pane đó. Những gì đang mở ở một tab (hộp thoại đã bỏ
+tổng quan mở vào tab bạn xem lần trước trên thiết bị này; thông báo của một việc mở tab Kế hoạch. Những gì đang mở ở một tab (hộp thoại đã bỏ
 qua, phần Lịch sử, chi tiết của một việc) vẫn mở nguyên trong lúc bạn xem tab kia.
 
 ## Các thẻ
@@ -170,54 +169,10 @@ bằng `~`, cho tới khi context vượt quá 200k. Với Codex, phần trăm l
 sách model của chính OpenCode cho model đó; model không có trong danh sách thì chỉ hiện số token, không có
 phần trăm.
 
-Khi một pane Codex đăng nhập bằng gói ChatGPT, dải **Tài khoản** sau nút token trên header (xem
-[Token và chi phí](#token-và-chi-phí)) cho biết hạn mức của tài khoản đó: một thanh cho cửa sổ phiên và
-một thanh cho cửa sổ tuần, khi nào mỗi cửa sổ được đặt lại, và lần cuối Codex ghi lại các số này. Số cũ
-hơn 30 phút thì mờ đi, vì từ đó tới giờ tài khoản có thể đã được dùng ở nơi khác. Dải này có thêm tài
-khoản Claude Code khi status line của Claude Code báo số liệu (xem [giới hạn gói](#plan-limits)).
-
-Header cũng có một chip nhỏ cho pane đang mở, ví dụ `ctx 72% · 7d 95%` (phần hạn mức chỉ có khi tài khoản
-của pane có hạn mức). Chạm vào chip để mở màn hình tổng quan ngay tại thẻ của pane đó. Muốn tắt chip, vào
-**Cài đặt > Mức sử dụng > Mức dùng của agent trên thanh tiêu đề**. Thanh tiêu đề trên điện thoại không đủ chỗ cho mọi
-chip: một nút đồng hồ đo, với chấm màu theo mức đầy nhất, mở cùng lúc thông tin máy host, mức dùng của pane
-này và giới hạn gói.
-
-<a id="plan-limits"></a>
-
-### Giới hạn gói
-
-Chip ở chân sidebar cho biết bạn đã dùng bao nhiêu trong gói Claude và Codex: mỗi agent một thanh, cho cửa
-sổ tuần hoặc cửa sổ phiên. Bấm vào chip để xem mọi tài khoản, mỗi cửa sổ một thanh (phiên, tuần, và cửa sổ
-tuần riêng của một model như **Tuần · Opus** nếu gói có), và khi nào mỗi cửa sổ được đặt lại. Khi sidebar thu gọn, chip là một biểu tượng kèm chấm màu; trong cửa sổ focus, chip nằm trên
-thanh tiêu đề, còn trên điện thoại thì nằm sau nút đồng hồ đo của thanh tiêu đề. **Cài đặt > Mức sử dụng > Giới hạn gói** cho bạn chọn
-**Tắt**, **Đã dùng** hoặc **Còn lại** cho mọi nơi hiện hạn mức (Tắt chỉ ẩn đi, không thu hồi gì), và cửa sổ
-mà chip hiện.
-
-Số liệu đến từ hai nguồn, và không nguồn nào đọc thông tin đăng nhập hay hỏi API của nhà cung cấp:
-
-- **Transcript** (Codex): những gì các dòng của nó ghi lại, luôn bật, như đã nói ở trên. Khi màn hình
-  tổng quan đang đóng, chip có thể hiện các số này chậm tối đa một phút.
-- **Status line của Claude**: bật **Đọc giới hạn của Claude từ status line**. Termote trở thành status line
-  của Claude Code, vẫn chạy status line của bạn y như cũ và lấy hạn mức mà Claude Code truyền vào. Nguồn
-  này cần server native (không phải container) cài bằng trình cài đặt hoặc Homebrew (hoặc chạy từ một bản
-  checkout), và nó đổi `statusLine` trong `settings.json` của Claude Code (một bản sao của file gốc được
-  giữ ở `settings.json.termote-bak` cho tới khi status line của bạn được trả lại và hook câu hỏi Claude
-  Code của Termote ở đó đã tắt). Tài khoản hiện ra chừng nào status line của nó còn báo số liệu trong 30
-  phút gần nhất.
-
-Status line được đặt trong `CLAUDE_CONFIG_DIR` như trong shell đã chạy `termote start`, nếu không có thì là
-`~/.claude`; đổi biến này thì hãy chạy lại `termote start`. Agent trong pane có thể chạy với thư mục khác, và
-chương trình nào trong pane cũng có thể khai báo một thư mục, nên thư mục như vậy được liệt kê dưới công tắc
-kèm nút **Đặt luôn ở đó**, và Termote chỉ đặt status line của mình vào đó sau khi bạn bấm nút này. Thiết bị chỉ xem
-thấy các thanh, không bao giờ thấy đường dẫn.
-
-Chỉ trình duyệt đăng nhập bằng mật khẩu hoặc thiết bị đã ghép cặp có toàn quyền mới bật được status line hay
-xác nhận một thư mục: lệnh `termote` thì không, nên agent trong pane cũng không, và server chạy với
-`--no-auth` cũng không. Thiết bị nào có toàn quyền cũng tắt được. `termote uninstall` trả lại status line
-của bạn (status line bạn đã đổi sau đó thì được giữ nguyên); hãy tắt status line trước khi chạy
-`brew uninstall`, vì lệnh đó không làm bước này. Khi đang mở [một máy khác](/vi/usage/machines/), giới hạn
-gói là của máy đó: transcript và status line của máy đó, do một trình duyệt đăng nhập ở đây bằng mật khẩu
-hoặc thiết bị đã ghép cặp có toàn quyền bật hay tắt.
+Termote không hiện giới hạn gói (gói Claude hay ChatGPT còn lại bao nhiêu): nó không đọc thông tin đăng
+nhập, không gọi API của nhà cung cấp và không còn đặt status line của Claude Code nữa. Nếu một bản Termote
+cũ đã tự đặt mình làm status line của bạn, server sẽ trả lại status line của bạn khi khởi động, và
+`termote uninstall` cũng vậy; status line bạn đã đổi sau đó thì được giữ nguyên.
 
 ## Token và chi phí
 
@@ -225,7 +180,7 @@ Mỗi thẻ của một phiên Claude Code, Codex hoặc OpenCode cho biết phi
 token đó tốn bao nhiêu nếu tính theo giá API niêm yết, ví dụ `1,2M token · ~3,40 US$`; phần của subagent nằm
 trên một dòng riêng. Header của màn hình tổng quan hiện tổng token hôm nay của mọi agent, không bao giờ kèm
 chi phí; chạm vào đó để mở một dải cộng mọi phiên của user chạy server, trong hôm nay và trong 7 ngày qua,
-mỗi agent một dòng kèm chi phí, cùng hạn mức của các tài khoản Codex. Ngày được tính theo thiết bị của bạn;
+mỗi agent một dòng kèm chi phí. Ngày được tính theo thiết bị của bạn;
 `Esc` đóng dải mà vẫn để màn hình tổng quan mở. Dải tương tự ở đầu
 [Lịch sử phiên](/vi/usage/agent-chat/#tiếp-tục-phiên-cũ) tính các phiên trong thư mục của pane, và một
 phiên cũ hiện tổng của chính nó dưới tiêu đề.

@@ -430,69 +430,12 @@ export interface OverviewUsage {
   exact?: boolean
 }
 
-// One rate limit window of an account: the share used, its length and when
-// it resets (RFC 3339). kind (session, weekly, monthly), model (a weekly
-// window of one model) and label (a limit the provider names) come with the
-// plan limits.
-export interface UsageWindow {
-  usedPercent: number
-  windowMinutes: number
-  resetsAt?: string
-  kind?: 'session' | 'weekly' | 'monthly'
-  model?: string
-  label?: string
-}
-
-// Where an account's limits came from: a Codex transcript, or a Claude
-// config dir's status line
-export type AccountSource = 'transcript' | 'statusline'
-
-// An account's rate limits: a Codex account's as its newest token_count row
-// recorded them, or a Claude account's as its status line reported them, at
-// updatedAt. key groups the panes using it; it names no path.
-export interface OverviewAccount {
-  key: string
-  agent: 'codex' | 'claude'
-  plan?: string
-  source?: AccountSource
-  windows: UsageWindow[]
-  updatedAt?: string
-}
-
-// An agent's config directory: the default one, or one a pane's agent runs
+// A Claude config directory: the default one, or one a pane's agent runs
 // with (waiting for its own confirm). name: its path, full client only.
-export interface PlanLimitsDir {
+export interface ClaudeDir {
   key: string
   agent: 'claude' | 'codex'
   name?: string
-}
-
-// GET /api/mux/plan-limits: whether Claude Code's status line reports the
-// limits. full: this client may change it; browserOnly: it has full access,
-// but turning it on takes a browser signed in with the password or a paired
-// device (a server without sign-in): it turns it off only. default: the
-// Claude config dir turning it on writes; pendingDirs: the panes' Claude
-// config dirs it is not set in yet (from a Termote before them: absent).
-export interface PlanLimitsStatus {
-  os: string
-  full: boolean
-  browserOnly?: boolean
-  statusline: {
-    available: boolean
-    reason?: 'native_only' | 'unstable_install' | 'unavailable'
-    default?: PlanLimitsDir
-    installed: PlanLimitsDir[]
-    pendingDirs?: PlanLimitsDir[]
-    lastAt?: string
-  }
-}
-
-export async function fetchPlanLimits(): Promise<PlanLimitsStatus> {
-  const res = await fetch(`${apiBase()}/plan-limits`, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  })
-  if (!res.ok) throw await requestError(res)
-  return res.json()
 }
 
 // herdr-core's restore_screen (Settings, hc only): whether the core
@@ -571,41 +514,28 @@ export async function setHcLayoutSource(
   return res.json()
 }
 
-// A plan limits write the server refused: its code, for errors.<code>
-export class PlanLimitsError extends Error {
+// A Claude hook write the server refused: its code, for errors.<code>
+export class ClaudeHookError extends Error {
   constructor(readonly code: string) {
     super(code)
   }
 }
 
-async function planLimitsWrite<T>(path: string, body: unknown): Promise<T> {
+async function claudeHookWrite<T>(path: string, body: unknown): Promise<T> {
   const data = (await write('POST', path, body)) as T & {
     code?: string
     error?: string
   }
   if (data.code || data.error)
-    throw new PlanLimitsError(data.code ?? 'plan_limits_failed')
+    throw new ClaudeHookError(data.code ?? 'plan_limits_failed')
   return data
 }
 
-// One directory's outcome of turning the status line source on or off
-export interface StatuslineResult {
+// One directory's outcome of turning the hook on or off
+export interface ClaudeHookResult {
   key: string
   name?: string
   outcome: 'installed' | 'restored' | 'changed' | 'missing' | (string & {})
-}
-
-// Turns the status line source on (in the default Claude config dir and the
-// panes' dirs named by their keys) or off (in the dirs named, or all).
-export async function setPlanLimitsStatusline(
-  enabled: boolean,
-  dirs: string[] = [],
-): Promise<StatuslineResult[]> {
-  const r = await planLimitsWrite<{ results: StatuslineResult[] }>(
-    '/plan-limits/statusline',
-    { enabled, dirs },
-  )
-  return r.results
 }
 
 // Claude Code questions through its hook (Settings): whether it is on, in
@@ -617,8 +547,8 @@ export interface ClaudeHookState {
   full: boolean
   browserOnly?: boolean
   enabled: boolean
-  dirs: PlanLimitsDir[]
-  pendingDirs: PlanLimitsDir[]
+  dirs: ClaudeDir[]
+  pendingDirs: ClaudeDir[]
 }
 
 export async function fetchClaudeHookState(): Promise<ClaudeHookState> {
@@ -634,13 +564,12 @@ export async function fetchClaudeHookState(): Promise<ClaudeHookState> {
 export function setClaudeHook(
   enabled: boolean,
   dirs: string[] = [],
-): Promise<{ results: StatuslineResult[]; state: ClaudeHookState }> {
-  return planLimitsWrite('/claude-hook/settings', { enabled, dirs })
+): Promise<{ results: ClaudeHookResult[]; state: ClaudeHookState }> {
+  return claudeHookWrite('/claude-hook/settings', { enabled, dirs })
 }
 
 // One overview card's data beyond the snapshot. lastTs: when the agent last
-// wrote (server time). usage: how full its context is. accountKey: the
-// Codex account it uses. unavailable: what could not be read this time
+// wrote (server time). usage: how full its context is. unavailable: what could not be read this time
 // ('transcript', 'changes', 'sessionUsage'), shown as pending.
 export interface OverviewPane {
   paneId: string
@@ -654,7 +583,6 @@ export interface OverviewPane {
   // The session's tokens so far and their estimated cost, once the server
   // read them (in the background)
   sessionUsage?: SessionUsageTotals
-  accountKey?: string
   unavailable?: string[]
   // The signed cursor of the conversation the card sums up, which its Stop
   // names
@@ -680,23 +608,11 @@ export interface SessionUsageTotals {
 export interface Overview {
   serverNow: string
   panes: OverviewPane[]
-  accounts?: OverviewAccount[]
 }
 
-// Every agent's summary, in one read for all the overview's cards; with
-// pane, that pane's alone and without its changes (the header's chip).
-// accountsOnly: the accounts without the panes, which the server then reads
-// far less often; one from before it ignores that and sends everything.
-export async function fetchOverview(
-  pane?: string,
-  accountsOnly = false,
-): Promise<Overview> {
-  const params = [
-    ...(pane === undefined ? [] : [`pane=${encodeURIComponent(pane)}`]),
-    ...(accountsOnly ? ['only=accounts'] : []),
-  ]
-  const q = params.length ? `?${params.join('&')}` : ''
-  const res = await fetch(`${apiBase()}/overview${q}`, {
+// Every agent's summary, in one read for all the overview's cards.
+export async function fetchOverview(): Promise<Overview> {
+  const res = await fetch(`${apiBase()}/overview`, {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   if (!res.ok) throw await requestError(res)

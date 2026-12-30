@@ -17,9 +17,8 @@ import (
 //   - POST /api/mux/claude-hook/settings: {enabled, dirs?: [key]}.
 //
 // The hook is turned on, and a pane's dir confirmed, only from a browser
-// signed in (planMayChange, as the plan limits' status line): never the CLI
-// over the local socket or Basic auth, so never an agent in a pane. Any full
-// client turns it off.
+// signed in (claudeSettingsMayChange): never the CLI over the local socket
+// or Basic auth, so never an agent in a pane. Any full client turns it off.
 
 var errClaudeHookBrowserOnly = &codedError{"claude_hook_browser_only",
 	"Claude Code questions are turned on from a browser signed in with the password or a paired device only", http.StatusForbidden}
@@ -45,7 +44,7 @@ func (a *agentAPI) handleClaudeHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ev claudeHookEvent
-	if !decodePlanBody(w, r, &ev, claudeHookBody) {
+	if !decodeLimitedBody(w, r, &ev, claudeHookBody) {
 		return
 	}
 	// Only a session of a Claude config dir the user turned it on for.
@@ -140,14 +139,14 @@ func (a *agentAPI) claudeHookPane(session string) string {
 type claudeHookView struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
-	// Full: the client may turn it on (planMayChange); BrowserOnly: a full
+	// Full: the client may turn it on (claudeSettingsMayChange); BrowserOnly: a full
 	// client that only turns it off.
 	Full        bool `json:"full"`
 	BrowserOnly bool `json:"browserOnly,omitempty"`
 	Enabled     bool `json:"enabled"`
 	// Dirs: where the hook is on; while off, where turning it on writes.
-	Dirs        []planDirView `json:"dirs"`
-	PendingDirs []planDirView `json:"pendingDirs"`
+	Dirs        []claudeDirView `json:"dirs"`
+	PendingDirs []claudeDirView `json:"pendingDirs"`
 }
 
 func (a *agentAPI) handleClaudeHookState(w http.ResponseWriter, r *http.Request) {
@@ -163,12 +162,12 @@ func (a *agentAPI) handleClaudeHookState(w http.ResponseWriter, r *http.Request)
 }
 
 // claudeHookView is the state r sees: the paths only for a client that
-// may see plan limits' (planMaySee).
+// may see them (claudeDirsMaySee).
 func (a *agentAPI) claudeHookView(r *http.Request) claudeHookView {
-	v := claudeHookView{Dirs: []planDirView{}, PendingDirs: []planDirView{}}
-	v.Full = planMayChange(r)
+	v := claudeHookView{Dirs: []claudeDirView{}, PendingDirs: []claudeDirView{}}
+	v.Full = claudeSettingsMayChange(r)
 	v.BrowserOnly = !v.Full && !isViewOnly(r)
-	see := planMaySee(r)
+	see := claudeDirsMaySee(r)
 	name := func(path string) string {
 		if see {
 			return path
@@ -189,115 +188,89 @@ func (a *agentAPI) claudeHookView(r *http.Request) claudeHookView {
 	v.Enabled = len(installed) > 0
 	if !v.Enabled {
 		// Off: where turning it on writes, for the dialog that asks.
-		if d := a.planLimits.claudeDefaultDir(); d != "" {
+		if d := a.claudeDirs.claudeDefaultDir(); d != "" {
 			installed = []string{d}
 		}
 	}
 	for _, dir := range installed {
-		v.Dirs = append(v.Dirs, planDirView{Key: claudeAccountKey(dir), Agent: "claude", Name: name(dir)})
+		v.Dirs = append(v.Dirs, claudeDirView{Key: claudeDirKey(dir), Agent: "claude", Name: name(dir)})
 	}
 	if v.Enabled {
-		for _, dir := range a.planLimits.claudePaneDirs() {
+		for _, dir := range a.claudeDirs.claudePaneDirs() {
 			if !slices.Contains(installed, dir) {
-				v.PendingDirs = append(v.PendingDirs, planDirView{Key: claudeAccountKey(dir), Agent: "claude", Name: name(dir)})
+				v.PendingDirs = append(v.PendingDirs, claudeDirView{Key: claudeDirKey(dir), Agent: "claude", Name: name(dir)})
 			}
 		}
 	}
 	return v
 }
 
-// claudePaneDirs are the Claude config dirs the panes run with, besides
-// the default one, as plan limits keeps them.
-func (p *planLimits) claudePaneDirs() []string {
-	if p == nil {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []string
-	for _, s := range p.sortedRegistry() {
-		if s.dir.agent == "claude" {
-			out = append(out, s.dir.path)
-		}
-	}
-	return out
-}
-
-// claudeDefaultDir is the default Claude config dir ("" without plan
-// limits).
-func (p *planLimits) claudeDefaultDir() string {
-	if p == nil {
-		return ""
-	}
-	return p.defaultDirs()[0].path
-}
-
 func (a *agentAPI) handleClaudeHookSettings(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) || !requireWriteRole(w, r) {
 		return
 	}
-	var in planToggleInput
-	if !decodePlanBody(w, r, &in, planLimitsBody) {
+	var in claudeDirsToggle
+	if !decodeLimitedBody(w, r, &in, claudeSettingsBody) {
 		return
 	}
-	if in.Enabled == nil || len(in.Dirs) > planRegistryMax {
+	if in.Enabled == nil || len(in.Dirs) > claudeDirsMax {
 		jsonError(w, "enabled is required, with at most 16 dirs", http.StatusBadRequest)
 		return
 	}
-	if *in.Enabled && !planMayChange(r) {
+	if *in.Enabled && !claudeSettingsMayChange(r) {
 		writeCoded(w, errClaudeHookBrowserOnly)
 		return
 	}
 	s := a.claudeHookInst
-	if s == nil || a.planLimits.claudeDefaultDir() == "" {
+	if s == nil || a.claudeDirs.claudeDefaultDir() == "" {
 		writeCoded(w, errClaudeHookNativeOnly)
 		return
 	}
-	var results []planStatuslineResult
+	var results []claudeDirResult
 	if *in.Enabled {
 		if s.checkClaude() != nil {
 			writeCoded(w, errClaudeHookOldClaude)
 			return
 		}
-		dirs := []string{a.planLimits.claudeDefaultDir()}
-		for _, dir := range a.planLimits.claudePaneDirs() {
-			if slices.Contains(in.Dirs, claudeAccountKey(dir)) && !slices.Contains(dirs, dir) {
+		dirs := []string{a.claudeDirs.claudeDefaultDir()}
+		for _, dir := range a.claudeDirs.claudePaneDirs() {
+			if slices.Contains(in.Dirs, claudeDirKey(dir)) && !slices.Contains(dirs, dir) {
 				dirs = append(dirs, dir)
 			}
 		}
 		for _, dir := range dirs {
 			if err := s.install(dir); err != nil {
 				if len(results) == 0 {
-					writePlanError(w, err)
+					writeSettingsError(w, err)
 					return
 				}
-				results = append(results, planStatuslineResult{Key: claudeAccountKey(dir), Name: dir, Outcome: planErrorCode(err)})
+				results = append(results, claudeDirResult{Key: claudeDirKey(dir), Name: dir, Outcome: settingsErrorCode(err)})
 				continue
 			}
-			results = append(results, planStatuslineResult{Key: claudeAccountKey(dir), Name: dir, Outcome: "installed"})
+			results = append(results, claudeDirResult{Key: claudeDirKey(dir), Name: dir, Outcome: "installed"})
 		}
 	} else {
 		for _, dir := range s.installedDirs() {
-			if len(in.Dirs) > 0 && !slices.Contains(in.Dirs, claudeAccountKey(dir)) {
+			if len(in.Dirs) > 0 && !slices.Contains(in.Dirs, claudeDirKey(dir)) {
 				continue
 			}
 			o, err := s.uninstall(dir)
 			if err != nil {
-				writePlanError(w, err)
+				writeSettingsError(w, err)
 				return
 			}
-			results = append(results, planStatuslineResult{Key: claudeAccountKey(dir), Name: dir, Outcome: string(o)})
+			results = append(results, claudeDirResult{Key: claudeDirKey(dir), Name: dir, Outcome: string(o)})
 		}
 	}
 	by, via := auditWho(r)
 	auditf("claude_hook", "enabled", *in.Enabled, "dirs", len(results), "by", by, "via", via)
-	if !planMaySee(r) {
+	if !claudeDirsMaySee(r) {
 		for i := range results {
 			results[i].Name = ""
 		}
 	}
 	if results == nil {
-		results = []planStatuslineResult{}
+		results = []claudeDirResult{}
 	}
 	jsonOK(w, map[string]any{"results": results, "state": a.claudeHookView(r)})
 }

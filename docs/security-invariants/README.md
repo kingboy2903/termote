@@ -90,7 +90,7 @@ Covers agent status, overview, subagents, starting and resuming agents, usage, p
 - Agent activity
 - Held waits
 - Agent overview
-- Plan limits
+- Old status line
 - Pending work
 - Agent subagents
 - Starting an agent

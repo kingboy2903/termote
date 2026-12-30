@@ -448,11 +448,10 @@ there, and a Windows machine, are told how to update by hand.
 Homebrew installs update with `brew upgrade termote && termote restart`. `uninstall` keeps the
 config and the logs; `termote uninstall --purge` removes them too. Both remove the orchestrator
 skill Termote installed, put
-back Claude Code's status line where the PWA set `termote statusline` (unless the user changed it
+back Claude Code's status line where an older Termote set its own (unless the user changed it
 since), remove the hook entries the PWA added for Claude Code questions (only those, unless the
 user changed them), and keep the worktrees in `~/.termote/worktrees` (the user's code). Ask before removing
-anything. `termote statusline` is what Claude Code's status line runs once the user turned it on in
-the PWA; never run it by hand. `termote claude-hook` is what Claude Code runs for a question once
-the user turned Claude Code questions on in the PWA; never run it by hand either. `termote bridge` and `termote desktop-link` are what another
+anything. `termote claude-hook` is what Claude Code runs for a question once
+the user turned Claude Code questions on in the PWA; never run it by hand. `termote bridge` and `termote desktop-link` are what another
 Termote and the desktop app run here, and `termote socket-request` what the CLI runs in the
 container; never run them by hand either.

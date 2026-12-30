@@ -261,10 +261,7 @@ impl Client {
         self.get("/api/mux/snapshot").await
     }
 
-    /// Every agent pane's summary, or one pane's (the header's usage chip).
-    /// Never asks for fresh plan limits (limits=1): it shows the numbers the
-    /// server keeps, so the providers are only asked where the user turned
-    /// plan limits on.
+    /// Every agent pane's summary, or one pane's.
     pub async fn overview(&self, pane: Option<&str>) -> ApiResult<Overview> {
         match pane {
             Some(p) => self.get(&format!("/api/mux/overview?pane={}", segment(p))).await,

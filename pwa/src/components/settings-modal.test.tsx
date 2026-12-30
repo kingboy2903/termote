@@ -176,10 +176,7 @@ const DEFAULT_SETTINGS: Settings = {
   pageTitle: true,
   gpuRenderer: true,
   stuckMinutes: 10,
-  showUsageChip: true,
   showCost: true,
-  planLimitsMode: 'used',
-  planLimitsWindow: 'weekly',
   showHostChip: true,
   editorFontSize: 13,
   editorTabSize: 4,
@@ -813,23 +810,6 @@ describe('SettingsModal', () => {
     ).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(within(layout).getByRole('radio', { name: 'Compact' }))
     expect(onUpdateSetting).toHaveBeenCalledWith('sidebarLayout', 'compact')
-  })
-
-  it('picks how plan limits show, and the window of the sidebar chip', () => {
-    const { onUpdateSetting } = renderModal()
-    fireEvent.click(
-      within(screen.getByRole('radiogroup', { name: 'Plan limits' })).getByRole(
-        'radio',
-        { name: 'Remaining' },
-      ),
-    )
-    expect(onUpdateSetting).toHaveBeenCalledWith('planLimitsMode', 'remaining')
-    fireEvent.click(
-      within(
-        screen.getByRole('radiogroup', { name: 'Limit in the sidebar' }),
-      ).getByRole('radio', { name: 'Session' }),
-    )
-    expect(onUpdateSetting).toHaveBeenCalledWith('planLimitsWindow', 'session')
   })
 
   it('picks where the toolbar goes', () => {
@@ -1568,14 +1548,6 @@ describe('SettingsModal', () => {
     expect(onUpdateSetting).toHaveBeenCalledWith('showCost', false)
   })
 
-  it('toggles the usage chip, on by default', () => {
-    const { onUpdateSetting } = renderModal()
-    const sw = screen.getByRole('switch', { name: 'Agent usage in the header' })
-    expect(sw).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(sw)
-    expect(onUpdateSetting).toHaveBeenCalledWith('showUsageChip', false)
-  })
-
   it('toggles the tab in the page title, on by default', () => {
     const { onUpdateSetting } = renderModal()
     const sw = screen.getByRole('switch', { name: 'Tab in the page title' })
@@ -1783,7 +1755,7 @@ describe('SettingsModal', () => {
         expect(section('devices')).toHaveAttribute('data-found')
         type('logs')
         expect(section('server')).toHaveAttribute('data-found')
-        type('plan limits')
+        type('tokens')
         expect(section('usage')).toHaveAttribute('data-found')
         type('export')
         expect(section('data')).toHaveAttribute('data-found')

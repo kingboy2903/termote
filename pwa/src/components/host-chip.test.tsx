@@ -43,12 +43,15 @@ describe('hostParts', () => {
 })
 
 describe('HostChip', () => {
-  it('shows the higher of CPU and RAM, with every value in its name and tooltip', () => {
-    render(<HostChip stats={stats()} isMobile={false} onOpen={() => {}} />)
+  it('shows the higher of CPU and RAM by name, with every value in its name and tooltip', () => {
+    render(<HostChip stats={stats()} onOpen={() => {}} />)
     const chip = screen.getByRole('button', {
       name: 'Host: CPU 23%, RAM 61%, battery 84%, charging. Open the host details',
     })
-    expect(chip.textContent).toBe('61%')
+    expect(chip.textContent).toBe('RAM 61%')
+    expect(chip.querySelector('svg')?.getAttribute('class')).toContain(
+      'lucide-memory-stick',
+    )
     expect(chip.title).toBe('Host: CPU 23%, RAM 61%, battery 84%, charging')
     expect(chip.dataset.level).toBe('normal')
   })
@@ -57,31 +60,25 @@ describe('HostChip', () => {
     render(
       <HostChip
         stats={stats({ cpu: { percent: 90, count: 8 } })}
-        isMobile
         onOpen={() => {}}
       />,
     )
-    expect(screen.getByRole('button').textContent).toBe('90%')
+    expect(screen.getByRole('button').textContent).toBe('CPU 90%')
+    expect(
+      screen.getByRole('button').querySelector('svg')?.getAttribute('class'),
+    ).toContain('lucide-cpu')
     expect(screen.getByRole('button').dataset.level).toBe('warning')
   })
 
   it('shows the battery when it is the worst part, or all there is', () => {
     const low = { percent: 9, charging: false, plugged: false, minutesLeft: 12 }
     const { rerender } = render(
-      <HostChip
-        stats={stats({ battery: low })}
-        isMobile={false}
-        onOpen={() => {}}
-      />,
+      <HostChip stats={stats({ battery: low })} onOpen={() => {}} />,
     )
     expect(screen.getByRole('button').textContent).toBe('9%')
     expect(screen.getByRole('button').dataset.level).toBe('danger')
     rerender(
-      <HostChip
-        stats={stats({ cpu: null, memory: null })}
-        isMobile={false}
-        onOpen={() => {}}
-      />,
+      <HostChip stats={stats({ cpu: null, memory: null })} onOpen={() => {}} />,
     )
     expect(screen.getByRole('button').textContent).toBe('84%')
   })
@@ -93,31 +90,16 @@ describe('HostChip', () => {
           battery: null,
           memory: { total: 16 * GB, used: 6 * GB, percent: 37.5, approx: true },
         })}
-        isMobile={false}
         onOpen={() => {}}
       />,
     )
-    expect(screen.getByRole('button').textContent).toBe('~38%')
-  })
-
-  it('hides below 360 px on a phone when the usage chip is beside it', () => {
-    const { rerender } = render(
-      <HostChip stats={stats()} isMobile crowded onOpen={() => {}} />,
-    )
-    expect(screen.getByRole('button').className).toContain('max-[359px]:hidden')
-    rerender(<HostChip stats={stats()} isMobile onOpen={() => {}} />)
-    expect(screen.getByRole('button').className).not.toContain('hidden')
-    rerender(
-      <HostChip stats={stats()} isMobile={false} crowded onOpen={() => {}} />,
-    )
-    expect(screen.getByRole('button').className).not.toContain('hidden')
+    expect(screen.getByRole('button').textContent).toBe('RAM ~38%')
   })
 
   it('renders nothing without a value to show', () => {
     const { container } = render(
       <HostChip
         stats={stats({ cpu: null, memory: null, battery: null })}
-        isMobile={false}
         onOpen={() => {}}
       />,
     )
@@ -134,9 +116,7 @@ describe('HeaderHostChip', () => {
   })
 
   it('reads nothing and shows nothing when the setting is off', async () => {
-    const { container } = render(
-      <HeaderHostChip enabled={false} isMobile={false} />,
-    )
+    const { container } = render(<HeaderHostChip enabled={false} />)
     await act(async () => {})
     expect(mockFetch).not.toHaveBeenCalled()
     expect(container.querySelector('button')).toBeNull()
@@ -144,14 +124,14 @@ describe('HeaderHostChip', () => {
 
   it('shows nothing when the read fails', async () => {
     mockFetch.mockRejectedValue(new Error('down'))
-    const { container } = render(<HeaderHostChip enabled isMobile={false} />)
+    const { container } = render(<HeaderHostChip enabled />)
     await act(async () => {})
     expect(container.querySelector('button')).toBeNull()
   })
 
   it('opens the Host sheet', async () => {
     mockFetch.mockResolvedValue(stats())
-    render(<HeaderHostChip enabled isMobile={false} />)
+    render(<HeaderHostChip enabled />)
     await act(async () => {})
     fireEvent.click(
       screen.getByRole('button', { name: /Open the host details/ }),

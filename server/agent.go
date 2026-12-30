@@ -207,8 +207,7 @@ type TranscriptEntry struct {
 }
 
 // entryUsage is an assistant row's context size in tokens and its model.
-// Codex also names its context window and the account's rate limits; a
-// Codex row that carries only limits has noContext set.
+// Codex also names its context window; noContext: a row without one.
 type entryUsage struct {
 	contextTokens int64
 	model         string
@@ -219,15 +218,6 @@ type entryUsage struct {
 	provider  string
 	window    int64
 	noContext bool
-	limits    *codexLimits
-}
-
-// codexLimits is an account's rate limits as a token_count row recorded
-// them at ts.
-type codexLimits struct {
-	plan    string
-	windows []usageWindow
-	ts      string
 }
 
 type TranscriptPart struct {
@@ -564,7 +554,6 @@ type agentAPI struct {
 	// overview shares one summary of every agent between clients; changes
 	// holds their directories' changes, read in the background.
 	overview *ttlCache[overviewRead]
-	accounts *keptAccounts // agent_overview_accounts.go
 	changes  *overviewChanges
 	// subagents shares one read of a session's subagent tree between
 	// clients; subagentState keeps how far each transcript was read.
@@ -577,9 +566,6 @@ type agentAPI struct {
 	// claudeModels: the model each Claude transcript last names, for the
 	// overview's context window.
 	claudeModels *claudeModels
-	// claudeCompact: the windows Claude sessions' status lines reported
-	// they compact at (agent_claude_compact.go)
-	claudeCompact *claudeCompactReports
 	// devices: devices can be paired (the snapshot's caps.devices); set by
 	// buildServer.
 	devices bool
@@ -624,10 +610,9 @@ type agentAPI struct {
 	// settings holds an agent's proposal of PWA settings (the snapshot's
 	// settingsProposal); set by buildServer.
 	settings *settingsProposals
-	// planLimits reads the accounts' plan limits (plan_limits.go); nil
-	// leaves the overview's accounts to the transcripts. Set by
-	// buildServer.
-	planLimits *planLimits
+	// claudeDirs keeps the Claude config dirs the panes run with, for the
+	// Claude hook (claude_dirs.go). Set by buildServer.
+	claudeDirs *claudeDirs
 	// claudeHook holds the Claude Code questions its hook relays
 	// (claude_hook.go); claudeHookInst adds and removes the hook in Claude's
 	// settings.json, nil on a server without the local socket. Set by
@@ -642,11 +627,11 @@ type agentAPI struct {
 }
 
 // codexEnv is the environment a Codex pane's account is looked up in: the
-// default CODEX_HOME is the one start saved (planLimits), the server's own
+// default CODEX_HOME is the one start saved (claudeDirs), the server's own
 // otherwise.
 func (a *agentAPI) codexEnv(k string) string {
-	if k == "CODEX_HOME" && a.planLimits != nil {
-		return a.planLimits.codexDefault
+	if k == "CODEX_HOME" && a.claudeDirs != nil {
+		return a.claudeDirs.codexDefault
 	}
 	return os.Getenv(k)
 }
@@ -671,7 +656,6 @@ func newAgentAPI(m Mux) *agentAPI {
 		starts:   newAgentStarts(),
 		activity: newActivityTracker(time.Now, overlayBackend(backend), backend == "tmux"),
 		overview: newTTLCache[overviewRead](overviewTTL),
-		accounts: newKeptAccounts(),
 		changes:  newOverviewChanges(),
 
 		usageJobs: newOverviewUsageJobs(),
@@ -681,7 +665,6 @@ func newAgentAPI(m Mux) *agentAPI {
 		subagentWrites: newTTLCache[time.Time](subagentsTTL),
 		pending:        newTTLCache[pendingWork](agentCacheTTL),
 		claudeModels:   newClaudeModels(),
-		claudeCompact:  newClaudeCompactReports(),
 		claudeHook:     newClaudeHookStore(),
 	}
 	a.follower = newActivityFollower(a.activity, m)

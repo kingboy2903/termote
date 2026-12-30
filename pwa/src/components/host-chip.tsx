@@ -1,4 +1,10 @@
-import { Battery, BatteryCharging, BatteryLow, Gauge } from 'lucide-react'
+import {
+  Battery,
+  BatteryCharging,
+  BatteryLow,
+  Cpu,
+  MemoryStick,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useHostStats } from '../hooks/use-host-stats'
 import type { HostStats } from '../hooks/use-mux-api'
@@ -38,16 +44,11 @@ export function hostParts(stats: HostStats): Part[] {
 
 interface Props {
   stats: HostStats
-  isMobile: boolean
-  // The header also shows the agent usage chip: below 360 px a phone has no
-  // room for both, and the chip hides (the session switcher and the menus
-  // must stay whole)
-  crowded?: boolean
   onOpen: () => void
 }
 
 // A small chip of how busy the machine running Termote is: one value behind
-// an icon, the worst part (a gauge with the higher of CPU and RAM, else the
+// an icon, the worst part (the higher of CPU and RAM, named, else the
 // battery), coloured by its level. It stays this narrow on every screen: the
 // header's session tabs need the room. Every value is in its tooltip and
 // accessible name, and in the sheet it opens. Nothing when the server gave
@@ -91,7 +92,7 @@ export function hostSummary(stats: HostStats, t: T) {
   return { level, all: values.join(', '), top, battery: b, showBattery }
 }
 
-export function HostChip({ stats, isMobile, crowded, onOpen }: Props) {
+export function HostChip({ stats, onOpen }: Props) {
   const { t } = useT()
   const summary = hostSummary(stats, t)
   if (!summary) return null
@@ -108,7 +109,7 @@ export function HostChip({ stats, isMobile, crowded, onOpen }: Props) {
       aria-label={t('shell.host.openLabel', { stats: all })}
       title={t('shell.host.label', { stats: all })}
       data-level={level}
-      className={`group flex shrink-0 rounded-control border bg-surface p-0.5 ui-native:rounded-full ui-native:border-0 ${LEVEL_CHIP[level]} ${FOCUS_RING} ${isMobile && crowded ? 'max-[359px]:hidden' : ''}`}
+      className={`group flex shrink-0 rounded-control border bg-surface p-0.5 ui-native:rounded-full ui-native:border-0 ${LEVEL_CHIP[level]} ${FOCUS_RING}`}
     >
       <span className="flex h-7 items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 text-[12px] tabular-nums group-hover:bg-surface-raised pointer-coarse:h-9 ui-native:rounded-full ui-terminal:font-label">
         {showBattery ? (
@@ -117,10 +118,18 @@ export function HostChip({ stats, isMobile, crowded, onOpen }: Props) {
             {hostPercent((b as NonNullable<typeof b>).percent)}
           </>
         ) : (
-          <>
-            <Gauge aria-hidden="true" className="size-3.5" />
-            {top && hostPercent(top.percent, top.approx)}
-          </>
+          top && (
+            <>
+              {top.kind === 'cpu' ? (
+                <Cpu aria-hidden="true" className="size-3.5" />
+              ) : (
+                <MemoryStick aria-hidden="true" className="size-3.5" />
+              )}
+              {t(top.kind === 'cpu' ? 'shell.host.cpu' : 'shell.host.ram', {
+                percent: hostPercent(top.percent, top.approx),
+              })}
+            </>
+          )
         )}
       </span>
     </button>
@@ -130,25 +139,17 @@ export function HostChip({ stats, isMobile, crowded, onOpen }: Props) {
 interface HeaderProps {
   // The setting: off, nothing is shown or read
   enabled: boolean
-  isMobile: boolean
-  // The agent usage chip shows beside it (see Props)
-  crowded?: boolean
 }
 
 // The chip for the header and the Host sheet it opens: the server is read
 // only while the chip is on or the sheet open.
-export function HeaderHostChip({ enabled, isMobile, crowded }: HeaderProps) {
+export function HeaderHostChip({ enabled }: HeaderProps) {
   const [open, setOpen] = useState(false)
   const stats = useHostStats(enabled || open)
   return (
     <>
       {enabled && stats && (
-        <HostChip
-          stats={stats}
-          isMobile={isMobile}
-          crowded={crowded}
-          onOpen={() => setOpen(true)}
-        />
+        <HostChip stats={stats} onOpen={() => setOpen(true)} />
       )}
       <HostSheet isOpen={open} onClose={() => setOpen(false)} stats={stats} />
     </>

@@ -181,7 +181,7 @@ panel                Status, links and a QR code, with keys to open, copy, start
 container <cmd>      Run the server in a container: up, down, logs [-f], status
 update               Update to the latest release (--check [--json]: only say whether one exists)
 uninstall [--purge]  Remove the service, the command, the install, caches and the skill,
-                     put Claude's status line back and remove its question hook (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
+                     remove Claude's question hook and put back a status line an older Termote set (--purge: config, logs and the trash too; ~/.termote/worktrees is only named)
 logs [service]       View logs (server, all, follow, clean [--json]: empties them); --lines, --max-bytes read each log's end
 link / unlink        Create or remove the 'termote' command in ~/.local/bin
 machine <cmd>        Machines reached over SSH: add <alias> [--label --print-key --remote-exe --no-check --yes], list, remove [--yes |
@@ -194,8 +194,9 @@ desktop-link         What the desktop app runs to reach the desktop socket (neve
                      a yamux session over stdio, server/cli_desktop_link.go)
 socket-request       What the host's CLI runs in the container, over `<runtime> exec`, to reach its server's CLI socket
                      (never by hand; a fixed list of routes, server/cli_socket_request.go, server/cli_container_request.go)
-statusline           What Claude Code's status line runs once the PWA turned plan limits' status line source on (never by
-                     hand; runs the user's own line, reports the limits over the local socket, server/cli_statusline.go)
+statusline           Hidden: what an older Termote's Claude Code status line runs until the server's start or uninstall
+                     puts the user's own back (never by hand; only runs that line, server/cli_statusline.go,
+                     server/statusline_restore.go)
 claude-hook          What Claude Code runs for a question once the PWA turned Claude Code questions on (never by hand;
                      relays the hook's event over the local socket, prints the answer, server/cli_claude_hook.go)
 settings <cmd>       PWA settings an agent may propose: schema [--json], propose <json|-> (native only, the user applies it per browser)

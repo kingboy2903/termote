@@ -42,7 +42,6 @@ import {
   type GroupKind,
   groupNoun as groupNounOf,
 } from './components/group-dialog'
-import { HeaderStatusMenu } from './components/header-status-menu'
 import { HelpModal } from './components/help-modal'
 import { HeaderHostChip } from './components/host-chip'
 import { KeyboardToolbar } from './components/keyboard-toolbar'
@@ -57,7 +56,6 @@ import {
 } from './components/pane-layout-menu'
 import { PaneRenameDialog } from './components/pane-rename-dialog'
 import { PaneStrip } from './components/pane-strip'
-import { PlanLimitsChip } from './components/plan-limits-chip'
 import { ReadOnlyBar } from './components/read-only-bar'
 import { SelectTextSheet } from './components/select-text-sheet'
 import {
@@ -87,7 +85,6 @@ import { Banner } from './components/ui/banner'
 import { Button } from './components/ui/button'
 import { ConfirmDialog } from './components/ui/confirm-dialog'
 import { UpdateProgressBar } from './components/update-progress-bar'
-import { HeaderUsageChip } from './components/usage-chip'
 import { WelcomeHost } from './components/welcome-host'
 import {
   WorktreeDialog,
@@ -1345,8 +1342,6 @@ export default function App({
   // must not follow the pane meanwhile, or the overview never opens
   const overviewComingRef = useRef(false)
   // Opening and closing go through the address, so each is a history entry.
-  // The usage chip opens it on its pane's card.
-  const [overviewFocus, setOverviewFocus] = useState<{ paneId: string }>()
   // An orchestrator's mark opens it on the Plan, filtered to that pane
   const [overviewPlanOwner, setOverviewPlanOwner] = useState<{
     paneId: string
@@ -1363,7 +1358,6 @@ export default function App({
   // pane (declared before the views, whose Chat header has the chip)
   const openOverviewPlanFor = useCallback(
     (paneId: string) => {
-      setOverviewFocus(undefined)
       setOverviewPlanOwner({ paneId })
       showOverview()
     },
@@ -2351,22 +2345,13 @@ export default function App({
   if (focusWhileOpen !== overviewOpen) {
     setFocusWhileOpen(overviewOpen)
     if (!overviewOpen) {
-      setOverviewFocus(undefined)
       setOverviewPlanOwner(undefined)
     }
   }
   const openOverview = useCallback(() => {
-    setOverviewFocus(undefined)
     setOverviewPlanOwner(undefined)
     showOverview()
   }, [showOverview])
-  const openOverviewOn = useCallback(
-    (paneId: string) => {
-      setOverviewFocus({ paneId })
-      showOverview()
-    },
-    [showOverview],
-  )
   const closeOverview = useCallback(() => {
     if (currentLink) {
       window.location.hash = currentLink
@@ -3001,23 +2986,9 @@ export default function App({
             onOpenOrchestrator={openOverviewPlanFor}
             activePaneId={activeSession.paneId}
             clockOffset={clockOffset}
-            footer={
-              <>
-                <PlanLimitsChip
-                  variant="full"
-                  pollInterval={settings.pollInterval * 1000}
-                />
-                <UpdateProgressBar variant="full" update={desktopUpdate} />
-              </>
-            }
+            footer={<UpdateProgressBar variant="full" update={desktopUpdate} />}
             railFooter={
-              <>
-                <PlanLimitsChip
-                  variant="rail"
-                  pollInterval={settings.pollInterval * 1000}
-                />
-                <UpdateProgressBar variant="rail" update={desktopUpdate} />
-              </>
+              <UpdateProgressBar variant="rail" update={desktopUpdate} />
             }
           />
         )}
@@ -3115,58 +3086,13 @@ export default function App({
             onOpenInMain={focus ? openInMain : undefined}
             paneMenu={rail ? undefined : paneMenu}
             toolbar={rail ? 'right' : 'header'}
-            hostChip={
-              // A phone has them all behind one button (usageChip)
-              isMobile ? undefined : (
-                <HeaderHostChip
-                  enabled={settings.showHostChip}
-                  isMobile={isMobile}
-                  crowded={
-                    settings.showUsageChip &&
-                    !!activeSession.hasAgent &&
-                    !!activeSession.paneId
-                  }
-                />
-              )
-            }
-            usageChip={
-              isMobile ? (
-                <>
-                  {/* A narrow window has no sidebar: the update shows here */}
-                  <UpdateProgressBar variant="header" update={desktopUpdate} />
-                  <HeaderStatusMenu
-                    paneId={activeSession.paneId}
-                    hasAgent={activeSession.hasAgent}
-                    pollInterval={settings.pollInterval * 1000}
-                    onOpenPane={openOverviewOn}
-                  />
-                </>
-              ) : (
-                <>
-                  {/* Without a sidebar (a focus window) the plan limits and
-                    the update sit here */}
-                  {focus && (
-                    <PlanLimitsChip
-                      variant="header"
-                      pollInterval={settings.pollInterval * 1000}
-                    />
-                  )}
-                  {focus && (
-                    <UpdateProgressBar
-                      variant="header"
-                      update={desktopUpdate}
-                    />
-                  )}
-                  <HeaderUsageChip
-                    paneId={activeSession.paneId}
-                    hasAgent={activeSession.hasAgent}
-                    enabled={settings.showUsageChip}
-                    pollInterval={settings.pollInterval * 1000}
-                    isMobile={isMobile}
-                    onOpen={openOverviewOn}
-                  />
-                </>
-              )
+            hostChip={<HeaderHostChip enabled={settings.showHostChip} />}
+            updateChip={
+              // Without a sidebar (a narrow window, a focus window) the
+              // update shows here
+              isMobile || focus ? (
+                <UpdateProgressBar variant="header" update={desktopUpdate} />
+              ) : undefined
             }
             viewPanelId={viewPanelId}
             panelViews={panelViews}
@@ -3588,7 +3514,6 @@ export default function App({
                     onStartAgent={
                       !readOnly && chatOffered ? startFromOverview : undefined
                     }
-                    focusPane={overviewFocus}
                     planOwner={overviewPlanOwner}
                     notify={notify}
                   />

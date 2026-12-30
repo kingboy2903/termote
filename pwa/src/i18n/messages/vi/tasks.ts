@@ -69,9 +69,6 @@ export default {
   'tasks.ago.minutes': '{n} phút trước',
   'tasks.ago.hours': '{n} giờ trước',
   'tasks.ago.days': '{n} ngày trước',
-  'tasks.reset.now': 'làm mới ngay',
-  'tasks.reset.at': 'làm mới lúc {when}',
-  'tasks.reset.on': 'làm mới ngày {when}',
 
   'tasks.overview.title': 'Agent',
   'tasks.overview.searchNoun': 'agent',
@@ -97,7 +94,7 @@ export default {
   'tasks.tabs.waiting_other': '{count} chờ bạn',
   'tasks.usage.button': 'Hôm nay {tokens}',
   'tasks.usage.buttonName': 'Token hôm nay: {tokens}',
-  'tasks.usage.panel': 'Token và giới hạn',
+  'tasks.usage.panel': 'Token đã dùng',
   'tasks.usage.panelTitle': 'Token đã dùng · mọi phiên',
   'tasks.usage.panelHint': 'Tổng của từng phiên vẫn nằm trên thẻ của agent đó',
   'tasks.usage.tokensRow': 'token',

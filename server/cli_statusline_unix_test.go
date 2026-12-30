@@ -39,7 +39,7 @@ func TestStatuslineHookKilledEndsTheCommand(t *testing.T) {
 			}
 			command := "sleep 300 & echo $! > " + filepath.Join(out, "bg") +
 				"; echo $$ > " + filepath.Join(out, "pid") + "; wait"
-			s := newStatuslineInstaller(filepath.Join(state, "termote", "plan-limits"), "/x/termote", "release")
+			s := newStatuslineRestorer(filepath.Join(state, "termote", legacyStatuslineDir))
 			raw, _ := json.Marshal(map[string]string{"type": "command", "command": command})
 			s.mu.Lock()
 			s.saveManifest(statuslineManifest{Entries: []statuslineEntry{{Dir: canonicalDir(claude), StatusLine: raw}}})

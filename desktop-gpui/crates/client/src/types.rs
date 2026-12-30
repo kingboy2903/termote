@@ -443,14 +443,12 @@ pub struct Activity {
     pub background: String,
 }
 
-/// What /api/mux/overview reads: each agent pane's summary, and the plan
-/// limits of the accounts the server keeps.
+/// What /api/mux/overview reads: each agent pane's summary.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Overview {
     pub server_now: String,
     pub panes: Vec<OverviewPane>,
-    pub accounts: Vec<Account>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -459,7 +457,6 @@ pub struct OverviewPane {
     pub pane_id: String,
     pub last_ts: String,
     pub usage: Option<PaneUsage>,
-    pub account_key: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -468,27 +465,6 @@ pub struct PaneUsage {
     pub context_percent: Option<f64>,
     pub exact: bool,
     /// The model of the agent's last answer, when known.
-    pub model: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Account {
-    pub key: String,
-    /// claude or codex.
-    pub agent: String,
-    pub windows: Vec<UsageWindow>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct UsageWindow {
-    pub used_percent: f64,
-    pub window_minutes: u64,
-    /// RFC 3339; a window whose reset passed is not running any more.
-    pub resets_at: String,
-    /// session, weekly or monthly.
-    pub kind: String,
     pub model: String,
 }
 

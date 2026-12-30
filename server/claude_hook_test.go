@@ -639,7 +639,7 @@ func TestClaudeHookInstallRefusals(t *testing.T) {
 // Turning it on is a signed-in browser's; off any full client's.
 func TestClaudeHookSettingsRoute(t *testing.T) {
 	e := newClaudeHookEnv(t)
-	e.api.planLimits = newPlanLimits(t.TempDir(), t.TempDir(), canonicalDir(t.TempDir()), t.TempDir())
+	e.api.claudeDirs = newClaudeDirs(t.TempDir(), canonicalDir(t.TempDir()), t.TempDir())
 	if code, body := postJSON(t, e.mux, "/api/mux/claude-hook/settings", map[string]any{"enabled": true}); code != http.StatusForbidden || body["code"] != "claude_hook_browser_only" {
 		t.Errorf("on from the CLI = %d %v", code, body)
 	}
@@ -817,20 +817,20 @@ func TestClaudeHookUninstallBackup(t *testing.T) {
 	os.WriteFile(settings, []byte("{\"model\": \"opus\"}\n"), 0o600)
 	s := newClaudeHookInstaller(filepath.Join(state, "claude-hook"), "/opt/termote/bin/termote", "release")
 	s.managed = nil
-	plan := filepath.Join(state, "plan-limits")
+	plan := filepath.Join(state, legacyStatuslineDir)
 	os.MkdirAll(plan, 0o700)
 	listed, _ := json.Marshal(statuslineManifest{Entries: []statuslineEntry{{Dir: dir}}})
 	os.WriteFile(filepath.Join(plan, statuslineManifestFile), listed, 0o600)
 	if err := s.install(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(settings + statuslineBackupSuffix); err != nil {
+	if _, err := os.Stat(settings + settingsBackupSuffix); err != nil {
 		t.Fatalf("no backup: %v", err)
 	}
 	if o, err := s.uninstall(dir); err != nil || o != claudeHookRemoved {
 		t.Fatalf("uninstall = %v %v", o, err)
 	}
-	if _, err := os.Stat(settings + statuslineBackupSuffix); err != nil {
+	if _, err := os.Stat(settings + settingsBackupSuffix); err != nil {
 		t.Errorf("backup gone while the status line still lists the dir: %v", err)
 	}
 	os.Remove(filepath.Join(plan, statuslineManifestFile))
@@ -840,7 +840,7 @@ func TestClaudeHookUninstallBackup(t *testing.T) {
 	if o, err := s.uninstall(dir); err != nil || o != claudeHookRemoved {
 		t.Fatalf("uninstall = %v %v", o, err)
 	}
-	if _, err := os.Stat(settings + statuslineBackupSuffix); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(settings + settingsBackupSuffix); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("backup kept: %v", err)
 	}
 }

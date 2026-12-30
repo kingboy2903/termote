@@ -149,7 +149,7 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/claude-hook-section.tsx`      | Settings: Claude Code questions through its hook, pane dirs         |
 | `pwa/src/components/overview-screen.tsx`          | Agent overview: Agents and Plan tabs, sections by status            |
 | `pwa/src/components/overview-tabs.tsx`            | Overview tabs with counts; the last tab kept on the device          |
-| `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening totals and limits          |
+| `pwa/src/components/overview-usage-button.tsx`    | Overview header: today's tokens, opening the totals                 |
 | `pwa/src/components/overview-jobs.tsx`            | Plan tab: job columns or graph, Finished table, details             |
 | `pwa/src/components/job-graph.tsx`                | Plan tab's graph view: chains of jobs, a phone's outline            |
 | `pwa/src/utils/job-graph.ts`                      | Lays the jobs' dependencies out in layers and as an outline         |
@@ -173,13 +173,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/overview-dispatch.tsx`        | Overview: one message to the agents picked, with each outcome       |
 | `pwa/src/utils/needs-me-queue.ts`                 | The queue's rules: card on top pinned, answers never move on        |
 | `pwa/src/utils/agent-stuck.ts`                    | A working agent quiet past the setting (stuck hint)                 |
-| `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview`; closed, only its accounts                |
-| `pwa/src/hooks/use-pane-overview.ts`              | Header chip: polls `/api/mux/overview?pane=` for one pane           |
-| `pwa/src/components/account-usage-strip.tsx`      | Each Claude and Codex account's limits, used or remaining           |
-| `pwa/src/components/plan-limits-chip.tsx`         | Sidebar footer/rail/header chip and its plan limits popover         |
-| `pwa/src/components/plan-limits-section.tsx`      | Settings: the status line source and its pane dirs                  |
+| `pwa/src/hooks/use-agent-overview.ts`             | Polls `/api/mux/overview` while the overview is open                |
 | `pwa/src/components/sidebar-footer.tsx`           | The desktop sidebar's footer (expanded and rail)                    |
-| `pwa/src/utils/plan-limits.ts`                    | Plan limits modes, window names, reset countdown, docs link         |
 | `pwa/src/components/usage-totals-strip.tsx`       | Overview, history: tokens and cost today and in 7 days              |
 | `pwa/src/components/session-usage-line.tsx`       | A session's tokens, cost and subagents' share                       |
 | `pwa/src/hooks/use-usage-summary.ts`              | Polls the machine's or a folder's usage by 15 minutes               |
@@ -188,8 +183,8 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `pwa/src/components/touched-files-list.tsx`       | Changes, history: files a session changed, with git status          |
 | `pwa/src/utils/usage-cost.ts`                     | Folds buckets into local days; token and cost formats               |
 | `pwa/src/components/usage-meter.tsx`              | Thin usage bar (`role="meter"`), coloured by level                  |
-| `pwa/src/components/usage-chip.tsx`               | Header chip: the open pane's context share and Codex limit          |
-| `pwa/src/components/host-chip.tsx`                | Header chip: CPU, RAM, battery of Termote's machine                 |
+| `pwa/src/components/host-chip.tsx`                | Header chip: RAM or CPU (higher, labelled), battery of the machine  |
+| `pwa/src/components/header-popover.tsx`           | A header chip's popover: in the screen, focus kept inside           |
 | `pwa/src/components/host-sheet.tsx`               | Host sheet: scope, CPU/RAM lines, load, meters                      |
 | `pwa/src/components/sparkline.tsx`                | Inline SVG line of the last values, gaps for nulls                  |
 | `pwa/src/hooks/use-host-stats.ts`                 | Polls `/api/mux/system` (10 s) while visible and on                 |
@@ -390,16 +385,15 @@ and file families: [`codebase-summary.md`](codebase-summary.md).
 | `server/system_parse.go`                          | Pure parsers: /proc, power_supply, pmset, ps, sysctl                |
 | `server/system_sampler.go`                        | One sampler (5 s, 15 min history), `GET /api/mux/system`            |
 | `server/agent_overview.go`                        | `/overview`: each agent's last text, context, git changes           |
-| `server/agent_overview_accounts.go`               | `/overview?only=accounts`: panes read once a minute at most         |
-| `server/agent_context_window.go`                  | Window of a model id, context share, Codex account key              |
-| `server/agent_claude_compact.go`                  | Claude auto-compact window (settings, env, status line report)      |
-| `server/plan_limits.go`                           | Plan limits: dir registry, status line reports, `accounts`          |
-| `server/plan_limits_routes.go`                    | `/api/mux/plan-limits` routes                                       |
-| `server/statusline.go`                            | Status line wrapper: install, restore, `rate_limits` parser         |
-| `server/cli_statusline.go`                        | `termote statusline`: runs the user's line, reports the limits      |
+| `server/agent_context_window.go`                  | Window of a model id, context share, Codex account home             |
+| `server/agent_claude_compact.go`                  | Claude auto-compact window (settings, env)                          |
+| `server/statusline_restore.go`                    | Puts back the status line an older Termote set (start, uninstall)   |
+| `server/cli_statusline.go`                        | Hidden `termote statusline`: runs the user's old line, nothing else |
 | `server/claude_hook.go`                           | Claude Code questions held for its hook, their release, answer      |
 | `server/claude_hook_routes.go`                    | `/api/mux/claude-hook` routes (hook relay, state, settings)         |
 | `server/claude_hook_install.go`                   | Hook entries in settings.json: manifest, install, uninstall         |
+| `server/claude_dirs.go`                           | Claude config dirs the panes run with; who may see or change them   |
+| `server/claude_settings.go`                       | Edits one key of Claude Code's settings.json (backup, retries)      |
 | `server/cli_claude_hook.go`                       | `termote claude-hook`: relays a hook event, prints the answer       |
 | `server/agent_claude_hook_card.go`                | Card of a held question and its answer through the hook             |
 | `server/agent_claude_model.go`                    | Last model a Claude Code transcript names                           |

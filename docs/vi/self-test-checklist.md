@@ -464,16 +464,12 @@ Mở từ nút lưới trên thanh bên (máy tính) hoặc mục "Tổng quan a
       `/model claude-sonnet-4-6` thì thành 200k, sau `/model claude-sonnet-4-6[1m]` lại là 1M; tỉ lệ
       khớp với status line và `/context`
 - [ ] Tỉ lệ trên thẻ Codex khớp với "% context left" của chính Codex (100 trừ số đó, sai lệch trong 1%)
-- [ ] Có một pane Codex dùng gói ChatGPT thì dải Tài khoản hiện cửa sổ 5h và 7d, thời điểm mỗi cửa sổ
-      đặt lại và "cập nhật N phút trước"; mờ đi sau 30 phút; mất đi khi không còn pane Codex nào
-- [ ] Cài đặt → Mức sử dụng → Giới hạn gói không còn công tắc đọc thông tin đăng nhập, popover không còn
-      Làm mới; khi status line của Claude Code đang bật, pane chạy Claude Code với `CLAUDE_CONFIG_DIR` riêng
-      được liệt kê dưới công tắc kèm nút xác nhận; xác nhận thì status line được đặt ở đó, và tài khoản đó
-      hiện ra khi status line báo số liệu; không có request nào tới `api.anthropic.com` hay `chatgpt.com`
-- [ ] Chip trên thanh tiêu đề hiện `ctx N%` cho pane đang chạy agent (và cửa sổ Codex đầy nhất); trên
-      điện thoại chỉ hiện phần đầy hơn, shell thường thì không hiện gì; chip mở màn hình tổng quan và focus vào thẻ của pane đó, viền
-      màu nhấn cho tới khi focus rời đi; tắt Cài đặt →
-      "Mức dùng của agent trên thanh tiêu đề" thì chip ẩn
+- [ ] Không còn giới hạn gói ở đâu cả (không có dải Tài khoản, chip ở sidebar hay Cài đặt → Mức sử dụng →
+      Giới hạn gói) và không có chip `ctx N%` trên thanh tiêu đề; không có request nào tới
+      `api.anthropic.com` hay `chatgpt.com`
+- [ ] Status line của một bản Termote cũ: khi `<stateDir>/plan-limits/statusline.json` có `~/.claude` và
+      `settings.json` của nó đang chạy `'<exe>' statusline`, khởi động lại server thì `statusLine` gốc được
+      trả lại, có ghi log và thư mục `plan-limits` bị xoá; status line đã sửa tay sau đó thì giữ nguyên
 - [ ] tmux/psmux: có ghi chú "Mỗi cửa sổ chỉ theo dõi được pane đang hiện."; Herdr và Zellij: không có
 - [ ] Thẻ Claude mở chế độ xem Chat của nó (cả ở group khác); nút terminal của thẻ mở terminal; thẻ
       của agent không có Chat thì mở terminal
@@ -562,12 +558,10 @@ orchestrator.
 
 ### Số liệu server
 
-- [ ] Thanh tiêu đề hiện chip Server, một giá trị cạnh một icon trên mọi màn hình: đồng hồ đo giá trị
-      cao hơn giữa CPU và RAM, hoặc pin khi pin là phần tệ nhất; rê chuột lên thì hiện mọi giá trị
-      (`Server: CPU 23%, RAM 61%, pin 84%`), và các tab phiên vẫn giữ đủ chỗ
-- [ ] Điện thoại: các chip Server, mức dùng của agent và giới hạn gói gộp thành một nút đồng hồ đo, chấm
-      của nó có màu theo chip đầy nhất; chạm vào thì hiện một popover nằm gọn trong màn hình, có dòng Server
-      (mở bảng Server), dòng Pane này (mở màn hình tổng quan ở thẻ của pane) và giới hạn gói; menu ⋯ vẫn đầy đủ
+- [ ] Thanh tiêu đề hiện chip Server, một giá trị cạnh một icon trên mọi màn hình, kể cả điện thoại: giá
+      trị cao hơn giữa RAM và CPU kèm tên của nó (thanh RAM và `RAM 61%`, hoặc con chip và `CPU 90%`;
+      `RAM ~38%` khi là số ước tính), hoặc pin khi pin là phần tệ nhất; rê chuột lên thì hiện mọi giá trị
+      (`Server: CPU 23%, RAM 61%, pin 84%`), các tab phiên vẫn giữ đủ chỗ, và menu ⋯ vẫn đầy đủ
 - [ ] Chạm vào chip: bảng Server hiện phạm vi ("Máy này"), đường CPU và bộ nhớ lấp dần từ phải
       sang trong 15 phút, load 1/5/15, và các thanh đo bộ nhớ, swap (khi có),
       ổ đĩa và pin
