@@ -513,7 +513,7 @@ impl ChatView {
                 } else if stuck {
                     format!("Not sent: this {label} doesn't take the question. Start again ends it and asks a new one.")
                 } else {
-                    "The agent didn't start.".into()
+                    "The agent didn't start: its terminal may say why.".into()
                 };
                 th.first = None;
                 if unsure {

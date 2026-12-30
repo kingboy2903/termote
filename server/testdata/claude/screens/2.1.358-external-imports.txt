@@ -1,0 +1,21 @@
+[0m[38;2;255;193;7m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[1m[38;2;255;193;7mAllow external CLAUDE.md file imports?[0m
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for
+  third-party repositories.
+
+  [0m[38;2;168;168;168mExternal imports:[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/documentation-management.md[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/development-rules.md[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/response-style-multilingual.md[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/orchestration-protocol.md[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/momorph/momorph-awareness.md[0m
+    [0m[38;2;168;168;168m/home/user/kits/project/rules/primary-workflow.md[0m
+
+  [0m[38;2;168;168;168mImportant: Only use Claude Code with files you trust. Accessing untrusted files may pose security risks[0m
+  [0m[38;2;168;168;168mhttps://code.claude.com/docs/en/security[0m
+
+  [0m[38;2;177;185;249m❯ No, disable external imports[0m
+    Yes, allow external imports
+
+  [0m[38;2;168;168;168menter to confirm · esc to disable[0m
