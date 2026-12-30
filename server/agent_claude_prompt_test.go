@@ -331,6 +331,10 @@ func TestReadClaudeScreenDialogs(t *testing.T) {
 		{"2.1.355-trust-folder", "trust", "Trust this folder?", "1. No, exit | 2. Yes, I trust this folder", "/home/user/demo"},
 		{"2.1.355-trust-folder-pointer-2", "trust", "Trust this folder?", "1. No, exit | 2. Yes, I trust this folder", "Files here can run code without asking."},
 		{"2.1.355-trust-repository", "trust", "Trust this repository?", "1. No, exit | 2. Yes, I trust this repository", "/home/user/demo"},
+		// 2.1.358 asks at start whether CLAUDE.md may import files from
+		// outside the folder: a read-only card, allowing them is the user's
+		// call in the terminal.
+		{"2.1.358-external-imports", "unsupported", "Allow external CLAUDE.md file imports?", "", "/home/user/kits/project/rules/primary-workflow.md"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.screen, func(t *testing.T) {
@@ -2044,5 +2048,34 @@ func TestIsLowerFooterHints(t *testing.T) {
 		if got := isLowerFooter(footer); got != want {
 			t.Errorf("isLowerFooter(%q) = %v, want %v", footer, got, want)
 		}
+	}
+}
+
+// The external imports dialog is only taken whole: its own footer last, its two
+// options under the pointer, its title under the top edge.
+func TestClaudeImportsDialogOnlyWhole(t *testing.T) {
+	screen := fixtureText(t, "2.1.358-external-imports")
+	sc := readClaudeScreen(screen)
+	if sc.prompt == nil || sc.prompt.Kind != "unsupported" || len(sc.prompt.Options) != 0 || sc.sig == "" {
+		t.Fatalf("imports dialog = %+v", sc.prompt)
+	}
+	for name, edit := range map[string][2]string{
+		"another footer":  {"esc to disable", "esc to quit"},
+		"another title":   {"Allow external CLAUDE.md file imports?", "Allow something else?"},
+		"another option":  {"Yes, allow external imports", "Yes, allow all imports"},
+		"no pointer":      {"❯ No, disable", "  No, disable"},
+		"options swapped": {"No, disable external imports", "Yes, allow external imports X"},
+	} {
+		changed := strings.Replace(screen, edit[0], edit[1], 1)
+		if changed == screen {
+			t.Fatalf("%s: edit did not apply", name)
+		}
+		if p := readClaudeScreen(changed).prompt; p != nil && p.Title == claudeImportsTitle {
+			t.Errorf("%s: read as the imports dialog: %+v", name, p)
+		}
+	}
+	// Under a starting agent it is a read-only card: nothing to answer.
+	if p := startingReadOnly(sc.prompt); p.PromptID != "" || len(p.Options) != 0 || p.Title != claudeImportsTitle {
+		t.Errorf("starting card = %+v", p)
 	}
 }

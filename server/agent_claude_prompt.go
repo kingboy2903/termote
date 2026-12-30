@@ -814,6 +814,9 @@ func findDialogAt(lines []screenLine, titleWidth int) agentScreen {
 	if sc, ok := findScrolledDialog(lines, titleWidth); ok {
 		return sc
 	}
+	if sc, ok := findImportsDialog(lines); ok {
+		return sc
+	}
 	// A narrow pane wraps the footer onto two rows ("… · Esc to" / "cancel").
 	// Only the end of the hint may move to the last row: a row of its own
 	// below a whole footer is not part of the dialog.
@@ -1332,6 +1335,70 @@ func claudeTrustDialog(region []screenLine) *AgentPrompt {
 	p.Title = head[0]
 	p.Body = strings.Join(head[1:], "\n")
 	return p
+}
+
+// claudeImportsTitle heads the dialog Claude Code (2.1.358) opens at start in
+// a folder whose CLAUDE.md or .claude/rules import files from outside it, before
+// its input box: "No, disable external imports" under the pointer, "Yes,
+// allow external imports", and a footer of its own ending "esc to disable",
+// which no other dialog has.
+const claudeImportsTitle = "Allow external CLAUDE.md file imports?"
+
+var claudeImportsOptions = [...]string{"No, disable external imports", "Yes, allow external imports"}
+
+// findImportsDialog reads that dialog as a read-only card: its title and what
+// it says (the files it would import), never its options, since allowing
+// them is the user's call in the terminal. Without a card nothing on the
+// screen said why the agent never took a message. Its footer must be the
+// last row, its two options the rows with text right above, the title the
+// first row under the nearest rule at column 0.
+func findImportsDialog(lines []screenLine) (agentScreen, bool) {
+	footer := len(lines) - 1
+	if footer < 0 || strings.TrimSpace(lines[footer].text) != "enter to confirm · esc to disable" {
+		return agentScreen{}, false
+	}
+	var rows []int // the last two rows with text above the footer, bottom first
+	for i := footer - 1; i >= 0 && len(rows) < 2; i-- {
+		if strings.TrimSpace(lines[i].text) != "" {
+			rows = append(rows, i)
+		}
+	}
+	if len(rows) < 2 {
+		return agentScreen{}, false
+	}
+	pointer := false
+	for k, i := range []int{rows[1], rows[0]} {
+		t := strings.TrimSpace(lines[i].text)
+		label := strings.TrimSpace(strings.TrimPrefix(t, "❯"))
+		if label != claudeImportsOptions[k] {
+			return agentScreen{}, false
+		}
+		pointer = pointer || strings.HasPrefix(t, "❯")
+	}
+	if !pointer {
+		return agentScreen{}, false
+	}
+	top := -1
+	for i := rows[1] - 1; i >= 0 && i >= footer-claudeMaxDialogRows; i-- {
+		if isEdgeRule(lines[i]) {
+			top = i
+			break
+		}
+	}
+	if top < 0 {
+		return agentScreen{}, false
+	}
+	var head []string
+	for _, l := range lines[top+1 : rows[1]] {
+		if t := strings.TrimSpace(l.text); t != "" {
+			head = append(head, t)
+		}
+	}
+	if len(head) == 0 || head[0] != claudeImportsTitle {
+		return agentScreen{}, false
+	}
+	p := &AgentPrompt{Kind: "unsupported", Title: head[0], Body: strings.Join(head[1:], "\n"), textTitle: true}
+	return agentScreen{sig: dialogSig(lines[top:]), prompt: p}, true
 }
 
 // claudeDialogHeaders are the headers Claude Code (2.1.329) puts under a

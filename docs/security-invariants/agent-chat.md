@@ -572,7 +572,8 @@ Part of the [security invariants](README.md): the Chat view of Claude Code, Code
   the terminal's own pid only, and only when `AgentSession` finds no session there (Codex reports no 7501 status,
   so the process walk is the signal, never the terminal's report). The tmux snapshot reports it (status `unknown`) so the Chat
   is offered. For it `prompt` reads the screen and answers only a `trust` card; any other dialog its reader
-  recognises (Codex's update offer, a sign-in menu) is a read-only `unsupported` card with its title and body
+  recognises (Codex's update offer, a sign-in menu, Claude Code's "Allow external CLAUDE.md file imports?",
+  `findImportsDialog`, never answerable even outside a start) is a read-only `unsupported` card with its title and body
   alone, no options and no `promptId` (`startingReadOnly`), so nothing answers it from a client; else no dialog,
   with no activity, suggestion or queue (`startingPrompt`); `answer` alone takes it under the pane's
   lock (`lockPaneFor`) and re-reads it fresh (`sessionNowFor`, a `findStartingSessionNow` walk with the
