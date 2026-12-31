@@ -34,16 +34,21 @@ const (
 )
 
 // taskNewShellWait bounds the wait for a new tab's shell to draw its
-// prompt: rc files that load nvm or a prompt framework take seconds. A
-// variable so tests can shorten it.
-var taskNewShellWait = 15 * time.Second
+// prompt: rc files that load nvm or a prompt framework take seconds, and
+// under WSL, with the Windows PATH searched on /mnt/c, mise, nvm and
+// manpath took a minute. Nothing else types into a tab Termote just made,
+// so waiting long only delays the line. A variable so tests can shorten it.
+var taskNewShellWait = 2 * time.Minute
 
 var (
-	errNoSuchTask        = &codedError{"task_not_found", "no such task in this pane's root", http.StatusNotFound}
-	errTaskRunNotFound   = &codedError{"run_not_found", "no such run", http.StatusNotFound}
-	errTaskInvalidRoot   = &codedError{"invalid_root", "the pane's directory cannot be used for a task", http.StatusBadRequest}
-	errTaskShell         = &codedError{"unsupported_shell", "this shell is not supported (bash, zsh, sh, fish, pwsh)", http.StatusConflict}
-	errTaskShellBusy     = &codedError{"shell_busy", "the tab's shell is busy", http.StatusConflict}
+	errNoSuchTask      = &codedError{"task_not_found", "no such task in this pane's root", http.StatusNotFound}
+	errTaskRunNotFound = &codedError{"run_not_found", "no such run", http.StatusNotFound}
+	errTaskInvalidRoot = &codedError{"invalid_root", "the pane's directory cannot be used for a task", http.StatusBadRequest}
+	errTaskShell       = &codedError{"unsupported_shell", "this shell is not supported (bash, zsh, sh, fish, pwsh)", http.StatusConflict}
+	errTaskShellBusy   = &codedError{"shell_busy", "the tab's shell is busy", http.StatusConflict}
+	// errTaskShellSlow: a new tab's shell never showed its prompt within
+	// taskNewShellWait (its startup files), the same code as a busy one.
+	errTaskShellSlow     = &codedError{"shell_busy", "the new tab's shell did not finish starting within 2 minutes: its startup files (~/.bashrc, ~/.zshrc) take too long", http.StatusConflict}
 	errTaskStoredInvalid = &codedError{"invalid_task", "this task cannot be run: edit it in Settings", http.StatusBadRequest}
 	errUpdateUnsupported = &codedError{"update_unsupported", "this install cannot update itself from here", http.StatusConflict}
 )
@@ -527,6 +532,9 @@ func waitTaskShell(ctx context.Context, tm taskMux, target string, settle bool) 
 			return name, pid, nil
 		}
 		if !time.Now().Add(agentStartIdlePoll).Before(deadline) {
+			if settle {
+				return "", pid, errTaskShellSlow
+			}
 			return "", pid, errTaskShellBusy
 		}
 		if err := taskSleep(ctx, agentStartIdlePoll); err != nil {

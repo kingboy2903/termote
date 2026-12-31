@@ -154,6 +154,19 @@ fn can_start(caps: &Caps, agent: &str) -> bool {
 /// A refused fork that a new agent may still answer: the user picks that,
 /// it is never done for them. Said in the panel, and whether trying the fork
 /// again may help (the server's list of sessions can be a little old).
+/// A new tab's shell that never finished starting: 409 shell_busy from a
+/// fork's tab, pane_busy from a start in a tab just made.
+const SLOW_SHELL: &str = "Not started: the new tab's shell didn't finish starting in time. Its startup files (~/.bashrc, ~/.zshrc) are slow, \
+     for example mise, nvm or, under WSL, the Windows PATH. Try again, or make them start faster.";
+
+/// What a failed fork tells the user.
+fn fork_error_text(e: &ApiError) -> String {
+    match e.code.as_deref() {
+        Some("shell_busy") => SLOW_SHELL.into(),
+        _ => format!("Not started: {}", e.message),
+    }
+}
+
 fn no_fork(e: &ApiError) -> Option<(&'static str, bool)> {
     match e.code.as_deref() {
         Some("session_not_found") => Some(("The whole conversation can't be used right now. Try again, or ask with only this answer.", true)),
@@ -1066,7 +1079,7 @@ impl Workspace {
                     this.thread_failed(&t.id, "No answer from the server. A new tab may have opened all the same.", false, cx);
                     this.refresh(cx);
                 }
-                Err(e) => this.thread_failed(&t.id, &format!("Not started: {}", e.message), false, cx),
+                Err(e) => this.thread_failed(&t.id, &fork_error_text(&e), false, cx),
             });
         })
         .detach();
@@ -1156,7 +1169,11 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 match r {
                     Err(e) if !new_tab::follow_after(&e) => {
-                        let why = new_tab::start_error_text(e.code.as_deref(), &kind);
+                        let why = match e.code.as_deref() {
+                            // Nothing else runs in the tab just made: its shell was still starting.
+                            Some("pane_busy") if new_tab => SLOW_SHELL.into(),
+                            code => new_tab::start_error_text(code, &kind),
+                        };
                         this.thread_failed(&id, &why, true, cx);
                     }
                     _ => {
@@ -1609,6 +1626,14 @@ mod tests {
         assert_eq!(no_fork(&e("session_not_found")).map(|n| n.1), Some(true));
         assert_eq!(no_fork(&e("unsupported")).map(|n| n.1), Some(false));
         assert!(no_fork(&e("too_many_tabs")).is_none() && no_fork(&ApiError { code: None, ..e("") }).is_none());
+    }
+
+    #[test]
+    fn a_fork_whose_shell_never_started_says_what_to_do() {
+        let e = |code: &str, msg: &str| ApiError { status: 409, code: Some(code.into()), message: msg.into() };
+        let slow = fork_error_text(&e("shell_busy", "the tab's shell is busy"));
+        assert!(slow.contains("startup files") && slow.contains("Try again"), "{slow}");
+        assert_eq!(fork_error_text(&e("too_many_tabs", "too many tabs")), "Not started: too many tabs");
     }
 
     #[test]

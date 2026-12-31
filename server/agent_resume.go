@@ -285,6 +285,9 @@ func (a *agentAPI) handleResume(w http.ResponseWriter, r *http.Request) {
 	defer cancelRun()
 	var tab taskTab
 	if body.Where == "tab" {
+		// A new tab's shell may take longer than requestReadTimeout to
+		// start: the connection's background read must not end first.
+		holdForLock(w)
 		tab, err = a.resumeInTab(ctx, tm, g.ID, s, body.Fork, body.ReadOnly, dir)
 	} else {
 		holdForLock(w)
@@ -361,7 +364,10 @@ func (a *agentAPI) resumeInTab(ctx context.Context, tm taskMux, groupID string, 
 		err = errTaskShell
 	}
 	if err != nil {
-		if errors.Is(err, errTaskShell) {
+		// Nothing was typed: a tab whose shell is not supported, or never
+		// finished starting (errTaskShellSlow), is closed again, so a
+		// Try again does not leave one more idle tab each time.
+		if errors.Is(err, errTaskShell) || errors.Is(err, errTaskShellSlow) {
 			if cerr := a.m.CloseTab(ctx, tab.TabID, ""); cerr != nil {
 				log.Printf("resume: close tab %s: %v", tab.TabID, cerr)
 			}

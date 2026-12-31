@@ -305,8 +305,10 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   `C-c` on any backend: a new shell may still run its rc files, and the `C-c` cut them short (zsh
   then lacked the `PATH` its `.zshrc` sets, and the agent was not found). Its shell is waited for
   as a task's new tab is (`waitNewTabShell`: `waitTaskShell` with settle, idle, a prompt shown,
-  its text unchanged between two reads, up to 15 s, each read under its own `muxTimeout`; else 409
-  `pane_busy` with nothing sent; a backend whose `pane.read` is unsupported gets the idle check
+  its text unchanged between two reads, up to `taskNewShellWait` (2 min: nothing else types into a
+  tab just made, and slow rc files, mise, nvm or the Windows `PATH` under WSL, took a minute), each read
+  under its own `muxTimeout`; else 409 `pane_busy` (`errStartShellSlow`, a message naming the startup
+  files) with nothing sent; a backend whose `pane.read` is unsupported gets the idle check
   alone), in place of the first idle check, the `C-c`, the 200 ms and the second check; the start
   then goes on as above. The flag only leaves out that `C-c`: a client that sends it for another
   pane gets its line typed after whatever that pane's input holds, which a client allowed to start
@@ -458,8 +460,10 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   only, in pwsh's syntax (the line needs no exit status or markers, and 5.1 quotes `'...'` as pwsh
   does); Tasks still refuse 5.1. `tab`: a new tab of the pane's group at the session's dir when it is still a
   dir inside the root (resolved), else the root (`validTaskDir`, else 400 `invalid_root`), named
-  from the title only when `validPaneName`; its shell must settle at its prompt (`waitTaskShell`,
-  409 `shell_busy`), an unsupported one has its tab closed again. `here`: under the pane's input
+  from the title only when `validPaneName`; its shell must settle at its prompt (`waitTaskShell`
+  with settle, up to `taskNewShellWait`, the request's read deadline held past it with `holdForLock`;
+  else 409 `shell_busy` with a message naming the startup files), and a shell that never settles or
+  is unsupported has its tab closed again, nothing typed (a Try again never piles tabs up). `here`: under the pane's input
   lock (409 `input_busy` past the wait), the pane's shell must be idle (409 `pane_busy`, nothing
   sent), then `C-c`, 200 ms, idle again, then the line, after `cd '<dir>' &&` (fish `; and`, pwsh
   `Set-Location -LiteralPath ...;`, `shellQuote`d) when the session's dir is not the pane's. A
@@ -744,8 +748,8 @@ Part of the [security invariants](README.md): agent status, overview, subagents,
   (its pid, as `IdleShell` reads it; never when unknown), so a pane id a restarted tmux, Herdr, hc or
   Zellij gave another pane gets a new tab instead: C-c clears its input line first and the shell is
   checked again; a new tab is never sent C-c (its rc files may still run) and is typed into once
-  its shell is idle and its text stopped changing (up to 15 s); a shell still busy after the wait
-  is 409 `shell_busy`. A new tab whose line could not be typed (`shell_busy`,
+  its shell is idle and its text stopped changing (up to `taskNewShellWait`, 2 min); a shell still busy
+  after the wait is 409 `shell_busy`. A new tab whose line could not be typed (`shell_busy`,
   `unsupported_shell`) stays open and is kept, shown to no client, as the task's next tab, so
   Run never piles tabs up. A user task's command is checked again before it is typed (400
   `invalid_task`: the file can be edited by hand). Zellij without a client is 409 `no_client`; a
