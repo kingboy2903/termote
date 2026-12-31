@@ -123,6 +123,10 @@ pub enum Move {
     Down,
     Left,
     Right,
+    /// The first row (Home).
+    First,
+    /// The last row (End).
+    Last,
 }
 
 /// What happens when the cursor (at `at`, if any) moves.
@@ -142,6 +146,8 @@ pub fn step(rows: &[Row], at: Option<usize>, m: Move) -> Option<Step> {
     match m {
         Move::Down => (at + 1..rows.len()).find(|&i| selectable(i)).map(Step::To),
         Move::Up => (0..at).rev().find(|&i| selectable(i)).map(Step::To),
+        Move::First => (0..rows.len()).find(|&i| selectable(i)).filter(|&i| i != at).map(Step::To),
+        Move::Last => (0..rows.len()).rev().find(|&i| selectable(i)).filter(|&i| i != at).map(Step::To),
         Move::Right => match rows[at].kind {
             RowKind::Dir { open: false } => Some(Step::Toggle(rows[at].path.clone())),
             RowKind::Dir { open: true } => (at + 1 < rows.len() && rows[at + 1].depth > rows[at].depth && selectable(at + 1)).then_some(Step::To(at + 1)),
@@ -205,5 +211,28 @@ mod tests {
         assert_eq!(step(&rows, Some(1), Move::Left), Some(Step::Toggle("src".into())));
         // Left on a file inside src goes to src.
         assert_eq!(step(&rows, Some(3), Move::Left), Some(Step::To(1)));
+        // Left on a top-level file has no parent to go to.
+        assert_eq!(step(&rows, Some(4), Move::Left), None);
+        // Right on a file does nothing.
+        assert_eq!(step(&rows, Some(3), Move::Right), None);
+    }
+
+    #[test]
+    fn home_and_end_skip_notes() {
+        let mut t = sample();
+        // docs open but loading: its note row is not a place for the cursor.
+        t.open.insert("docs".into());
+        let rows = t.rows("");
+        assert_eq!(step(&rows, Some(3), Move::First), Some(Step::To(0)));
+        assert_eq!(step(&rows, Some(0), Move::First), None);
+        assert_eq!(step(&rows, Some(0), Move::Last), Some(Step::To(rows.len() - 1)));
+        assert_eq!(step(&rows, Some(rows.len() - 1), Move::Last), None);
+        // With no cursor, any key puts it on the first row.
+        assert_eq!(step(&rows, None, Move::Last), Some(Step::To(0)));
+        // An open folder whose first row is a note: Right stays.
+        assert_eq!(step(&rows, Some(0), Move::Right), None);
+        // A filter leaves only the path to the match.
+        let rows = t.rows("main");
+        assert_eq!(step(&rows, Some(0), Move::Last), Some(Step::To(1)));
     }
 }

@@ -259,6 +259,8 @@ impl FilesView {
             .on_action(cx.listener(Self::on_tree_down))
             .on_action(cx.listener(Self::on_tree_left))
             .on_action(cx.listener(Self::on_tree_right))
+            .on_action(cx.listener(Self::on_tree_first))
+            .on_action(cx.listener(Self::on_tree_last))
             .on_action(cx.listener(Self::on_tree_open))
             .flex()
             .flex_col()
@@ -280,7 +282,8 @@ impl FilesView {
                     .min_h_0()
                     .into_any_element()
             })
-            .children(self.notice.as_ref().map(|(text, _)| {
+            .children(self.notice.as_ref().map(|(text, _, warn)| {
+                let color = if *warn { t.warn } else { t.muted };
                 div()
                     .flex_none()
                     .flex()
@@ -291,9 +294,9 @@ impl FilesView {
                     .border_t_1()
                     .border_color(t.border)
                     .text_size(u(12.))
-                    .text_color(t.warn)
-                    .child(icon("circle-alert", 12., t.warn))
-                    .child(text.clone())
+                    .text_color(color)
+                    .child(icon(if *warn { "circle-alert" } else { "check" }, 12., color))
+                    .child(div().min_w_0().truncate().child(text.clone()))
             }))
     }
 
@@ -384,23 +387,28 @@ impl FilesView {
             .border_b_1()
             .border_color(t.border)
             .text_size(u(12.))
+            .child(
+                icon_btn("files-tree-toggle", if self.tree_hidden { "panel-left-open" } else { "panel-left-close" }, 24., 14., cx)
+                    .tooltip(crate::ui::tip(if self.tree_hidden { "Show the tree" } else { "Hide the tree" }))
+                    .on_click(cx.listener(|this, _, w, cx| this.on_toggle_tree(&ToggleTree, w, cx))),
+            )
             .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(path.clone()))
             .when(copied, |d| d.child(div().text_color(t.ok).child("Copied")))
             .children(size.map(|s| div().flex_none().text_color(t.muted).child(size_label(s))))
             .when(is_md, |d| {
                 let preview = self.preview;
                 d.child(
-                    button("files-md", if preview { "Source" } else { "Preview" }, Kind::Plain, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.preview = !this.preview;
-                        this.find = None;
-                        cx.notify();
-                    })),
+                    button("files-md", if preview { "Source" } else { "Preview" }, Kind::Plain, cx)
+                        .on_click(cx.listener(|this, _, w, cx| this.on_toggle_preview(&TogglePreview, w, cx))),
                 )
             })
             .when(is_text, |d| d.child(icon_btn("files-find", "search", 24., 14., cx).on_click(cx.listener(|this, _, w, cx| this.on_find(&FindInFile, w, cx)))))
             .child(icon_btn("files-close", "x", 24., 14., cx).on_click(cx.listener(|this, _, w, cx| {
                 this.file = None;
                 this.find = None;
+                this.line_bar = None;
+                // The tree is then all the panel shows.
+                this.tree_hidden = false;
                 window_focus(&this.focus, w, cx);
                 cx.notify();
             })));
@@ -496,12 +504,15 @@ impl FilesView {
             }
         };
         div()
+            .id("files-viewer")
+            .track_focus(&self.view_focus)
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
             .child(head)
             .children(self.find_bar(cx))
+            .children(self.line_bar_view(cx))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
@@ -548,6 +559,34 @@ impl FilesView {
                 .child(icon_button("find-next", "↓", cx).on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))))
                 .child(icon_btn("find-close", "x", 22., 12., cx).on_click(cx.listener(|this, _, w, cx| {
                     this.find = None;
+                    window_focus(&this.text_focus, w, cx);
+                    cx.notify();
+                })))
+                .into_any_element(),
+        )
+    }
+
+    /// Go to line's box (Ctrl+G), under the file's bar.
+    fn line_bar_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let input = self.line_bar.as_ref()?;
+        if !self.showing_source() {
+            return None;
+        }
+        let t = cx.global::<Theme>().clone();
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(u(6.))
+                .px(u(8.))
+                .py(u(4.))
+                .border_b_1()
+                .border_color(t.border)
+                .child(icon("arrow-down", 13., t.muted))
+                .child(div().flex_1().min_w_0().child(input.clone()))
+                .child(icon_btn("line-close", "x", 22., 12., cx).on_click(cx.listener(|this, _, w, cx| {
+                    this.line_bar = None;
                     window_focus(&this.text_focus, w, cx);
                     cx.notify();
                 })))
@@ -637,6 +676,7 @@ impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.global::<Theme>().clone();
         let show_file = self.file.is_some();
+        let show_tree = !show_file || !self.tree_hidden;
         let header = self.header(cx);
         let tree = self.tree_column(cx);
         let viewer = show_file.then(|| self.viewer(window, cx));
@@ -644,6 +684,18 @@ impl Render for FilesView {
             .key_context("FilesView")
             .on_action(cx.listener(Self::on_quick_open))
             .on_action(cx.listener(Self::on_find))
+            .on_action(cx.listener(Self::on_find_next))
+            .on_action(cx.listener(Self::on_find_prev))
+            .on_action(cx.listener(Self::on_close_find))
+            .on_action(cx.listener(Self::on_goto_line))
+            .on_action(cx.listener(Self::on_focus_tree))
+            .on_action(cx.listener(Self::on_toggle_tree))
+            .on_action(cx.listener(Self::on_toggle_preview))
+            .on_action(cx.listener(Self::on_back))
+            .on_action(cx.listener(Self::on_forward))
+            .on_action(cx.listener(Self::on_copy_path))
+            .on_action(cx.listener(Self::on_copy_relative_path))
+            .on_action(cx.listener(Self::on_open_in_editor))
             .relative()
             .size_full()
             .flex()
@@ -656,13 +708,15 @@ impl Render for FilesView {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
-                        div()
-                            .h_full()
-                            .when(show_file, |d| d.w(u(250.)).flex_none().border_r_1().border_color(t.border))
-                            .when(!show_file, |d| d.flex_1().min_w_0())
-                            .child(tree),
-                    )
+                    .when(show_tree, |d| {
+                        d.child(
+                            div()
+                                .h_full()
+                                .when(show_file, |d| d.w(u(250.)).flex_none().border_r_1().border_color(t.border))
+                                .when(!show_file, |d| d.flex_1().min_w_0())
+                                .child(tree),
+                        )
+                    })
                     .children(viewer.map(|v| div().flex_1().min_w_0().h_full().child(v))),
             )
             .children(self.places_menu(cx))

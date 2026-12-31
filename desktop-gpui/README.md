@@ -238,6 +238,30 @@ in Settings → Shortcuts:
 | Shift+PgUp/Dn    | Scroll the local screen                           |
 | Alt+F4           | Quit                                              |
 
+In the Files panel, VS Code's keys (Settings → Shortcuts lists them under Files, each changeable). They work only
+while Files has focus, so the terminal and the Chat never lose a key to them, and there they come before the keys
+above (Ctrl+Shift+E focuses the tree instead of splitting down):
+
+| Keys                                | Action                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| Ctrl+P                              | Go to file (by name, the server's search)                              |
+| Ctrl+F                              | Find in the file                                                       |
+| F3 / Shift+F3 (Enter / Shift+Enter) | Next / previous match (macOS: Cmd+G / Cmd+Shift+G too)                 |
+| Esc                                 | Close find or Go to line                                               |
+| Ctrl+G                              | Go to line (`42` or `42:7`)                                            |
+| Ctrl+Shift+E                        | Focus the tree                                                         |
+| Ctrl+B                              | Show or hide the tree while a file is open                             |
+| Ctrl+Shift+V                        | Markdown preview or source                                             |
+| Alt+Left / Alt+Right                | Back / forward through the files opened (macOS: Ctrl+- / Ctrl+Shift+-) |
+| Shift+Alt+C (Linux: Ctrl+Alt+C)     | Copy path (the tree's row while it has focus, else the open file)      |
+| Ctrl+Shift+Alt+C                    | Copy relative path                                                     |
+| (none)                              | Open in the default editor                                             |
+| Up/Down, Left/Right, Home/End       | Tree: move, close or go to the parent / open or go in, first/last      |
+| Enter, Space                        | Tree: open the file or folder (Enter in the Filter opens too)          |
+
+Not there: Ctrl+Tab between recent files (it is Next tab; Alt+Left/Right go through them), and F2 rename and
+Delete (the desktop app does not change files yet).
+
 ## Not done yet
 
 These are in the PWA but not drawn here. They need their own native screens, and some need GPUI widgets that do
