@@ -6,8 +6,15 @@
 //! Keys are written as GPUI writes them, in one order: "ctrl-alt-cmd-shift-
 //! key" ("ctrl-shift-w", "cmd-,", "ctrl--" for Ctrl+-). A user's pick is one
 //! key and replaces all of the shortcut's defaults; Reset brings them back.
+//!
+//! Files' shortcuts (VS Code's keys) work only while the Files panel has
+//! focus: the terminal never sees them, so they may share a key with the
+//! terminal's own (Ctrl+Shift+V pastes there, toggles the preview in Files),
+//! and one that is also an app key runs the Files one while Files has focus
+//! (Ctrl+Shift+E focuses the tree there, splits down elsewhere).
 
 use crate::actions::*;
+use crate::files;
 use gpui::{App, KeyBinding, Keystroke};
 use std::collections::BTreeMap;
 
@@ -17,6 +24,10 @@ const MAC: bool = cfg!(target_os = "macos");
 const WORKSPACE: Option<&str> = Some("Workspace");
 /// Keys the terminal takes (its copy, paste and scrolling).
 const TERMINAL: Option<&str> = Some("Terminal");
+/// Keys of the Files panel (shortcuts.rs's Files group).
+const FILES: Option<&str> = Some(crate::files::VIEW_CONTEXT);
+/// Keys of Files' tree, while no text field in it has focus.
+const FILES_TREE: Option<&str> = Some(crate::files::TREE_CONTEXT);
 
 pub struct Shortcut {
     pub id: &'static str,
@@ -29,6 +40,17 @@ pub struct Shortcut {
 /// `other` everywhere but macOS, where the app's keys use Cmd.
 fn pick(other: &'static [&'static str], mac: &'static [&'static str]) -> &'static [&'static str] {
     if MAC { mac } else { other }
+}
+
+/// VS Code's own key for each of Windows, Linux and macOS.
+fn per_os(windows: &'static [&'static str], linux: &'static [&'static str], mac: &'static [&'static str]) -> &'static [&'static str] {
+    if MAC {
+        mac
+    } else if cfg!(windows) {
+        windows
+    } else {
+        linux
+    }
 }
 
 fn s(id: &'static str, name: &'static str, context: Option<&'static str>, defaults: &'static [&'static str]) -> Shortcut {
@@ -61,7 +83,73 @@ pub fn all() -> Vec<Shortcut> {
         s("quit", "Quit", None, pick(&["alt-f4"], &["cmd-q"])),
         // No key until the user gives it one.
         s("copy_pane_link", "Copy link to this pane", WORKSPACE, &[]),
+        // Files, VS Code's keys.
+        s("files_quick_open", "Go to file", FILES, pick(&["ctrl-p"], &["cmd-p"])),
+        s("files_find", "Find in the file", FILES, pick(&["ctrl-f"], &["cmd-f"])),
+        s("files_find_next", "Next match", FILES, pick(&["f3"], &["cmd-g", "f3"])),
+        s("files_find_prev", "Previous match", FILES, pick(&["shift-f3"], &["cmd-shift-g", "shift-f3"])),
+        s("files_goto_line", "Go to line", FILES, &["ctrl-g"]),
+        s("files_focus_tree", "Focus the tree", FILES, pick(&["ctrl-shift-e"], &["cmd-shift-e"])),
+        s("files_toggle_tree", "Show or hide the tree", FILES, pick(&["ctrl-b"], &["cmd-b"])),
+        s("files_toggle_preview", "Markdown preview or source", FILES, pick(&["ctrl-shift-v"], &["cmd-shift-v"])),
+        s("files_back", "Back to the file before", FILES, pick(&["alt-left"], &["ctrl--"])),
+        s("files_forward", "Forward to the next file", FILES, pick(&["alt-right"], &["ctrl-shift--"])),
+        s("files_copy_path", "Copy path", FILES, per_os(&["alt-shift-c"], &["ctrl-alt-c"], &["alt-cmd-c"])),
+        s("files_copy_relative_path", "Copy relative path", FILES, per_os(&["ctrl-alt-shift-c"], &["ctrl-alt-shift-c"], &["alt-cmd-shift-c"])),
+        s("files_open_in_editor", "Open in the default editor", FILES, &[]),
+        s("files_tree_up", "Tree: up", FILES_TREE, &["up"]),
+        s("files_tree_down", "Tree: down", FILES_TREE, &["down"]),
+        s("files_tree_collapse", "Tree: close the folder, or go to its parent", FILES_TREE, &["left"]),
+        s("files_tree_expand", "Tree: open the folder, or go into it", FILES_TREE, &["right"]),
+        s("files_tree_open", "Tree: open the file or folder", FILES_TREE, &["enter", "space"]),
+        s("files_tree_first", "Tree: first row", FILES_TREE, &["home"]),
+        s("files_tree_last", "Tree: last row", FILES_TREE, &["end"]),
     ]
+}
+
+/// Where a shortcut's keys work.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Scope {
+    /// Everywhere, before any view's own keys (no key context).
+    Global,
+    /// The workspace, the terminal and the Chat in it.
+    Workspace,
+    Terminal,
+    /// The Files panel (it is in the workspace, never in the terminal).
+    Files,
+}
+
+fn scope(context: Option<&str>) -> Scope {
+    match context {
+        None => Scope::Global,
+        Some(c) if c.starts_with("Files") => Scope::Files,
+        Some(c) if c.starts_with("Terminal") => Scope::Terminal,
+        Some(_) => Scope::Workspace,
+    }
+}
+
+/// What one key given to two shortcuts does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Overlap {
+    /// Both would take it in one place: refused.
+    Clash,
+    /// The Files one runs while Files has focus, the other elsewhere.
+    FilesFirst,
+    /// Never both in one place (Files and the terminal).
+    Apart,
+}
+
+fn overlap(a: Option<&str>, b: Option<&str>) -> Overlap {
+    match (scope(a), scope(b)) {
+        (Scope::Files, Scope::Terminal) | (Scope::Terminal, Scope::Files) => Overlap::Apart,
+        (Scope::Files, Scope::Workspace) | (Scope::Workspace, Scope::Files) => Overlap::FilesFirst,
+        _ => Overlap::Clash,
+    }
+}
+
+/// The group Settings lists a shortcut in.
+pub fn group(s: &Shortcut) -> &'static str {
+    if scope(s.context) == Scope::Files { "Files" } else { "App" }
 }
 
 pub fn find(id: &str) -> Option<Shortcut> {
@@ -200,19 +288,38 @@ pub fn check(id: &str, key: &str, custom: &BTreeMap<String, String>) -> Result<O
     if m.cmd && !MAC {
         return Err(format!("{name}: the Windows key belongs to the system. Use Ctrl, Alt or Shift"));
     }
+    let context = find(id).and_then(|s| s.context);
+    // The tree's keys work only while no text field has focus: a bare key
+    // is never typed there.
+    let bare_ok = context.is_some_and(|c| c.contains("!TextInput"));
     let nav = ["pageup", "pagedown", "home", "end", "insert"].contains(&k);
-    if !(m.ctrl || m.alt || m.cmd) && !function_key(k) && !(m.shift && nav) {
+    if !bare_ok && !(m.ctrl || m.alt || m.cmd) && !function_key(k) && !(m.shift && nav) {
         return Err(format!("{name} alone is typed into the Chat and the terminal: add Ctrl or Alt"));
     }
+    let mut shared = None;
     for other in all().iter().filter(|s| s.id != id) {
         if keys_of(other, custom).iter().any(|o| o == key) {
-            return Err(format!("{name} is already the shortcut of \"{}\"", other.name));
+            match overlap(context, other.context) {
+                Overlap::Clash => return Err(format!("{name} is already the shortcut of \"{}\"", other.name)),
+                Overlap::FilesFirst if scope(context) == Scope::Files => {
+                    shared = Some(format!("While Files has focus, {name} no longer does \"{}\"", other.name));
+                }
+                Overlap::FilesFirst => shared = Some(format!("While Files has focus, {name} does \"{}\" instead", other.name)),
+                Overlap::Apart => {}
+            }
         }
+    }
+    // Files has the focus when its keys work: the terminal does not.
+    if scope(context) == Scope::Files {
+        return Ok(shared);
     }
     // The terminal gets Ctrl and Alt keys (on macOS Cmd keys never reach
     // it); Ctrl+Shift ones are the app's.
     let reaches_terminal = if MAC { m.ctrl || m.alt } else { (m.ctrl && !m.shift) || (m.alt && !m.ctrl) };
-    Ok(reaches_terminal.then(|| {
+    if !reaches_terminal {
+        return Ok(shared);
+    }
+    Ok(Some({
         let what = match (m.ctrl && !m.alt && !m.shift, shell_use(k)) {
             (true, Some(u)) => format!(" (in a shell, {name} {u})"),
             _ => String::new(),
@@ -274,6 +381,26 @@ fn binding(id: &str, key: &'static str, ctx: Option<&str>) -> Option<KeyBinding>
         "scroll_down" => KeyBinding::new(key, ScrollPageDown, ctx),
         "quit" => KeyBinding::new(key, Quit, ctx),
         "copy_pane_link" => KeyBinding::new(key, CopyPaneLink, ctx),
+        "files_quick_open" => KeyBinding::new(key, files::QuickOpen, ctx),
+        "files_find" => KeyBinding::new(key, files::FindInFile, ctx),
+        "files_find_next" => KeyBinding::new(key, files::FindNext, ctx),
+        "files_find_prev" => KeyBinding::new(key, files::FindPrev, ctx),
+        "files_goto_line" => KeyBinding::new(key, files::GotoLine, ctx),
+        "files_focus_tree" => KeyBinding::new(key, files::FocusTree, ctx),
+        "files_toggle_tree" => KeyBinding::new(key, files::ToggleTree, ctx),
+        "files_toggle_preview" => KeyBinding::new(key, files::TogglePreview, ctx),
+        "files_back" => KeyBinding::new(key, files::NavBack, ctx),
+        "files_forward" => KeyBinding::new(key, files::NavForward, ctx),
+        "files_copy_path" => KeyBinding::new(key, files::CopyPath, ctx),
+        "files_copy_relative_path" => KeyBinding::new(key, files::CopyRelativePath, ctx),
+        "files_open_in_editor" => KeyBinding::new(key, files::OpenInEditor, ctx),
+        "files_tree_up" => KeyBinding::new(key, files::TreeUp, ctx),
+        "files_tree_down" => KeyBinding::new(key, files::TreeDown, ctx),
+        "files_tree_collapse" => KeyBinding::new(key, files::TreeLeft, ctx),
+        "files_tree_expand" => KeyBinding::new(key, files::TreeRight, ctx),
+        "files_tree_open" => KeyBinding::new(key, files::TreeOpen, ctx),
+        "files_tree_first" => KeyBinding::new(key, files::TreeFirst, ctx),
+        "files_tree_last" => KeyBinding::new(key, files::TreeLast, ctx),
         _ => return None,
     })
 }
@@ -310,16 +437,106 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_written_once_and_never_shared() {
-        let mut seen = std::collections::HashSet::new();
+    fn defaults_are_written_once_and_never_clash() {
+        let mut seen: std::collections::HashMap<&str, Shortcut> = std::collections::HashMap::new();
+        let mut ids = std::collections::HashSet::new();
         for s in all() {
+            assert!(ids.insert(s.id), "{} is listed twice", s.id);
             assert!(binding(s.id, "f1", None).is_some(), "{} has no action", s.id);
             for k in s.defaults {
                 assert_eq!(canonical(k).as_deref(), Some(*k), "{} is not in the written order", k);
-                assert!(seen.insert(*k), "{k} is the default of two shortcuts");
+                assert!(Keystroke::parse(k).is_ok(), "{k} is no key GPUI takes");
+                if let Some(other) = seen.get(k) {
+                    // Only Files may share a key, with the app or the terminal.
+                    assert_ne!(overlap(s.context, other.context), Overlap::Clash, "{k} is the default of {} and {}", s.id, other.id);
+                }
                 assert!(check(s.id, k, &BTreeMap::new()).is_ok(), "{} refuses its own default {k}", s.id);
+                seen.insert(*k, Shortcut { id: s.id, name: s.name, context: s.context, defaults: s.defaults });
             }
         }
+    }
+
+    #[test]
+    fn files_keys_are_vs_codes_and_scoped_to_files() {
+        let none = BTreeMap::new();
+        let key = |id: &str| keys_of(&find(id).unwrap(), &none);
+        let m = if MAC { "cmd" } else { "ctrl" };
+        assert_eq!(key("files_quick_open"), [format!("{m}-p")]);
+        assert_eq!(key("files_find"), [format!("{m}-f")]);
+        assert_eq!(key("files_goto_line"), ["ctrl-g"]);
+        assert_eq!(key("files_toggle_tree"), [format!("{m}-b")]);
+        assert_eq!(key("files_focus_tree"), [format!("{m}-shift-e")]);
+        assert_eq!(key("files_toggle_preview"), [format!("{m}-shift-v")]);
+        assert!(key("files_find_next").contains(&"f3".to_string()));
+        assert!(key("files_find_prev").contains(&"shift-f3".to_string()));
+        assert_eq!(key("files_tree_open"), ["enter", "space"]);
+        assert!(key("files_open_in_editor").is_empty());
+        if cfg!(windows) {
+            assert_eq!(key("files_copy_path"), ["alt-shift-c"]);
+            assert_eq!(key("files_back"), ["alt-left"]);
+        }
+        for s in all() {
+            let files = s.id.starts_with("files_");
+            assert_eq!(group(&s) == "Files", files, "{}", s.id);
+            if files {
+                let c = s.context.unwrap();
+                assert!(c == crate::files::VIEW_CONTEXT || c == crate::files::TREE_CONTEXT, "{} works outside Files", s.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_files_key_shares_with_the_app_but_not_within_files() {
+        let none = BTreeMap::new();
+        let m = if MAC { "cmd" } else { "ctrl" };
+        // Split down's key focuses the tree inside Files: allowed, said.
+        let w = check("files_focus_tree", &format!("{m}-shift-e"), &none).unwrap().expect("a note");
+        assert!(w.contains("While Files has focus") && w.contains("\"Split down\""), "{w}");
+        let w = check("split_down", &format!("{m}-shift-e"), &none).unwrap().expect("a note");
+        assert!(w.contains("\"Focus the tree\" instead"), "{w}");
+        // The terminal's paste key toggles the preview: never in one place.
+        let paste = if MAC { "cmd-v" } else { "ctrl-shift-v" };
+        assert_eq!(check("files_toggle_preview", paste, &none), Ok(None));
+        // Two Files shortcuts, or Files and a key of the whole app: refused.
+        assert!(check("files_goto_line", &format!("{m}-p"), &none).unwrap_err().contains("\"Go to file\""));
+        let quit = if MAC { "cmd-q" } else { "alt-f4" };
+        assert!(check("files_goto_line", quit, &none).unwrap_err().contains("\"Quit\""));
+        // A Files key never warns about the terminal: it has no focus then.
+        assert_eq!(check("files_goto_line", "ctrl-w", &none), Ok(None));
+    }
+
+    #[test]
+    fn files_contexts_win_inside_files_and_spare_its_text_fields() {
+        use gpui::{KeyBindingContextPredicate as P, KeyContext};
+        let stack = |names: &[&str]| names.iter().map(|n| KeyContext::parse(n).unwrap()).collect::<Vec<_>>();
+        let view = P::parse(crate::files::VIEW_CONTEXT).unwrap();
+        let tree = P::parse(crate::files::TREE_CONTEXT).unwrap();
+        let workspace = P::parse("Workspace").unwrap();
+        // Focus in the tree: the tree's keys, and Files' over the app's.
+        let in_tree = stack(&["Workspace", "FilesView", "FilesTree"]);
+        assert!(tree.depth_of(&in_tree).is_some());
+        assert!(view.depth_of(&in_tree) > workspace.depth_of(&in_tree));
+        // Focus in the Filter box: no bare tree key, the panel's keys still.
+        let in_filter = stack(&["Workspace", "FilesView", "FilesTree", "TextInput"]);
+        assert_eq!(tree.depth_of(&in_filter), None);
+        assert!(view.depth_of(&in_filter).is_some());
+        assert!(P::parse("FilesTree > TextInput").unwrap().depth_of(&in_filter).is_some());
+        // The terminal and the Chat never see a Files key.
+        assert_eq!(view.depth_of(&stack(&["Workspace", "Terminal"])), None);
+        assert_eq!(view.depth_of(&stack(&["Workspace", "ChatView", "TextArea"])), None);
+    }
+
+    #[test]
+    fn only_the_trees_keys_may_be_bare() {
+        let none = BTreeMap::new();
+        assert_eq!(check("files_tree_down", "j", &none), Ok(None));
+        assert_eq!(check("files_tree_open", "o", &none), Ok(None));
+        // Go to file works in the Filter box too: a bare key would be typed.
+        assert!(check("files_quick_open", "p", &none).is_err());
+        // The tree's own keys still never clash with one another.
+        assert!(check("files_tree_down", "up", &none).unwrap_err().contains("\"Tree: up\""));
+        assert!(check("files_tree_down", "f3", &none).unwrap_err().contains("\"Next match\""));
+        assert_eq!(checked(&picks(&[("files_tree_down", "j"), ("files_tree_up", "k")])), picks(&[("files_tree_down", "j"), ("files_tree_up", "k")]));
     }
 
     #[test]

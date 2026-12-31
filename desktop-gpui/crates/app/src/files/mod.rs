@@ -7,9 +7,14 @@
 //! colours are worked out only for the lines drawn (cached per line).
 //! Ctrl+P finds a file by name (files/find, ranked by the server), Ctrl+F
 //! finds in the file; a drag selects text and copies it when the Chat's
-//! copy-on-select is on, Ctrl+C copies it otherwise.
+//! copy-on-select is on, Ctrl+C copies it otherwise. The other keys are VS
+//! Code's (Go to line, the explorer's keys, back and forward, copy path,
+//! Markdown preview): they are shortcuts Settings lists under Files
+//! (shortcuts.rs), bound in the Files panel's key contexts only, so they
+//! never take a key from the terminal or the Chat.
 
 mod highlight;
+mod nav;
 pub mod open_with;
 mod text;
 mod tree;
@@ -38,20 +43,52 @@ use open_with::Editor;
 use termote_client::Target;
 use tree::{Listing, Move, Row, RowKind, Step, Tree, step};
 
-actions!(files, [TreeUp, TreeDown, TreeLeft, TreeRight, TreeOpen, QuickOpen, FindInFile, FindPrev, CopyText, SelectAllText]);
+actions!(
+    files,
+    [
+        TreeUp,
+        TreeDown,
+        TreeLeft,
+        TreeRight,
+        TreeFirst,
+        TreeLast,
+        TreeOpen,
+        QuickOpen,
+        FindInFile,
+        FindNext,
+        FindPrev,
+        CloseFind,
+        GotoLine,
+        FocusTree,
+        ToggleTree,
+        TogglePreview,
+        NavBack,
+        NavForward,
+        CopyPath,
+        CopyRelativePath,
+        OpenInEditor,
+        CopyText,
+        SelectAllText
+    ]
+);
 
+/// The key contexts of Files' shortcuts (shortcuts.rs binds them): the
+/// whole panel, and its tree while no text field in it has focus (the
+/// tree's keys are bare keys: arrows, Enter, Space, Home, End).
+pub const VIEW_CONTEXT: &str = "FilesView";
+pub const TREE_CONTEXT: &str = "FilesTree && !TextInput";
+
+/// The keys no one changes: Go to file's list, the find box's Shift+Enter,
+/// Esc closing find from the file, the file's copy and select all, and the
+/// arrows from the Filter box into the tree.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("up", TreeUp, Some("FilesTree")),
-        KeyBinding::new("down", TreeDown, Some("FilesTree")),
-        KeyBinding::new("left", TreeLeft, Some("FilesTree")),
-        KeyBinding::new("right", TreeRight, Some("FilesTree")),
-        KeyBinding::new("enter", TreeOpen, Some("FilesTree")),
         KeyBinding::new("up", TreeUp, Some("QuickOpen")),
         KeyBinding::new("down", TreeDown, Some("QuickOpen")),
-        KeyBinding::new(sec!("p"), QuickOpen, Some("FilesView")),
-        KeyBinding::new(sec!("f"), FindInFile, Some("FilesView")),
+        KeyBinding::new("up", TreeUp, Some("FilesTree > TextInput")),
+        KeyBinding::new("down", TreeDown, Some("FilesTree > TextInput")),
         KeyBinding::new("shift-enter", FindPrev, Some("FindBar")),
+        KeyBinding::new("escape", CloseFind, Some("FileText")),
         KeyBinding::new(sec!("c"), CopyText, Some("FileText")),
         KeyBinding::new(sec!("a"), SelectAllText, Some("FileText")),
     ]);
@@ -142,6 +179,15 @@ pub struct FilesView {
     copied: Option<Instant>,
     find: Option<FindBar>,
     goto: Option<GoTo>,
+    /// Go to line's box (Ctrl+G), while open.
+    line_bar: Option<Entity<TextInput>>,
+    /// The files opened in turn, for back and forward.
+    history: nav::History,
+    /// The tree column hidden while a file is open (Ctrl+B).
+    tree_hidden: bool,
+    /// The file side's focus, where keys go with the tree hidden and no
+    /// text drawn (a Markdown preview, an image).
+    view_focus: FocusHandle,
     /// The state each line starts in, worked out as far as drawn.
     states: Vec<State>,
     tokens: HashMap<usize, Vec<(Range<usize>, Token)>>,
@@ -152,8 +198,9 @@ pub struct FilesView {
     host: Target,
     editor: Editor,
     row_menu: Option<RowMenu>,
-    /// A short note under the tree (an editor not found), and its turn.
-    notice: Option<(String, Instant)>,
+    /// A short note under the tree (an editor not found, a path copied),
+    /// its turn, and whether it warns.
+    notice: Option<(String, Instant, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -220,7 +267,18 @@ impl FilesView {
                 this.rebuild_rows();
                 cx.notify();
             }
-            TextInputEvent::Submit | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
+            // Enter in the Filter opens the row under the cursor, else the
+            // first one.
+            TextInputEvent::Submit => {
+                let at = this.cursor.or_else(|| match step(&this.rows, None, Move::Down) {
+                    Some(Step::To(i)) => Some(i),
+                    _ => None,
+                });
+                if let Some(i) = at {
+                    this.activate(i, cx);
+                }
+            }
+            TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
         })];
         let focus = cx.focus_handle();
         let md_sel = cx.new(|_| ChatSelection::new(focus.clone()));
@@ -251,6 +309,10 @@ impl FilesView {
             copied: None,
             find: None,
             goto: None,
+            line_bar: None,
+            history: nav::History::default(),
+            tree_hidden: false,
+            view_focus: cx.focus_handle(),
             states: vec![State::Normal],
             tokens: HashMap::new(),
             preview: true,
@@ -314,18 +376,18 @@ impl FilesView {
             None => Err(open_with::Refused::BadPath),
         };
         if let Err(e) = r {
-            self.show_notice(e.message(), cx);
+            self.show_notice(e.message(), true, cx);
         }
         cx.notify();
     }
 
-    fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+    fn show_notice(&mut self, text: String, warn: bool, cx: &mut Context<Self>) {
         let turn = Instant::now();
-        self.notice = Some((text, turn));
+        self.notice = Some((text, turn, warn));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref().is_some_and(|(_, n)| *n == turn) {
+                if this.notice.as_ref().is_some_and(|(_, n, _)| *n == turn) {
                     this.notice = None;
                     cx.notify();
                 }
@@ -408,6 +470,9 @@ impl FilesView {
         self.file = None;
         self.goto = None;
         self.find = None;
+        self.line_bar = None;
+        self.tree_hidden = false;
+        self.history.clear();
         self.load_wanted(false, cx);
         cx.notify();
     }
@@ -436,9 +501,11 @@ impl FilesView {
         self.seq += 1;
         let seq = self.seq;
         let same = self.file.as_ref().is_some_and(|f| f.path == path);
+        self.history.push(&path);
         if !same {
             self.sel = None;
             self.find = None;
+            self.line_bar = None;
             self.preview = true;
             self.doc_scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
@@ -527,10 +594,161 @@ impl FilesView {
     fn on_tree_right(&mut self, _: &TreeRight, _: &mut Window, cx: &mut Context<Self>) {
         self.tree_move(Move::Right, cx);
     }
+    fn on_tree_first(&mut self, _: &TreeFirst, _: &mut Window, cx: &mut Context<Self>) {
+        self.tree_move(Move::First, cx);
+    }
+    fn on_tree_last(&mut self, _: &TreeLast, _: &mut Window, cx: &mut Context<Self>) {
+        self.tree_move(Move::Last, cx);
+    }
     fn on_tree_open(&mut self, _: &TreeOpen, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.cursor {
             self.activate(i, cx);
         }
+    }
+
+    /// Opens the folders leading to path, so the tree shows where it is, and
+    /// puts the cursor on it.
+    fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
+        let mut dir = parent_path(path).to_string();
+        while !dir.is_empty() {
+            self.tree.open.insert(dir.clone());
+            dir = parent_path(&dir).to_string();
+        }
+        self.load_wanted(false, cx);
+        self.rebuild_rows();
+        if let Some(i) = self.rows.iter().position(|r| r.path == path) {
+            self.cursor = Some(i);
+            self.tree_scroll.scroll_to_item(i, ScrollStrategy::Center);
+        }
+    }
+
+    // --- VS Code's keys ------------------------------------------------------------
+
+    /// Ctrl+Shift+E: the tree takes the keys (shown again if hidden), the
+    /// cursor on a row.
+    fn on_focus_tree(&mut self, _: &FocusTree, window: &mut Window, cx: &mut Context<Self>) {
+        self.tree_hidden = false;
+        if self.cursor.is_none()
+            && let Some(Step::To(i)) = step(&self.rows, None, Move::Down)
+        {
+            self.cursor = Some(i);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Ctrl+B: hides or shows the tree while a file is open (with none, the
+    /// tree is all the panel shows). Hidden with the focus in it, the focus
+    /// goes to the file, so keys never go to a tree not on screen.
+    fn on_toggle_tree(&mut self, _: &ToggleTree, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file.is_none() {
+            return;
+        }
+        self.tree_hidden = !self.tree_hidden;
+        if self.tree_hidden && self.focus.contains_focused(window, cx) {
+            let to = if self.showing_source() { self.text_focus.clone() } else { self.view_focus.clone() };
+            window.focus(&to, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+V: a Markdown file's preview or its source.
+    fn on_toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.file.as_ref().map(|f| &f.body), Some(Body::Text { markdown: Some(_), .. })) {
+            self.preview = !self.preview;
+            self.find = None;
+            self.line_bar = None;
+            cx.notify();
+        }
+    }
+
+    fn on_back(&mut self, _: &NavBack, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.back() {
+            self.reveal(&p, cx);
+            self.open_file(p, false, cx);
+        }
+    }
+
+    fn on_forward(&mut self, _: &NavForward, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.history.forward() {
+            self.reveal(&p, cx);
+            self.open_file(p, false, cx);
+        }
+    }
+
+    /// The path (under the root) the path keys act on, see nav::subject.
+    fn subject(&self, window: &Window, cx: &App) -> Option<String> {
+        let cursor = self.cursor.and_then(|i| self.rows.get(i)).filter(|r| !matches!(r.kind, RowKind::Note(_))).map(|r| r.path.as_str());
+        let file = self.file.as_ref().map(|f| f.path.as_str());
+        nav::subject(self.focus.contains_focused(window, cx), cursor, file).map(str::to_string)
+    }
+
+    fn copy_path(&mut self, relative: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(rel) = self.subject(window, cx) else { return };
+        let text = if relative { Some(rel) } else { open_with::full_path(&self.root, &rel) };
+        match text {
+            Some(t) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                self.show_notice(format!("Copied {t}"), false, cx);
+            }
+            None => self.show_notice("This path cannot be copied.".into(), true, cx),
+        }
+        cx.notify();
+    }
+
+    fn on_copy_path(&mut self, _: &CopyPath, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_path(false, window, cx);
+    }
+
+    fn on_copy_relative_path(&mut self, _: &CopyRelativePath, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_path(true, window, cx);
+    }
+
+    /// Open in the default editor, as the row menu's first item does.
+    fn on_open_in_editor(&mut self, _: &OpenInEditor, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rel) = self.subject(window, cx) else { return };
+        let r = match open_with::full_path(&self.root, &rel) {
+            Some(path) => open_with::open(self.editor, &self.host, &path),
+            None => Err(open_with::Refused::BadPath),
+        };
+        if let Err(e) = r {
+            self.show_notice(e.message(), true, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+G: Go to line's box, over the file's source.
+    fn on_goto_line(&mut self, _: &GotoLine, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(n) = self.doc().map(|d| d.lines.len()) else { return };
+        self.preview = false;
+        self.find = None;
+        if self.line_bar.is_none() {
+            let input = cx.new(|cx| TextInput::new(cx, format!("Go to line (1 to {n})"), false));
+            let sub = cx.subscribe_in(&input, window, |this: &mut Self, input, ev: &TextInputEvent, window, cx| match ev {
+                TextInputEvent::Submit => {
+                    let q = input.read(cx).text();
+                    if let Some(line) = this.doc().and_then(|d| nav::goto_line(&q, d.lines.len()).map(|l| (l, d.lines[l].len()))) {
+                        this.sel = Some(((line.0, 0), (line.0, line.1)));
+                        this.doc_scroll.scroll_to_item(line.0, ScrollStrategy::Center);
+                        this.line_bar = None;
+                        window.focus(&this.text_focus, cx);
+                    }
+                    cx.notify();
+                }
+                TextInputEvent::Cancel => {
+                    this.line_bar = None;
+                    window.focus(&this.text_focus, cx);
+                    cx.notify();
+                }
+                TextInputEvent::Changed | TextInputEvent::Tab(_) | TextInputEvent::BackspaceEmpty => {}
+            });
+            self._subs.push(sub);
+            self.line_bar = Some(input);
+        }
+        if let Some(i) = &self.line_bar {
+            window.focus(&i.focus_handle(cx), cx);
+        }
+        cx.notify();
     }
 
     // --- Go to file (Ctrl+P) -------------------------------------------------------
@@ -607,18 +825,7 @@ impl FilesView {
 
     fn goto_pick(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.goto = None;
-        // Open the folders leading to it, so the tree shows where it is.
-        let mut dir = parent_path(&path).to_string();
-        while !dir.is_empty() {
-            self.tree.open.insert(dir.clone());
-            dir = parent_path(&dir).to_string();
-        }
-        self.load_wanted(false, cx);
-        self.rebuild_rows();
-        if let Some(i) = self.rows.iter().position(|r| r.path == path) {
-            self.cursor = Some(i);
-            self.tree_scroll.scroll_to_item(i, ScrollStrategy::Center);
-        }
+        self.reveal(&path, cx);
         self.open_file(path, false, cx);
         window.focus(&self.text_focus, cx);
     }
@@ -653,6 +860,7 @@ impl FilesView {
         }
         // Find works on the source.
         self.preview = false;
+        self.line_bar = None;
         if self.find.is_none() {
             let input = cx.new(|cx| TextInput::new(cx, "Find in file", false));
             let sub = cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &TextInputEvent, window, cx| match ev {
@@ -684,8 +892,35 @@ impl FilesView {
         cx.notify();
     }
 
-    fn on_find_prev(&mut self, _: &FindPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.find_step(false, cx);
+    /// F3 (Enter in the find box): the next match; with no find open, the
+    /// find box opens.
+    fn on_find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_some() && self.showing_source() {
+            self.find_step(true, cx);
+        } else {
+            self.on_find(&FindInFile, window, cx);
+        }
+    }
+
+    /// Shift+F3 (Shift+Enter in the find box): the match before.
+    fn on_find_prev(&mut self, _: &FindPrev, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_some() && self.showing_source() {
+            self.find_step(false, cx);
+        } else {
+            self.on_find(&FindInFile, window, cx);
+        }
+    }
+
+    /// Esc in the file: closes find or Go to line; with neither open, the
+    /// key goes on to the workspace (its Esc).
+    fn on_close_find(&mut self, _: &CloseFind, _: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() && self.line_bar.is_none() {
+            cx.propagate();
+            return;
+        }
+        self.find = None;
+        self.line_bar = None;
+        cx.notify();
     }
 
     fn run_find(&mut self, cx: &mut Context<Self>) {

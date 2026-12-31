@@ -1301,14 +1301,39 @@ impl Workspace {
                  no longer reaches the program in it.",
             )
             .into_any_element()];
+        let mut group = "App";
         for sc in shortcuts::all() {
             let id = sc.id;
+            if shortcuts::group(&sc) != group {
+                group = shortcuts::group(&sc);
+                rows.push(
+                    div()
+                        .px(u(16.))
+                        .pt(u(18.))
+                        .pb(u(4.))
+                        .flex()
+                        .flex_col()
+                        .gap(u(2.))
+                        .child(div().text_size(u(13.)).font_weight(gpui::FontWeight::SEMIBOLD).child(group))
+                        .child(div().text_size(u(12.)).text_color(t.muted).child(crate::actions::key_label(
+                            "VS Code's keys. They work only while the Files panel has focus, and there they come first: \
+                             Mod+Shift+E focuses the tree instead of splitting down. The terminal never gets them.",
+                        )))
+                        .into_any_element(),
+                );
+            }
             let recording = self.shortcut_recording == Some(id);
             let picked = custom.contains_key(id);
             let note = self.shortcut_note.as_ref().filter(|n| n.0 == id).map(|n| (n.1.clone(), n.2));
             let hint = match id {
                 "copy" if !cfg!(target_os = "macos") => Some("Ctrl+C copies too while text is selected"),
                 "paste" if !cfg!(target_os = "macos") => Some("Ctrl+V pastes too"),
+                "files_find_next" => Some("Enter in the find box too"),
+                "files_find_prev" => Some("Shift+Enter in the find box too"),
+                "files_copy_path" | "files_copy_relative_path" | "files_open_in_editor" => {
+                    Some("The tree's row while the tree has focus, else the open file")
+                }
+                "files_tree_up" | "files_tree_down" => Some("The arrows also move the tree from the Filter box"),
                 _ => None,
             };
             let unbound = shortcuts::keys_of(&sc, custom).is_empty();
