@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -382,11 +383,14 @@ func TestResumeTabFailures(t *testing.T) {
 	if code != 409 || body["code"] != "unsupported_shell" || !slices.Contains(fx.m.calls, "close t1") {
 		t.Errorf("nu = %d %v %v", code, body, fx.m.calls)
 	}
-	// A shell that never waits at its prompt: the tab stays.
+	// A shell that never finishes starting: nothing typed, the tab is
+	// closed again (a Try again would otherwise leave one more), and the
+	// message names the startup files.
 	fx.m.shell, fx.m.neverIdle = "bash", true
 	code, body = fx.resume(t, map[string]any{"agent": "claude", "session": histID1, "where": "tab"})
-	if code != 409 || body["code"] != "shell_busy" || slices.Contains(fx.m.calls, "close t2") {
-		t.Errorf("busy = %d %v", code, body)
+	if code != 409 || body["code"] != "shell_busy" || !slices.Contains(fx.m.calls, "close t2") ||
+		!strings.Contains(fmt.Sprint(body["error"]), "startup files") {
+		t.Errorf("slow shell = %d %v %v", code, body, fx.m.calls)
 	}
 	// A tab the backend cannot open; one closed that fails to close.
 	fx.m.neverIdle, fx.m.tabErr = false, errors.New("boom")

@@ -165,7 +165,7 @@ func (s shellStarter) waitIdle(ctx context.Context, paneID string) (string, erro
 // waitNewTabShell waits for the shell of a tab the client just made, as a
 // task's new tab is waited for (waitTaskShell with settle): idle, its
 // prompt drawn and its text unchanged between two reads, up to
-// taskNewShellWait; errStartPaneBusy when it never is. A backend that
+// taskNewShellWait; errStartShellSlow (409 pane_busy) when it never is. A backend that
 // cannot read the pane's text (an older Herdr's pane.read) gets the idle
 // check alone, still without the C-c. Each backend call gets its own
 // agentStartCallTimeout, as every call of a start does.
@@ -175,8 +175,8 @@ func waitNewTabShell(ctx context.Context, tm taskMux, paneID string) (string, er
 	if errors.Is(err, errUnsupported) {
 		shell, _, err = waitTaskShell(ctx, tm, paneID, false)
 	}
-	if errors.Is(err, errTaskShellBusy) {
-		return "", errStartPaneBusy
+	if errors.Is(err, errTaskShellBusy) || errors.Is(err, errTaskShellSlow) {
+		return "", errStartShellSlow
 	}
 	return shell, startStepError(err)
 }

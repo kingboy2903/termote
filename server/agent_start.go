@@ -78,7 +78,10 @@ const (
 )
 
 var (
-	errStartPaneBusy    = &codedError{code: "pane_busy", msg: "the pane is running something other than its shell", status: http.StatusConflict}
+	errStartPaneBusy = &codedError{code: "pane_busy", msg: "the pane is running something other than its shell", status: http.StatusConflict}
+	// errStartShellSlow: a new tab's shell never finished starting
+	// (waitNewTabShell), the code of a busy pane.
+	errStartShellSlow   = &codedError{code: "pane_busy", msg: errTaskShellSlow.msg, status: http.StatusConflict}
 	errStartUnsupported = &codedError{code: "unsupported", msg: "this backend cannot start agents", status: http.StatusNotImplemented}
 	errStartKind        = &codedError{code: "unsupported", msg: "this kind cannot be started on this server", status: http.StatusNotImplemented}
 	errStartNotFound    = &codedError{code: "not_found", msg: "pane not found", status: http.StatusNotFound}
